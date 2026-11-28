@@ -31,6 +31,7 @@ public class Translator {
      * Core back on that interface to have the completion served. Typed for the same reason {@link #in} is —
      * Core has to check the deployment serves it, and serves it pass-through.
      */
+    @JsonProperty(required = true)
     private final InterfaceType out;
 
     /**
@@ -38,6 +39,7 @@ public class Translator {
      * {@code dial-plugin://<name>} url names the {@code plugins} entry that translates in Core's process: it gets the request
      * a service at the url would get and calls the deployment's {@link #out} interface through its host.
      */
+    @JsonProperty(required = true)
     private final String baseUrl;
 
     @JsonCreator

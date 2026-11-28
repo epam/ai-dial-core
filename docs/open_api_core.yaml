@@ -22569,6 +22569,9 @@ components:
           $ref: "#/components/schemas/InterfaceType"
         out:
           $ref: "#/components/schemas/InterfaceType"
+      required:
+      - baseUrl
+      - out
     TranslatorRef:
       oneOf:
       - type: string

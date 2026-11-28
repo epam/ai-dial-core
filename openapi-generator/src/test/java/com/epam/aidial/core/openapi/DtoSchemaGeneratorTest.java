@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
 import com.epam.aidial.core.openapi.annotations.ApiSchemaType;
 import com.epam.aidial.core.openapi.annotations.ApiSubType;
@@ -109,6 +110,28 @@ class DtoSchemaGeneratorTest {
             assertFalse(node.has("plainValue"), "plainValue must not be exposed as a property");
             assertFalse(node.has("localeMap"), "localeMap must not be exposed as a property");
         }
+    }
+
+    @Test
+    void translatorRefSchemaIsOneOfStringAndTranslator() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(TranslatorRef.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        ObjectNode schema = schemas.get("TranslatorRef");
+        assertNotNull(schema, "TranslatorRef schema should be generated");
+        assertFalse(schema.has("type"), "A name is not an object");
+        assertFalse(schema.has("properties"), "Should not expose reflected fields");
+
+        ArrayNode oneOf = (ArrayNode) schema.get("oneOf");
+        assertEquals(2, oneOf.size());
+        assertEquals("string", oneOf.get(0).get("type").asText());
+        assertEquals("#/components/schemas/Translator", oneOf.get(1).get("$ref").asText());
+
+        // Core refuses an inline translator without out or baseUrl, so the schema has to as well
+        List<String> required = new ArrayList<>();
+        schemas.get("Translator").get("required").forEach(name -> required.add(name.asText()));
+        assertEquals(List.of("baseUrl", "out"), required.stream().sorted().toList());
     }
 
     @Test
