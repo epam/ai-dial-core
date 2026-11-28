@@ -163,6 +163,10 @@
       "presentAs": "model",
       "userRoles": ["default-user"],
       "target": {"path": "models/consent-model"}
+    },
+    "open-consent-alias": {
+      "presentAs": "model",
+      "target": {"path": "models/consent-model"}
     }
   },
   "roles": {

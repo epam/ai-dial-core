@@ -8,6 +8,8 @@ import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.OutputStream;
 import java.net.Socket;
@@ -297,29 +299,30 @@ class AliasApiTest extends ResourceBaseTest {
         assertTrue(rating.get() != null && rating.get().contains("r1"), String.valueOf(rating.get()));
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"consent-alias", "open-consent-alias"})
     @DialConfigLocation(CONFIG)
-    void consentToTheAliasCoversItsTarget() {
+    void consentToTheAliasCoversItsTarget(String alias) {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/consent/chat/completions", 200, CHAT_RESPONSE,
                     "Content-Type", "application/json");
 
-            assertEquals(403, chat("consent-alias", "default-key").status());
+            assertEquals(403, chat(alias, "default-key").status());
 
-            Response review = send(HttpMethod.GET, "/v1/consent/consent-alias", null, null, "api-key", "default-key");
+            Response review = send(HttpMethod.GET, "/v1/consent/" + alias, null, null, "api-key", "default-key");
             assertEquals(200, review.status(), review.body());
             JsonObject consent = new JsonObject(review.body());
             assertFalse(consent.getBoolean("accepted"));
             JsonObject deployments = consent.getJsonObject("consent").getJsonObject("deployments");
-            assertTrue(deployments.getJsonObject("consent-alias").getBoolean("consentRequired"), review.body());
+            assertTrue(deployments.getJsonObject(alias).getBoolean("consentRequired"), review.body());
             assertTrue(deployments.getJsonObject("consent-model").getBoolean("consentRequired"), review.body());
 
             consent.remove("accepted");
-            Response accept = send(HttpMethod.POST, "/v1/consent/consent-alias", null, consent.encode(),
+            Response accept = send(HttpMethod.POST, "/v1/consent/" + alias, null, consent.encode(),
                     "api-key", "default-key", "Content-Type", "application/json");
             assertEquals(200, accept.status(), accept.body());
 
-            Response call = chat("consent-alias", "default-key");
+            Response call = chat(alias, "default-key");
             assertEquals(200, call.status(), call.body());
         }
     }

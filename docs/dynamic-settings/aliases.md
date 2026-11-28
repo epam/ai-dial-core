@@ -38,7 +38,9 @@ A map of aliases and their [parameters](#aliasesalias_name):
 * `userRoles`: The roles that may use the alias; `[]` lets no caller use it. If not defined, the alias is open to
   every caller, as any deployment without `userRoles` is, and so is its target through the alias. A resource target
   is the exception: then the callers who can read the resource may use the alias, or, for a resource in the
-  `platform` bucket, the callers with one of the resource's `userRoles`. The callers who may use an alias may call
+  `platform` bucket, the callers with one of the resource's `userRoles`. A platform application named by its config
+  name (`applications/<name>`) is not a resource target, so such an alias without `userRoles` is open to every caller;
+  name it `applications/platform/<name>` to keep its `userRoles`. The callers who may use an alias may call
   its target through it, also when a router chooses the alias; limits are checked under the target's name. An
   alias's `userRoles` are its own and do not follow the target's: to limit an alias to the callers of its target,
   give it the same `userRoles`.
