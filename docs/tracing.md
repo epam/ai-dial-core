@@ -113,7 +113,8 @@ attributes on both:
 
 An unknown `user.project`, `user.cost_object` or `user.id` is written as `null` in the console JSON and left out of
 the OTLP record; the other attributes are left out of both while they do not apply. The OTLP record keeps the
-types of the span attributes (numbers as numbers). An origin plugin's key-value fields go to the console JSON only.
+JSON types of the console line (numbers as numbers, lists as lists); the request span holds the request attributes
+as text. An origin plugin's key-value fields go to the console JSON only.
 
 ## Route on log lines and analytics
 

@@ -6,7 +6,6 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.RouteType;
 import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
-import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import io.vertx.core.http.HttpMethod;
@@ -129,7 +128,8 @@ class RequestLogRecordProcessorTest {
     }
 
     private SdkLoggerProvider loggerProvider(String logsExporter) {
-        ConfigProperties config = DefaultConfigProperties.createFromMap(Map.of("otel.logs.exporter", logsExporter));
+        ConfigProperties config = mock(ConfigProperties.class);
+        when(config.getList("otel.logs.exporter")).thenReturn(List.of(logsExporter));
         return RequestLogRecordProcessor.addTo(SdkLoggerProvider.builder()
                         .addLogRecordProcessor((context, logRecord) -> exported.add(logRecord.toLogRecordData())), config)
                 .build();

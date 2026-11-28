@@ -19,10 +19,10 @@ import static io.opentelemetry.api.common.AttributeKey.stringArrayKey;
 import static io.opentelemetry.api.common.AttributeKey.stringKey;
 
 /**
- * Gives each OTLP log record of a request the request and span attributes its console JSON line carries, typed as
- * on the span. The logback appender emits on the logging thread, so the request's context is still current here.
- * Must run before the exporting processor: the simple processor copies the record on emit, and the batch processor
- * hands the live record to its export thread.
+ * Gives each OTLP log record of a request the request and span attributes its console JSON line carries, with the
+ * line's JSON types (numbers as numbers, lists as lists). The logback appender emits on the logging thread, so the
+ * request's context is still current here. Must run before the exporting processor: the simple processor copies the
+ * record on emit, and the batch processor hands the live record to its export thread.
  */
 public class RequestLogRecordProcessor implements LogRecordProcessor {
 
