@@ -243,11 +243,6 @@ public final class ConfigPostProcessor {
         }
     }
 
-    /**
-     * {@code settings} plus where in the settings the schema found the violation, {@code settings.items[0].name}.
-     * {@code required} and {@code additionalProperties} are reported on the object, so the property is added;
-     * {@code dependencies} names the property that is present, not the missing one, so it stays on the object.
-     */
     // not getError(): it cuts the message at its first ':', which can sit inside a settings key such as a url
     private static String schemaViolationMessage(ValidationMessage violation) {
         String message = violation.getMessage();
@@ -255,6 +250,11 @@ public final class ConfigPostProcessor {
         return message.startsWith(location) ? message.substring(location.length()) : message;
     }
 
+    /**
+     * {@code settings} plus where in the settings the schema found the violation, {@code settings.items[0].name}.
+     * {@code required} and {@code additionalProperties} are reported on the object, so the property is added;
+     * {@code dependencies} names the property that is present, not the missing one, so it stays on the object.
+     */
     private static String schemaViolationField(ValidationMessage violation) {
         StringBuilder field = new StringBuilder("settings");
         JsonNodePath location = violation.getInstanceLocation();

@@ -40,6 +40,9 @@
   `type` was removed from the `Plugin` schema by hand once. Both added to the Code map.
 - Targets are copied into an `EnumSet` by a loop rather than `EnumSet.copyOf`, so an empty set and a null in it get
   their own messages. D7 corrected.
+- The scenarios of `deployment-interfaces-config`, `deployment-origin`, `config-store` and `router-deployment` that
+  named a plugin's provider "of type" now say "of id" (the proposal had kept that wording), so the merged specs use
+  one name for it.
 - `PluginRegistry.list()` returns the answer item record (`data/PluginProviderItem`) directly, and the registry's
   test constructor takes a list of providers and runs the checks of a load.
 - "Provider failure on a rebuild under skip" is covered by `ConfigPostProcessorTest`, not `ConfigPluginApiTest.SkipMode`
