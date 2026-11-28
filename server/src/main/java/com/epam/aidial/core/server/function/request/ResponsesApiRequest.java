@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.function.request;
 
+import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.cache.CachePrefixPath;
 import com.epam.aidial.core.server.util.ChatUtil;
 import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
@@ -91,18 +92,23 @@ public class ResponsesApiRequest extends JsonBodyRequest {
 
     /**
      * Resolves and unwraps the upstream config id encoded into any echoed encrypted content items in
-     * {@code input}, mutating them in place back to their provider-native shape.
+     * {@code input}, mutating them in place back to their provider-native shape and removing the items the
+     * resolved upstream cannot decrypt. Does nothing for a model without configured upstreams.
      *
-     * @return unique resolved affinities; empty exactly when nothing was unwrapped
+     * @return the upstream config id to route to; {@code null} if the model has no upstreams, {@code input} is
+     *     missing, or it carries no kept wrapped item
      */
-    public List<EncryptedContentAffinityUtil.ResolvedAffinity> resolveAndUnwrapEncryptedContentAffinity() {
-        if (!(tree().get("input") instanceof ArrayNode input)) {
-            return List.of();
+    @Nullable
+    public String resolveAndUnwrapEncryptedContentAffinity(Model model) {
+        if (!EncryptedContentAffinityUtil.hasConfiguredUpstreams(model) || !(tree().get("input") instanceof ArrayNode input)) {
+            return null;
         }
-        List<EncryptedContentAffinityUtil.ResolvedAffinity> resolved = EncryptedContentAffinityUtil.resolveAndUnwrap(input);
-        if (!resolved.isEmpty()) {
+        int size = input.size();
+        String upstreamId = EncryptedContentAffinityUtil.resolveAndUnwrap(input, model);
+        // the input changed exactly when an item was unwrapped, which picks the upstream, or removed
+        if (upstreamId != null || input.size() != size) {
             treeChanged();
         }
-        return resolved;
+        return upstreamId;
     }
 }

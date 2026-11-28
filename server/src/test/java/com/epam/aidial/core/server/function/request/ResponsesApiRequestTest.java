@@ -2,9 +2,12 @@ package com.epam.aidial.core.server.function.request;
 
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -14,6 +17,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResponsesApiRequestTest {
@@ -312,6 +316,27 @@ class ResponsesApiRequestTest {
 
         assertEquals(1, keys.size());
         assertEquals("prefix.body.input[0]", keys.get(0).path());
+    }
+
+    @Test
+    void testEncryptedContentAffinityKeepsTheBytesUntilAnItemChanges() throws Exception {
+        Upstream upstream = new Upstream();
+        upstream.setId("up-a");
+        Model model = new Model();
+        model.setName("m");
+        model.setUpstreams(List.of(upstream));
+        ObjectNode removed = ProxyUtil.MAPPER.createObjectNode().put("type", "reasoning").put("id", "rs_old");
+        EncryptedContentAffinityUtil.wrapOutputItem(removed, "up-removed", "m");
+        String plain = "{\"model\": \"m\", \"input\": [{\"role\": \"user\", \"content\": \"Hi\"}]}";
+
+        ResponsesApiRequest unchanged = new ResponsesApiRequest(ReceivedBody.parse(Buffer.buffer(plain)));
+        assertNull(unchanged.resolveAndUnwrapEncryptedContentAffinity(model));
+        assertEquals(plain, unchanged.serialize().toString());
+
+        // the item of a removed upstream is dropped and pins no upstream: the body is serialized all the same
+        ResponsesApiRequest changed = new ResponsesApiRequest(ReceivedBody.parse(Buffer.buffer("{\"model\": \"m\", \"input\": [" + removed + "]}")));
+        assertNull(changed.resolveAndUnwrapEncryptedContentAffinity(model));
+        assertEquals("{\"model\":\"m\",\"input\":[]}", changed.serialize().toString());
     }
 
     private static ResponsesApiRequest request(String body) throws JsonProcessingException {
