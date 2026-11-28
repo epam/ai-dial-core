@@ -140,6 +140,10 @@
       "presentAs": "model",
       "target": {"path": "models/m1"}
     },
+    "open-private": {
+      "presentAs": "model",
+      "target": {"path": "models/private-model"}
+    },
     "strong": {
       "presentAs": "model",
       "userRoles": ["analysts"],

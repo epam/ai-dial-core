@@ -650,6 +650,19 @@ class RouterDecisionApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void chosenAliasWithoutUserRolesServesItsTarget() {
+        // an alias without userRoles is open to anyone: a candidate through it is served, though the caller may not call
+        // its target directly, and no decide request reports it forbidden
+        verdict.set("{\"candidates\": [\"open-private\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("strong"), 200);
+        }
+        assertEquals("private-model", single(request -> !isDecide(request)).getHeader(DEPLOYMENT_ID));
+        assertEquals(1, received.stream().filter(this::isDecide).count());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void messagesThroughAnAlias() {
         verdict.set("{\"candidates\": [\"claude\"]}");
         try (TestWebServer server = server()) {
