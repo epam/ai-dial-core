@@ -189,7 +189,7 @@ entity that does not survive validation.
 
 | Setting                                  |      Default       | Required | Description                                                                                                                                                                                                                                                                                                                       |
 |------------------------------------------|:------------------:|:--------:|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| config.files                             | aidial.config.json |    No    | List of paths to dynamic settings. Refer to [example](sample/aidial.config.json) of the file with [dynamic settings](#dynamic-settings).                                                                                                                                                                                          |
+| config.files                             |         []         |    No    | List of paths to dynamic settings. Refer to [example](sample/aidial.config.json) of the file with [dynamic settings](#dynamic-settings).                                                                                                                                                                                          |
 | config.reload                            |       60000        |    No    | Config reload interval in milliseconds.                                                                                                                                                                                                                                                                                           |
 | config.jsonMergeStrategy.overwriteArrays |       false        |    No    | Specifies a merging strategy for JSON arrays. If it's set to `true`, arrays will be overwritten. Otherwise, they will be concatenated.                                                                                                                                                                                             |
 | config.onInvalidEntity                   |       abort        |    No    | What an entity that fails validation does to the merged config: see **Invalid entities** below.                                |
@@ -197,9 +197,9 @@ entity that does not survive validation.
 
 **Invalid entities**
 
-A model, application, interceptor, translator, route, toolset, router, alias, plugin, policy or policy assignment that violates
+A model, application, interceptor, translator, route, toolset, router, alias, plugin, package, policy or policy assignment that violates
 a runtime invariant — an interface that resolves to no provider url, a duplicate deployment id — is an *invalid
-entity*. A dropped budget policy leaves its cost object without a budget. `config.onInvalidEntity` decides what that costs:
+entity*. A dropped budget policy leaves its cost object without a budget, and a dropped package drops every policy that names it. `config.onInvalidEntity` decides what that costs:
 
 | Mode            | Startup (initial merge)                  | Every rebuild and Configuration API write after it                                            |
 |-----------------|------------------------------------------|-----------------------------------------------------------------------------------------------|
@@ -220,9 +220,11 @@ on this pod or another, usually still apply in place; one whose in-place apply f
 that reaches a pod before its policy) falls back to a full rebuild, which aborts, so it waits for the fix or a restart.
 The invalid entity is listed by the health endpoint the whole time.
 
-An entity whose blob body fails to parse, bind or decrypt is always skipped per-entity, in every mode. Entities defined in
-the `config.files` file itself are validated when that file is loaded, before any mode applies: a violation
-there fails the load, and at startup that fails the pod regardless of `config.onInvalidEntity`.
+An entity whose blob body fails to parse, bind or decrypt is always skipped per-entity, in every mode; so is a stored
+alias that fails its field checks (for example a missing target). Entities defined in the `config.files` file itself
+are validated when that file is loaded: a violation there fails the load, and at startup that fails the pod regardless
+of `config.onInvalidEntity`. The checks only the merged rebuild runs (references across entities, a deployment id that
+a blob entity also uses) follow the mode for file entities too.
 
 </details>
 

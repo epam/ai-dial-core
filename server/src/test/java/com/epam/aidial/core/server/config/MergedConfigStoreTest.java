@@ -48,6 +48,7 @@ import static com.epam.aidial.core.config.InterfaceType.ANTHROPIC_MESSAGES;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_CHAT_COMPLETIONS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -411,8 +412,11 @@ public class MergedConfigStoreTest {
 
         // The same entity that boots fine now arrives on a post-startup rebuild: skipping is over.
         stubInvalidInterfaceModel(INVALID_MODEL_NAME);
+        Config before = store.get();
 
         assertThrows(InvalidEntityException.class, store::rebuildNow);
+        assertSame(before, store.get());
+        assertTrue(store.getInvalidEntities().isEmpty());
     }
 
     @Test
