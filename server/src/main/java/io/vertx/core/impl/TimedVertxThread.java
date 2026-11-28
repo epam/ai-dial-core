@@ -9,7 +9,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Event-loop thread that times each outermost context dispatch (a handler, a future callback); nested dispatches
- * count in their parent. Netty work outside a dispatch (codecs, TLS, flushes) is not timed.
+ * count in their parent. Netty work outside a dispatch (decoding incoming bytes, writes queued from another loop) is
+ * not timed; encoding, compression and TLS of a write a handler makes on its own loop run inside the dispatch.
  *
  * <p>In Vert.x's package because {@link VertxThread#executeEnd()} is package-private: this works on the classpath
  * only (one runtime package), and an upgrade of Vert.x must keep {@code TimedVertxThreadTest} green.
@@ -39,13 +40,15 @@ class TimedVertxThread extends VertxThread {
     }
 
     /**
-     * Registered in META-INF/services/io.vertx.core.spi.VertxServiceProvider. Workers keep the plain thread.
+     * Registered in META-INF/services/io.vertx.core.spi.VertxServiceProvider. Workers keep the plain thread, and so does
+     * every thread when context timings are off ({@code vertx.disableContextTimings}): Vert.x then never calls
+     * {@code executeEnd()}, and the timer would only export zeros.
      */
     public static class Factory implements VertxThreadFactory {
 
         @Override
         public VertxThread newVertxThread(Runnable target, String name, boolean worker, long maxExecTime, TimeUnit maxExecTimeUnit) {
-            return worker
+            return worker || ContextImpl.DISABLE_TIMINGS
                     ? VertxThreadFactory.super.newVertxThread(target, name, true, maxExecTime, maxExecTimeUnit)
                     : new TimedVertxThread(target, name, maxExecTime, maxExecTimeUnit);
         }
