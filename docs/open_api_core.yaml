@@ -22570,7 +22570,6 @@ components:
         out:
           $ref: "#/components/schemas/InterfaceType"
       required:
-      - baseUrl
       - out
     TranslatorRef:
       oneOf:

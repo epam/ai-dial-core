@@ -39,7 +39,6 @@ public class Translator {
      * {@code dial-plugin://<name>} url names the {@code plugins} entry that translates in Core's process: it gets the request
      * a service at the url would get and calls the deployment's {@link #out} interface through its host.
      */
-    @JsonProperty(required = true)
     private final String baseUrl;
 
     @JsonCreator

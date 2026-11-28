@@ -128,10 +128,11 @@ class DtoSchemaGeneratorTest {
         assertEquals("string", oneOf.get(0).get("type").asText());
         assertEquals("#/components/schemas/Translator", oneOf.get(1).get("$ref").asText());
 
-        // Core refuses an inline translator without out or baseUrl, so the schema has to as well
+        // Core refuses an inline translator without out, so the schema has to as well; baseUrl stays optional in the
+        // schema because Core also reads it as base_url
         List<String> required = new ArrayList<>();
         schemas.get("Translator").get("required").forEach(name -> required.add(name.asText()));
-        assertEquals(List.of("baseUrl", "out"), required.stream().sorted().toList());
+        assertEquals(List.of("out"), required);
     }
 
     @Test
