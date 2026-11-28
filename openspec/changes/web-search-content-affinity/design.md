@@ -47,19 +47,26 @@ paths and every adapter that keeps Anthropic blocks in its state.
 in headers, not its `id`, and the change would not cover Messages clients.
 **Rejected: reading the state through the adapter's own format** - it ties Core to one adapter's private keys.
 
-### D3. The chosen upstream is the header's, else the first stamped upstream that is available; one attempt
+### D3. The chosen upstream is the header's, else the newest stamped upstream that is available; one attempt
 
-Order: `X-UPSTREAM-ID`; then the stamps in message order, taking the first one that names the current model and an
+Order: `X-UPSTREAM-ID`; then the stamps in message order, taking the last one that names the current model and an
 upstream in its `upstreams` that is available (D5); then the upstream cache entry; then the balancer. A chosen
 upstream is passed to `UpstreamRouteProvider.get` as an upstream id, the path that `X-UPSTREAM-ID` and reasoning stamps
 use, so the request gets one attempt on that upstream. The stamp wins over the cache entry: the entry only saves cost,
 the stamp decides whether the request can succeed at all. With `X-UPSTREAM-ID`, content stamped by another upstream is
 dropped (D4), because the provider would reject it. Web search stamps and reasoning stamps never meet on one request:
 the first are on the Messages and chat completions routes, the second on Responses. The session pick of the draft
-`upstream-session-affinity` comes after all of these pins.
+`upstream-session-affinity` comes after the stamp; that draft puts it before the cache entry, and this change does
+not depend on that order.
 
-**Rejected: the last stamp wins (the newest results)** - when the first upstream wins, the turns before the first
-dropped block keep their prefix in that upstream's prompt cache, and `drop-conflicting-reasoning` chose the first too.
+Two upstreams in one conversation happen only after a move (D5): the stamped upstream cooled down, its content was
+dropped, and later turns searched on another upstream. The newest stamp wins, so the conversation stays where it
+moved: it keeps the newest search results, which matter most for the next answer, and it does not move back and drop
+every search made since the move when the first upstream recovers.
+
+**Rejected: the first stamp wins** (as `drop-conflicting-reasoning` does for reasoning) - after the first upstream
+recovers, the next turn goes back to it and drops all the newer searches; the turns before the move keep their prompt
+cache there, but the body changes after the first dropped block anyway.
 **Rejected: the model's retries for a pinned request** - a retry goes to another upstream, which answers the `400` of
 today.
 **Rejected: `X-UPSTREAM-ID` wins but foreign content is forwarded** (as Responses does for reasoning) - the request
@@ -84,7 +91,7 @@ API needs in the last assistant turn of a tool loop with thinking on.
 
 Before it pins, Core checks the stamped upstream on this Core instance: weight above 0, and not cooling down in the
 model's balancer or in the balancer of the narrowed route for that upstream, where the failures of pinned requests are
-recorded. If the upstream is not available, Core takes the next stamped upstream; with none left, it drops the stamped
+recorded. If the upstream is not available, Core takes the upstream of the stamp before it; with none left, it drops the stamped
 content (D4) and chooses the upstream as today, with the model's retries. When the pinned attempt itself gets a
 retriable answer, the client gets what a pinned request gets today (deployment-origin, "No upstream left"). The
 upstream now cools down, so the client's next try moves. The cost is one failed request per Core instance per
@@ -152,8 +159,11 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 - [Upstream state per Core instance] → a cool-down is known only on the instance that saw the failure, so a turn can
   fail once on each instance (D5).
 - [Lost context] → removed results are gone for the later turns too, as removed reasoning is. The answer text stays.
-- [The first upstream wins] → in a conversation with searches from two upstreams, the newer searches are dropped while
-  the first upstream is available (D3).
+- [The newest upstream wins] → in a conversation with searches from two upstreams, the older searches are dropped
+  (D3).
+- [Upstreams without `id`] → the stamp then names only the model (D1). Content is still dropped after a router
+  fallback, but no turn is pinned, so the `400` this change is for stays. Give every upstream of the model an `id`
+  before setting the field (Migration Plan).
 - [Undocumented provider rules] → the docs say that both values must be sent back unchanged and that a
   `server_tool_use` without its result is rejected. They do not say whether removing a result with its
   `server_tool_use` and its citations is accepted, or whether Vertex checks `encrypted_index` per project. Task 6.1
@@ -167,7 +177,8 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 
 ## Migration Plan
 
-No data migration, and nothing is stamped until an operator sets the field. Set `webSearchAffinity: true` on a model
+No data migration, and nothing is stamped until an operator sets the field. Give every upstream of the model an `id`
+first: a stamp without one cannot pin a turn (D1). Set `webSearchAffinity: true` on a model
 only after every Core instance runs this version, for two reasons: `Model` does not ignore unknown properties, so an
 older Core fails to load a model that sets the field, and an older Core forwards stamped values unchanged. For the
 same reason, remove the field before a rollback. Conversations that already hold stamped values fail with the
@@ -179,7 +190,7 @@ Content made before the field was set has no stamp and is forwarded as today.
 - D5: should Core also move within the same request after the pinned attempt gets a retriable answer (remove the
   blocks, retry on the balancer), at the cost of a body change between attempts?
 - D6: per-model field with default `false`, or always on for models with `upstreams` like reasoning stamps?
-- D3: should the first or the last stamped upstream win in a conversation with searches from two upstreams?
+- D3: the newest stamped upstream wins, unlike the first-item rule for reasoning. Is this difference acceptable?
 - D3: with `X-UPSTREAM-ID`, this change drops foreign web search content, while Responses forwards foreign reasoning.
   Align Responses in a later change?
 

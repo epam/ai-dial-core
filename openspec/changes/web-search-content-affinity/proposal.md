@@ -31,7 +31,8 @@ remove them, because retries and cool-downs still move turns. This change is the
   stamps. The client still gets an opaque string that it sends back unchanged.
 - Restore and pin. For every model, with or without the field, Core restores stamped values in a request before it
   forwards it: on `POST /anthropic/v1/messages`, `POST /anthropic/v1/messages/count_tokens` and chat completions. It
-  sends the request to the first stamped upstream of the model that is available, with one attempt.
+  sends the request to the newest stamped upstream of the model that is available, with one attempt. The stamp needs
+  an `id` on the upstream; the docs ask for one on every upstream of a model with the field.
 - Drop. Web search content that the chosen upstream cannot read is removed before forwarding, and the request goes
   on: content stamped by another deployment (router fallback, another provider), by an upstream that the model no
   longer has, or by another upstream of the model. A `web_search_tool_result` goes together with its
@@ -39,9 +40,11 @@ remove them, because retries and cool-downs still move turns. This change is the
 - Unavailable upstream. When the stamped upstream is cooling down on this Core instance or has weight 0, Core drops
   its content and chooses the upstream as today. When the one pinned attempt gets a retriable answer, the client gets
   the error that a pinned request gets today, and the next request moves.
-- Precedence: `X-UPSTREAM-ID`, then the web search stamp, then the upstream cache entry, then the balancer. With
-  `X-UPSTREAM-ID`, content stamped by another upstream is dropped.
-- Docs: `docs/dynamic-settings/models.md` (the field, what it stamps, the rollout and rollback rules).
+- Precedence: `X-UPSTREAM-ID`, then the web search stamp, then the pins without a stamp (the upstream cache entry, and
+  the session pick of the draft `upstream-session-affinity`), then the balancer. With `X-UPSTREAM-ID`, content stamped
+  by another upstream is dropped.
+- Docs: `docs/dynamic-settings/models.md` (the field, what it stamps, the `id` on every upstream, the rollout and
+  rollback rules).
 
 Out of scope:
 

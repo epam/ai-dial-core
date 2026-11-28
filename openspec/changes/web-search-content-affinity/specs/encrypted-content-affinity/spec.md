@@ -67,10 +67,10 @@ that "Upstream chosen for stamped web search content" chooses. This SHALL hold w
 - **THEN** the request reaches `up-a` with the values restored, and the answer is not stamped
 
 ### Requirement: Upstream chosen for stamped web search content
-Core SHALL choose the upstream in this order: the one `X-UPSTREAM-ID` names; else the first upstream, in message order,
-that a stamp of the current model names and that is in the model's `upstreams`, has a weight above 0 and is not
+Core SHALL choose the upstream in this order: the one `X-UPSTREAM-ID` names; else the upstream named by the last stamp
+of the current model, in message order, whose upstream is in the model's `upstreams`, has a weight above 0 and is not
 cooling down on this Core instance; else none, and Core SHALL choose as for a request without stamps. An upstream
-cache entry SHALL apply only when no upstream is chosen this way.
+cache entry or a session pick SHALL apply only when no upstream is chosen this way.
 
 #### Scenario: X-UPSTREAM-ID wins
 - **WHEN** model `m` has upstreams `up-a` and `up-b`, and a request holds content stamped by `up-a` and carries
@@ -108,7 +108,7 @@ content.
 #### Scenario: Content from two upstreams
 - **WHEN** model `m` has upstreams `up-a` and `up-b`, and `messages` hold a search stamped by `up-a` in an earlier
   assistant message and a search stamped by `up-b` in a later one
-- **THEN** the request reaches `up-a`, and the origin body holds the `up-a` search, restored, and none of the `up-b`
+- **THEN** the request reaches `up-b`, and the origin body holds the `up-b` search, restored, and none of the `up-a`
   search
 
 #### Scenario: Upstream no longer configured

@@ -17,7 +17,7 @@
       finds blocks at any depth of a state (`webSearchBlocksFoundInState`), removal of a result with its
       `server_tool_use` in another message (`webSearchResultDroppedWithItsToolUse`), a citation removed and an empty
       `citations` list removed (`webSearchCitationDropped`), the header's upstream wins
-      (`webSearchHeaderUpstreamWins`), the first available stamped upstream wins (`webSearchFirstAvailableUpstreamWins`),
+      (`webSearchHeaderUpstreamWins`), the last available stamped upstream wins (`webSearchLastAvailableUpstreamWins`),
       unstamped content untouched (`webSearchUnstampedContentKept`), and the reasoning tests unchanged
 - [ ] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload without `u` accepted
 - [ ] 2.3 D2, D4: the stamp walk over a JSON tree and the resolve walk over block arrays, with the preferred upstream
@@ -43,7 +43,7 @@
       wins" (`testWebSearchHeaderWins`), "Stamp wins over the cache entry" (`testWebSearchStampWinsOverCacheEntry`),
       "Stamped upstream cooling down" (`testWebSearchMovesFromCoolingUpstream`), "Stamped upstream drained"
       (`testWebSearchMovesFromDrainedUpstream`), "Content from another deployment"
-      (`testWebSearchFromAnotherDeploymentDropped`), "Content from two upstreams" (`testWebSearchFirstUpstreamWins`),
+      (`testWebSearchFromAnotherDeploymentDropped`), "Content from two upstreams" (`testWebSearchLastUpstreamWins`),
       "Upstream no longer configured" (`testWebSearchFromRemovedUpstreamDropped`), "Unstamped content"
       (`testWebSearchUnstampedForwarded`), "503 then the next request moves" (`testWebSearchPinnedFailureThenMove`)
 - [ ] 4.2 D3, D7: `ResolveEncryptedContentAffinityFn` for `MessagesApiRequest` in both Messages chains, before
