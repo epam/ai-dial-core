@@ -12,10 +12,10 @@ matches no pin. Harness side requests (a permission check, prompt suggestions, a
 to a random upstream. A provider's prompt cache is local to one upstream (one region or one account), so on a model
 with many upstreams these requests miss the cache that the session built.
 
-Observed on a production deployment over 7 days: for one GPT model with about 20 upstreams, 60% of a harness's
-main-thread calls that came less than 5 minutes apart switched upstream. Switched calls were 74% cached, calls that
-stayed on their upstream 97%. Sub-agent conversations of the same model stayed on their upstream in 98.5% of calls,
-and the conversations of another GPT model in 99.4%.
+Observed on a production deployment over 7 days: for a model with many upstreams, 60% of a harness's main-thread
+calls that came less than 5 minutes apart switched upstream. Switched calls were 74% cached, calls that stayed on
+their upstream 97%. Sub-agent conversations of the same model stayed on their upstream in 98.5% of calls, and the
+conversations of another model in 99.4%.
 
 ## What Changes
 
@@ -53,10 +53,12 @@ Out of scope:
 
 ## Capabilities
 
-Modified: `upstream-cache-affinity` (ten added requirements). `deployment-origin` ("Upstream choice and the attempt
-bound") and `responses-api` ("Reasoning item affinity") do not change: the attempt bound, the retriable statuses and
-the reasoning item pin stay as they are. The session pick replaces the balancer's pick and, for requests with a
-session key on a model with the field, the cache entry's pick.
+Modified: `upstream-cache-affinity` (ten added requirements). "A string and its text block are the same prefix" is not
+modified: a sentence in the added "Session affinity wins over the upstream cache entry" makes the session pick win
+there too. `deployment-origin` (one modified requirement): "Upstream choice and the attempt bound" defers to
+`upstream-cache-affinity` for the attempts that a pin decides; the attempt bound and the retriable statuses stay.
+`responses-api` ("Reasoning item affinity") does not change. The session pick replaces the balancer's pick and, for
+requests with a session key on a model with the field, the cache entry's pick.
 
 ## Impact
 

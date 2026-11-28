@@ -64,7 +64,7 @@ balancer does today.
 #### Scenario: Lower tier only when the higher one is unavailable
 - **WHEN** model `m` has `sessionAffinity: true`, `up-a` in tier 0, `up-b` and `up-c` in tier 1, and
   `maxRetryAttempts: 1`
-- **THEN** every session goes to `up-a`, and after `up-a` answers `429` with `Retry-After: 60`, the requests of one
+- **THEN** every session goes to `up-a`, and after `up-a` answers `429` with `Retry-After: 1`, the requests of one
   session all go to the same one of `up-b` and `up-c` until `up-a` is available again, and then back to `up-a`
 
 ### Requirement: Sessions move only from an upstream that leaves
@@ -86,9 +86,9 @@ move.
 - **THEN** every session whose upstream changed now goes to `up-d`, and between 22% and 28% of the sessions moved
 
 ### Requirement: Upstream identity for session affinity
-For the mapping, an upstream's identity SHALL be its `id`, or its `endpoint` when it has no `id`. When two or more
-upstreams of a model have no `id` and the same `endpoint`, the second of them in list order SHALL use the endpoint
-followed by `#2`, the third `#3`, and so on.
+For the mapping, an upstream's identity SHALL be its `id`, or its `endpoint` when it has no `id`. When an identity
+repeats in the model's current `upstreams` list (weight 0 included), its second occurrence in list order SHALL use the
+identity followed by `#2`, the third `#3`, and so on, whatever its source.
 
 #### Scenario: Two upstreams behind one endpoint
 - **WHEN** model `m` has `sessionAffinity: true` and two upstreams in tier 0 with weight 1, no `id`, the same
@@ -113,7 +113,8 @@ of the model's upstreams (see responses-api, "Reasoning item affinity").
 ### Requirement: Session affinity wins over the upstream cache entry
 For a request with a session key to a model with `sessionAffinity: true`, an upstream cache entry SHALL NOT choose the
 upstream. Core SHALL still look up the entry, send the breakpoint path to the upstream and write the entry, as it does
-without session affinity.
+without session affinity. This also holds where "A string and its text block are the same prefix" sends a request to
+the pinned upstream.
 
 #### Scenario: Session pick wins over the cache entry
 - **WHEN** model `m` has `sessionAffinity: true`, `autoCachingSupported: true` and upstreams `up-a` and `up-b`, session
@@ -127,21 +128,26 @@ without session affinity.
 - **THEN** Core stores a cache entry that names `up-a` for that prefix
 
 #### Scenario: Cache entry still pins a request without a session key
-- **WHEN** the cache entry of the first scenario names `up-b`, and a request without any of the session id headers
-  extends that prefix
+- **WHEN** the cache entry of the first scenario names `up-b`, and the same API key sends a third request without any
+  of the session id headers that extends the first request's prefix but not the second's
 - **THEN** the request goes to `up-b`
 
 ### Requirement: Retries follow the session's next choices
-With session affinity, Core SHALL choose each later attempt of a request with a session key as the session key's best
-choice among the candidates that this request has not tried yet, within the same attempt bound (see deployment-origin,
-"Upstream choice and the attempt bound"). When the request has tried them all, Core SHALL choose as the balancer does
-today.
+With session affinity, Core SHALL send each later attempt of a request with a session key to the session key's best
+choice among the upstreams that are available, have a weight above 0 and that this request has not tried, in the
+highest tier that has one. When none is left, Core SHALL choose among the untried upstreams as the balancer does today
+when none is available. The attempt bound stays (see deployment-origin, "Upstream choice and the attempt bound").
 
 #### Scenario: Retry after the session's upstream fails
 - **WHEN** model `m` has `sessionAffinity: true`, upstreams `up-a`, `up-b` and `up-c` and `maxRetryAttempts: 2`,
   session `s-1` maps to `up-a`, and `up-a` answers `503`
 - **THEN** the second attempt goes to the upstream that the next request of `s-1` reaches while `up-a` cools down, and
   the client gets its answer with `X-UPSTREAM-ATTEMPTS: 2`
+
+#### Scenario: Retry moves to a lower tier
+- **WHEN** model `m` has `sessionAffinity: true`, `up-a` in tier 0, `up-b` and `up-c` in tier 1 and
+  `maxRetryAttempts: 2`, and `up-a` answers the first attempt of a request of `s-1` with `429` and `Retry-After: 0`
+- **THEN** the second attempt goes to the one of `up-b` and `up-c` that ranks first for `s-1`, not to `up-a`
 
 ### Requirement: Requests without a session key are balanced as today
 For a model without `sessionAffinity: true`, and for a request without a session key, Core SHALL choose every attempt
