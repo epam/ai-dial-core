@@ -24,7 +24,8 @@ import java.util.function.BiFunction;
  */
 public class CacheKeyBuilder {
 
-    // the canonical form's tags; with every string's length before it, two different trees never feed the same bytes
+    // the canonical form's tags; with every string's length before it, two different trees of valid UTF-16 text never
+    // feed the same bytes (an unpaired surrogate encodes as '?', as it did in the JSON text keyed before)
     private static final byte OBJECT_START = '{';
     private static final byte OBJECT_END = '}';
     private static final byte ARRAY_START = '[';
