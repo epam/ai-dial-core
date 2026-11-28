@@ -6,6 +6,7 @@ import com.epam.aidial.core.plugin.Response;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.function.request.ReceivedBody;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -35,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -110,7 +112,7 @@ class VertxHostDelegateTest {
 
     @Test
     void testAliasHopServesTheCreateRoutesOnly() throws Exception {
-        VertxHostDelegate aliasHop = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext);
+        VertxHostDelegate aliasHop = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext, null);
 
         assertThrows(ExecutionException.class, () -> await(on(pluginContext,
                 () -> aliasHop.call(new Call("/v1/toolset/search/mcp", MultiMap.caseInsensitiveMultiMap(), body())))));
@@ -126,7 +128,7 @@ class VertxHostDelegateTest {
 
         awaitCondition(() -> dispatched.size() == 1);
         ProxyContext child = dispatched.get(0);
-        assertNull(child.getCallTree());
+        assertNull(child.getCallBody());
         assertEquals("application/json", child.getRequest().getHeader("content-type"));
         assertEquals("{\"model\":\"m\"}", await(child.getRequest().body()).toString());
     }
@@ -154,8 +156,32 @@ class VertxHostDelegateTest {
         assertEquals(16, child.getSpanId().length());
         assertNotEquals(dispatched.get(1).getSpanId(), child.getSpanId());
         assertEquals("/openai/deployments/m/chat/completions", child.getRequest().path());
-        assertNotNull(child.getCallTree());
+        assertNotNull(child.getCallBody());
         assertEquals(0, await(child.getRequest().body()).length());
+    }
+
+    // deployment-origin "Body sent to the origin": the target pass of an alias hop takes the alias pass's body whole
+    // only for the very tree the alias pass handed on, and once; any other call's tree is serialized
+
+    @Test
+    void testAliasHopHandsOnTheAliasPassBodyForItsTreeOnly() throws Exception {
+        ReceivedBody aliasBody = ReceivedBody.parse(Buffer.buffer("{\"model\": \"m\"}"));
+        VertxHostDelegate aliasHost = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext, aliasBody);
+
+        for (int i = 0; i < 2; i++) {
+            on(pluginContext, () -> aliasHost.call(new Call("/openai/v1/chat/completions", MultiMap.caseInsensitiveMultiMap(), aliasBody.tree())));
+        }
+        ObjectNode other = body();
+        call("/openai/v1/chat/completions", other);
+
+        awaitCondition(() -> dispatched.size() == 3);
+        assertSame(aliasBody, dispatched.get(0).getCallBody());
+        // taken once: a second call may carry what the first call's pass changed
+        assertSame(aliasBody.tree(), dispatched.get(1).getCallBody().tree());
+        assertEquals("ReceivedBody[bytes=none]", dispatched.get(1).getCallBody().toString());
+        // a plugin's call: its tree, which the plugin may have changed, without bytes
+        assertSame(other, dispatched.get(2).getCallBody().tree());
+        assertEquals("ReceivedBody[bytes=none]", dispatched.get(2).getCallBody().toString());
     }
 
     @Test
@@ -275,7 +301,7 @@ class VertxHostDelegateTest {
         assertEquals(HttpMethod.GET, child.getRequest().method());
         assertEquals("/v1/user/info", child.getRequest().path());
         assertTrue(child.isChildPass());
-        assertNull(child.getCallTree());
+        assertNull(child.getCallBody());
     }
 
     @Test
