@@ -7,8 +7,9 @@
   origin may read differently, or a `model` the bytes lack, sends the body serialized (deployment-origin "Body sent to
   the origin"). This holds on every create interface, through interceptors, for an embedded origin's `body`, and
   through the in-process alias hop, a router's candidate behind it included.
-- The body is taken from the request on every pass, whatever the enhancement chain reports; the enhancement functions
-  still report whether they changed the body. `RequestObject.getTree()` is replaced by `getBody()`.
+- The body is taken from the request on every pass, whatever the enhancement chain reports; `ApplyDefaultDeploymentSettingsFn`
+  still reports whether it changed the body, and `ResolveEncryptedContentAffinityFn` returns false as on development
+  (the request drops its bytes on an unwrapped or dropped item). `RequestObject.getTree()` is replaced by `getBody()`.
 - A call an origin plugin makes through its host is serialized from the tree it passed.
 - A serialized body keeps the client's member order: the prefix hash reads sorted copies (`JsonUtil.sort` no longer
   writes sorted elements back into the body's arrays).

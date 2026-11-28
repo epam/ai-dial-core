@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -1059,13 +1060,18 @@ class RouterDecisionApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void failingPluginServedAliasCandidateSkippedThroughTierAlias() {
-        // as the tier chain: tier alias, router, alias per candidate, a model served by an origin plugin
+        // as the tier chain: tier alias, router, alias per candidate, a model served by an origin plugin; the plugin
+        // serving the next candidate gets the client's bytes with only the model replaced
         verdict.set("{\"candidates\": [\"alias-pm1\", \"alias-pm2\"]}");
+        String body = "{\"model\" : \"strong\", \"max_tokens\": 16, \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}]}";
+        TestOriginPluginProvider.reset();
         try (TestWebServer server = server()) {
-            verify(send(HttpMethod.POST, "/anthropic/v1/messages", null,
-                    "{\"model\":\"strong\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+            verify(send(HttpMethod.POST, "/anthropic/v1/messages", null, body,
                     "content-type", "application/json", "X-Test-Status-For-Endpoint", "http://cloud-1=503"), 200);
         }
+        var served = TestOriginPluginProvider.REQUESTS.getLast();
+        assertEquals("http://cloud-2", served.headers().get("X-UPSTREAM-ENDPOINT"));
+        assertEquals(body.replace("\"strong\"", "\"pm2\""), served.body().toString());
     }
 
     @ParameterizedTest

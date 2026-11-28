@@ -10,8 +10,8 @@
 - [x] 1.2 `JsonBodyRequest` under the three request classes: `setModel` splices, `applyDefaults`,
   `clearInterceptorSettings` and the encrypted-content unwrap drop the bytes on a change (design D1, D3);
   `JsonBodyRequestTest`, `ResponsesApiRequestTest`, `EncryptedContentAffinityUtilTest`.
-- [x] 1.3 The enhancement functions report whether they changed the body (`ApplyDefaultDeploymentSettingsFn`,
-  `ResolveEncryptedContentAffinityFn`); `ApplyDefaultDeploymentSettingsFnTest`.
+- [x] 1.3 `ApplyDefaultDeploymentSettingsFn` reports whether it changed the body (`ResolveEncryptedContentAffinityFn`
+  returns false as on development; the request drops its bytes itself); `ApplyDefaultDeploymentSettingsFnTest`.
 - [x] 1.4 The parse sites build the request from `ReceivedBody` (`ProxyUtil.parseRequestBody`,
   `BaseInterceptorController.parseBody`), and `setProcessedRequestBody` sets the body from `serialize()` on every pass
   (design D1); scenarios "Body unchanged" (`ResponsesApiTest.testReceivedBytesForwardedAsTheyAre`,

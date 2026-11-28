@@ -100,8 +100,7 @@ None.
 - `JsonBodyRequest.java`: `setModel`, `clearInterceptorSettings`, `applyDefaults`, `treeChanged`, `getBody`,
   `serialize`; `ResponsesApiRequest.java`: `resolveAndUnwrapEncryptedContentAffinity`; `RequestObject.java`: `getBody`.
 - `ChatUtil.java`: `removeInterceptorConfiguration`, `applyDefaults`; `JsonUtil.java`: `applyDefault`;
-  `EncryptedContentAffinityUtil.java`: `resolveAndUnwrap`; `ApplyDefaultDeploymentSettingsFn.java`: `apply`;
-  `ResolveEncryptedContentAffinityFn.java`: `apply`.
+  `EncryptedContentAffinityUtil.java`: `resolveAndUnwrap`; `ApplyDefaultDeploymentSettingsFn.java`: `apply`.
 - `ProxyUtil.java`: `parseRequestBody`; `ProxyContext.java`: `getCallBody`, `isChildPass`, the plugin body.
 - `BaseDeploymentPostController.java`: `setProcessedRequestBody`, `isInProcessAliasHop`;
   `BaseChatCompletionController.java`: `processChatCompletionsRequestBody`; `BaseInterceptorController.java`:

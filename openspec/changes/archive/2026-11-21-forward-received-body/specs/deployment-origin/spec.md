@@ -4,10 +4,10 @@
 
 ### Requirement: Body sent to the origin
 Core SHALL send the origin the client's body bytes as received while no pass changed the body, and those bytes with
-only the top-level `model` string replaced while passes changed only `model`. On any other change, on bytes Core and an
-origin may read differently (not UTF-8, a repeated key, content around the object), or on a `model` the bytes lack, it
-SHALL send the body serialized. An in-process alias target pass takes the alias pass's body; an origin plugin's call is
-serialized.
+only the top-level `model` value replaced while only `model` changed. On any other change, on bytes Core and an
+origin may read differently (not UTF-8, a repeated key, text outside the object), or on a `model` the bytes lack, it
+SHALL serialize the body. An in-process alias target pass takes the alias pass's body (router-deployment: decision
+routers); a plugin's call is serialized.
 
 #### Scenario: Body unchanged
 - **WHEN** a client sends `POST /openai/v1/responses` to `model-iface-only`, a model without override name or
