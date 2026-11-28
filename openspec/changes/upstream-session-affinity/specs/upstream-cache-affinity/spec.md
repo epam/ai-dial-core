@@ -98,7 +98,8 @@ identity followed by `#2`, the third `#3`, and so on, whatever its source.
 ### Requirement: Pins that win over session affinity
 Core SHALL use session affinity only when no other pin chooses the upstream. These pins SHALL choose instead, in this
 order: a client `X-UPSTREAM-ID` header; a `reasoning` item in the `input` of `POST /openai/v1/responses` stamped by one
-of the model's upstreams (see responses-api, "Reasoning item affinity").
+of the model's upstreams (see responses-api, "Reasoning item affinity"); `X-DIAL-CACHE-POLICY: cache-priority`, from
+the client or the model's `defaultHeaders`, with a cache entry, which sends every attempt to the entry's upstream.
 
 #### Scenario: X-UPSTREAM-ID wins
 - **WHEN** model `m` has `sessionAffinity: true` and upstreams `up-a` and `up-b`, session `s-1` maps to `up-a`, and a
@@ -110,11 +111,17 @@ of the model's upstreams (see responses-api, "Reasoning item affinity").
   stamped by `up-b` in `input`
 - **THEN** the request goes to `up-b`
 
+#### Scenario: cache-priority with a cache entry wins
+- **WHEN** model `m` has `sessionAffinity: true`, `autoCachingSupported: true` and upstreams `up-a` and `up-b`,
+  session `s-1` maps to `up-a`, a cache entry for the request's prefix names `up-b`, and the request of `s-1` carries
+  `X-DIAL-CACHE-POLICY: cache-priority`
+- **THEN** the request goes to `up-b`
+
 ### Requirement: Session affinity wins over the upstream cache entry
 For a request with a session key to a model with `sessionAffinity: true`, an upstream cache entry SHALL NOT choose the
-upstream. Core SHALL still look up the entry, send the breakpoint path to the upstream and write the entry, as it does
-without session affinity. This also holds where "A string and its text block are the same prefix" sends a request to
-the pinned upstream.
+upstream, unless `X-DIAL-CACHE-POLICY: cache-priority` applies. Core SHALL still look up the entry, send its breakpoint
+path and `X-DIAL-CACHE-EXTRA-METADATA` to the upstream and write the entry, as it does without session affinity. This
+also holds where "A string and its text block are the same prefix" sends a request to the pinned upstream.
 
 #### Scenario: Session pick wins over the cache entry
 - **WHEN** model `m` has `sessionAffinity: true`, `autoCachingSupported: true` and upstreams `up-a` and `up-b`, session

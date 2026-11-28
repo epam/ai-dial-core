@@ -32,7 +32,8 @@
       the synchronized session pick in `TieredBalancer`: the tried upstreams removed first, then the tier walk over
       the available upstreams with a weight above 0; when none is left, the fallback of `next` over the untried
       upstreams. The route keeps its own set of tried upstreams (`next` fills `usedUpstreams` only in its fallback)
-- [ ] 2.3 D6, D7: `UpstreamRoute.next` (with a session key every attempt by the session pick; without one unchanged)
+- [ ] 2.3 D6, D7: `UpstreamRoute.next` (with a session key every attempt by the session pick, unless `cache-priority`
+      with a cache entry applies; without one unchanged)
       and `UpstreamRouteProvider.get` (the session key only for a `Model` with `sessionAffinity` and no upstream id);
       the digests run before the lock
 - [ ] 2.4 Measurement: a timing loop of 1,000,000 session picks over 20 upstreams, against the same number of random
@@ -54,7 +55,8 @@
       (`testRetryAfterZeroMovesToLowerTier`). `MessagesApiTest`: "Session pick wins over the cache entry"
       (`testSessionPickWinsOverCacheEntry`), "Cache entry written for the session's upstream"
       (`testCacheEntryWrittenForSessionUpstream`), "Cache entry still pins a request without a session key"
-      (`testCacheEntryPinsRequestWithoutSessionKey`). `ResponsesApiTest`: "Stamped reasoning item wins"
+      (`testCacheEntryPinsRequestWithoutSessionKey`), "cache-priority with a cache entry wins"
+      (`testCachePriorityWinsOverSessionPick`). `ResponsesApiTest`: "Stamped reasoning item wins"
       (`testReasoningItemWinsOverSessionPick`)
 - [ ] 3.2 D4, D5, D6: `BaseChatCompletionController.processChatCompletionsRequestBody`,
       `ResponsesController.handleRequestBody` and `MessagesBaseController.prepareUpstreamRoute` resolve the session key

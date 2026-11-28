@@ -110,7 +110,7 @@ upstream in 98.5% of calls through the cache entry. Side requests, the calls thi
 **Rejected: no session affinity for sub-agent requests** - it needs the same header to tell them apart, and leaves
 their first call to the random pick.
 
-### D6. The session pick comes after `X-UPSTREAM-ID` and reasoning items, before the cache entry
+### D6. The session pick comes after `X-UPSTREAM-ID`, reasoning items and `cache-priority`, before the cache entry
 
 `X-UPSTREAM-ID` is an explicit choice, and a stamped reasoning item can be decrypted only by its upstream, so both
 still win. Requests narrowed to one upstream by them do not compute the hash.
@@ -125,12 +125,21 @@ session upstream still holds the shorter prefix of the turn before the move.
 
 Core still looks up the cache entry, sends its breakpoint path to the upstream (adapters use it to restore a cache
 marker) and writes the entry after a `200`, as today. Requests without a session key, and models without the field,
-still follow the entry. For a request with a session key, `X-DIAL-CACHE-POLICY: cache-priority` changes nothing,
-because the entry does not choose its upstream.
+still follow the entry. When the session pick overrules the entry, Core still sends the entry's breakpoint path and
+`X-DIAL-CACHE-EXTRA-METADATA`, as a retry to another upstream does today, so adapters already accept both from an
+entry that another upstream wrote.
+
+A request with `X-DIAL-CACHE-POLICY: cache-priority` (sent by the client or by the model's `defaultHeaders`) and a
+cache entry sends every attempt to the entry's upstream, as today, also with a session key: the policy is an explicit
+choice, like `X-UPSTREAM-ID`. Without a cache entry the policy changes nothing and the session pick applies.
 
 **Rejected: the session pick below the cache entry** - the split above.
 **Rejected: the session pick below the cache entry only when the entry's upstream is available** - it still splits
 after a retry, because the retry's upstream is available.
+**Rejected: the session pick also above `cache-priority`** - the policy would do nothing for a model with
+`sessionAffinity: true`, also where an operator sets it in the model's `defaultHeaders`.
+**Rejected: dropping `X-DIAL-CACHE-EXTRA-METADATA` when the session pick overrules the entry** - retries already send
+it to another upstream, so it adds code for a case that adapters handle.
 
 ### D7. Retries take the session key's next choices
 
@@ -187,10 +196,10 @@ field on.
 | --- | --- | --- | --- |
 | Model config | no such field | `sessionAffinity`, `Boolean`, unset means off | "Session affinity picks the first upstream" |
 | Static settings | no such settings | `upstreamSessionAffinity.sessionIdHeaders` and `threadIdHeaders` with defaults | "The session id comes from the session id headers", "A thread id splits a session" |
-| First attempt of a request with a session key to a model with `sessionAffinity: true`, no `X-UPSTREAM-ID` or reasoning item | cache entry, else weighted random pick in the highest available tier | the session key's pick by weighted rendezvous hash in the same tier | "Session affinity picks the first upstream", "Session shares follow upstream weights and tiers", "Session affinity wins over the upstream cache entry" |
+| First attempt of a request with a session key to a model with `sessionAffinity: true`, no `X-UPSTREAM-ID`, reasoning item or `cache-priority` with a cache entry | cache entry, else weighted random pick in the highest available tier | the session key's pick by weighted rendezvous hash in the same tier | "Session affinity picks the first upstream", "Session shares follow upstream weights and tiers", "Session affinity wins over the upstream cache entry" |
 | The same while the session's upstream cools down | cache entry, else weighted random pick | the session key's next choice, the same for every request until the upstream is back | "Sessions move only from an upstream that leaves" |
-| Later attempts of such a request | weighted random pick; with `X-DIAL-CACHE-POLICY: cache-priority` and a cache entry, every attempt goes to the entry's upstream | the session key's best choice among the untried available upstreams in the highest tier that has one, else the balancer's fallback over the untried ones | "Retries follow the session's next choices" |
-| `X-UPSTREAM-ID`, reasoning items, cache entry lookup, breakpoint path and write | as described in their capabilities | unchanged | "Pins that win over session affinity", "Session affinity wins over the upstream cache entry" |
+| Later attempts of such a request | weighted random pick | the session key's best choice among the untried available upstreams in the highest tier that has one, else the balancer's fallback over the untried ones | "Retries follow the session's next choices" |
+| `X-UPSTREAM-ID`, reasoning items, `cache-priority` with a cache entry, cache entry lookup, breakpoint path, extra metadata and write | as described in their capabilities | unchanged | "Pins that win over session affinity", "Session affinity wins over the upstream cache entry" |
 | Model without the field, request without a session key | cache entry, else weighted random pick | unchanged | "Requests without a session key are balanced as today" |
 
 ## Effect per request
@@ -233,16 +242,6 @@ field on.
   encrypted for one cloud project) still fails when a retry, a cool-down or another Core instance moves the
   conversation. Session affinity makes this rarer; a strict binding is a separate change.
 
-## Open Questions
-
-- D6 lets the session pick win over the cache entry, so `X-DIAL-CACHE-POLICY: cache-priority` changes nothing for a
-  request with a session key. Should `cache-priority` instead keep sending every attempt to the entry's upstream?
-  `docs/dynamic-settings/models.md` documents setting it in a model's `defaultHeaders`; on such a model with
-  `sessionAffinity: true`, D6 turns the policy off for every request with a session key.
-- When the session pick overrules the entry, Core still sends the entry's breakpoint path and its
-  `X-DIAL-CACHE-EXTRA-METADATA` (`BaseDeploymentPostController.sendProxyRequest`), which the entry's upstream
-  produced. Send both as today, or drop the metadata when the chosen upstream is not the entry's?
-
 ## Migration Plan
 
 No data migration, and nothing changes until an operator sets the field. Set `sessionAffinity: true` on a model only
@@ -282,7 +281,7 @@ moves the model's sessions once, so each live session misses the provider cache 
   of `TieredBalancer`, with the tried upstreams removed first, and the fallback rules in `TieredBalancer.next` for when
   nothing is left, over the untried upstreams (D7, D8). `next` adds to `usedUpstreams` only in its fallback branch.
 - `BaseDeploymentPostController.java:sendProxyRequest` - sends the entry's breakpoint path and
-  `X-DIAL-CACHE-EXTRA-METADATA` (D6, Open Questions).
+  `X-DIAL-CACHE-EXTRA-METADATA` (D6).
 - `BaseChatCompletionController.java:processChatCompletionsRequestBody` (chat completions and embeddings),
   `ResponsesController.java:handleRequestBody` (header first, then `request.getEncryptedUpstreamId()`),
   `MessagesBaseController.java:prepareUpstreamRoute` - the callers that resolve and pass the session key.

@@ -31,9 +31,10 @@ conversations of another model in 99.4%.
   in proportion to its `weight`. While an upstream cools down after a retriable answer, its keys go to their next
   choice, and they come back when it is available again. A retry takes the key's next choice among the upstreams that
   the request has not tried yet.
-- Precedence: `X-UPSTREAM-ID`, then a stamped reasoning item, then the session pick. For a request with a session key
-  the upstream cache entry no longer chooses the upstream, so a retry cannot split a session for good; Core still
-  looks the entry up, sends its breakpoint path and writes it. Requests without a session key follow the entry, else
+- Precedence: `X-UPSTREAM-ID`, then a stamped reasoning item, then `X-DIAL-CACHE-POLICY: cache-priority` with a cache
+  entry, then the session pick. Otherwise, for a request with a session key the upstream cache entry no longer
+  chooses the upstream, so a retry cannot split a session for good; Core still looks the entry up, sends its
+  breakpoint path and extra metadata and writes it. Requests without a session key follow the entry, else
   the weighted random pick, as today. The attempt bound and the error answers do not change.
 - Without the field, or for a request without a session key, nothing changes.
 - Docs: `docs/dynamic-settings/models.md` (the field), the static settings table in `README.md` (the two header
