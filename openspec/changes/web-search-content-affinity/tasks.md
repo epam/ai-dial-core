@@ -1,0 +1,81 @@
+# Tasks
+
+## 1. Config field and test models
+
+- [ ] 1.1 Compare `design.md` with the code on `development`; on a drift, correct the decision or the Code map entry in
+      place
+- [ ] 1.2 D6: `Model.webSearchAffinity` (boolean, default `false`, alias `web_search_affinity`)
+- [ ] 1.3 Test models in `server/src/test/resources/aidial.config.json`: `m` with `webSearchAffinity: true`,
+      `maxRetryAttempts: 2` and upstreams `up-a` and `up-b` with distinct keys that serve Messages and chat
+      completions; `n` with one upstream `up-c` and no field
+- [ ] 1.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*UpstreamRouteProviderTest"`
+
+## 2. Stamp, restore and drop
+
+- [ ] 2.1 Tests first, in `EncryptedContentAffinityUtilTest`: a result and a citation stamped and restored
+      (`webSearchValuesRoundTrip`), no `u` without configured upstreams (`webSearchStampWithoutUpstreamId`), the walk
+      finds blocks at any depth of a state (`webSearchBlocksFoundInState`), removal of a result with its
+      `server_tool_use` in another message (`webSearchResultDroppedWithItsToolUse`), a citation removed and an empty
+      `citations` list removed (`webSearchCitationDropped`), the header's upstream wins
+      (`webSearchHeaderUpstreamWins`), the first available stamped upstream wins (`webSearchFirstAvailableUpstreamWins`),
+      unstamped content untouched (`webSearchUnstampedContentKept`), and the reasoning tests unchanged
+- [ ] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload without `u` accepted
+- [ ] 2.3 D2, D4: the stamp walk over a JSON tree and the resolve walk over block arrays, with the preferred upstream
+      and the availability check as inputs; one warning per request
+- [ ] 2.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*EncryptedContentAffinityUtilTest"`
+
+## 3. Upstream availability
+
+- [ ] 3.1 Tests first. `TieredBalancerTest`: an upstream cooling down and an upstream with weight 0 are not available
+      (`testUpstreamAvailability`). `UpstreamRouteProviderTest`: a failure of a narrowed route makes the upstream not
+      available (`testNarrowedRouteFailureMakesUpstreamUnavailable`)
+- [ ] 3.2 D5: a synchronized availability check in `TieredBalancer` and the method in `UpstreamRouteProvider` that reads
+      the model's balancer and the narrowed balancer of the upstream
+- [ ] 3.3 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*TieredBalancerTest"
+      --tests "*UpstreamRouteProviderTest"`
+
+## 4. Messages path
+
+- [ ] 4.1 Tests first, in `MessagesApiTest`: "Streamed search result stamped" (`testWebSearchStreamStamped`), "JSON
+      answer stamped" (`testWebSearchJsonStamped`), "Field not set" (`testWebSearchNotStampedWithoutField`), "Second
+      Messages turn goes back to its upstream" (`testWebSearchSecondTurnPinned`), "Token count restored"
+      (`testWebSearchCountTokensRestored`), "Field turned off later" (`testWebSearchRestoredAfterFieldRemoved`), "X-UPSTREAM-ID
+      wins" (`testWebSearchHeaderWins`), "Stamp wins over the cache entry" (`testWebSearchStampWinsOverCacheEntry`),
+      "Stamped upstream cooling down" (`testWebSearchMovesFromCoolingUpstream`), "Stamped upstream drained"
+      (`testWebSearchMovesFromDrainedUpstream`), "Content from another deployment"
+      (`testWebSearchFromAnotherDeploymentDropped`), "Content from two upstreams" (`testWebSearchFirstUpstreamWins`),
+      "Upstream no longer configured" (`testWebSearchFromRemovedUpstreamDropped`), "Unstamped content"
+      (`testWebSearchUnstampedForwarded`), "503 then the next request moves" (`testWebSearchPinnedFailureThenMove`)
+- [ ] 4.2 D3, D7: `ResolveEncryptedContentAffinityFn` for `MessagesApiRequest` in both Messages chains, before
+      `BuildUpstreamCacheFn`; `MessagesBaseController.prepareUpstreamRoute` uses the resolved upstream after the header
+- [ ] 4.3 D7: `EncryptedContentWrapFn` in the `MessagesSseListener` functions; the stamp in
+      `MessagesController.handleNonStreamingResponse` behind the byte check
+- [ ] 4.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*MessagesApiTest"`
+
+## 5. Chat completions path
+
+- [ ] 5.1 Tests first, in `ChatCompletionApiTest`: "Chat answer of the Anthropic adapter" (`testWebSearchStateStamped`),
+      the same for a JSON answer (`testWebSearchStateStampedInJson`), "Second chat turn goes back to its upstream"
+      (`testWebSearchStateSecondTurnPinned`), "Removal inside the chat completion state"
+      (`testWebSearchStateBlocksDropped`)
+- [ ] 5.2 D2, D3: `ResolveEncryptedContentAffinityFn` for `ChatCompletionRequest` in
+      `BaseChatCompletionController.buildEnhancementFunctions`, returning `true` on a change;
+      `processChatCompletionsRequestBody` uses the resolved upstream after the header
+- [ ] 5.3 D7: `EncryptedContentWrapFn` in the `ChatCompletionSseListener` functions; the stamp in
+      `handleNonStreamingChatCompletionResponse` behind the byte check, before the body is stored and sent
+- [ ] 5.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*ChatCompletionApiTest"
+      --tests "*ResponsesApiTest"`
+
+## 6. Provider check and docs
+
+- [ ] 6.1 Before release, on a test deployment with two Vertex AI upstreams in two projects and one Bedrock deployment:
+      a conversation whose search result pair and citations were removed gets `200` on the other project and on
+      Bedrock; record whether a citation alone, with its result removed, is rejected. On a surprise, correct D4 and the
+      spec in place (deferred: needs provider access)
+- [ ] 6.2 `docs/dynamic-settings/models.md`: `webSearchAffinity` - what it stamps, that restoring runs for every model,
+      the precedence of the pins, setting it on every deployment a router can pick for one conversation, and the
+      rollout and rollback rules of the Migration Plan
+- [ ] 6.3 After the push, check that CI regenerated `docs/open_api_core.yaml` with `webSearchAffinity` in the `Model`
+      schema (deferred: needs the CI run)
+- [ ] 6.4 `./gradlew checkstyleMain checkstyleTest`, then
+      `npx -y @fission-ai/openspec@1.14.3 validate web-search-content-affinity --strict`
