@@ -226,8 +226,8 @@ deployment has no `upstreams`. `response.upstream_uri` SHALL stay the upstream's
 ### Requirement: Upstream of translator and feature passes
 A pass Core sends to a translator SHALL carry the `upstream_id` of the upstream Core chose for it, by the rule above,
 although that upstream does not answer it: the translator calls Core back, and the row of that call back names the
-upstream that answered. A `tokenize` or `truncate_prompt` call to a model SHALL carry neither `upstream_id` nor
-`upstream_uri`.
+upstream that answered. A `rate`, `tokenize`, `truncate_prompt` or `configuration` call to a model SHALL carry
+neither `upstream_id` nor `upstream_uri`; a Messages `count_tokens` call names its upstream as a generation pass does.
 
 #### Scenario: Pass sent to a translator
 - **WHEN** model `m` has one upstream `{id: a, ...}` and serves `anthropicMessages` in `translator` mode, and the
