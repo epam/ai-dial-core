@@ -44,6 +44,7 @@ class TimedVertxThreadTest {
         Thread worker = vertx.executeBlocking(Thread::currentThread).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
 
         assertInstanceOf(TimedVertxThread.class, eventLoop.get(5, TimeUnit.SECONDS));
+        assertFalse(((VertxThread) eventLoop.get()).isWorker());
         assertFalse(worker instanceof TimedVertxThread);
     }
 

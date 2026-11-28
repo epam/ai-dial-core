@@ -148,10 +148,10 @@ also records calls made outside a request.
 
 These metrics show where Core waits rather than works. The timers have buckets from 100 µs to 30 s.
 Locks and async tasks each have queue-size gauges and timers for the wait and the work; the event loops have a
-queue-size gauge and a task timer. The event-loop gauges are only registered when a Prometheus or OTLP registry is enabled;
-the timer goes through the global registry, like the other `dial_*` timers. The
-analytics log writer has a gauge of the bodies its queue holds and a counter of rows written without them; the counter
-stays at 0 unless `analytics.maxPendingBodyHeapPercent` is set.
+queue-size gauge and a task timer. The event-loop gauges are only registered when a Prometheus or OTLP registry is
+enabled; the timer goes through the global registry, like the other `dial_*` timers. The analytics log writer has a
+gauge of the bodies its queue holds and a counter of rows written without them; the counter stays at 0 unless
+`analytics.maxPendingBodyHeapPercent` is set.
 
 | Metric                                | Type  | Measures                                                                                                       |
 |---------------------------------------|-------|----------------------------------------------------------------------------------------------------------------|
@@ -199,11 +199,13 @@ Event loops:
   misses short bursts.
 - A loop blocked by a single long task is reported by the Vert.x blocked thread checker in the log.
 - `dial_event_loop_task_duration` times the outermost dispatch only, so nested dispatches count in their parent.
-  Netty work outside a dispatch (decoding incoming bytes, writes queued from another loop) is not timed; encoding,
-  compression and TLS of a write a handler makes on its own loop run inside the dispatch.
-  `-Dvertx.disableContextTimings=true` turns the timer off (no series), together with the blocked thread checker. `rate(..._seconds_sum)` per `name` is the share of time a
-  loop spends in dispatches, which shows a single hot loop. The acceptor thread (`vert.x-acceptor-thread-0`) is timed
-  too; it has no `netty_eventexecutor_tasks_pending` series, as it is not one of the event loops.
+  Netty work outside a dispatch (decoding incoming bytes, writes queued from another loop) is not timed. A write a
+  handler makes on its own loop is encoded, compressed, encrypted and written inside the dispatch, unless its
+  connection is being read at that moment: then Vert.x flushes it, TLS and socket write included, after the read.
+  `-Dvertx.disableContextTimings=true` turns the timer off (no series), together with the blocked thread checker.
+  `rate(..._seconds_sum)` per `name` is the share of time a loop spends in dispatches, which shows a single hot loop.
+  The acceptor thread (`vert.x-acceptor-thread-0`) is timed too; it has no `netty_eventexecutor_tasks_pending` series,
+  as it is not one of the event loops.
 - Vert.x has no public hook for this: the timer hooks the package-private `VertxThread.executeEnd()`, so it works on
   the classpath only.
 
