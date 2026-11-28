@@ -28,6 +28,18 @@ class ReceivedBodyTest {
     }
 
     @Test
+    void testCopy_keepsTheBytesAndTheModelAndCopiesTheTree() throws IOException {
+        ReceivedBody received = ReceivedBody.parse(Buffer.buffer("{ \"model\" : \"m\", \"stream\": true }")).withModel("other");
+
+        ReceivedBody copy = received.copy();
+
+        assertTrue(copy.hasBytes());
+        assertEquals("{ \"model\" : \"other\", \"stream\": true }", copy.serialize().toString());
+        copy.tree().put("stream", false);
+        assertTrue(received.tree().get("stream").asBoolean());
+    }
+
+    @Test
     void testWithModel_dropsTheBytesForNullModel() throws IOException {
         ReceivedBody received = ReceivedBody.parse(Buffer.buffer("{\"model\": \"m\"}"));
 

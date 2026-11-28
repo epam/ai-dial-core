@@ -29,8 +29,9 @@ tree from pass to pass, so its last pass serializes the whole body again for the
 
 Out of scope:
 
-- The decide request body and the fallback stand-in of a decision router served in process: the router flow still
-  serializes the call's tree once for them (router-deployment "Decide request of an in-process call"). A separate PR.
+- The decide request body of a decision router served in process with `decision.body`, and its candidates on a
+  deployments path: the router flow still serializes the call's tree once for them (router-deployment "Decide request
+  of an in-process call"). A separate PR.
 - Inserting `model` into bytes that have none (deployments-POST through an alias or to a model with an override name):
   serialized, as today.
 - Route requests (`routes`) and the MCP and feature requests, which do not go through the request classes.

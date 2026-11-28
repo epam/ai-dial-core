@@ -53,8 +53,8 @@ the model is set.
 The context's call body and plugin body hold a `ReceivedBody` instead of a tree. The alias pass hands its body
 (`getBody()`) to the alias-hop host; the host gives it to the target pass only when the call carries that very tree
 object, and only once, and gives any other call `ReceivedBody.of(tree)`. A router's candidate is served in the
-router's own pass from the same request object, so it keeps the bytes; a fallback candidate is parsed from the
-stand-in bytes as today. An embedded plugin gets `serialize()` as `body` and the tree as `bodyTree`.
+router's own pass from the same request object, so it keeps the bytes; a fallback candidate starts from a copy of the
+call's body, the bytes included, or, with `decision.body` or on a deployments path, from the stand-in serialization. An embedded plugin gets `serialize()` as `body` and the tree as `bodyTree`.
 
 - **Rejected: carry bytes in the plugin API's `Call`** - a public contract, and a plugin may change the tree it passes.
 - **Rejected: hand on bytes for any call whose tree is the parent's** - an origin plugin may change the tree before it
@@ -109,5 +109,6 @@ None.
   `handleRequestBody`).
 - `EmbeddedProxyRequest.java`: `send`; `VertxHostDelegate.java`: `forAliasHop`, `call`, `callBody`;
   `ProxyClient.java`: the forward plugin.
-- `RouterDecisionFlow.java`: `handOffToInterceptors` (the serialized body); `prepare` and
-  `DeploymentPostController.java`: `readRequestBody` keep serializing the call's tree as the decision's stand-in.
+- `RouterDecisionFlow.java`: `handOffToInterceptors` (the serialized body); `prepare` copies the call's
+  body for fallback candidates and serializes it only with `decision.body`; `DeploymentPostController.java`:
+  `readRequestBody` keeps serializing the call's tree as the stand-in on a deployments path.
