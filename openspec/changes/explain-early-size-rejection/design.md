@@ -1,0 +1,49 @@
+# Design
+
+## Context
+
+`Proxy.handleRequest` checks `Content-Length` against the size limits right after the HTTP version and method checks,
+before the path is decoded and before any controller, credential check or analytics context exists. It answers `413`
+with a fixed plain-text body and returns. Core answers its other early errors on the Anthropic routes in plain text too.
+The span of the request already exists at that point: `handleRequest` reads its context to put the trace headers on
+the answer.
+
+## Decisions
+
+### D1. Plain text with the Anthropic wording, still `413`, only on the Anthropic routes
+
+The body on a path that starts with `/anthropic/` is `prompt is too long: request body <length> bytes > <limit>
+maximum`. Measured with Claude Code 2.1.332: a plain-text `413` with this body makes it compact and succeed, as a JSON
+Anthropic error does. With a JSON `400`, versions 2.1.221 to 2.1.268 stop with "Prompt is too long" instead, which
+still tells the user what to do.
+
+**Rejected: an Anthropic JSON error body** - Core answers no other early error in that shape, and the client reads the
+phrase from plain text.
+**Rejected: `400` in place of `413`** - `413` is the right status, clients and proxies know it, and Claude Code
+compacts on it.
+**Rejected: the same wording on every route** - "prompt is too long" means nothing to OpenAI-protocol clients or to a
+file upload.
+
+### D2. One WARN line per rejection, with the raw path
+
+The line holds the method, the path as received (not decoded), the checked `Content-Length`, the limit and the trace
+id when the span context is valid. Rejections are rare and come from size, not from load, so a line per rejection
+does not flood the log.
+
+**Rejected: the route template instead of the path** - routes are matched only later, and the path is what an
+operator searches for.
+**Rejected: a span event or an analytics record** - both need context that does not exist yet at this point; that is
+a larger change (out of scope).
+
+## Effect per request
+
+None for requests within the limits: the new code runs only on the rejection branch.
+
+## Code map
+
+- `Proxy.java:handleRequest` - the two `413` branches (uploads and other bodies) call one new private method that
+  logs the WARN line and answers with the body of D1.
+- `RouteTemplate.java` - the Anthropic routes all match `^/+anthropic/`; the new method uses the same prefix.
+- Tests: `ResourceApiTest.testMaxContentSize` (the body on other routes stays), a new test next to it for
+  `POST /anthropic/v1/messages` and for the WARN line (with `log/JsonLogCapture`, as other server tests capture log
+  lines).
