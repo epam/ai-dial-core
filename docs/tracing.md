@@ -16,9 +16,9 @@ These are static settings, so they are read once at startup: changing them needs
 
 ## tracing
 
-* `genAiSpanAttributes`: Defaults to `true`. When `true`, Core adds `gen_ai.*` and `dial.*`
-  attributes to the request span and to every log line of the request. See [Attributes](#attributes) and
-  [Request attributes on log lines](#request-attributes-on-log-lines).
+* `genAiSpanAttributes`: Defaults to `true`. When `true`, Core adds the `gen_ai.*` and `dial.*`
+  [attributes](#attributes) to the request span and to every log line of the request. The other
+  [request attributes on log lines](#request-attributes-on-log-lines), `dial.route.*` included, do not depend on it.
 * `responseTraceHeaders`: Defaults to `true`. When `true`, every response carries the W3C
   `traceparent` of Core's own root span, plus `X-DIAL-TRACE-ID` and `X-DIAL-SPAN-ID` for existing
   consumers. All three are listed in `Access-Control-Expose-Headers`, so a browser client can read
@@ -111,7 +111,8 @@ attributes on both:
 * the `gen_ai.*` and `dial.*` [attributes](#attributes) collected for the request so far, `gen_ai.conversation.id`
   included, so a log index can find every line of a session
 
-A missing value is written as `null` in the console JSON and left out of the OTLP record. The OTLP record keeps the
+An unknown `user.project`, `user.cost_object` or `user.id` is written as `null` in the console JSON and left out of
+the OTLP record; the other attributes are left out of both while they do not apply. The OTLP record keeps the
 types of the span attributes (numbers as numbers). An origin plugin's key-value fields go to the console JSON only.
 
 ## Route on log lines and analytics

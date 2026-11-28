@@ -3,8 +3,10 @@ package com.epam.aidial.core.server.log;
 import com.epam.aidial.core.server.ContextManager;
 import com.epam.aidial.core.server.ProxyContext;
 import io.opentelemetry.context.Context;
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.logs.LogRecordProcessor;
 import io.opentelemetry.sdk.logs.ReadWriteLogRecord;
+import io.opentelemetry.sdk.logs.SdkLoggerProviderBuilder;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,9 +21,20 @@ import static io.opentelemetry.api.common.AttributeKey.stringKey;
 /**
  * Gives each OTLP log record of a request the request and span attributes its console JSON line carries, typed as
  * on the span. The logback appender emits on the logging thread, so the request's context is still current here.
- * Must run before the exporting processor, which copies the record when it is emitted.
+ * Must run before the exporting processor: the simple processor copies the record on emit, and the batch processor
+ * hands the live record to its export thread.
  */
 public class RequestLogRecordProcessor implements LogRecordProcessor {
+
+    /**
+     * Adds the processor first in line, and only with a logs exporter: a provider without a processor hands out no-op
+     * loggers, and this one alone would have the appender build a record for every log line that nothing exports.
+     */
+    public static SdkLoggerProviderBuilder addTo(SdkLoggerProviderBuilder loggerProvider, ConfigProperties config) {
+        return config.getList("otel.logs.exporter").contains("none")
+                ? loggerProvider
+                : loggerProvider.addLogRecordProcessorFirst(new RequestLogRecordProcessor());
+    }
 
     @Override
     public void onEmit(Context context, ReadWriteLogRecord logRecord) {

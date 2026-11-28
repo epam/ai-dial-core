@@ -825,12 +825,7 @@ public class AiDial {
         OpenTelemetry openTelemetry = AutoConfiguredOpenTelemetrySdk.builder()
                 .addTracerProviderCustomizer((tracerProvider, configProperties) ->
                         tracerProvider.addSpanProcessor(new PathNormalizerSpanProcessor()))
-                // only with a logs exporter: a provider without a processor hands out no-op loggers, and this one alone
-                // would have the appender build a record for every log line that nothing exports
-                .addLoggerProviderCustomizer((loggerProvider, configProperties) ->
-                        configProperties.getList("otel.logs.exporter").contains("none")
-                                ? loggerProvider
-                                : loggerProvider.addLogRecordProcessorFirst(new RequestLogRecordProcessor()))
+                .addLoggerProviderCustomizer(RequestLogRecordProcessor::addTo)
                 .build()
                 .getOpenTelemetrySdk();
 

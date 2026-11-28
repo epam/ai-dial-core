@@ -5,6 +5,8 @@ import com.epam.aidial.core.server.ContextManager;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.RouteType;
 import io.opentelemetry.api.common.Attributes;
+import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
+import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
 import io.opentelemetry.sdk.logs.SdkLoggerProvider;
 import io.opentelemetry.sdk.logs.data.LogRecordData;
 import io.vertx.core.http.HttpMethod;
@@ -41,11 +43,9 @@ class RequestLogRecordProcessorTest {
     @BeforeEach
     void setUp() {
         contextManagerMock = mockStatic(ContextManager.class);
-        // added after the exporting stand-in, first in line as AiDial adds it: the exporter copies the record on emit
-        loggerProvider = SdkLoggerProvider.builder()
-                .addLogRecordProcessor((context, logRecord) -> exported.add(logRecord.toLogRecordData()))
-                .addLogRecordProcessorFirst(new RequestLogRecordProcessor())
-                .build();
+        // added after the exporting stand-in, as AiDial adds it: the stand-in copies the record on emit, so the
+        // attributes are there only if the processor runs first
+        loggerProvider = loggerProvider("otlp");
     }
 
     @AfterEach
@@ -115,6 +115,24 @@ class RequestLogRecordProcessorTest {
         contextManagerMock.when(ContextManager::getProxyContext).thenReturn(null);
 
         assertTrue(emit().isEmpty());
+    }
+
+    @Test
+    void notAddedWithoutLogsExporter() {
+        ProxyContext proxyContext = proxyContext(true);
+        when(proxyContext.getTracingAttributes()).thenReturn(new LinkedHashMap<>());
+        contextManagerMock.when(ContextManager::getProxyContext).thenReturn(proxyContext);
+        loggerProvider.close();
+        loggerProvider = loggerProvider("none");
+
+        assertTrue(emit().isEmpty());
+    }
+
+    private SdkLoggerProvider loggerProvider(String logsExporter) {
+        ConfigProperties config = DefaultConfigProperties.createFromMap(Map.of("otel.logs.exporter", logsExporter));
+        return RequestLogRecordProcessor.addTo(SdkLoggerProvider.builder()
+                        .addLogRecordProcessor((context, logRecord) -> exported.add(logRecord.toLogRecordData())), config)
+                .build();
     }
 
     private Attributes emit() {
