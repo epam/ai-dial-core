@@ -120,6 +120,14 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void callerSignsInToTheToolsetThroughAliasWithoutUserRoles() {
+        // open to anyone, as a call through it is, though the caller has no rights on the target toolset
+        verify(send(HttpMethod.POST, "/v1/ops/toolset/signin", null, signIn("open-secured-tools", "Bearer user-secret"),
+                "api-key", "default-key"), 200, "true");
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void callerSignsInToTheToolsetThroughTheAlias() {
         // the caller has no rights on the target toolset itself
         verify(send(HttpMethod.POST, "/v1/ops/toolset/signin", null, signIn("secured-search", "Bearer user-secret"),

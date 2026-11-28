@@ -67,4 +67,4 @@ reads the same config.
   `DeploymentService.java:isLent`, `toResourceDescriptor`; `RateLimiter.java:getLimitByUser` (all the caller's roles).
 - `RoleBasedEntity.java:hasAccess` - Javadoc only: `[]` admits no role.
 - Tests: `AliasApiTest`, `AliasPublicApiTest`, `AliasPlatformApiTest`, `AliasServiceTest`, `DeploymentServiceTest`,
-  `dial-config/aliases.json`.
+  `dial-config/aliases.json`; `RouterDecisionApiTest` with `dial-config/router-decision.json` for a router candidate.

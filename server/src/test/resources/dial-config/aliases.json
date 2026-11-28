@@ -151,6 +151,9 @@
       "userRoles": ["default-user"],
       "target": {"path": "toolsets/secured-search"}
     },
+    "open-secured-tools": {
+      "target": {"path": "toolsets/secured-search"}
+    },
     "featured-alias": {
       "presentAs": "model",
       "userRoles": ["default-user"],
