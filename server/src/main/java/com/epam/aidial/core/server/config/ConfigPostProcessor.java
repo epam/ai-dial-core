@@ -217,7 +217,7 @@ public final class ConfigPostProcessor {
             if (!violations.isEmpty()) {
                 // validate() is not called: it would see settings of the wrong shape
                 for (ValidationMessage violation : violations) {
-                    warnings.add(new ValidationWarning(schemaViolationField(violation), messageWithEntityPrefix("Plugin", name, violation.getError())));
+                    warnings.add(new ValidationWarning(schemaViolationField(violation), messageWithEntityPrefix("Plugin", name, schemaViolationMessage(violation))));
                 }
                 return;
             }
@@ -248,6 +248,13 @@ public final class ConfigPostProcessor {
      * {@code required} and {@code additionalProperties} are reported on the object, so the property is added;
      * {@code dependencies} names the property that is present, not the missing one, so it stays on the object.
      */
+    // not getError(): it cuts the message at its first ':', which can sit inside a settings key such as a url
+    private static String schemaViolationMessage(ValidationMessage violation) {
+        String message = violation.getMessage();
+        String location = violation.getInstanceLocation() + ": ";
+        return message.startsWith(location) ? message.substring(location.length()) : message;
+    }
+
     private static String schemaViolationField(ValidationMessage violation) {
         StringBuilder field = new StringBuilder("settings");
         JsonNodePath location = violation.getInstanceLocation();

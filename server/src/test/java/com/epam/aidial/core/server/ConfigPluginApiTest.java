@@ -64,7 +64,7 @@ public class ConfigPluginApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testMissingType() {
+    void testMissingPluginId() {
         verify(adminPut(this, "/v1/plugins/platform/p1", "{\"settings\": {}}"), 400);
         verify(adminGet(this, "/v1/plugins/platform/p1"), 404);
     }

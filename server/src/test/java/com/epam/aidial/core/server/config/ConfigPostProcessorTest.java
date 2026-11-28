@@ -885,6 +885,21 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void testSchemaWarningMessageKeepsKeyWithColon() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode schema = (ObjectNode) mapper.readTree("{\"type\": \"object\", \"additionalProperties\": "
+                + "{\"type\": \"object\", \"properties\": {\"timeout\": {\"type\": \"integer\"}}}}");
+        PluginRegistry registry = registryOf(schema, settings -> List.of());
+        List<ValidationWarning> warnings = new ArrayList<>();
+
+        ConfigPostProcessor.validatePlugin("p1", new Plugin("custom", (ObjectNode) mapper.readTree("{\"https://x\": {\"timeout\": \"a\"}}")),
+                registry, true, warnings);
+
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertEquals("Plugin 'p1': string found, integer expected", warnings.get(0).getMessage());
+    }
+
+    @Test
     void testFailingSchemaCheckIsOneWarningOnSettings() throws Exception {
         AtomicBoolean validated = new AtomicBoolean();
         // Refers to itself without reading the settings: it passes the load and overflows on every check

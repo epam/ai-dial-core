@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   so does a {@code GET} of a stored response with {@code stream=true};</li>
  *   <li>{@code X-Test-Call: <path>} calls that path through the host with the request's {@code bodyTree} and relays the
  *   call's answer, a cancel of it counted in {@link #CANCELLED} and passed on. The call carries every header but the
- *   {@code X-Test-Call*} ones, so a plugin of this type serving the target does not call again;</li>
+ *   {@code X-Test-Call*} ones, so a plugin of this id serving the target does not call again;</li>
  *   <li>{@code X-Test-Call-Again} makes the call carry the {@code X-Test-Call*} headers too, so such a target calls again;</li>
  *   <li>{@code X-Test-Call-Model: <name>} sets {@code model} in the tree first;</li>
  *   <li>{@code X-Test-Call-Method: <method>} makes the call with that method, without a body for a method other than

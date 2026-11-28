@@ -59,9 +59,9 @@ class PluginRegistryTest {
     }
 
     @Test
-    void testDuplicateTypeFailsTheLoadNamingBothDirectories() throws IOException {
+    void testDuplicatePluginIdFailsTheLoadNamingBothDirectories() throws IOException {
         writeJar("builtin/echo/a.jar", JarEchoPluginProvider.class.getName());
-        writeJar("custom/echo/b.jar", JarEchoPluginProvider.SameType.class.getName());
+        writeJar("custom/echo/b.jar", JarEchoPluginProvider.SameId.class.getName());
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
 
@@ -161,8 +161,8 @@ class PluginRegistryTest {
     }
 
     @Test
-    void testBlankTypeFailsTheLoad() throws IOException {
-        writeJar("custom/no-type/no-type.jar", JarEchoPluginProvider.NoType.class.getName());
+    void testBlankPluginIdFailsTheLoad() throws IOException {
+        writeJar("custom/no-type/no-type.jar", JarEchoPluginProvider.NoId.class.getName());
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
 
@@ -380,7 +380,7 @@ class PluginRegistryTest {
 
     @Test
     void testExcludedBuiltInIsReplacedByMountedBuild() throws IOException {
-        writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.SameType.class.getName());
+        writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.SameId.class.getName());
         writeJar("custom/echo/echo.jar", JarEchoPluginProvider.class.getName());
 
         PluginRegistry registry = PluginRegistry.load(settings().put("exclude", new JsonArray().add("builtin/echo")));

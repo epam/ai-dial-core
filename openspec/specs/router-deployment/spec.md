@@ -767,7 +767,7 @@ and records.
 
 ### Requirement: Embedded decision failures
 Core SHALL answer `502` for the first decide request when the plugin's answer fails, or when the plugin cannot be
-called (no `plugins` entry by that name, or a type no loaded provider serves), as for an unreachable router. Core SHALL
+called (no `plugins` entry by that name, or an id no loaded provider serves), as for an unreachable router. Core SHALL
 answer `504` when the plugin has not finished its answer, the status and the whole body, within `decision.timeoutMs`,
 and only then SHALL it tell the plugin the request is cancelled. A plugin's `4xx` answer SHALL be relayed as a router's.
 

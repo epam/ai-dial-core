@@ -82,13 +82,13 @@ public class JarEchoPluginProvider implements PluginProvider {
     /**
      * The same id under another class name, so that two jars collide.
      */
-    public static class SameType extends JarEchoPluginProvider {
+    public static class SameId extends JarEchoPluginProvider {
     }
 
     /**
      * A provider that declares a blank id.
      */
-    public static class NoType extends JarEchoPluginProvider {
+    public static class NoId extends JarEchoPluginProvider {
         @Override
         public String id() {
             return " ";

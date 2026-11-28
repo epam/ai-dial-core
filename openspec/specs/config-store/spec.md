@@ -45,7 +45,7 @@ be dropped with a warning and not recorded as an invalid entity.
   skipped entity for it
 
 #### Scenario: Slash-keyed plugin dropped
-- **WHEN** a config file declares plugins `bad/plugin` and `valid-plugin`, both of a loaded type
+- **WHEN** a config file declares plugins `bad/plugin` and `valid-plugin`, both of a loaded plugin id
 - **THEN** `GET /v1/admin/config/file/plugins` lists `valid-plugin` and not `bad/plugin`, and
   `GET /v1/admin/health/config` lists no skipped entity for it
 
