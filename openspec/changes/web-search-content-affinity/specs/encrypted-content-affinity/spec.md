@@ -3,8 +3,8 @@
 ### Requirement: Web search results stamped with their upstream
 For a model with `webSearchAffinity: true` (default `false`), Core SHALL replace the `encrypted_content` of each
 `web_search_result` and the `encrypted_index` of each `web_search_result_location` citation in a `200` answer of
-`POST /anthropic/v1/messages`, JSON or streamed, with a stamped value that names the model and the `id` of the upstream
-that answered. Core SHALL not change any other value of the answer.
+`POST /anthropic/v1/messages`, JSON or streamed, with a stamped value that holds the model name and a keyed hash of
+the `id` of the upstream that answered, not the `id` itself. Core SHALL not change any other value of the answer.
 
 #### Scenario: Streamed search result stamped
 - **WHEN** model `m` has `webSearchAffinity: true` and upstreams `up-a` and `up-b`, a streamed request reaches `up-a`,
@@ -13,6 +13,10 @@ that answered. Core SHALL not change any other value of the answer.
   `encrypted_index: "idx-1"`
 - **THEN** the client gets both events with other strings in place of `cipher-1` and `idx-1`, and every other value as
   `up-a` sent it
+
+#### Scenario: Stamp does not show the upstream id
+- **WHEN** the upstream that answered has `id` `region-1:project-x`
+- **THEN** neither the stamped value nor its base64url-decoded payload contains `region-1:project-x`
 
 #### Scenario: JSON answer stamped
 - **WHEN** the same model answers a non-streamed request from `up-a` with the same blocks in `content`

@@ -25,10 +25,11 @@ remove them, because retries and cool-downs still move turns. This change is the
 
 - New model field `webSearchAffinity` in the dynamic config: a boolean, default `false`, hot-reloaded with the model.
 - Stamp. For a model with the field set, Core stamps each `encrypted_content` of a `web_search_result` and each
-  `encrypted_index` of a `web_search_result_location` in its answers with the model name and the upstream `id`: on
+  `encrypted_index` of a `web_search_result_location` in its answers with the model name and a keyed hash of the
+  upstream `id` (an id can name a cloud project, so the id itself does not go to clients): on
   `POST /anthropic/v1/messages` (JSON and streamed) and inside `custom_content.state` of chat completion answers,
-  where the Anthropic adapter keeps the Claude content blocks of a turn. The stamp uses the format of the reasoning
-  stamps. The client still gets an opaque string that it sends back unchanged.
+  where the Anthropic adapter keeps the Claude content blocks of a turn. The stamp uses the prefix and encoding
+  of the reasoning stamps. The client still gets an opaque string that it sends back unchanged.
 - Restore and pin. For every model, with or without the field, Core restores stamped values in a request before it
   forwards it: on `POST /anthropic/v1/messages`, `POST /anthropic/v1/messages/count_tokens` and chat completions. It
   sends the request to the newest stamped upstream of the model that is available, with one attempt. The stamp needs

@@ -16,16 +16,28 @@ it.
 
 ## Decisions
 
-### D1. The stamp goes inside each encrypted string, in the format of the reasoning stamps
+### D1. The stamp goes inside each encrypted string and holds a keyed hash of the upstream id, not the id
 
 Core replaces the `encrypted_content` of each `web_search_result` and the `encrypted_index` of each
-`web_search_result_location` with `dialenc:<base64url of {"u": upstream id, "d": model name}>;<original value>`. This is
-the prefix and the payload of the reasoning `encrypted_content` stamp, so the wrap and unwrap code is shared. The
-provider docs already require clients to send both values back unchanged, and clients do not read them, so a longer
-opaque string comes back to Core in the same place. `u` is left out when the model has no configured `upstreams` or
-the upstream has no `id`: Core never puts an endpoint into a stamp. The stamp is encoded, not encrypted: a client that
-decodes it sees the upstream id and the model name, as with reasoning stamps today. Each result and each citation
-carries its own stamp, so Core can judge each of them alone (D4).
+`web_search_result_location` with `dialenc:<base64url of {"h": upstream hash, "d": model name}>;<original value>`.
+The prefix, the payload encoding and the unwrap are those of the reasoning `encrypted_content` stamp, so that code is
+shared; only the upstream field differs. The provider docs already require clients to send both values back unchanged,
+and clients do not read them, so a longer opaque string comes back to Core in the same place.
+
+`h` is the first 12 bytes of HMAC-SHA256 over the model name, one zero byte and the upstream `id`, in base64url (16
+characters). The HMAC key is derived from the static `encryption` settings (`secret` and `key`), which Core always
+requires and which every Core instance of an installation shares. On a request, Core computes `h` for each upstream
+of the model and compares. The stamp is encoded, not encrypted, so a client that decodes it sees the model name but
+not the upstream id. Upstream ids can name internal resources (for example a region and a cloud project), and a keyed
+hash cannot be reversed by hashing likely names. `h` is left out when the model has no configured `upstreams` or the
+upstream has no `id`: Core never puts an endpoint into a stamp. Each result and each citation carries its own stamp,
+so Core can judge each of them alone (D4).
+
+**Rejected: the upstream id in plain form** (as reasoning stamps carry it today) - a client that decodes the stamp
+sees ids that may name cloud projects.
+**Rejected: a hash without a key** - ids follow patterns, so a client could find an id by hashing likely names.
+**Rejected: the id encrypted with `EncryptionService`** - longer, and with its fixed IV the same id always gives the
+same value, so it hides no more than the keyed hash; the hash also needs no decryption.
 
 **Rejected: a new field on the block** (for example `dial_upstream` next to `encrypted_content`) - typed client SDKs can
 drop a field they do not know when they rebuild a message, and Core would have to remove it before forwarding anyway.
@@ -78,7 +90,7 @@ Core drops content when its stamp names another model, an upstream not in the mo
 other than the chosen one (any upstream when none is chosen). It removes the whole `web_search_tool_result` and every
 `server_tool_use` whose `id` is its `tool_use_id`, in any message, because the API rejects a `server_tool_use` without
 its result in a finished turn. It removes a stamped citation by the same rule, and a `citations` list that ends empty;
-the text stays. Unstamped content, and stamps of the current model without `u`, are kept. Core logs one warning per
+the text stays. Unstamped content, and stamps of the current model without `h`, are kept. Core logs one warning per
 request with the count, like `drop-conflicting-reasoning`. The turn goes on with less context instead of failing.
 
 **Rejected: an error answer (`400` or `409`)** - the chat UI and the coding harnesses cannot remove the blocks, so every
@@ -150,12 +162,15 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 | JSON Messages answer | not parsed (one parse with a router decision) | one byte search for `"encrypted_content"`, only with the field set | one parse and one serialization | inspection of the diff |
 | JSON chat answer | parsed for usage and attachments | the same byte search | one more parse and serialization | inspection of the diff |
 | Answer size to the client | as the provider sent it | the same | about 60 to 100 more bytes per result and per citation (the stamp) | unit test of the stamp |
+| Hashing | none | none | one HMAC-SHA256 per upstream of the model when stamping an answer and when resolving a request with stamps | inspection of the diff |
 | Redis and blob round trips | the cache entry lookup and write | the same | the same | inspection of the diff |
 
 ## Risks / Trade-offs
 
 - [Rollback] → a Core version without this change forwards stamped values, and the provider rejects them. See
   Migration Plan.
+- [Encryption settings change] → old stamps then match no upstream, so their content is dropped once (D4) and the
+  conversation goes on.
 - [Upstream state per Core instance] → a cool-down is known only on the instance that saw the failure, so a turn can
   fail once on each instance (D5).
 - [Lost context] → removed results are gone for the later turns too, as removed reasoning is. The answer text stays.
@@ -198,12 +213,15 @@ Content made before the field was set has no stamp and is forwarded as today.
 
 - `EncryptedContentAffinityUtil.java:wrapContent`, `EncryptedContentAffinityUtil.java:unwrapContent` - the shared stamp
   format (D1). Both become usable for any field name (`encrypted_content`, `encrypted_index`), and the unwrap accepts a
-  payload without `u`.
+  payload with `h` in place of `u`, or with neither.
 - `EncryptedContentAffinityUtil.java:resolveAndUnwrap` - the reasoning loop, unchanged; the model for the new web
-  search walk: configured upstream ids, the first kept stamp wins, in-place removal, one warning (D3, D4). New methods
+  search walk: configured upstream ids, in-place removal, one warning (D3, D4); the reasoning loop keeps the first
+  stamp, the web search walk the newest. New methods
   in the same class: the stamp walk over a JSON tree and the resolve walk over a list of block arrays, with the
   preferred upstream (the header) and an availability check as inputs.
-- `EncryptedContentAffinityUtil.java:hasConfiguredUpstreams` - decides whether a stamp carries `u` (D1).
+- `EncryptedContentAffinityUtil.java:hasConfiguredUpstreams` - decides whether a stamp carries `h` (D1).
+- `EncryptionService.java` (built in `AiDial.java` from the static `encryption` settings) - a new method for the HMAC
+  key, derived from `secret` and `key` with its own label, so it is not the AES key (D1).
 - `ResolveEncryptedContentAffinityFn.java:apply` - today only for `ResponsesApiRequest`. Gains `MessagesApiRequest`
   and `ChatCompletionRequest`; reads `X-UPSTREAM-ID` (D3); returns `true` when it changed the body, because the chat
   path serializes the body only when a chain function reports a change

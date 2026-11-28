@@ -13,13 +13,15 @@
 ## 2. Stamp, restore and drop
 
 - [ ] 2.1 Tests first, in `EncryptedContentAffinityUtilTest`: a result and a citation stamped and restored
-      (`webSearchValuesRoundTrip`), no `u` without configured upstreams (`webSearchStampWithoutUpstreamId`), the walk
+      (`webSearchValuesRoundTrip`), no `h` without configured upstreams (`webSearchStampWithoutUpstreamId`), the stamp does not
+      show the upstream id (`webSearchStampHidesUpstreamId`), the walk
       finds blocks at any depth of a state (`webSearchBlocksFoundInState`), removal of a result with its
       `server_tool_use` in another message (`webSearchResultDroppedWithItsToolUse`), a citation removed and an empty
       `citations` list removed (`webSearchCitationDropped`), the header's upstream wins
       (`webSearchHeaderUpstreamWins`), the last available stamped upstream wins (`webSearchLastAvailableUpstreamWins`),
       unstamped content untouched (`webSearchUnstampedContentKept`), and the reasoning tests unchanged
-- [ ] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload without `u` accepted
+- [ ] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload with `h` or with neither field accepted;
+      the HMAC key from `EncryptionService`, derived with its own label
 - [ ] 2.3 D2, D4: the stamp walk over a JSON tree and the resolve walk over block arrays, with the preferred upstream
       and the availability check as inputs; one warning per request
 - [ ] 2.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*EncryptedContentAffinityUtilTest"`
