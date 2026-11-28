@@ -2,8 +2,12 @@ package com.epam.aidial.core.server.function.request;
 
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BinaryNode;
+import com.fasterxml.jackson.databind.node.POJONode;
+import com.fasterxml.jackson.databind.util.RawValue;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 
@@ -63,6 +67,12 @@ class CacheKeyBuilderTest {
     @Test
     void testBuildKey_isLowercaseMd5Hex() {
         assertEquals("d41d8cd98f00b204e9800998ecf8427e", new CacheKeyBuilder().buildKey("p", false).hash());
+    }
+
+    @Test
+    void testUpdate_keysPluginNodesByTheirJson() throws Exception {
+        assertEquals(key("\"YWI=\""), key(BinaryNode.valueOf("ab".getBytes(StandardCharsets.UTF_8))));
+        assertNotEquals(key(new POJONode(new RawValue("{\"a\": 1}"))), key(new POJONode(new RawValue("{\"a\": 2}"))));
     }
 
     private static String key(String json) throws Exception {

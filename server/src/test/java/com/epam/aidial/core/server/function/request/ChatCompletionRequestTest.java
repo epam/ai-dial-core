@@ -390,8 +390,8 @@ class ChatCompletionRequestTest {
         assertEquals(List.of("prefix.body.messages[0]", "prefix.body.messages[1]"), keys.stream().map(CacheKey::path).toList());
         // the string message feeds the digest as it is, then the object message as a whole, its property names included
         CacheKeyBuilder expected = new CacheKeyBuilder();
-        expected.section("chat");
-        expected.section("messages");
+        expected.updateSection("chat");
+        expected.updateSection("messages");
         expected.update(TextNode.valueOf("x"));
         assertEquals(expected.buildKey("p", false).hash(), keys.get(0).hash());
         expected.update(ProxyUtil.MAPPER.readTree("{\"role\": \"user\"}"));

@@ -53,7 +53,7 @@ public class CacheKeyBuilder {
             case OBJECT -> {
                 digest.update(OBJECT_START);
                 sortedProperties(node).forEach((name, value) -> {
-                    text(name);
+                    updateText(name);
                     update(value);
                 });
                 digest.update(OBJECT_END);
@@ -63,14 +63,20 @@ public class CacheKeyBuilder {
                 node.forEach(this::update);
                 digest.update(ARRAY_END);
             }
-            case STRING -> {
+            case STRING, BINARY -> {
+                // binary is written as its base64 string, so it keys as the string a client would send
                 digest.update(STRING_TAG);
-                text(node.textValue());
+                updateText(node.asText());
+            }
+            case POJO -> {
+                // only in a tree a plugin built: its JSON, as sent upstream (asText would be the object's toString)
+                digest.update(SCALAR_TAG);
+                updateText(node.toString());
             }
             default -> {
                 // a number as parsed (1 and 1.0 differ), a boolean or null
                 digest.update(SCALAR_TAG);
-                text(node.asText());
+                updateText(node.asText());
             }
         }
     }
@@ -85,7 +91,7 @@ public class CacheKeyBuilder {
         sortedProperties(object).forEach((name, value) -> {
             JsonNode fed = feed.apply(name, value);
             if (fed != null) {
-                text(name);
+                updateText(name);
                 update(fed);
             }
         });
@@ -93,11 +99,11 @@ public class CacheKeyBuilder {
     }
 
     // an untagged name, the API or a request section, so the same JSON in two APIs or two sections gives two keys
-    void section(String name) {
-        text(name);
+    void updateSection(String name) {
+        updateText(name);
     }
 
-    private void text(String value) {
+    private void updateText(String value) {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         int length = bytes.length;
         digest.update((byte) (length >>> 24));
