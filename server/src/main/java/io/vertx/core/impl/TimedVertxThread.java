@@ -48,9 +48,20 @@ class TimedVertxThread extends VertxThread {
      */
     public static class Factory implements VertxThreadFactory {
 
+        private final boolean timingsDisabled;
+
+        public Factory() {
+            this(ContextImpl.DISABLE_TIMINGS);
+        }
+
+        // the flag is read once when Vert.x loads, so a test sets it here
+        Factory(boolean timingsDisabled) {
+            this.timingsDisabled = timingsDisabled;
+        }
+
         @Override
         public VertxThread newVertxThread(Runnable target, String name, boolean worker, long maxExecTime, TimeUnit maxExecTimeUnit) {
-            return worker || ContextImpl.DISABLE_TIMINGS
+            return worker || timingsDisabled
                     ? VertxThreadFactory.super.newVertxThread(target, name, worker, maxExecTime, maxExecTimeUnit)
                     : new TimedVertxThread(target, name, maxExecTime, maxExecTimeUnit);
         }

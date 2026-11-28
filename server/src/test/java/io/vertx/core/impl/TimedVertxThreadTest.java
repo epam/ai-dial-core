@@ -49,6 +49,17 @@ class TimedVertxThreadTest {
     }
 
     @Test
+    void plainThreadsForWorkersAndWhenTimingsAreOff() {
+        VertxThread loop = new TimedVertxThread.Factory(true).newVertxThread(() -> { }, "loop", false, 2, TimeUnit.SECONDS);
+        VertxThread worker = new TimedVertxThread.Factory(false).newVertxThread(() -> { }, "worker", true, 2, TimeUnit.SECONDS);
+
+        assertFalse(loop instanceof TimedVertxThread);
+        assertFalse(loop.isWorker());
+        assertFalse(worker instanceof TimedVertxThread);
+        assertTrue(worker.isWorker());
+    }
+
+    @Test
     void outermostDispatchIsTimedOnceWithNestedDispatchesInside() throws Exception {
         Context context = vertx.getOrCreateContext();
         String loop = runOnContext(context, () -> {
