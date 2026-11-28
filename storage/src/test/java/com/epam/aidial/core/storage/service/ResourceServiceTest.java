@@ -413,7 +413,8 @@ public class ResourceServiceTest {
     }
 
     /**
-     * A synced hash (cache fill, delete) must get the cache TTL, or it stays in Redis forever.
+     * A synced hash must get the cache TTL, or it stays in Redis forever: after a cache fill (putIfAbsent) and after a delete
+     * (redisSync, the batched PEXPIRE).
      */
     @Test
     public void testSyncedWritesSetTtl() {

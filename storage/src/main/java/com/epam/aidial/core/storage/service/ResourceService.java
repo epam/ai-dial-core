@@ -1591,25 +1591,16 @@ public class ResourceService implements AutoCloseable {
         return new Result(body, etag, createdAt, updatedAt, contentType, compress, contentLength, resourceType, author, synced);
     }
 
+    // an unsynced record only: a cache fill goes through putIfAbsent, a sync through redisSync or markSynced
     private void redisPut(String key, Result result) {
         RScoredSortedSet<String> set = redis.getScoredSortedSet(resourceQueue, StringCodec.INSTANCE);
         set.add(time() + syncDelay, key); // add resource to sync set before changing because calls below can fail
 
-        // one round trip, all commands on this key. The expiry goes through RKeys (plain PEXPIRE): RMap.expire is a Lua script,
-        // and plain commands keep the batch free of scripts
+        // one round trip, both commands on this key
         RBatch batch = redis.createBatch();
-        if (!result.synced) {
-            batch.getKeys().clearExpireAsync(key);
-        }
+        batch.getKeys().clearExpireAsync(key);
         batch.getMap(key, REDIS_MAP_CODEC).putAllAsync(toRedisFields(result));
-        if (result.synced) { // cleanup because it is already synced
-            batch.getKeys().expireAsync(key, getExpiration(key).toMillis(), TimeUnit.MILLISECONDS);
-        }
         batch.execute();
-
-        if (result.synced) {
-            set.remove(key); // only after the TTL is set, so a failed batch leaves the key for the sync job
-        }
     }
 
     private static Map<String, byte[]> toRedisFields(Result result) {
@@ -1632,16 +1623,16 @@ public class ResourceService implements AutoCloseable {
         return fields;
     }
 
-    private RMap<String, byte[]> redisSync(String key) {
+    private void redisSync(String key) {
+        // one round trip. The expiry goes through RKeys (plain PEXPIRE): RMap.expire is a Lua script, and plain commands
+        // keep the batch free of scripts
         RBatch batch = redis.createBatch();
         batch.getMap(key, REDIS_MAP_CODEC).fastPutAsync(SYNCED_ATTRIBUTE, RedisUtil.BOOLEAN_TRUE_ARRAY);
         batch.getKeys().expireAsync(key, getExpiration(key).toMillis(), TimeUnit.MILLISECONDS);
         batch.execute();
 
         RScoredSortedSet<String> set = redis.getScoredSortedSet(resourceQueue, StringCodec.INSTANCE);
-        set.remove(key);
-
-        return redis.getMap(key, REDIS_MAP_CODEC);
+        set.remove(key); // only after the TTL is set, so a failed batch leaves the key for the sync job
     }
 
     private String redisKey(ResourceDescriptor descriptor) {
