@@ -50,8 +50,9 @@ None.
 
 - Code: `server` module. The request classes (`ReceivedBody`, `JsonBodyRequest` and its three subclasses), the
   controllers' parse sites and `BaseDeploymentPostController.setProcessedRequestBody`, the context's call body and
-  plugin body, and the alias hop (`EmbeddedProxyRequest`, `VertxHostDelegate`). The enhancement functions report
-  whether they changed the body. No config, settings or API change; the plugin API is unchanged.
+  plugin body, and the alias hop (`EmbeddedProxyRequest`, `VertxHostDelegate`). `ApplyDefaultDeploymentSettingsFn`
+  reports whether it changed the body; `ResolveEncryptedContentAffinityFn` returns false as before, and the Responses
+  request drops its own bytes when it unwraps. No config, settings or API change; the plugin API is unchanged.
 - Cost per pass whose body is unchanged or changed only in `model`: one full serialization fewer, one UTF-8 check of
   the body more, and one copy of the body when `model` is replaced.
 - Motivation: CPU profiles of Core under load (perf improvement initiative); the A/B in design.md measured 12% less

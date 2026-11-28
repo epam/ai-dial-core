@@ -844,8 +844,8 @@ ones. The notice request carries no key, so calls made while answering it SHALL 
 When a decision router decides a request served in process, as an origin plugin's call or an alias call's target pass
 (deployment-aliases), the decision SHALL use the call's body as it was before the first candidate, and each fallback
 candidate SHALL be served from it without an earlier candidate's changes. With `decision.body: true`, or on a
-deployments path, each decide request body (the re-decide included) and each candidate's body SHALL be JSON equal to
-it.
+deployments path, each decide request body (the re-decide included) SHALL be JSON equal to it, and each candidate
+SHALL start from a body JSON equal to it.
 
 #### Scenario: Plugin calls a decision router that wants the body
 - **WHEN** application `app` is served by plugin `p2`, a client sends a chat completion to `app` with
