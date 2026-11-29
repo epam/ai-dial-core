@@ -17,8 +17,9 @@ and logging, with a plain `413 Request body is too large`. Two things follow.
 
 ## What Changes
 
-- On the Anthropic API routes (a path that starts with `/anthropic/`), the body of this `413` becomes
-  `prompt is too long: request body <length> bytes > <limit> maximum`. Still plain text, still `413`.
+- On the Anthropic API routes (a path that starts with `/anthropic/`, repeated leading slashes counting as one), the
+  body of this `413` becomes `prompt is too long: request body <length> bytes > <limit> maximum`. Still plain text,
+  still `413`.
 - Every such `413`, on any route, logs one WARN line with the method, the path, the checked `Content-Length`, the
   limit and the trace id when the request has one.
 - Docs: none; the static settings in `README.md` already describe both limits.
@@ -30,6 +31,8 @@ Out of scope:
   translators answer those, and Core relays them.
 - An analytics record for the rejection, and the size or the limit on the request's span: the span already shows the
   `413` and the route, and the log line carries its trace id.
+- The `413` that `VertxHostDelegate` answers to a plugin's in-process call over the size limit: it goes to the plugin,
+  which decides what its own client sees.
 
 ## Capabilities
 
