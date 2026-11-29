@@ -634,8 +634,8 @@ nor for an origin's error answer that Core relays, which already has its row.
 
 ### Requirement: One row per pass, and the passes that keep none
 Core SHALL write at most one analytics row for a pass. With `analytics.errorRows` on it SHALL NOT write an error row for the
-call to an interceptor, nor for the pass of a router in decision mode once the router is resolved and until a candidate it
-chose is resolved (router-deployment "Decision failures").
+call to an interceptor, nor for a request that asks a router in decision mode to decide, from when the router is resolved
+until a candidate it chose is resolved (router-deployment "Decision failures").
 
 #### Scenario: Relayed error of a pass served in process
 - **WHEN** `analytics.errorRows` is on, a client calls `/openai/v1/responses` with alias `a` of model `m`, and `m`'s origin

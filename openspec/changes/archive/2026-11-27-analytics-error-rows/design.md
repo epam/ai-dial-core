@@ -64,8 +64,8 @@ change did not exercise either failure.
 ### D5. No new field: a consumer tells an error row by its `response.status`
 
 The row has the fields every row has, as the row of a relayed origin `500` does. A broken stream's row has the `200` Core
-had set, like the existing row of a client that left a model, and no tokens; a Messages stream keeps the usage its relayed
-events reported, unpriced and uncharged.
+had set, as the existing row of a client that left a model does, but no tokens; a Messages stream keeps the usage its
+relayed events reported, unpriced and uncharged.
 
 **Rejected: an `error` object with a reason or the origin's status** - in earlier drafts; it changes the schema for every
 consumer, and the origin's status stays in the INFO line `Received header from origin`.
@@ -77,12 +77,17 @@ consumer, and the origin's status stays in the INFO line `Received header from o
 A `400` or a `500` is an answer the request body may have caused, so the body explains it; a refusal, a missing route or a
 busy upstream does not depend on it. A spending-limit refusal is a `400` on `/openai/v1/responses`, but the body did not
 cause it, so it has none. `response.body` stays empty, because Core's own answer text is in the WARN line. Any other error
-row is written without bodies, as for a `secured` key. A broken stream keeps its request body.
+row is written without bodies, as for a `secured` key. A broken stream keeps its request body. The rule goes by status
+alone, so a `400` or a `500` that the body did not cause keeps the body too: a `500 Failed to process deployment` when
+Redis fails, or a `400` for an unknown `X-UPSTREAM-ID`. The limit of D7 bounds them.
 
 **Rejected: bodies on every error row** - with the rows on by default, an outage would put the body of every failed request
 in the writer's queue.
 
 **Rejected: no bodies on any error row** - the body is what explains a `400` or a `500` it caused.
+
+**Rejected: a mark on each answer the body caused** - exact, but a marker at every such answer in several controllers,
+for rows the limit already bounds.
 
 ### D7. The rows are on by default, and the bodies waiting to be written are bounded by default
 
@@ -147,7 +152,8 @@ a2m is `app-to-model-accounting`.
 | Redis / blob round trips | as today | the same; the row goes to the writer's queue |
 | Analytics rows | 0 | 1, built as any row is (a copy of the request header map) |
 
-A successful or relayed pass is not touched. With the setting off, an error answer reads one boolean. Measured by the exact
+A successful or relayed pass is not touched. With the setting off, an error answer reads one boolean; on the feature, MCP
+and route helpers it reads the response status and the budget check first. Measured by the exact
 row counts of `ErrorRowsApiTest` and `ErrorRowsDisabledApiTest`; a count of Redis commands for one used-up pass with the
 setting off and on is deferred (needs Docker).
 
@@ -158,7 +164,7 @@ setting off and on is deferred (needs Docker).
 - **A broken stream's row has status `200`**, which looks like a delivered answer. → It has no tokens, except the usage a
   Messages stream already relayed; `docs/tracing.md` says so (D5).
 - **One row per failed request during an outage or a retry storm.** → No bodies except as D6 says, and the 10% limit bounds
-  the bodies waiting (D7).
+  the bodies waiting (D7). A Redis outage answers `500`, so its rows keep their bodies up to that limit.
 - **A `403` or `404` row has no `deployment`**: Core checks the role before it puts the deployment on the pass. → Moving it
   earlier changes the controllers' flow; not part of this change.
 - **Some helper answers no test reaches**: `500 Failed to process deployment`, `503 Upstream is missing required id`,
@@ -192,7 +198,7 @@ restart Core; for no body limit, set `analytics.maxPendingBodyHeapPercent: 0`. R
   (the permissions refusal). `BaseRouteController.handleRateLimitSuccess` puts a static response on the context only after
   the rate limit, so an earlier error row has no body.
 - `LogStore.isErrorRowsEnabled`, `saveErrorRow` and `saveErrorResponse`: the setting, POST only, the status and the bodies
-  (D2, D6); `BudgetCheck.refuses` for the spending-limit refusal; `AnalyticsLogContext.withoutBodies` reused.
+  (D2, D6); `BudgetCheck.isRefusal` for the spending-limit refusal; `AnalyticsLogContext.withoutBodies` reused.
 - `AnalyticsLogContext.fromError`: `from(context, null)`, plus, for a resolved deployment refused before the pass has its
   key, the parent from `ApiKeyData.pathOf`.
 - `GfLogStore.isErrorRowsEnabled`; `GfLogStore.save` and `admit` apply the body limit. `AnalyticsSettings.from` holds both

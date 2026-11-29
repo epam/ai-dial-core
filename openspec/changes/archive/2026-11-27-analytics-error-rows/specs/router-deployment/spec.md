@@ -45,4 +45,3 @@ record across decisions).
 - **THEN** the client receives `502` and Core writes only the router row, with `response.status: "502"`,
   `decision.decisions: 2`, `decision.deployment: "m1"` and `decision.attempts: [{"deployment": "m1", "status": 502,
   "reason": "upstream"}]`, the last try being the one `deployment` names
-

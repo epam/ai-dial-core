@@ -148,8 +148,8 @@ it). For an exhausted upstream Core never relays a retriable status (an alias pa
 the model is at `429`, and `502 No route` otherwise, so an origin `502`, `503` or `504` gives the client `502`, and an origin `429`
 gives `503` only when no other upstream of the model failed with something else.
 
-A broken stream is a row with the status Core had set (`200` for a normal stream) and no tokens, like the row of a client that left a `Model` mid-stream. It is told apart
-only by having no tokens. A broken Messages stream is the exception: it keeps the usage its relayed events reported, so its tokens do
+A broken stream is a row with the status Core had set (`200` for a normal stream), as the row of a client that left a `Model` mid-stream
+has, but with no tokens. It is told apart only by having no tokens. A broken Messages stream is the exception: it keeps the usage its relayed events reported, so its tokens do
 not tell it apart.
 
 An origin's error answer that Core relays keeps its one row, on every surface: the setting adds none. On the MCP proxy that is the

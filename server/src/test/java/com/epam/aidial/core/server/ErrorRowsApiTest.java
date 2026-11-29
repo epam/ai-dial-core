@@ -325,7 +325,8 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
             Response response = send(HttpMethod.POST, "/openai/deployments/r-two/chat/completions", null, CHAT_BODY,
                     "content-type", "application/json");
 
-            assertTrue(response.status() >= 400, response.body());
+            // router-deployment "Router row when every candidate fails": both decisions choose gpt-4, which answers 502 each time
+            assertEquals(502, response.status(), response.body());
             assertTrue(candidateCalls.get() >= 1);
         }
 
@@ -336,7 +337,9 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
                 + analyticsRows.stream().map(row -> row.getDeploymentName() + "/" + row.getResponseStatusCode() + "/"
                 + (row.getDecision() != null)).toList());
         assertEquals("gpt-4", candidateRows.get(0).getDeploymentName());
-        assertTrue(analyticsRows.stream().anyMatch(row -> row.getDecision() != null));
+        List<AnalyticsLogContext> routerRows = analyticsRows.stream().filter(row -> row.getDecision() != null).toList();
+        assertEquals(1, routerRows.size());
+        assertEquals(502, routerRows.get(0).getResponseStatusCode());
     }
 
     @Test
@@ -569,13 +572,7 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
     @DialConfigLocation("dial-config/budget-spend-caps.json")
     void testMessagesNoBudget() {
         // the user's only budget is for another model, so Core refuses claude-spend with the Anthropic 402 itself
-        verify(send(HttpMethod.PUT, "/v1/policies/platform/projA-a1", null, """
-                {"priority":10,"kind":"budget","quantity":"cost","object":["claude-other"],"per":["subject"],"cost":{"day":10}}""",
-                "authorization", "admin"), 200);
-        verify(send(HttpMethod.PUT, "/v1/policy_assignments/platform/projA/a1", null, """
-                {"policy":"projA-a1","costObject":"projA",
-                 "subject":[{"source":"title","function":"EQUAL","targets":["Manager"]}]}""",
-                "authorization", "admin"), 200);
+        assignBudgetForAnotherModel();
 
         verify(send(HttpMethod.POST, "/anthropic/v1/messages", null,
                 "{\"model\":\"claude-spend\",\"max_tokens\":100,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
@@ -585,6 +582,32 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
         assertErrorRow(row, "claude-spend", 402);
         // analytics-log "Spending limits in the analytics row": the refusal row is that model's row
         assertEquals(BudgetCheck.Outcome.NO_BUDGET, row.getBudgetCheck().outcome());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/budget-spend-caps.json")
+    void testResponsesNoBudget() {
+        // analytics-log "Spending-limit refusal on Responses": a 400 that the body did not cause, so the row has no bodies
+        assignBudgetForAnotherModel();
+
+        verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"gpt-spend\",\"stream\":false,\"store\":false,\"input\":\"hi\"}",
+                "content-type", "application/json", "authorization", "user@projA"), 400);
+
+        AnalyticsLogContext row = rows(1).get(0);
+        assertErrorRow(row, "gpt-spend", 400);
+        assertTrue(row.isBodiesOmitted());
+        assertNull(row.getRequestBody());
+        assertNull(row.getResponseBody());
+    }
+
+    private void assignBudgetForAnotherModel() {
+        verify(send(HttpMethod.PUT, "/v1/policies/platform/projA-a1", null, """
+                {"priority":10,"kind":"budget","quantity":"cost","object":["claude-other"],"per":["subject"],"cost":{"day":10}}""",
+                "authorization", "admin"), 200);
+        verify(send(HttpMethod.PUT, "/v1/policy_assignments/platform/projA/a1", null, """
+                {"policy":"projA-a1","costObject":"projA",
+                 "subject":[{"source":"title","function":"EQUAL","targets":["Manager"]}]}""",
+                "authorization", "admin"), 200);
     }
 
     // "One row per pass, and the passes that keep none"

@@ -35,7 +35,7 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
     }
 
     /** True when the check refused the call: {@code enforce} mode, and no budget pays. */
-    public boolean refuses() {
+    public boolean isRefusal() {
         return mode == SpendingLimitMode.ENFORCE && (outcome == Outcome.NO_BUDGET || outcome == Outcome.EXHAUSTED);
     }
 

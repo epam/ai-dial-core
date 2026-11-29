@@ -192,7 +192,7 @@ public class AnalyticsLogContext {
      * The row of a pass that ended in an error. When Core refused a resolved deployment before the pass had its key (its own
      * {@code 429}), the parent comes from the path that key would have had.
      */
-    public static AnalyticsLogContext fromError(ProxyContext context) {
+    static AnalyticsLogContext fromError(ProxyContext context) {
         AnalyticsLogContext row = from(context, null);
         if (context.getDecision() != null || context.getExecutionPath() != null || context.getDeployment() == null) {
             return row;

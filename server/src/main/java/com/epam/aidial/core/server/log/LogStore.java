@@ -35,7 +35,7 @@ public interface LogStore {
         if (statusCode < 200 || statusCode >= 300) {
             // the refusal is a 400 on /openai/v1/responses, whose message Codex CLI shows, and the body did not cause it
             BudgetCheck budgetCheck = context.getBudgetCheck();
-            boolean refusedByBudget = budgetCheck != null && budgetCheck.refuses();
+            boolean refusedByBudget = budgetCheck != null && budgetCheck.isRefusal();
             saveErrorRow(context, (statusCode == 400 || statusCode == 500) && !refusedByBudget);
         }
     }
