@@ -27,7 +27,8 @@ Notes from implementing (each is also in design.md where it changes a decision):
   `analytics-log` ("Rows without bodies for an alias pass", "Spending limits in the analytics row") and `router-deployment`
   ("Decision record") no longer say "no row" for these answers; "Every budget used up in enforce mode" is
   `BudgetAnalyticsLogApiTest#testEnforceRefusedRowSaysSo`. analytics-log "Spending-limit refusal on Responses" is
-  `#testResponsesNoBudget`, and on a decided request `#testDecidedResponsesNoBudget`; "Body that is not JSON on a surface that
+  `#testResponsesNoBudget`, and on a decided request `#testDecidedResponsesNoBudget` and
+  `#testDecidedResponsesNoBudgetWhenTheRouterFailsToDecideAgain`; "Body that is not JSON on a surface that
   parses while it reads" is `#testBodyThatIsNotJsonOnV1ChatCompletions`.
 
 ## 0. Take back the narrow implementation

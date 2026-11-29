@@ -124,7 +124,7 @@ default `true`) it also writes one row for each failure it logs at WARN:
 - **A stream that breaks after its headers** (`Can't send response to client`) on the LLM interfaces: the origin closes
   the connection, or an application's relay breaks or its client leaves.
 
-With `false`, the rows are what they were before.
+With `false`, Core writes no error rows.
 
 An error row has the usual fields and no new ones:
 

@@ -636,6 +636,30 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
         assertEquals(BudgetCheck.Outcome.NO_BUDGET, row.getBudgetCheck().outcome());
     }
 
+    @Test
+    @DialConfigLocation("dial-config/budget-spend-caps.json")
+    void testDecidedResponsesNoBudgetWhenTheRouterFailsToDecideAgain() {
+        // the router chooses m1, which no budget covers, then fails when asked again: the refusal is answered after all
+        assignBudgetForAnotherModel();
+        AtomicInteger decisions = new AtomicInteger();
+        try (TestWebServer router = new TestWebServer(4848, request -> !request.getPath().endsWith("/decide") ? reply(500)
+                : decisions.incrementAndGet() == 1
+                ? TestWebServer.createResponse(200, "{\"candidates\": [\"m1\"]}", "content-type", "application/json")
+                : reply(500))) {
+            verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"r1\",\"stream\":false,\"store\":false,\"input\":\"hi\"}",
+                    "content-type", "application/json", "authorization", "user@projA"), 400);
+            assertEquals(2, decisions.get());
+        }
+
+        List<AnalyticsLogContext> candidateRows = rows(2).stream().filter(row -> row.getDecision() == null).toList();
+        assertEquals(1, candidateRows.size());
+        AnalyticsLogContext row = candidateRows.get(0);
+        assertErrorRow(row, "m1", 400);
+        assertTrue(row.isBodiesOmitted());
+        assertNull(row.getRequestBody());
+        assertEquals(BudgetCheck.Outcome.NO_BUDGET, row.getBudgetCheck().outcome());
+    }
+
     private void assignBudgetForAnotherModel() {
         verify(send(HttpMethod.PUT, "/v1/policies/platform/projA-a1", null, """
                 {"priority":10,"kind":"budget","quantity":"cost","object":["claude-other"],"per":["subject"],"cost":{"day":10}}""",

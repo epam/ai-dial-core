@@ -189,8 +189,8 @@ restart Core; for no body limit, set `analytics.maxPendingBodyHeapPercent: 0`. R
   after `context.respond(...)` (D1). `BaseDeploymentPostController.nextUpstream` and `handleProxyConnectionError` end in these
   helpers.
 - `BaseDeploymentPostController.isErrorRowAllowed` and its override `BaseInterceptorController.isErrorRowAllowed` (D4);
-  `RouterDecisionFlow.nextCandidateOrError` resets the refused candidate's outcome only when another candidate follows, so
-  the last refusal's row keeps its budget check, as `retryWithNextCandidate` does;
+  `RouterDecisionFlow.nextCandidateOrError` resets the refused candidate's outcome only when another candidate follows, and
+  puts its budget check back when the router fails to decide again, so the last refusal's row keeps its budget check;
   `UrlUtil.tryDecodePath` for the decoded candidate name.
 - `BaseDeploymentPostController.handleResponseError` and `saveBrokenStreamRow` (D3); `ProxyContext.backgroundJobRecorded`,
   set and cleared in `ReplaceResponseIdFn.apply`; `BackgroundJobService.processResult` writes the job's terminal row.
