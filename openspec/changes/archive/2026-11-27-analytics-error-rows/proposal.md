@@ -4,8 +4,8 @@
 
 Core logs most failed requests at WARN, and a stream that breaks at WARN too, but the analytics log has a row only for a
 request whose relay ended. The task is to close that gap: an event that Core already logs in Monitoring should also be an
-Analytics record. A local run against a mock upstream (the investigation report `REPORT.md`, 42 scenarios read from the client,
-Core's console and the analytics file by trace id) found nine such events on the LLM surfaces, each with a WARN line and **no row**:
+Analytics record. A local run of 42 scenarios against a mock upstream, each read from the client, Core's console and the
+analytics file by trace id, found nine such events on the LLM surfaces, each with a WARN line and **no row**:
 
 - a request that used up its upstreams (the client gets `503` after a `429`, `502` after a `502`, `503` or `504`), including an
   origin that sent no response headers;
@@ -14,7 +14,7 @@ Core's console and the analytics file by trace id) found nine such events on the
 - an origin that breaks a stream after its headers or in the middle of it;
 - the same kinds of error answer on a deployment's feature calls, its MCP proxy and routes (read from the code, and tested here).
 
-`REPORT.md` section 7 lists each with its Monitoring record, why it has no row, and where the row can be written. A relayed origin
+design.md, Differences from today, lists each with the requirement that now gives it a row. A relayed origin
 `500` or `501` is the reverse (a row and no WARN), and `401` and `413` write no Monitoring record at all, so they are not part of
 this task.
 
@@ -60,17 +60,17 @@ None.
 - `401` and `413`: they end before a `ProxyContext` exists and write no Monitoring record, so they are not an event of this task.
 - WebSocket, the polling of a background job (the stream of a background request is covered), and a stream that breaks on a feature call, an MCP request or a route. They log WARN through their own
   paths, which the run did not exercise; each needs its own investigation.
-- The call to an interceptor, and the pass of a router in decision mode that fails before it decides. Existing specs say they write no row. Whether
-  the change covers them is a review decision (design.md, D2 and D3); the default leaves them as they are.
-- Any new field in the row: the origin's status, a reason, an attempt count. A mark on the row of a broken stream, which has
-  `response.status` `200`, is a review decision (design.md, D4).
+- The call to an interceptor, and the pass of a router in decision mode that fails before it decides. Existing specs say they
+  write no row, and they keep none (design.md, D4).
+- Any new field in the row: the origin's status, a reason, an attempt count, or a mark on the row of a broken stream, which
+  has `response.status` `200` (design.md, D5).
 - A row for a relayed origin answer, and for a retried attempt that a later attempt answered: each pass already has its row.
 - Non-POST requests: the log store drops them today and still does.
 
 ## Impact
 
-- Motivation: the investigation of events that are logged for monitoring but missing from analytics (the local run of 2026-11-17;
-  `REPORT.md`). This change covers all of the events it confirmed and leaves the points above.
+- Motivation: no issue; the investigation of events that are logged for monitoring but missing from analytics (the local
+  run of 2026-11-17 described in Why). This change covers all of the events it confirmed and leaves the points above.
 - Code: `AnalyticsSettings` and `LogStore` (the setting, already in), `LogStore` (the two default methods that save the row), the four
   `respond(...)` helpers and `handleResponseError` of `BaseDeploymentPostController`, and the `respond` helpers of
   `DeploymentFeatureController`, `McpProxyController` and `BaseRouteController` (the rows). Docs: the settings table in `README.md`, `docs/tracing.md`, and the bundled

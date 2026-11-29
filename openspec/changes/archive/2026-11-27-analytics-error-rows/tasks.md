@@ -8,7 +8,8 @@ test JVM and would couple tests. A two-upstream model uses a mock adapter that a
 the model's endpoint and only names the chosen upstream in that header), with the failing upstream in tier 0. Spec scenario names are
 in quotes; test names follow `#`. a2m is `app-to-model-accounting`.
 
-Commit `9b6043c7` implements the first, narrower draft. Group 0 takes back what this revision supersedes (design.md, "Superseded").
+An earlier commit on this branch implemented a narrower first draft (design.md, D1, D2 and D8, the rejected alternatives).
+Group 0 takes it back.
 
 Notes from implementing (each is also in design.md where it changes a decision):
 - A decision-mode router that fails before it decides writes no row, but a router in proxy mode is the origin of its own pass and gets
@@ -41,7 +42,7 @@ Notes from implementing (each is also in design.md where it changes a decision):
   `./gradlew :server:test --tests "com.epam.aidial.core.server.log.GfLogStoreTest" --tests "com.epam.aidial.core.server.log.AnalyticsSettingsTest"`;
   both pass. (`ErrorRowsApiTest` fails until group 2: its tests assert the narrow behaviour.)
 
-## 1. The setting (already in `9b6043c7`, stays)
+## 1. The setting (already in the first draft, stays)
 
 - [x] 1.1 `AnalyticsSettingsTest#testErrorRowsDefaultsToTrue` and `#testErrorRowsRead` (analytics-log, "Setting absent").
 - [x] 1.2 `errorRows` in `AnalyticsSettings`, the default method `LogStore.isErrorRowsEnabled()` and its override in `GfLogStore`.
@@ -91,7 +92,7 @@ Notes from implementing (each is also in design.md where it changes a decision):
   `saveErrorResponse(ProxyContext)` (calls it when the status of the response is outside 200-299), with `LogStoreTest` for each branch. At the end of
   each of the four `respond(...)` helpers of `BaseDeploymentPostController`, after `context.respond(...)`, call
   `proxy.getLogStore().saveErrorResponse(context)` when `isErrorRowAllowed()` is true; no other method or class writes the row, and
-  nothing is wrapped in a `try/catch` (design D1, D2, D7). `isErrorRowAllowed()` is false for a router in decision mode with no
+  nothing is wrapped in a `try/catch` (design D1, D2, D9). `isErrorRowAllowed()` is false for a router in decision mode with no
   decision. Override `isErrorRowAllowed()` in
   `BaseInterceptorController` to return `false`. Verify 2.1 passes, with exact row counts.
 - [x] 2.3 Add one test for each answer of the same helpers that a test can reach and 2.1 does not cover: `#testUnknownUpstreamId`
@@ -106,7 +107,7 @@ Notes from implementing (each is also in design.md where it changes a decision):
   `./gradlew :server:test --tests "com.epam.aidial.core.server.ErrorRowsApiTest" --tests "com.epam.aidial.core.server.ErrorRowsDisabledApiTest" --tests "com.epam.aidial.core.server.RouterDecisionApiTest" --tests "com.epam.aidial.core.server.ProxyTest"`;
   all pass.
 
-## 3. A stream that breaks (point B: `handleResponseError`); can ship as its own PR (D1, D4)
+## 3. A stream that breaks (point B: `handleResponseError`); can ship as its own PR (D3, D5)
 
 - [x] 3.1 Write the tests first, in `ErrorRowsApiTest`, and see them fail before 3.2: a2m "Origin closes after the headers":
   `#testOriginClosesAfterHeaders` (a model's origin sends `200` and event-stream headers, then closes; one row, status `"200"`; the
@@ -117,11 +118,11 @@ Notes from implementing (each is also in design.md where it changes a decision):
   `SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY`, as `EmbeddedCallApiTest#testTargetFailsMidStream` does. In
   `ErrorRowsDisabledApiTest`: `#testSettingOffOriginBreaks` (a2m "Setting off, the origin breaks": no row).
 - [x] 3.2 In `handleResponseError`, with the setting on (`logStore.isErrorRowsEnabled()`), save the row with `logStore.save(AnalyticsLogContext.from(context, null))`: when `responseStream.endStreamFuture()` of a `Model` fails, and
-  after `context.getProxyRequest().reset()` for an application (design D1, D6). Verify 3.1 passes, and `#testClientLeavesModel` still
+  after `context.getProxyRequest().reset()` for an application (design D3, D8). Verify 3.1 passes, and `#testClientLeavesModel` still
   finds one row.
   A Responses request with `background: true` writes no row here once its job is recorded (its terminal row is the job's), and
   writes it here when the stream breaks before that (`#testBrokenStreamOfRecordedBackgroundJobWritesNoRow`, `#testBrokenStreamOfBackgroundRequestBeforeItsJobIsRecorded`).
-- [x] 3.3 Add the broken stream to `docs/tracing.md`: it is a row with the status Core had set, `200`, and no tokens (D4).
+- [x] 3.3 Add the broken stream to `docs/tracing.md`: it is a row with the status Core had set, `200`, and no tokens (D5).
 - [x] 3.4 Run `./gradlew checkstyleMain checkstyleTest` and
   `./gradlew :server:test --tests "com.epam.aidial.core.server.ErrorRowsApiTest" --tests "com.epam.aidial.core.server.ErrorRowsDisabledApiTest" --tests "com.epam.aidial.core.server.EmbeddedCallApiTest"`;
   all pass.
@@ -156,10 +157,10 @@ Notes from implementing (each is also in design.md where it changes a decision):
 ## 5. Integration checks
 
 - [ ] 5.1 Count Redis commands (`redis-cli MONITOR`) for one exhausted-`429` pass with the setting off and on, record both counts in
-  `review.md`; they must be equal (design, per-request cost) (deferred: needs Docker and a Redis on this machine).
-- [ ] 5.2 Re-run the investigation's scenarios (`REPORT.md`, scenarios 2 to 9 and x01 to x10) against a built Core with the setting off
-  and on, and record in `review.md` which rows appear: off, the 0/1 counts of the report; on, one row for each event of
-  `REPORT.md` section 7 (deferred: needs Docker, Node and a built Core).
+  `review.md`; they must be equal (design, Effect per request) (deferred: needs Docker and a Redis on this machine).
+- [ ] 5.2 Re-run the investigation's scenarios against a built Core with the setting off and on, and record in `review.md` which
+  rows appear: off, the rows of today; on, one row for each event in design.md, Differences from today (deferred: needs Docker,
+  Node and a built Core).
 - [x] 5.3 Run `npx -y @fission-ai/openspec@1.14.3 validate analytics-error-rows --strict` and
   `npx -y @fission-ai/openspec@1.14.3 validate --all --strict`; the change passes (the `resource-subscription` Purpose warning is not
   this change's).

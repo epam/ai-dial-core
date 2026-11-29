@@ -29,7 +29,7 @@
 
 - `ResponsesController.handleNonStreamingResponse` ends its chain with `transform`: a failed attachment scan answered `502` after
   the relay, which an in-process response does not reject, so the pass wrote a second row. A failed job save now ends the pass
-  itself (Decision 6).
+  itself (D8).
 - `isErrorRowAllowed()` also matches a decided candidate by its decoded name, the form a router names a resource application by.
 - The static response of a route is put on the context after the rate limit, so an earlier error row has no body.
 
