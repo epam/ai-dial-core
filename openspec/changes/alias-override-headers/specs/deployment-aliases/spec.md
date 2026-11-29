@@ -1,0 +1,97 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Override headers of an alias
+An alias of type `model`, `application` or `router`, of the config file or stored through `/v1/aliases/`, MAY declare
+`overrideHeaders`. The alias pass SHALL set each on the request it forwards to the target, in place of the client's
+value and of a `defaultHeaders` value of the same name. The target pass SHALL treat them as headers the client sent.
+An alias of type `toolset` SHALL have none, as for `defaultHeaders`: the config file ignores them, and a `PUT` with
+them answers `400`.
+
+#### Scenario: Client value replaced
+- **WHEN** `strong` targets `routers/r1` and has `overrideHeaders: {"X-DIAL-ROUTER-TIER": "strong"}`, and a client
+  calls `strong` with `X-DIAL-ROUTER-TIER: hi-end`
+- **THEN** the decide request `r1` receives has `X-DIAL-ROUTER-TIER: strong` and no other value of that header
+
+#### Scenario: Header set when the client sent none
+- **WHEN** a client calls the same alias without that header
+- **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
+
+#### Scenario: Override wins over a default of the same name
+- **WHEN** `assistant` targets `models/gpt-4-internal` and has `defaultHeaders: {"X-Team": "a"}` and
+  `overrideHeaders: {"X-Team": "b"}`, and a client calls `assistant` with and without `X-Team: c`
+- **THEN** the upstream of `gpt-4-internal` receives `X-Team: b` both times
+
+#### Scenario: Application calling the alias
+- **WHEN** an application calls `strong` with its per-request key and `X-DIAL-ROUTER-TIER: hi-end`
+- **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
+
+#### Scenario: Token count request
+- **WHEN** a client sends `POST /anthropic/v1/messages/count_tokens` with `"model": "strong"` and
+  `X-DIAL-ROUTER-TIER: hi-end`
+- **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
+
+#### Scenario: Direct call unaffected
+- **WHEN** a client who may call `r1` calls it directly with `X-DIAL-ROUTER-TIER: hi-end`
+- **THEN** the decide request has `X-DIAL-ROUTER-TIER: hi-end`
+
+#### Scenario: Stored alias keeps its override headers
+- **WHEN** an admin stores `team-v1` under `/v1/aliases/public/` with target `models/gpt-4-internal` and
+  `overrideHeaders: {"X-Team": "b"}`, and a client calls `aliases/public/team-v1` with `X-Team: c`
+- **THEN** `GET /v1/aliases/public/team-v1` answers `overrideHeaders: {"X-Team": "b"}`, and the upstream of
+  `gpt-4-internal` receives `X-Team: b`
+
+#### Scenario: Override headers on a toolset alias
+- **WHEN** an admin stores an alias with target `toolsets/search` and `overrideHeaders: {"X-Team": "a"}`, and then the
+  same alias with `overrideHeaders: {}`
+- **THEN** the first answers `400` and writes nothing, and the second answers `200` and `GET` of the alias has no
+  `overrideHeaders`
+
+## MODIFIED Requirements
+
+### Requirement: Alias in the config
+Core SHALL read aliases from the top-level `aliases` config section, keyed by the alias's name. An alias SHALL
+have a `target` with a `path` of the form `models/<name>`, `applications/<name>`, `toolsets/<name>` or
+`routers/<name>` for a config deployment, or `applications/<bucket>/<path>` or `toolsets/<bucket>/<path>` for a
+resource. It MAY have `presentAs` (`model`, `application`, `toolset` or `router`), `userRoles`, `defaultHeaders`,
+`overrideHeaders` and the display fields of a deployment.
+
+#### Scenario: Alias loaded
+- **WHEN** the config has an alias `assistant` with target path `models/gpt-4-internal`
+- **THEN** the config loads and `assistant` can be called
+
+#### Scenario: Bad target refused
+- **WHEN** an alias has no `target.path`, or a path that is not one of these forms
+- **THEN** the config file load fails, as for a duplicate deployment name
+
+#### Scenario: Router target loaded
+- **WHEN** the config has a router `r1` and an alias `strong` with `presentAs: model` and target path `routers/r1`
+- **THEN** the config loads and `strong` can be called
+
+### Requirement: Alias in public storage
+Core SHALL serve aliases stored directly under `aliases/public/<name>` and SHALL call them by that url, as public
+applications are called: the url is the alias's deployment name in every endpoint, the execution path and listings.
+The bare name `<name>` SHALL NOT reach a stored alias. A stored alias SHALL keep only `presentAs`, `target`,
+`userRoles`, `defaultHeaders` and `overrideHeaders` (none on an alias of type `toolset`) and the display fields.
+
+#### Scenario: Called by its url
+- **WHEN** an admin stores `pub-v1` with target `models/gpt-4-internal`, and a caller with no role on `gpt-4-internal` sends a chat completion to `aliases/public/pub-v1`
+- **THEN** the answer is `200` with the model's answer, the same caller gets `403` from `gpt-4-internal` directly, and the per-request key the model receives has `executionPath` `["aliases/public/pub-v1", "gpt-4-internal"]`
+
+#### Scenario: Short name
+- **WHEN** `pub-v1` is stored and a caller sends a chat completion to `pub-v1`
+- **THEN** the answer is `404`; and when a stored alias `assistant` and a config alias `assistant` both exist, a call of `assistant` reaches the config alias's target
+
+#### Scenario: Responses and Messages
+- **WHEN** `multi-v1` is stored with target `models/multi-model` and a caller sends `/openai/v1/responses` or `/anthropic/v1/messages` with `model: aliases/public/multi-v1`
+- **THEN** the target receives the request with `model` set to `multi-model`
+
+#### Scenario: Toolset by url
+- **WHEN** `tools-v1` is stored with `presentAs: toolset` and an MCP application as target, and a caller posts to `/v1/toolset/aliases/public/tools-v1/mcp`
+- **THEN** the request reaches the application's MCP endpoint, and `/openai/toolsets` lists `aliases/public/tools-v1`
+
+#### Scenario: Not directly in the public bucket
+- **WHEN** a caller calls `aliases/<user bucket>/pub-v1` or `aliases/public/folder/pub-v1`
+- **THEN** the answer is `404` and no target receives a request
+
