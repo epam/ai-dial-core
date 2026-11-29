@@ -28,7 +28,7 @@ public interface LogStore {
     /**
      * Saves the row of an error answer that Core gave itself, when {@code analytics.errorRows} is on and the status of the response is
      * outside 200-299: the answers that {@code ProxyContext.respond} logs at WARN. Call it right after {@code respond(...)}. The row
-     * keeps its bodies only for a 400 or a 500, the answers the body may have caused, and not when spending limits refused the call.
+     * keeps its bodies only for a 400, a 422 or a 500, the answers the body may have caused, and not when spending limits refused the call.
      */
     default void saveErrorResponse(ProxyContext context) {
         int statusCode = context.getResponse().getStatusCode();
@@ -36,7 +36,8 @@ public interface LogStore {
             // the refusal is a 400 on /openai/v1/responses, whose message Codex CLI shows, and the body did not cause it
             BudgetCheck budgetCheck = context.getBudgetCheck();
             boolean refusedByBudget = budgetCheck != null && budgetCheck.isRefusal();
-            saveErrorRow(context, (statusCode == 400 || statusCode == 500) && !refusedByBudget);
+            // a 422 is how most surfaces answer a body they could not parse
+            saveErrorRow(context, (statusCode == 400 || statusCode == 422 || statusCode == 500) && !refusedByBudget);
         }
     }
 }

@@ -72,19 +72,20 @@ consumer, and the origin's status stays in the INFO line `Received header from o
 
 **Rejected: a mark on the row of a broken stream** - one more field in the schema for one case.
 
-### D6. An answer Core gave itself keeps its request body only for a `400` or a `500` that spending limits did not cause
+### D6. An answer Core gave itself keeps its request body only for a `400`, `422` or `500` that spending limits did not cause
 
-A `400` or a `500` is an answer the request body may have caused, so the body explains it; a refusal, a missing route or a
+A `400`, a `422` or a `500` is an answer the request body may have caused, so the body explains it; a refusal, a missing route or a
 busy upstream does not depend on it. A spending-limit refusal is a `400` on `/openai/v1/responses`, but the body did not
-cause it, so it has none. `response.body` stays empty, because Core's own answer text is in the WARN line. Any other error
+cause it, so it has none. `422` is in the list because `/openai/v1/chat/completions`, `/openai/v1/responses` and
+`/anthropic/v1/messages` answer a body they cannot parse with `422 Failed to receive body`, not `400`. `response.body` stays empty, because Core's own answer text is in the WARN line. Any other error
 row is written without bodies, as for a `secured` key. A broken stream keeps its request body. The rule goes by status
-alone, so a `400` or a `500` that the body did not cause keeps the body too: a `500 Failed to process deployment` when
+alone, so an answer with one of these statuses that the body did not cause keeps the body too: a `500 Failed to process deployment` when
 Redis fails, or a `400` for an unknown `X-UPSTREAM-ID`. The limit of D7 bounds them.
 
 **Rejected: bodies on every error row** - with the rows on by default, an outage would put the body of every failed request
 in the writer's queue.
 
-**Rejected: no bodies on any error row** - the body is what explains a `400` or a `500` it caused.
+**Rejected: no bodies on any error row** - the body is what explains an answer it caused.
 
 **Rejected: a mark on each answer the body caused** - exact, but a marker at every such answer in several controllers,
 for rows the limit already bounds.
@@ -138,7 +139,7 @@ a2m is `app-to-model-accounting`.
 | Error answers of feature calls, the MCP proxy and routes | WARN, no row | one row each | a2m "Error rows for answers Core gives itself" |
 | A model's origin breaks after its headers | WARN, no row | one row, status `200` | a2m "Error rows for a relay that breaks" |
 | An application's relay breaks, or its client leaves | WARN, no row | one row, status `200` | a2m "Client gone from an application", "Error rows for a relay that breaks" |
-| Bodies of an error row | - | `request.body` only for a `400` or `500` not refused by spending limits, with an empty `response.body`; a broken stream keeps `request.body` | analytics-log "Error rows use the fields of any row" |
+| Bodies of an error row | - | `request.body` only for a `400`, `422` or `500` not refused by spending limits, with an empty `response.body`; a broken stream keeps `request.body` | analytics-log "Error rows use the fields of any row" |
 | `analytics.maxPendingBodyHeapPercent` absent | no limit | 10% of the maximum heap | analytics-log "A limit on bodies waiting to be logged by default" |
 | `analytics.errorRows: false` | - | every row as today | analytics-log "Error rows are on by default" |
 | `401`, `413`, a relayed origin error, an interceptor call, an undecided router | no error row | unchanged | a2m "No error row for what Monitoring does not log", "One row per pass, and the passes that keep none" |
@@ -188,6 +189,8 @@ restart Core; for no body limit, set `analytics.maxPendingBodyHeapPercent: 0`. R
   after `context.respond(...)` (D1). `BaseDeploymentPostController.nextUpstream` and `handleProxyConnectionError` end in these
   helpers.
 - `BaseDeploymentPostController.isErrorRowAllowed` and its override `BaseInterceptorController.isErrorRowAllowed` (D4);
+  `RouterDecisionFlow.nextCandidateOrError` resets the refused candidate's outcome only when another candidate follows, so
+  the last refusal's row keeps its budget check, as `retryWithNextCandidate` does;
   `UrlUtil.tryDecodePath` for the decoded candidate name.
 - `BaseDeploymentPostController.handleResponseError` and `saveBrokenStreamRow` (D3); `ProxyContext.backgroundJobRecorded`,
   set and cleared in `ReplaceResponseIdFn.apply`; `BackgroundJobService.processResult` writes the job's terminal row.

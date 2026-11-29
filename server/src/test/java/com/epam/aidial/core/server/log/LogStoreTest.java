@@ -63,11 +63,11 @@ class LogStoreTest {
     void saveErrorResponseKeepsBodiesOnlyForStatusTheBodyMayCause() {
         RecordingStore store = new RecordingStore(true);
 
-        for (int status : new int[] {400, 500, 402, 403, 404, 415, 422, 429, 502, 503, 504}) {
+        for (int status : new int[] {400, 422, 500, 402, 403, 404, 415, 429, 502, 503, 504}) {
             store.saveErrorResponse(context(status));
         }
 
-        assertEquals(List.of(false, false, true, true, true, true, true, true, true, true, true),
+        assertEquals(List.of(false, false, false, true, true, true, true, true, true, true, true),
                 store.saved.stream().map(AnalyticsLogContext::isBodiesOmitted).toList());
     }
 

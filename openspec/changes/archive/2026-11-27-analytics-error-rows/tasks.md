@@ -26,7 +26,8 @@ Notes from implementing (each is also in design.md where it changes a decision):
   before, since no poller ends the pass (`ResponsesControllerTest#testBackgroundJobRecordNotSavedFinalizesThePass`). The deltas of
   `analytics-log` ("Rows without bodies for an alias pass", "Spending limits in the analytics row") and `router-deployment`
   ("Decision record") say "no row" only with the setting off. analytics-log "Spending-limit refusal on Responses" is
-  `#testResponsesNoBudget`.
+  `#testResponsesNoBudget`, and on a decided request `#testDecidedResponsesNoBudget`; "Body that is not JSON on a surface that
+  parses while it reads" is `#testBodyThatIsNotJsonOnV1ChatCompletions`.
 
 ## 0. Take back the narrow implementation
 

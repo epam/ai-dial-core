@@ -34,6 +34,9 @@ setting to `false`.
   `response.status` is the status the **client** got. No filter narrows this to one kind of failure.
 - With it on, Core also writes a row when an origin breaks a stream after its headers (a `Model` today writes none, an application
   writes none by design): the event that Core logs as `Can't send response to client`.
+- A row of an answer Core gave itself keeps its request body only for a `400`, `422` or `500`, the answers the body may have
+  caused, and not for a spending-limit refusal. `analytics.maxPendingBodyHeapPercent` defaults to `10` (absent, it meant no
+  limit), so the bodies of waiting rows are bounded, those of successful rows included.
 - **No new field.** A row uses the fields every row has: no `error` object and no origin status. A consumer tells these rows by
   their `response.status`, as it already does for a relayed `500`.
 - A pass never writes two rows. This holds by control flow, with no marker on the request: one pass ends with one answer, and
@@ -77,5 +80,7 @@ None.
   `aidial.settings.json`.
 - Operators: the setting is on by default, so after an upgrade every request that gets an error answer adds one row, with a status
   of 4xx or 5xx and no tokens, and a consumer that sums requests from the rows counts it too. During an outage of every upstream
-  that is one row per failed request. Set it to `false` to keep the rows as before.
+  that is one row per failed request. Set it to `false` to keep the rows as before. Once the bodies of waiting rows reach 10% of
+  the heap, new rows, successful ones included, are written without bodies; set `analytics.maxPendingBodyHeapPercent` to `0`
+  for no limit.
 - Dependencies: none.

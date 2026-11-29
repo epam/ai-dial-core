@@ -349,10 +349,11 @@ public class RouterDecisionFlow {
         } else {
             return error;
         }
-        if (!context.getResponse().closed()) {
+        if (!context.getResponse().closed() && (decision.hasNext() || canRedecide(decision))) {
             // as after a failed call; for an in-process call, the client's tree as it was before the first candidate,
             // not the call's tree the refused candidate may have changed. Its budget check is not the next candidate's,
-            // which may be no model at all
+            // which may be no model at all. With no candidate left the pass answers the error, and its row keeps the
+            // refused candidate's check, so a spending-limit refusal is logged as one
             resetCandidateOutcome();
             if (decision.hasNext()) {
                 log.warn("Candidate {} of router {} skipped: {}", decision.current(), decision.getRouterName(), error.getMessage());
@@ -360,12 +361,10 @@ public class RouterDecisionFlow {
                 decision.getReenter().run();
                 return null;
             }
-            if (canRedecide(decision)) {
-                log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
-                decision.fail(status, reason, false);
-                redecide(() -> answer.accept(error));
-                return null;
-            }
+            log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
+            decision.fail(status, reason, false);
+            redecide(() -> answer.accept(error));
+            return null;
         }
         return error instanceof ResourceNotFoundException
                 ? new HttpException(HttpStatus.BAD_GATEWAY, "Router %s chose an unknown deployment".formatted(decision.getRouterName()))

@@ -100,7 +100,8 @@ feature calls, its MCP proxy and routes: every answer with a status outside 200-
 - **THEN** the client gets `415` and one row is written with `response.status: "415"`
 
 #### Scenario: Body that is not JSON
-- **WHEN** `analytics.errorRows` is on and a client sends a body that is not valid JSON
+- **WHEN** `analytics.errorRows` is on and a client sends a body that is not valid JSON to
+  `/openai/deployments/{id}/chat/completions`
 - **THEN** the client gets `400` and one row is written with `response.status: "400"`
 
 #### Scenario: Other surfaces
