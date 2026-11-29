@@ -1,9 +1,7 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -13,9 +11,10 @@ import lombok.experimental.UtilityClass;
 import javax.annotation.Nullable;
 
 /**
- * The right to call a deployment, held as {@code READ} on its url in a per-request key's
- * {@code perRequestSharedResources}: the url of a resource deployment is its name, that of a config deployment the
- * platform-bucket url the config store keeps it under, {@code <type>/platform/<name>}.
+ * The right to call a deployment, which Core grants in a per-request key: the deployment's url in the key's
+ * {@code grantedDeployment}, next to {@code READ} on that url in {@code perRequestSharedResources}. The url of a
+ * resource deployment is its name, that of a config deployment the platform-bucket url the config store keeps it
+ * under, {@code <type>/platform/<name>}.
  */
 @UtilityClass
 public final class DeploymentGrants {
@@ -33,18 +32,20 @@ public final class DeploymentGrants {
         }
         ResourceTypes type = configType(config, name);
         if (type == null) {
-            return UrlUtil.encodePath(UrlUtil.decodePath(name, false));
+            // lenient, as a decoded name may hold a '%' that starts no escape
+            return UrlUtil.encodePath(UrlUtil.tryDecodePath(name));
         }
         return ResourceDescriptorFactory.fromDecoded(type, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, name).getUrl();
     }
 
     /**
-     * Whether {@code key}'s {@code perRequestSharedResources} hold {@code READ} on exactly {@code url}: a folder entry
-     * above it does not count, so that no grant opens every deployment of a type.
+     * Whether Core granted the holder of {@code key} the right to call the deployment {@code name}: a per-request key
+     * whose {@code grantedDeployment} is that deployment's url. {@code READ} on the url alone, as a share or a resource
+     * dependency writes it, is not that right.
      */
-    public boolean isGranted(ApiKeyData key, String url) {
-        PerRequestSharedData data = key.getPerRequestSharedResources().get(url);
-        return data != null && data.permissions().contains(ResourceAccessType.READ);
+    public boolean isGranted(Config config, ApiKeyData key, @Nullable String name) {
+        String granted = key.getGrantedDeployment();
+        return key.getPerRequestKey() != null && granted != null && granted.equals(urlOf(config, name));
     }
 
     @Nullable

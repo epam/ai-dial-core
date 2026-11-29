@@ -14,7 +14,7 @@ public interface AliasPass {
     Alias getAlias();
 
     /**
-     * The name of the deployment the alias forwards to, which the target pass is lent the right to call.
+     * The name of the deployment the alias forwards to, which the target pass is granted the right to call.
      */
     String getTargetName();
 

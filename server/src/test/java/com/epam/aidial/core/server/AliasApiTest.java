@@ -168,6 +168,7 @@ class AliasApiTest extends ResourceBaseTest {
         assertEquals(List.of("models/platform/gpt-4-internal"), List.copyOf(targetKey.get().getPerRequestSharedResources().keySet()));
         assertEquals(Set.of(ResourceAccessType.READ),
                 targetKey.get().getPerRequestSharedResources().get("models/platform/gpt-4-internal").permissions());
+        assertEquals("models/platform/gpt-4-internal", targetKey.get().getGrantedDeployment());
         assertFalse(ProxyUtil.convertToString(targetKey.get()).contains("lentDeployment"));
         // and the alias's name, whose roles the target's limits come from
         assertEquals("assistant", targetKey.get().getAliasName());
@@ -219,6 +220,27 @@ class AliasApiTest extends ResourceBaseTest {
             Response response = chat("closed-alias", "default-key");
             assertEquals(200, response.status(), response.body());
         }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void readShareDoesNotOpenTargetClosedToPerRequestKeys() {
+        AtomicReference<Response> nested = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/relay/chat/completions", request -> {
+                // the application's key with READ on the model's url, as a share or a resource dependency writes it
+                ApiKeyData shared = readKey(request.getHeader("api-key"));
+                shared.grant("models/platform/closed-model", ResourceAccessType.READ_ONLY);
+                apiKeyStore.assignPerRequestApiKey(shared);
+                nested.set(chat("closed-model", shared.getPerRequestKey()));
+                return TestWebServer.createResponse(200, CHAT_RESPONSE, "Content-Type", "application/json");
+            });
+
+            Response response = chat("relay-app", "power-key");
+            assertEquals(200, response.status(), response.body());
+        }
+        assertEquals(403, nested.get().status(), nested.get().body());
+        assertTrue(nested.get().body().contains("Deployment closed-model is not accessible by relay-app"), nested.get().body());
     }
 
     @Test

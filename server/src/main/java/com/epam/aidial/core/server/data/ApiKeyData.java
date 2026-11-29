@@ -13,6 +13,7 @@ import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.vertx.core.MultiMap;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -106,8 +107,14 @@ public class ApiKeyData {
     @EqualsAndHashCode.Exclude
     private List<String> callerReceivers = List.of();
     // the name of the alias whose call this key serves, recorded by the alias pass next to its grant of the target and
-    // carried on with that grant; null otherwise
+    // carried on with that grant; null otherwise. Stored only when set, as grantedDeployment is: a Core without these
+    // fields rejects a stored key that has them, so only the keys of an alias call may carry them
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     private String aliasName;
+    // the url of the deployment Core granted this key's holder the right to call (DeploymentGrants), as an alias pass
+    // grants its target; READ on that url in perRequestSharedResources from another source is not that right
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String grantedDeployment;
 
     public ApiKeyData() {
     }
@@ -154,23 +161,6 @@ public class ApiKeyData {
         String receiver = null;
         if (context.getDeployment() != null) {
             receiver = context.getDeployment().getName();
-            if (context.getDeployment() instanceof AliasPass pass) {
-                proxyApiKeyData.setLentDeployment(pass.getTargetName());
-                if (pass.isResourceTarget()) {
-                    // lets the target pass read the target resource, as access checks of resources expect
-                    proxyApiKeyData.getAttachedDeployments().put(pass.getTargetName(), new AutoSharedData(ResourceAccessType.READ_ONLY));
-                }
-            } else if (context.getDecision() == null && isLentTo(apiKeyData, receiver, context.getInitialDeployment())) {
-                // an interceptor in front of the target, and the target's own callback such as a translator's, call
-                // Core back for the same target; the lending goes with them and covers that target only. A lent
-                // router's choice is checked against the caller's own rights, so the lending stops at the decision
-                String lent = apiKeyData.getLentDeployment();
-                proxyApiKeyData.setLentDeployment(lent);
-                AutoSharedData attached = apiKeyData.getAttachedDeployments().get(lent);
-                if (attached != null) {
-                    proxyApiKeyData.getAttachedDeployments().put(lent, attached);
-                }
-            }
             proxyApiKeyData.setSourceDeployment(receiver);
         } else if (context.getRoute() != null) {
             receiver = context.getRoute().getName();
@@ -197,17 +187,17 @@ public class ApiKeyData {
             // the right to call the target, for the target pass, and the alias call it is granted by
             for (ResourceDependency dependency : pass.getTargetDependencies()) {
                 proxyApiKeyData.grant(dependency.getTarget().getUrl(), dependency.getAccess());
+                proxyApiKeyData.setGrantedDeployment(dependency.getTarget().getUrl());
             }
             proxyApiKeyData.setAliasName(pass.getAlias().getName());
-        } else if (context.getDeployment() != null && context.getDecision() == null && apiKeyData.getPerRequestKey() != null) {
+        } else if (context.getDeployment() != null && context.getDecision() == null
+                && DeploymentGrants.isGranted(context.getConfig(), apiKeyData, servedDeployment(context, receiver))) {
             // an interceptor in front of the target, and the target's own callback such as a translator's, call
             // Core back for the same target; the right to call it goes with them and covers that target only. A
             // granted router's choice is checked against the caller's own rights, so the right stops at the decision
-            String url = DeploymentGrants.urlOf(context.getConfig(), servedDeployment(context, receiver));
-            if (url != null && DeploymentGrants.isGranted(apiKeyData, url)) {
-                proxyApiKeyData.grant(url, ResourceAccessType.READ_ONLY);
-                proxyApiKeyData.setAliasName(apiKeyData.getAliasName());
-            }
+            proxyApiKeyData.grant(apiKeyData.getGrantedDeployment(), ResourceAccessType.READ_ONLY);
+            proxyApiKeyData.setGrantedDeployment(apiKeyData.getGrantedDeployment());
+            proxyApiKeyData.setAliasName(apiKeyData.getAliasName());
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
         proxyApiKeyData.setSpanId(context.getSpanId());

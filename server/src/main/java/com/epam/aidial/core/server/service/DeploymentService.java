@@ -8,7 +8,6 @@ import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
-import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ListSharedResourcesRequest;
 import com.epam.aidial.core.server.data.SharedResourcesResponse;
 import com.epam.aidial.core.server.security.AccessService;
@@ -160,14 +159,11 @@ public class DeploymentService {
     }
 
     /**
-     * Whether the request's per-request key holds the right to call {@code deployment}: {@code READ} on its url in
-     * {@code perRequestSharedResources} ({@link DeploymentGrants}), as the target pass of an alias call holds it. The
-     * key is kept by Core and sent only to Core itself.
+     * Whether Core granted the request's per-request key the right to call {@code deployment} ({@link DeploymentGrants}),
+     * as the target pass of an alias call holds it. The key is kept by Core and sent only to Core itself.
      */
     public static boolean isGranted(ProxyContext context, RoleBasedEntity deployment) {
-        ApiKeyData apiKeyData = context.getApiKeyData();
-        return apiKeyData.getPerRequestKey() != null
-                && DeploymentGrants.isGranted(apiKeyData, DeploymentGrants.urlOf(context.getConfig(), deployment.getName()));
+        return DeploymentGrants.isGranted(context.getConfig(), context.getApiKeyData(), deployment.getName());
     }
 
     /**

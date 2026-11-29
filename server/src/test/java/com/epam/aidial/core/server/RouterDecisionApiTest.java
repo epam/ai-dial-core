@@ -1704,6 +1704,7 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("strong", ProxyUtil.MAPPER.readTree(response.body()).get("model").asText());
         // the alias grants the router to its pass and the interceptor in front of it, not to the deployment it chose
         assertTrue(modelKey.get().getPerRequestSharedResources().isEmpty(), modelKey.get().getPerRequestSharedResources().toString());
+        assertNull(modelKey.get().getGrantedDeployment());
         assertNull(modelKey.get().getAliasName());
     }
 

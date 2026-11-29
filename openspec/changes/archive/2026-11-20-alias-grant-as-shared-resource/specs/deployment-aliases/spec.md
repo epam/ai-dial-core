@@ -34,12 +34,19 @@ in the target's `userRoles`, or all the caller's roles when the target has none.
   `200`
 
 ### Requirement: Grant of the target in the per-request key
-The per-request key of the target pass SHALL hold the right to call the target as `READ` on the target's url in
-`perRequestSharedResources`: the url of a resource target, or `<models|applications|toolsets|routers>/platform/<name>`
-for a config target. `READ` on a deployment's url in `perRequestSharedResources` SHALL let the key's holder call the
-deployment whatever its `userRoles` and `features.accessibleByPerRequestKey`.
+The per-request key of the target pass SHALL hold the right to call the target as the target's url in
+`grantedDeployment`, with `READ` on that url in `perRequestSharedResources`: the url of a resource target, or
+`<models|applications|toolsets|routers>/platform/<name>` for a config target. Core SHALL let the key's holder call that
+deployment whatever its `userRoles` and `features.accessibleByPerRequestKey`. `READ` on a deployment's url alone SHALL
+NOT give that right.
 
 #### Scenario: Grant in the key
 - **WHEN** a caller calls `assistant`, which targets the config model `gpt-4-internal`
-- **THEN** the per-request key the model receives has `perRequestSharedResources` `{"models/platform/gpt-4-internal": {"permissions": ["READ"]}}`
-  and no `lentDeployment`
+- **THEN** the per-request key the model receives has `grantedDeployment` `models/platform/gpt-4-internal`,
+  `perRequestSharedResources` `{"models/platform/gpt-4-internal": {"permissions": ["READ"]}}` and no `lentDeployment`
+
+#### Scenario: Read share of a deployment closed to per-request keys
+- **WHEN** `closed-model` declares `features.accessibleByPerRequestKey: false`, and `relay-app` calls it with a
+  per-request key that holds `READ` on `models/platform/closed-model` in `perRequestSharedResources` and no
+  `grantedDeployment`
+- **THEN** Core answers `403` with body `Deployment closed-model is not accessible by relay-app`

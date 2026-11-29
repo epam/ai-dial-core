@@ -22,17 +22,19 @@ The rate limits of a call through an alias come from all the caller's roles toda
   url, or `<type>/platform/<name>` for a config target (`models`, `applications`, `toolsets`, `routers`). The alias's
   `target` is turned into a resource-dependency list of one entry, and its grant baked as a resource dependency's is.
   The key no longer has `lentDeployment`; for a resource target it no longer has the `attachedDeployments` entry.
-  Next to the grant the alias pass records the alias's name, `aliasName`, which grants nothing: the target pass finds
-  the alias by it for the limits, and a router's answer reads it.
-- `READ` on a deployment's url in `perRequestSharedResources` lets the key's holder call the deployment: Core then
-  checks neither the deployment's `userRoles` nor `features.accessibleByPerRequestKey`. **Behaviour change** for keys
-  that hold such a grant from elsewhere; today none can (see the next point).
+  Next to the entry the alias pass records the target's url as `grantedDeployment`, the one deployment Core granted
+  the call of, and the alias's name, `aliasName`, which grants nothing: the target pass finds the alias by it for the
+  limits, and a router's answer reads it.
+- The key's holder may call the deployment `grantedDeployment` names: Core then checks neither the deployment's
+  `userRoles` nor `features.accessibleByPerRequestKey`, as for `lentDeployment` today. `READ` on a deployment's url
+  from another source (the per-request permission API, an application's resource dependencies) does not give that
+  right.
 - The per-request permission API refuses a url in the platform bucket with `403`: only Core grants rights on a config
-  deployment. A global reader holds `READ` on every resource, so an application it calls could otherwise pass the right
-  to call any model on to another application.
+  deployment. A global reader holds `READ` on every resource, so an application it calls could otherwise pass `READ`
+  on admin config on to another application.
 - The grant goes on, as the lending does today, to the interceptors in front of the target and to calls back for the
-  target itself, and stops at a router's decision. What goes on is `READ` on the url of the deployment the pass acts
-  for, with the key's `aliasName`.
+  target itself, and stops at a router's decision. What goes on is `grantedDeployment` and `READ` on that url, for the
+  deployment the pass acts for, with the key's `aliasName`.
 - The rate limits of the target pass of an alias call come from the caller's roles that are in the alias's
   `userRoles`. An alias without `userRoles` takes the target's limits as a direct call of the target does: the caller's
   roles in the target's `userRoles`, or all of them when the target has none. **Behaviour change**: today the target
@@ -66,9 +68,11 @@ None.
   the four controllers that check `accessibleByPerRequestKey`, `RouterDecisionFlow`), the bake of a resource
   dependency (`ResolveResourceDependenciesFn`), the per-request permission API (`PerRequestPermissionService`) and the
   limits' roles (`RateLimiter`). No config or settings change.
-- Records: the per-request key loses `lentDeployment` and gains a `perRequestSharedResources` entry and `aliasName`. A key written by
-  0.50 still decodes: Core ignores the unknown field.
+- Records: the per-request key loses `lentDeployment` and gains a `perRequestSharedResources` entry, `grantedDeployment`
+  and `aliasName`; the two strings are stored only in the keys of an alias call. A key written by 0.50 still decodes:
+  Core ignores the unknown field. The Migration Plan in design.md says what a rolling upgrade loses.
 - Motivation: issue #2285 (one record of granted access), and "Delegated link v1 — the alias cut" (10 Nov 2026), whose
-  idea of the alias target as a one-entry resource dependency this change takes. It does not take that document's
-  separate lend set and `execute` right: `READ` in `perRequestSharedResources` stands for both.
+  idea of the alias target as a one-entry resource dependency this change takes. From that document's separate lend
+  set it takes the separation of the call right from a plain `READ` share, as one string, `grantedDeployment`; it does
+  not take the `execute` right.
 - Dependencies: none open.

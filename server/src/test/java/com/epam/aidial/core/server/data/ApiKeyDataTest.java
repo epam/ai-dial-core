@@ -109,6 +109,19 @@ class ApiKeyDataTest {
         return context;
     }
 
+    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
+        Config config = new Config();
+        Model model = new Model();
+        model.setName("gpt-4");
+        config.setModels(Map.of("gpt-4", model));
+        ProxyContext context = mock(ProxyContext.class);
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.getDeployment()).thenReturn(deployment);
+        when(context.getInitialDeployment()).thenReturn(initialDeployment);
+        when(context.getConfig()).thenReturn(config);
+        return context;
+    }
+
     @Test
     void aliasPassGrantsReadOnTheResourceTarget() {
         ApiKeyData outgoing = new ApiKeyData();
@@ -116,6 +129,7 @@ class ApiKeyDataTest {
 
         assertEquals(Map.of(RESOURCE_TARGET, ResourceAccessType.READ_ONLY), permissions(outgoing));
         assertTrue(outgoing.getAttachedDeployments().isEmpty(), "the grant is in perRequestSharedResources only");
+        assertEquals(RESOURCE_TARGET, outgoing.getGrantedDeployment());
         assertEquals("res-alias", outgoing.getAliasName());
     }
 
@@ -125,6 +139,7 @@ class ApiKeyDataTest {
         ApiKeyData.initFromContext(outgoing, context(perRequestKey(), aliasPass("model-alias", MODEL_URL), null));
 
         assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(outgoing));
+        assertEquals(MODEL_URL, outgoing.getGrantedDeployment());
     }
 
     @Test
@@ -153,12 +168,14 @@ class ApiKeyDataTest {
             ApiKeyData outgoing = new ApiKeyData();
             ApiKeyData.initFromContext(outgoing, context(incoming, interceptor, initialDeployment));
             assertEquals(Map.of(RESOURCE_TARGET, ResourceAccessType.READ_ONLY), permissions(outgoing), initialDeployment);
+            assertEquals(RESOURCE_TARGET, outgoing.getGrantedDeployment(), initialDeployment);
             assertEquals("assistant", outgoing.getAliasName(), initialDeployment);
         }
 
         ApiKeyData unrelated = new ApiKeyData();
         ApiKeyData.initFromContext(unrelated, context(incoming, interceptor, "applications/bucket/other"));
         assertTrue(unrelated.getPerRequestSharedResources().isEmpty(), "the grant covers the target only");
+        assertNull(unrelated.getGrantedDeployment());
         assertNull(unrelated.getAliasName());
     }
 
@@ -185,7 +202,36 @@ class ApiKeyDataTest {
         ApiKeyData.initFromContext(outgoing, context(incoming, target, null));
 
         assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(outgoing));
+        assertEquals(MODEL_URL, outgoing.getGrantedDeployment());
         assertEquals("assistant", outgoing.getAliasName());
+    }
+
+    @Test
+    void readShareOfTheServedDeploymentIsNotCarriedAsGrant() {
+        // the key of an alias call for another target, with READ on this deployment's url from a share or a resource dependency
+        ApiKeyData incoming = grantedKey(RESOURCE_TARGET);
+        incoming.grant(MODEL_URL, ResourceAccessType.READ_ONLY);
+        Model served = new Model();
+        served.setName("gpt-4");
+
+        ApiKeyData outgoing = new ApiKeyData();
+        ApiKeyData.initFromContext(outgoing, context(incoming, served, null));
+
+        assertTrue(outgoing.getPerRequestSharedResources().isEmpty());
+        assertNull(outgoing.getGrantedDeployment());
+        assertNull(outgoing.getAliasName());
+    }
+
+    @Test
+    void aliasFieldsAreStoredOnlyForAnAliasCall() {
+        // a Core without the fields rejects a stored key that has them, so the key of any other call must not
+        String plain = ProxyUtil.convertToString(perRequestKey());
+        assertFalse(plain.contains("aliasName"), plain);
+        assertFalse(plain.contains("grantedDeployment"), plain);
+
+        ApiKeyData decoded = ProxyUtil.convertToObject(ProxyUtil.convertToString(grantedKey(MODEL_URL)), ApiKeyData.class);
+        assertEquals("assistant", decoded.getAliasName());
+        assertEquals(MODEL_URL, decoded.getGrantedDeployment());
     }
 
     @Test
@@ -213,6 +259,7 @@ class ApiKeyDataTest {
     private static ApiKeyData grantedKey(String url) {
         ApiKeyData apiKeyData = perRequestKey();
         apiKeyData.grant(url, ResourceAccessType.READ_ONLY);
+        apiKeyData.setGrantedDeployment(url);
         apiKeyData.setAliasName("assistant");
         return apiKeyData;
     }
@@ -237,19 +284,6 @@ class ApiKeyDataTest {
         alias.setUserRoles(Set.of("default-user"));
         when(((AliasPass) pass).getAlias()).thenReturn(alias);
         return pass;
-    }
-
-    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
-        Config config = new Config();
-        Model model = new Model();
-        model.setName("gpt-4");
-        config.setModels(Map.of("gpt-4", model));
-        ProxyContext context = mock(ProxyContext.class);
-        when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(context.getDeployment()).thenReturn(deployment);
-        when(context.getInitialDeployment()).thenReturn(initialDeployment);
-        when(context.getConfig()).thenReturn(config);
-        return context;
     }
 
     @Test

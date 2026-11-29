@@ -49,8 +49,8 @@ public class PerRequestPermissionService {
         for (ResourcePermission resourcePermission : resourcePermissions) {
             ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(resourcePermission.getUrl(), encryptionService);
             if (ResourceDescriptor.PLATFORM_BUCKET.equals(resource.getBucketName())) {
-                // READ on a config deployment's url is the right to call it (DeploymentGrants), which only Core grants: a
-                // global reader holds READ on every resource, and could otherwise pass the right to call any model on
+                // only Core grants rights on the platform bucket, which holds admin config: a global reader holds READ on
+                // every resource, and its application could otherwise pass it on to another one
                 throw new PermissionDeniedException("Access to resource is forbidden: " + resourcePermission.getUrl());
             }
             Set<ResourceAccessType> expected = resourcePermission.getPermissions();
