@@ -1,0 +1,77 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Limits of a call through an alias
+The limits of the target pass of an alias call SHALL be those of the caller's roles that are in the alias's
+`userRoles`. For an alias without `userRoles` they SHALL be those a direct call of the target has: the caller's roles
+in the target's `userRoles`, or all the caller's roles when the target has none. For an alias that a router granted
+they SHALL be those of router-deployment "Limits of a granted candidate".
+
+#### Scenario: Limit of a role the alias does not admit
+- **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
+  `gpt-4-internal`, and `plain-alias-v1`, which targets `gpt-4-internal`, admits `default-user` only
+- **THEN** the limit of `limited-user` does not apply: a call of `plain-alias-v1` after the limit is used up answers
+  `200`
+
+#### Scenario: Limits through an alias without userRoles
+- **WHEN** a caller has the roles `power-user` and `limited-user`, `limited-user` has a `day` token limit for
+  `gpt-4-internal`, whose `userRoles` are `power-user`, and `inherited-alias`, which targets it, has no `userRoles`
+- **THEN** the limit of `limited-user` does not apply: a call of `inherited-alias` after the limit is used up answers
+  `200`
+
+### Requirement: Alias name in the per-request key
+The per-request key of the target pass SHALL record as `aliasName` the alias's name, or, for an alias that a router
+granted behind an alias with `userRoles`, that alias's name. A key the grant goes on to, for an interceptor in front of
+the target or a call back for it, SHALL carry the same `aliasName`; a key without a grant SHALL have none. The name
+grants nothing: the limits of the target pass SHALL come from the roles of the alias it names, as it is when that
+pass runs.
+
+#### Scenario: Alias name in the key
+- **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
+- **THEN** the per-request key the model receives has `aliasName` `assistant`
+
+#### Scenario: Limits of a stored alias
+- **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
+  `gpt-4-internal`, and the stored aliases `aliases/public/both-v1` and `aliases/public/plain-v1` target it, `both-v1`
+  admitting both roles and `plain-v1` `default-user` only
+- **THEN** after the limit is used up a call of `both-v1` answers `429` and a call of `plain-v1` answers `200`
+
+#### Scenario: No alias name past a router's decision
+- **WHEN** an alias targets a router, and the router chooses `gpt-4`, which its `grants` does not name
+- **THEN** the per-request key `gpt-4` receives has no grant and no `aliasName`
+
+#### Scenario: Alias name past a granted candidate
+- **WHEN** `front` targets `routers/r-hidden`, and `r-hidden` grants and chooses `hidden-alias`, which targets
+  `hidden-model`
+- **THEN** the per-request key `hidden-model` receives has `grantedDeployment` `models/platform/hidden-model` and
+  `aliasName` `front`
+
+### Requirement: Alias to a router
+A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the
+target pass: the router decides in decision mode, or receives the request in the other modes. The alias SHALL grant
+the caller the right to call the router only; a deployment the router chooses SHALL be served as on a direct call of
+the router: by the router's own grant (router-deployment "Granted candidates"), or else checked against the caller's
+own rights.
+
+#### Scenario: Decision through an alias
+- **WHEN** `strong` targets `routers/r1`, `r1` is in decision mode and answers `{"candidates": ["gpt-4"]}`, and a
+  caller who may call `strong` and `gpt-4` but not `r1` sends a chat completion to `strong`
+- **THEN** the answer is `200` with the answer of `gpt-4`, and the same caller gets `403` from `r1` directly
+
+#### Scenario: Chosen deployment the caller may not call
+- **WHEN** the same call is made by a caller who may call `strong` but not `gpt-4`, `gpt-4` is the only candidate and
+  `r1` does not grant it
+- **THEN** the candidate is skipped with reason `forbidden`, as on a direct call of `r1`
+
+#### Scenario: Chosen deployment the router grants
+- **WHEN** `front` targets `routers/r-hidden`, `r-hidden` grants `hidden-model` and answers
+  `{"candidates": ["hidden-model"]}`, and a caller who may call `front` but not `hidden-model` sends a chat completion
+  to `front`
+- **THEN** the answer is `200` with the answer of `hidden-model`
+
+#### Scenario: Messages through an alias
+- **WHEN** a client sends `POST /anthropic/v1/messages` with `"model": "strong"` and `r1` answers
+  `{"candidates": ["claude"]}`
+- **THEN** `claude` receives the request and the client receives its answer
+
