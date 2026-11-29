@@ -5,8 +5,8 @@
 An alias lets its callers call its target without rights on the target. Core records that right in the per-request
 key the alias pass gives the target pass, in a field of its own, `lentDeployment`: one deployment name. Next to it the
 key already has a general record of what its holder may use, `perRequestSharedResources`: resource urls with the
-rights on each. The same key so has two records of granted access, read by different code, and the lending is not a
-resource right that the listing, the access checks and the resource-dependencies machinery know.
+rights on each. The lending is so not a resource right that the listing, the access checks and the
+resource-dependencies machinery know, and a resource target needs an `attachedDeployments` entry next to it to be read.
 
 A config deployment has a resource url of its own: the platform bucket of its type, `models/platform/gpt-4` for the
 model `gpt-4`, as the config store already names it. With that url the alias's right fits the general record: the
@@ -69,10 +69,15 @@ None.
   dependency (`ResolveResourceDependenciesFn`), the per-request permission API (`PerRequestPermissionService`) and the
   limits' roles (`RateLimiter`). No config or settings change.
 - Records: the per-request key loses `lentDeployment` and gains a `perRequestSharedResources` entry, `grantedDeployment`
-  and `aliasName`; the two strings are stored only in the keys of an alias call. A key written by 0.50 still decodes:
-  Core ignores the unknown field. The Migration Plan in design.md says what a rolling upgrade loses.
-- Motivation: issue #2285 (one record of granted access), and "Delegated link v1 — the alias cut" (10 Nov 2026), whose
+  and `aliasName`; the two strings are stored only in the keys of an alias call. A key written by 0.50 or 0.51 still
+  decodes: Core ignores the unknown field. The Migration Plan in design.md says what a rolling upgrade loses.
+- Motivation: issue #2285. Of its points this change takes the move of the alias's grant into
+  `perRequestSharedResources`; it marks the grant by `grantedDeployment` in the key, not by a flag on the entry, and
+  leaves out the fallback for a key written with `lentDeployment`. And "Delegated link v1 — the alias cut" (10 Nov 2026), whose
   idea of the alias target as a one-entry resource dependency this change takes. From that document's separate lend
   set it takes the separation of the call right from a plain `READ` share, as one string, `grantedDeployment`; it does
   not take the `execute` right.
+- Supersedes: deployment-alias-config "Granting the target" (the record of the grant) and "Limits of the target pass"
+  (all the caller's roles for a lent call); alias-router-target decision 4, in where the alias's name comes from (the
+  key's `aliasName`, not the execution path).
 - Dependencies: none open.

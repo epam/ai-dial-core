@@ -31,13 +31,8 @@
 - `ConsentServiceTest` has five failures on this machine, the same on `development`: the expected JSON has `\n` line
   ends and the pretty printer writes `\r\n` on Windows.
 - `npx -y @fission-ai/openspec@1.14.3 validate alias-grant-as-shared-resource --strict`: valid.
-- After the merge of `development` and the review round, 2026-11-29, JDK 25: `./gradlew checkstyleMain checkstyleTest`
-  pass. `ApiKeyDataTest`, `DeploymentServiceGrantTest`, `DeploymentServiceTest`, `AccessServiceTest`,
-  `AliasServiceTest`, `AliasPassesTest`, `RateLimiterTest`, `ResolveResourceDependenciesFnTest`,
-  `DeploymentPostControllerTest`, `AliasApiTest`, `AliasPublicApiTest`, `AliasInProcessApiTest`,
-  `AliasPlatformApiTest`, `PerRequestPermissionsApiTest`, `RouterDecisionApiTest`, and the classes matching
-  `*Interceptor*`, `*EmbeddedCall*`, `*ApiKeyStore*`, `*PerRequest*`, `*McpProxy*`, `*ResourceDependenc*`,
-  `*ConsentApiTest`, `*RouterDecision*`: all pass.
+- `./gradlew checkstyleMain checkstyleTest`, JDK 25: pass. `DeploymentServiceTest`, `DeploymentPostControllerTest` and
+  `AliasPlatformApiTest`: pass.
 - `AliasApiTest.readShareDoesNotOpenTargetClosedToPerRequestKeys` and
   `DeploymentServiceGrantTest.readEntryAloneIsNotTheRightToCall` fail with `DeploymentGrants.isGranted` reading a
   `READ` entry in place of `grantedDeployment` (`400` instead of `403`).

@@ -21,8 +21,10 @@
 - [x] 1.7 `AliasApiTest.readShareDoesNotOpenTargetClosedToPerRequestKeys` for "Read share of a deployment closed to
   per-request keys"; `targetPassCarriesTheCallChain` and `RouterDecisionApiTest` assert `grantedDeployment`.
   `DeploymentServiceGrantTest`: `READ` alone is not the right to call, and each branch of `DeploymentGrants.urlOf`.
-  `ApiKeyDataTest`: a `READ` share of the served deployment is not carried as a grant, and `aliasName` and
-  `grantedDeployment` are stored only for an alias call.
+  `ApiKeyDataTest`: a `READ` share of the served deployment is not carried as a grant, `aliasName` and
+  `grantedDeployment` are stored only for an alias call, and an interceptor's hop finds the grant by a decoded name
+  that holds a `%`. `AliasApiTest.aliasWithoutUserRolesTakesTheLimitsOfTheTargetRoles` for "Limits through an alias
+  without userRoles" (fixture key `power-limited-key`).
 
 ## 2. Grant in `perRequestSharedResources`
 

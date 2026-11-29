@@ -33,6 +33,12 @@ in the target's `userRoles`, or all the caller's roles when the target has none.
 - **THEN** the limit of `limited-user` does not apply: a call of `plain-alias-v1` after the limit is used up answers
   `200`
 
+#### Scenario: Limits through an alias without userRoles
+- **WHEN** a caller has the roles `power-user` and `limited-user`, `limited-user` has a `day` token limit for
+  `gpt-4-internal`, whose `userRoles` are `power-user`, and `inherited-alias`, which targets it, has no `userRoles`
+- **THEN** the limit of `limited-user` does not apply: a call of `inherited-alias` after the limit is used up answers
+  `200`
+
 ### Requirement: Grant of the target in the per-request key
 The per-request key of the target pass SHALL hold the right to call the target as the target's url in
 `grantedDeployment`, with `READ` on that url in `perRequestSharedResources`: the url of a resource target, or

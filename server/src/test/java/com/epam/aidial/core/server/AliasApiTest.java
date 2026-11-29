@@ -212,6 +212,24 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    @SneakyThrows
+    void aliasWithoutUserRolesTakesTheLimitsOfTheTargetRoles() {
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/openai/deployments/gpt-4/chat/completions", 200, CHAT_RESPONSE,
+                    "Content-Type", "application/json");
+
+            // limited-user's limit of 1 token for gpt-4-internal is used up by the first call through assistant
+            assertEquals(200, chat("assistant", "power-limited-key").status());
+            Thread.sleep(1000); // usage is saved after the answer
+            assertEquals(429, chat("assistant", "power-limited-key").status());
+            // inherited-alias has no userRoles: of the caller's roles only power-user is in the target's userRoles
+            Response throughInherited = chat("inherited-alias", "power-limited-key");
+            assertEquals(200, throughInherited.status(), throughInherited.body());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void targetClosedToPerRequestKeysStillServesTheAlias() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/closed/chat/completions", 200, CHAT_RESPONSE,

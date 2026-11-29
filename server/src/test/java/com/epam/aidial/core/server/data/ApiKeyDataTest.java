@@ -163,14 +163,20 @@ class ApiKeyDataTest {
         Interceptor interceptor = new Interceptor();
         interceptor.setName("interceptor");
 
-        // chat completions name the chain's deployment by its encoded url, deployments POST by the decoded one
-        for (String initialDeployment : List.of(RESOURCE_TARGET, "applications/bucket/my app")) {
+        // chat completions name the chain's deployment by its encoded url, deployments POST by the decoded one, which may
+        // hold a '%' that starts no escape, or one that reads as an escape
+        Map<String, String> grantedByInitialDeployment = Map.of(
+                RESOURCE_TARGET, RESOURCE_TARGET,
+                "applications/bucket/my app", RESOURCE_TARGET,
+                "applications/bucket/50% off", "applications/bucket/50%25%20off",
+                "applications/bucket/50%faster", "applications/bucket/50%25faster");
+        grantedByInitialDeployment.forEach((initialDeployment, granted) -> {
             ApiKeyData outgoing = new ApiKeyData();
-            ApiKeyData.initFromContext(outgoing, context(incoming, interceptor, initialDeployment));
-            assertEquals(Map.of(RESOURCE_TARGET, ResourceAccessType.READ_ONLY), permissions(outgoing), initialDeployment);
-            assertEquals(RESOURCE_TARGET, outgoing.getGrantedDeployment(), initialDeployment);
+            ApiKeyData.initFromContext(outgoing, context(grantedKey(granted), interceptor, initialDeployment));
+            assertEquals(Map.of(granted, ResourceAccessType.READ_ONLY), permissions(outgoing), initialDeployment);
+            assertEquals(granted, outgoing.getGrantedDeployment(), initialDeployment);
             assertEquals("assistant", outgoing.getAliasName(), initialDeployment);
-        }
+        });
 
         ApiKeyData unrelated = new ApiKeyData();
         ApiKeyData.initFromContext(unrelated, context(incoming, interceptor, "applications/bucket/other"));
@@ -302,12 +308,15 @@ class ApiKeyDataTest {
     @Test
     void initFromContextDoesNotCopyTheFlag() {
         // the target pass hands its call on, to an interceptor in front of it or as its own callback
-        ApiKeyData aliasKey = perRequestKey();
+        ApiKeyData aliasKey = grantedKey(MODEL_URL);
         aliasKey.setMadeByAliasPass(true);
+        Model target = new Model();
+        target.setName("gpt-4");
 
         ApiKeyData key = new ApiKeyData();
-        ApiKeyData.initFromContext(key, context(aliasKey, aliasPass("res-alias", RESOURCE_TARGET), null));
+        ApiKeyData.initFromContext(key, context(aliasKey, target, null));
 
+        assertEquals(MODEL_URL, key.getGrantedDeployment());
         assertFalse(key.isMadeByAliasPass());
     }
 }

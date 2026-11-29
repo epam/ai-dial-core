@@ -159,8 +159,7 @@ public class DeploymentService {
     }
 
     /**
-     * Whether Core granted the request's per-request key the right to call {@code deployment} ({@link DeploymentGrants}),
-     * as the target pass of an alias call holds it. The key is kept by Core and sent only to Core itself.
+     * Whether Core granted the request's per-request key the right to call {@code deployment}, see {@link DeploymentGrants}.
      */
     public static boolean isGranted(ProxyContext context, RoleBasedEntity deployment) {
         return DeploymentGrants.isGranted(context.getConfig(), context.getApiKeyData(), deployment.getName());

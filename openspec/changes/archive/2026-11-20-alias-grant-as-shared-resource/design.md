@@ -62,10 +62,11 @@ the grant.
 An interceptor's hop acts for the deployment its chain is in front of, the initial deployment; any other pass acts for
 its own deployment, the target pass and a call back for the target among them. When the incoming key's
 `grantedDeployment` is that deployment's url, the minted key gets it, `READ` on it and the incoming `aliasName`; a
-router's decision still stops all three. The url is worked out once (`DeploymentGrants.urlOf`), and only for a key that
-has a `grantedDeployment`: the platform url of a config name, or else the resource url, decoded and encoded again, as
-the initial deployment is a deployment's encoded name on chat completions and Responses, and the decoded id from the
-path on deployments POST. The decoding is lenient: a decoded id may hold a `%` that starts no escape.
+router's decision still stops all three. A config deployment is matched by its platform url
+(`DeploymentGrants.urlOf`), a resource deployment by its name, the encoded url, and only for a key that has a
+`grantedDeployment`. The initial deployment is a deployment's name on chat completions and Responses, and the decoded
+id from the path on deployments POST, so an interceptor's hop tries the initial deployment as it is and encoded.
+Nothing is decoded: a decoded id may hold a `%`, which decoding would read as an escape or fail on.
 
 **Rejected: trying the receiver's url, the initial deployment's and its encoded form in turn** - the pass's kind
 already says which deployment it acts for, and a pass of another deployment would get the grant of the initial one.
@@ -96,6 +97,13 @@ to learn what the alias pass already knew.
 **Rejected: reading the alias in `RateLimiter`** - the limiter runs on the caller's thread, and a stored alias needs a
 storage read.
 
+### D8. The key ignores fields it does not know
+`ApiKeyData` decodes a stored key with unknown fields ignored, so a node reads a key another Core version wrote: a
+0.50 or 0.51 node still writes `lentDeployment`, which this change drops, and a later change may add a field.
+
+**Rejected: strict decoding, as today** - a node refuses every request whose key has a field it does not know, as a
+0.50 or 0.51 node does with `aliasName`.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -103,6 +111,7 @@ storage read.
 | Record of an alias's grant | `lentDeployment`, and `attachedDeployments` `READ` for a resource target | `grantedDeployment` with the target's url, and `READ` on it in `perRequestSharedResources` | deployment-aliases "Grant of the target in the per-request key" |
 | Limits of the target pass | all the caller's roles | the caller's roles in the alias's `userRoles`; the target's rule for an alias without them | deployment-aliases "Limits of a call through an alias" |
 | `READ` on a deployment's url from the per-request permission API | a global reader may pass on a platform url; for a resource deployment it lets the receiver read it | a platform url is refused; a resource deployment as today | resource-access-control "Grant per-request permissions" |
+| A stored key with a field Core does not know | the key does not decode, and the request fails | the field is ignored | none: decoding of a stored key is in no spec |
 | `list` with `{"with":"ME"}` in the target pass | does not show the alias's grant | shows `READ` on the target's url | resource-access-control "Revoke and list per-request permissions" (unchanged text) |
 
 ## Effect per request
@@ -117,6 +126,9 @@ No other request changes. The stored alias lookup is exercised by the stored ali
 
 ## Risks / Trade-offs
 
+- A node of this version ignores a key field a later version adds, also one that narrows the holder's rights, and
+  the per-request permission API, which decodes and rewrites the key on `grant` and `revoke`, drops it. A change that
+  adds such a field has to count on nodes of this version.
 - The alias's `userRoles` are read when the target pass runs: a change of the alias during the call applies to its
   target pass, and an alias deleted meanwhile gives the target's own rule.
 
@@ -133,8 +145,7 @@ back for the target answers `403` to a caller without a role on the target.
 - Key and grant: `ApiKeyData.java:initFromContext`, `ApiKeyData.java:sharePerRequestPermissions`, new
   `ApiKeyData.java:grant`; the merge it takes from `ResolveResourceDependenciesFn.java:bakeGrant`.
 - Url of a deployment: new `DeploymentGrants.java:urlOf`; config maps as `AliasTargets.java:resolve` reads them;
-  `ResourceDescriptorFactory.java:fromDecoded` with `ResourceDescriptor.PLATFORM_BUCKET`; `UrlUtil.java:tryDecodePath`,
-  `UrlUtil.java:encodePath`. The initial deployment: `ChatCompletionsController.java:dispatch`,
+  `ResourceDescriptorFactory.java:fromDecoded` with `ResourceDescriptor.PLATFORM_BUCKET`; `UrlUtil.java:encodePath`. The initial deployment: `ChatCompletionsController.java:dispatch`,
   `DeploymentPostController.java:handleDeployment`, `BaseInterceptorController.java:handle`.
 - Alias pass: `AliasService.java:toPass`, `AliasPasses.java:build`, `AliasPass.java`, `AliasApplicationPass.java`,
   `AliasToolSetPass.java`; `ResourceDependency.java`.

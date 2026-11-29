@@ -56,13 +56,15 @@ class DeploymentServiceGrantTest {
     }
 
     @Test
-    void resourceDeploymentIsGrantedByItsUrl() {
-        Model target = model("applications/bucket/my%20app");
+    void resourceDeploymentIsGrantedByItsName() {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         apiKeyData.setGrantedDeployment("applications/bucket/my%20app");
+        ProxyContext context = context(apiKeyData);
 
-        assertTrue(DeploymentService.isGranted(context(apiKeyData), target));
+        assertTrue(DeploymentService.isGranted(context, model("applications/bucket/my%20app")));
+        assertFalse(DeploymentService.isGranted(context, model("applications/bucket/my app")), "its name is the encoded url");
+        assertFalse(DeploymentService.isGranted(context, model("applications/bucket/other")));
     }
 
     @Test
@@ -82,17 +84,7 @@ class DeploymentServiceGrantTest {
         assertEquals("interceptors/platform/i", DeploymentGrants.urlOf(config, "i"));
         assertEquals("aliases/platform/al", DeploymentGrants.urlOf(config, "al"));
         assertNull(DeploymentGrants.urlOf(config, null));
-    }
-
-    @Test
-    void urlOfResourceDeploymentIsItsEncodedUrl() {
-        Config config = new Config();
-
-        // a resource deployment is named by its encoded url; the deployments-POST path names it by the decoded one
-        assertEquals("applications/bucket/my%20app", DeploymentGrants.urlOf(config, "applications/bucket/my%20app"));
-        assertEquals("applications/bucket/my%20app", DeploymentGrants.urlOf(config, "applications/bucket/my app"));
-        assertEquals("applications/bucket/50%25%20off", DeploymentGrants.urlOf(config, "applications/bucket/50% off"),
-                "a decoded name with a '%' that starts no escape");
+        assertNull(DeploymentGrants.urlOf(config, "applications/bucket/app"), "a resource deployment has no platform url");
     }
 
     private static Model model(String name) {

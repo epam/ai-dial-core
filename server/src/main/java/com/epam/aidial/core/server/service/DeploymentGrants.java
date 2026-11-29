@@ -5,7 +5,6 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
-import com.epam.aidial.core.storage.util.UrlUtil;
 import lombok.experimental.UtilityClass;
 
 import javax.annotation.Nullable;
@@ -20,32 +19,27 @@ import javax.annotation.Nullable;
 public final class DeploymentGrants {
 
     /**
-     * The url a grant on the deployment {@code name} is held under: {@code <type>/platform/<name>} when the config has a
-     * deployment of that name, and otherwise the resource url, encoded: a resource deployment is named by its encoded
-     * url, and a request may name it by its decoded url (the deployments-POST path does), so both give the same url.
-     * Null for a null name.
+     * The url a grant on the config deployment {@code name} is held under, {@code <type>/platform/<name>}; null when
+     * the config has no deployment of that name.
      */
     @Nullable
     public String urlOf(Config config, @Nullable String name) {
-        if (name == null) {
-            return null;
-        }
-        ResourceTypes type = configType(config, name);
-        if (type == null) {
-            // lenient, as a decoded name may hold a '%' that starts no escape
-            return UrlUtil.encodePath(UrlUtil.tryDecodePath(name));
-        }
-        return ResourceDescriptorFactory.fromDecoded(type, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, name).getUrl();
+        ResourceTypes type = name == null ? null : configType(config, name);
+        return type == null ? null
+                : ResourceDescriptorFactory.fromDecoded(type, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, name).getUrl();
     }
 
     /**
-     * Whether Core granted the holder of {@code key} the right to call the deployment {@code name}: a per-request key
-     * whose {@code grantedDeployment} is that deployment's url. {@code READ} on the url alone, as a share or a resource
-     * dependency writes it, is not that right.
+     * Whether Core granted the holder of {@code key} the right to call the deployment named {@code name}: a per-request
+     * key whose {@code grantedDeployment} is its url. {@code READ} on the url alone, from a share, is not that right.
      */
     public boolean isGranted(Config config, ApiKeyData key, @Nullable String name) {
         String granted = key.getGrantedDeployment();
-        return key.getPerRequestKey() != null && granted != null && granted.equals(urlOf(config, name));
+        if (key.getPerRequestKey() == null || granted == null || name == null) {
+            return false;
+        }
+        String platformUrl = urlOf(config, name);
+        return granted.equals(platformUrl == null ? name : platformUrl);
     }
 
     @Nullable

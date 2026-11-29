@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.service.DeploymentGrants;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -27,7 +28,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
-import javax.annotation.Nullable;
 
 /**
  * The container keeps data associated with API key.
@@ -190,8 +190,7 @@ public class ApiKeyData {
                 proxyApiKeyData.setGrantedDeployment(dependency.getTarget().getUrl());
             }
             proxyApiKeyData.setAliasName(pass.getAlias().getName());
-        } else if (context.getDeployment() != null && context.getDecision() == null
-                && DeploymentGrants.isGranted(context.getConfig(), apiKeyData, servedDeployment(context, receiver))) {
+        } else if (context.getDeployment() != null && context.getDecision() == null && isServedDeploymentGranted(apiKeyData, context, receiver)) {
             // an interceptor in front of the target, and the target's own callback such as a translator's, call
             // Core back for the same target; the right to call it goes with them and covers that target only. A
             // granted router's choice is checked against the caller's own rights, so the right stops at the decision
@@ -216,12 +215,16 @@ public class ApiKeyData {
     }
 
     /**
-     * The deployment the pass acts for: for an interceptor's hop, the deployment its chain is in front of; for any other
-     * pass, its own deployment {@code receiver}.
+     * Whether {@code key} holds the grant of the deployment the pass acts for: its own deployment {@code receiver}, or
+     * for an interceptor's hop the deployment its chain is in front of, which deployments POST names by its decoded url.
      */
-    @Nullable
-    private static String servedDeployment(ProxyContext context, @Nullable String receiver) {
-        return context.getDeployment() instanceof Interceptor ? context.getInitialDeployment() : receiver;
+    private static boolean isServedDeploymentGranted(ApiKeyData key, ProxyContext context, String receiver) {
+        if (!(context.getDeployment() instanceof Interceptor)) {
+            return DeploymentGrants.isGranted(context.getConfig(), key, receiver);
+        }
+        String initial = context.getInitialDeployment();
+        return DeploymentGrants.isGranted(context.getConfig(), key, initial)
+                || DeploymentGrants.isGranted(context.getConfig(), key, UrlUtil.encodePath(initial));
     }
 
     private static void sharePerRequestPermissions(ApiKeyData proxyApiKeyData, Map<String, Map<String, PerRequestSharedData>> receivers,

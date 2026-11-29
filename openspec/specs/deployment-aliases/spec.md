@@ -173,6 +173,12 @@ in the target's `userRoles`, or all the caller's roles when the target has none.
 - **THEN** the limit of `limited-user` does not apply: a call of `plain-alias-v1` after the limit is used up answers
   `200`
 
+#### Scenario: Limits through an alias without userRoles
+- **WHEN** a caller has the roles `power-user` and `limited-user`, `limited-user` has a `day` token limit for
+  `gpt-4-internal`, whose `userRoles` are `power-user`, and `inherited-alias`, which targets it, has no `userRoles`
+- **THEN** the limit of `limited-user` does not apply: a call of `inherited-alias` after the limit is used up answers
+  `200`
+
 ### Requirement: The alias relays the target's answer
 Core SHALL answer an alias call with the status and body of the target pass, SHALL NOT retry the target pass, and SHALL NOT let the status of one call affect other calls of the alias. The one exception is the no-budget refusal on `POST /openai/v1/responses`, `POST /openai/responses` and `POST /anthropic/v1/messages`, which the requirement "No budget through an alias" in `spend-limit-reporting` states.
 
