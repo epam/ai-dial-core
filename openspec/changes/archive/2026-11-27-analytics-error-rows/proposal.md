@@ -50,13 +50,13 @@ setting to `false`.
 None.
 
 ### Modified Capabilities
-- `app-to-model-accounting`: "Passes without an analytics row" and "Client gone from an application" gain the exceptions the
-  setting makes (their text and scenarios stay for the setting off); new requirements say which answers and breaks write a row
-  with the setting on, and which passes never do.
+- `app-to-model-accounting`: "Passes without an analytics row" keeps only the interceptor, and "Client gone from an
+  application" leaves its row to the new requirements, which say which answers and breaks write a row and which passes never
+  do; the setting-off behaviour is their "Setting off" scenarios.
 - `analytics-log`: new requirements for the `analytics.errorRows` setting and for the fields of these rows; "Rows without bodies
-  for an alias pass" and "Spending limits in the analytics row" say that a refusal writes no row only with the setting off.
-- `router-deployment`: "Decision record" says that only the router row is written when every candidate fails only with the
-  setting off.
+  for an alias pass" logs a refusing target as a direct call, and in "Spending limits in the analytics row" a refusal's row
+  carries the outcome.
+- `router-deployment`: "Decision record" no longer says the router row is the only row when every candidate fails.
 
 ## Out of scope
 

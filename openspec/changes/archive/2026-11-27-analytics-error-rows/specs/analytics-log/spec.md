@@ -26,7 +26,7 @@ whatever the backlog.
 Core SHALL write the row of an alias pass without `request.body`, `response.body` and `assembled_response`, and with
 every other field, whatever the key, the interface and whether the target pass runs in process. The row of the
 alias's target pass SHALL carry its bodies as "Bodies in the analytics row" says; a target pass that refuses the call
-before its origin writes no row unless `analytics.errorRows` is on, as on a direct call.
+before its origin is logged as on a direct call.
 
 #### Scenario: Messages through an alias
 - **WHEN** a caller with a key that is not `secured` sends `/anthropic/v1/messages` with `model: multi-alias`, and
@@ -68,8 +68,8 @@ when every such budget is used up.
 - **THEN** the call succeeds and its row has `spending_limits` with `outcome` `exhausted`
 
 #### Scenario: Every budget used up in enforce mode
-- **WHEN** `spendingLimits.mode` is `enforce`, `analytics.errorRows` is off and the caller's only budget is used up
-- **THEN** Core refuses the call with 429 and writes no row for it
+- **WHEN** `spendingLimits.mode` is `enforce` and the caller's only budget is used up
+- **THEN** Core refuses the call with 429, and the model's row has `spending_limits` with `outcome` `exhausted`
 
 ## ADDED Requirements
 
@@ -97,29 +97,29 @@ no field that other rows lack. A row of an answer Core gave itself SHALL have no
 then `response.body` SHALL be empty. A broken relay's row SHALL keep its `request.body`.
 
 #### Scenario: Refusal
-- **WHEN** `analytics.errorRows` is on and a key that is not `secured` is refused with `403` on
+- **WHEN** a key that is not `secured` is refused with `403` on
   `/openai/deployments/{id}/chat/completions`
 - **THEN** the row has `response.status: "403"` and `trace`, and has no `request.body`, `response.body`,
   `token_usage` or `error` member
 
 #### Scenario: Upstreams used up
-- **WHEN** `analytics.errorRows` is on and a model's only upstream answers `503` with `maxRetryAttempts` 1
+- **WHEN** a model's only upstream answers `503` with `maxRetryAttempts` 1
 - **THEN** the client gets `502` and its row has no `request.body` or `response.body`
 
 #### Scenario: Body that is not JSON
-- **WHEN** `analytics.errorRows` is on and a client sends a body that is not valid JSON to
+- **WHEN** a client sends a body that is not valid JSON to
   `/openai/deployments/{id}/chat/completions`
 - **THEN** the client gets `400` and its row has the `request.body` field and an empty `response.body`
 
 #### Scenario: Body that is not JSON on a surface that parses while it reads
-- **WHEN** `analytics.errorRows` is on and a client sends a body that is not valid JSON to `/openai/v1/chat/completions`
+- **WHEN** a client sends a body that is not valid JSON to `/openai/v1/chat/completions`
 - **THEN** the client gets `422` and its row has the `request.body` field and an empty `response.body`
 
 #### Scenario: Spending-limit refusal on Responses
-- **WHEN** `analytics.errorRows` is on, `spendingLimits.mode` is `enforce`, a caller has no budget, and it calls
+- **WHEN** `spendingLimits.mode` is `enforce`, a caller has no budget, and it calls
   `/openai/v1/responses`
 - **THEN** the client gets `400` and its row has no `request.body` or `response.body`
 
 #### Scenario: Successful pass with the setting on
-- **WHEN** `analytics.errorRows` is on and a model answers `200`
+- **WHEN** a model answers `200`
 - **THEN** the row is the row written with the setting off

@@ -11,7 +11,6 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.http.HttpMethod;
-import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
@@ -48,12 +47,6 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
             + "\"model\":\"gpt-spend\",\"output\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":10,\"total_tokens\":20}}";
     private static final String CHAT_ANSWER = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"app-chain\","
             + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
-
-    // the scenario "Every budget used up in enforce mode" is the one with analytics.errorRows off
-    @Override
-    protected JsonObject additionalSettingsOverrides() {
-        return new JsonObject().put("analytics", new JsonObject().put("errorRows", false));
-    }
 
     @Test
     @DialConfigLocation(CONFIG)
@@ -143,18 +136,13 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testEnforceRefusedRequestWritesNoRow() {
+    void testEnforceRefusedRowSaysSo() {
         budget("projA/a1", 10);
         spend("projA/a1", "claude-spend", "10");
-        try (TestWebServer server = upstreams()) {
-            verify(postMessages(USER_A), 429);
-            // a later call of an API key writes its row after the refused one has been answered
-            verify(send(HttpMethod.POST, MESSAGES_PATH, null, messagesBody(),
-                    "content-type", "application/json", "api-key", "proxyKey1", "anthropic-version", "2023-06-01"), 200);
 
-            assertNull(modelRow("claude-spend").getBudgetCheck());
-            assertEquals(1, List.copyOf(analyticsRows).stream().filter(row -> "claude-spend".equals(row.getDeploymentName())).count());
-        }
+        verify(postMessages(USER_A), 429);
+
+        assertCheck(modelRow("claude-spend"), SpendingLimitMode.ENFORCE, "projA", BudgetCheck.Outcome.EXHAUSTED);
     }
 
     @Test

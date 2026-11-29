@@ -25,7 +25,8 @@ Notes from implementing (each is also in design.md where it changes a decision):
   job save of a non-streamed background request fails, that branch now calls `finalizeRequest()` itself, as the late helper did
   before, since no poller ends the pass (`ResponsesControllerTest#testBackgroundJobRecordNotSavedFinalizesThePass`). The deltas of
   `analytics-log` ("Rows without bodies for an alias pass", "Spending limits in the analytics row") and `router-deployment`
-  ("Decision record") say "no row" only with the setting off. analytics-log "Spending-limit refusal on Responses" is
+  ("Decision record") no longer say "no row" for these answers; "Every budget used up in enforce mode" is
+  `BudgetAnalyticsLogApiTest#testEnforceRefusedRowSaysSo`. analytics-log "Spending-limit refusal on Responses" is
   `#testResponsesNoBudget`, and on a decided request `#testDecidedResponsesNoBudget`; "Body that is not JSON on a surface that
   parses while it reads" is `#testBodyThatIsNotJsonOnV1ChatCompletions`.
 
