@@ -47,6 +47,7 @@ None for requests within the limits: the new code runs only on the rejection bra
 - `Proxy.java:handleRequest` - the two `413` branches (uploads and other bodies) call one new private method that
   logs the WARN line and answers with the body of D1.
 - `RouteTemplate.java` - the Anthropic routes all match `^/+anthropic/`; the new method uses the same prefix.
-- Tests: `ResourceApiTest.testMaxContentSize` (the body on other routes stays), a new test next to it for
-  `POST /anthropic/v1/messages` and for the WARN line (with `log/JsonLogCapture`, as other server tests capture log
-  lines).
+- Tests: `ResourceApiTest.testMaxContentSize` (the body on other routes stays, through the real server). The new
+  tests go to `ProxyTest`, which already covers both `413` branches with a mocked request: there the limit is `1024`
+  as in the spec scenarios, and no test sends a 64 MiB body. The WARN line is read with `log/JsonLogCapture`, as other
+  server tests capture log lines.

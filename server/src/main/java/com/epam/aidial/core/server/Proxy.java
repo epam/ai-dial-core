@@ -119,6 +119,8 @@ public class Proxy implements Handler<HttpServerRequest> {
     public static final Pattern TOOLSET_PROXY_METADATA_PATTERN = RouteTemplate.TOOL_SET_PROXY_METADATA.getPattern();
     public static final Pattern APPLICATION_MCP_PROXY_PATTERN = RouteTemplate.APPLICATION_MCP_PROXY.getPattern();
     public static final Pattern APPLICATION_MCP_PROXY_METADATA_PATTERN = RouteTemplate.APPLICATION_MCP_PROXY_METADATA.getPattern();
+    // the prefix of every Anthropic route in RouteTemplate
+    private static final Pattern ANTHROPIC_PATH = Pattern.compile("^/+anthropic/");
 
     // All new headers should start with X-DIAL- while existing may stay untouched
 
@@ -297,13 +299,13 @@ public class Proxy implements Handler<HttpServerRequest> {
         int contentLength = ProxyUtil.contentLength(request, 1024);
         if (contentType != null && contentType.startsWith("multipart/form-data")) {
             if (contentLength > storage.getMaxUploadedFileSize()) {
-                respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, "Request body is too large");
+                rejectTooLarge(request, spanContext, contentLength, storage.getMaxUploadedFileSize());
                 return;
             }
         } else if (!isSystemImport(request)) {
             // not only the case, Content-Length can be missing when Transfer-Encoding: chunked
             if (contentLength > resourceService.getMaxSize()) {
-                respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, "Request body is too large");
+                rejectTooLarge(request, spanContext, contentLength, resourceService.getMaxSize());
                 return;
             }
         }
@@ -522,6 +524,21 @@ public class Proxy implements Handler<HttpServerRequest> {
         ControllerTemplate controllerTemplate = ControllerSelector.select(context.getRequest());
         Controller controller = controllerTemplate.build(this, context);
         return controller.handle();
+    }
+
+    /**
+     * Answers a body over the size limit. No ProxyContext exists yet, so the log line carries the trace id itself. On
+     * the Anthropic routes the body starts with "prompt is too long", the phrase on which Claude Code compacts the
+     * conversation and sends the turn again.
+     */
+    private void rejectTooLarge(HttpServerRequest request, SpanContext spanContext, int contentLength, long limit) {
+        String path = request.path();
+        log.warn("Request body is too large: {} {}, Content-Length {} > {} maximum{}", request.method(), path, contentLength, limit,
+                spanContext.isValid() ? ", trace id " + spanContext.getTraceId() : "");
+        String body = path != null && ANTHROPIC_PATH.matcher(path).lookingAt()
+                ? "prompt is too long: request body %d bytes > %d maximum".formatted(contentLength, limit)
+                : "Request body is too large";
+        respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, body);
     }
 
     private void respond(HttpServerRequest request, HttpStatus status) {
