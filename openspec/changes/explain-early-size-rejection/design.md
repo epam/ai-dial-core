@@ -5,7 +5,8 @@
 `Proxy.handleRequest` checks `Content-Length` against the size limits right after the HTTP version and method checks,
 before the path is decoded and before any controller, credential check or analytics context exists. It answers `413`
 with a fixed plain-text body and returns. Core answers its other early errors on the Anthropic routes in plain text too.
-The span of the request already exists at that point: `handleRequest` reads its context to put the trace headers on
+The span of the request already exists at that point: Vert.x opens it before `handleRequest`, names it after the route
+template and ends it with `http.status_code` `413`, and `handleRequest` reads its context to put the trace headers on
 the answer.
 
 ## Decisions
@@ -32,8 +33,10 @@ does not flood the log.
 
 **Rejected: the route template instead of the path** - routes are matched only later, and the path is what an
 operator searches for.
-**Rejected: a span event or an analytics record** - both need context that does not exist yet at this point; that is
-a larger change (out of scope).
+**Rejected: the size and the limit on the request's span** - the span already shows the `413` and the route, and the
+WARN line carries its trace id.
+**Rejected: an analytics record** - it needs the deployment and the caller, which Core resolves only after this check;
+that is a larger change (out of scope).
 
 ## Effect per request
 

@@ -2,12 +2,13 @@
 
 ## Why
 
-Core rejects a request body above `resources.maxSize` (or `storage.maxUploadedFileSize` for uploads) before routing,
-logging and tracing, with a plain `413 Request body is too large`. Two things follow.
+Core rejects a request body above `resources.maxSize` (or `storage.maxUploadedFileSize` for uploads) before routing
+and logging, with a plain `413 Request body is too large`. Two things follow.
 
-- Nothing records it. The rejection leaves no log line, no analytics record and no span, so an operator sees it only
-  in the HTTP server counters. On a production installation, oversized requests from long coding-agent sessions were
-  found only by matching those counters with the sizes of the requests before them.
+- Nothing explains it. The rejection leaves no log line and no analytics record, and the request's span shows only the
+  `413` and the route, not the size or the limit. On a production installation, oversized requests from long
+  coding-agent sessions were found only by matching the HTTP server counters with the sizes of the requests before
+  them.
 - A coding agent cannot recover from it. Measured with Claude Code against a local mock of the Messages API: on a
   `413` with the body `Request body is too large`, Claude Code stops the session with "Request too large ... compact
   the conversation". On a `413` whose plain-text body starts with `prompt is too long`, Claude Code 2.1.332
@@ -27,7 +28,8 @@ Out of scope:
 - Any other route's body, and the status code.
 - The same wording for size limits of an origin (the image limit of a model, its context window): adapters and
   translators answer those, and Core relays them.
-- A span or an analytics record for the rejection.
+- An analytics record for the rejection, and the size or the limit on the request's span: the span already shows the
+  `413` and the route, and the log line carries its trace id.
 
 ## Capabilities
 
@@ -37,7 +39,7 @@ rejection body" and "Size rejection is logged".
 ## Impact
 
 No issue. Motivated by the production finding and the measurement above; covers the body on the Anthropic routes and
-the log line, and leaves out spans and analytics records for the rejection.
+the log line, and leaves out an analytics record for the rejection.
 
 Related: the same wording for an origin's size limits in the Anthropic Messages translators of epam/ai-dial-sdk#505
 and epam/ai-dial-model-provider-plugin#17. Neither change depends on the other.
