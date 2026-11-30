@@ -19,7 +19,8 @@ and Core grants the chosen one for that request.
 
 - A router in decision mode may declare `decision.grants`, a list of names of config deployments and stored aliases.
   For a candidate named there Core checks neither the candidate's `userRoles` nor its
-  `features.accessibleByPerRequestKey`. A candidate not named there is checked as today.
+  `features.accessibleByPerRequestKey`. A candidate not named there is checked as today, and an entry that names
+  another resource grants nothing.
 - **Behaviour change for a router that declares `grants`**: Core no longer checks the caller's rights on what the
   router chooses from the list. Whatever lets a caller steer the router's choice, such as a header the router reads,
   now reaches every deployment in the list. Today a steered choice is still refused by the caller's roles.
@@ -29,9 +30,9 @@ and Core grants the chosen one for that request.
   (`grantedDeployment` and `READ` on its url), so the interceptors in front of it and calls back for it are
   accepted. **Behaviour change**: today no key past a router's decision holds a grant. The grant does not let its
   holder call another deployment, and the decide request key does not get it.
-- The limits of a granted candidate, when the router was called through an alias that has `userRoles`, come from the
-  caller's roles in them, and a granted alias passes them on to its target. Otherwise the candidate keeps its own
-  rule.
+- The limits of a granted candidate come from the caller's roles in the `userRoles` of the alias the router was
+  called through, or from all the caller's roles when the router was called directly or through an alias without
+  `userRoles`. A granted alias passes the same roles on to its target.
 - The requests for a stored response (read, cancel, delete) that a granted candidate created in the router's pass are
   served to a caller who may call the alias or router the response was created through, as long as the router still
   grants the candidate.
@@ -44,7 +45,8 @@ Out of scope, each a later change if wanted:
 - A grant for a router in proxy mode, where the router calls Core back with the per-request key.
 - Read access to a candidate that is an application or toolset resource: `grants` gives none.
 - A folder or a name pattern in `grants`, and the declaration as a link list (`resourceDependencies` on a router).
-- The roles of a router called directly as the roles of its granted candidates' limits.
+- The `userRoles` of a router called directly as the roles of its granted candidates' limits; all the caller's roles
+  count there.
 - Stored responses of a granted candidate that has interceptors of its own.
 - The user's consent to a deployment the user cannot call directly: its consent requests still check the caller's
   own rights.
@@ -58,9 +60,9 @@ None.
 
 ### Modified Capabilities
 
-- `router-deployment`: ADDED "Granted candidates", "Grant of a candidate in the per-request key", "Limits of a granted
-  candidate" and "Stored response of a granted candidate"; MODIFIED "Chosen deployment served as if called directly"
-  and "Decision router settings".
+- `router-deployment`: ADDED "Granted candidates", "Entries of grants", "Grant of a candidate in the per-request key",
+  "Limits of a granted candidate" and "Stored response of a granted candidate"; MODIFIED "Chosen deployment served as
+  if called directly" and "Decision router settings".
 - `deployment-aliases`: MODIFIED "Alias to a router", "Alias name in the per-request key" and "Limits of a call through
   an alias".
 
@@ -71,7 +73,8 @@ None.
   (`DeploymentService`, `RateLimiter`), the stored response requests (`ResponseItemController`) and the router's
   validation (`ConfigPostProcessor`). One new config field, `decision.grants`; no setting.
 - Records: the per-request key of a granted candidate gains `grantedDeployment`, a `perRequestSharedResources` entry
-  and, behind an alias with `userRoles`, `aliasName`. The fields exist since alias-grant-as-shared-resource.
+  and, behind an alias with `userRoles`, `aliasName`; the key of a granted alias's target may have no `aliasName`. The
+  fields exist since alias-grant-as-shared-resource.
 - Motivation: issue #2361, open item "Three-hop lend spike (router workstream)", and the "decide-time grant" that
   alias-grant-as-shared-resource left out of scope. From "Delegated link v1 — the alias cut" (10 Nov 2026), section
   5, this change takes the router's declared reach with concrete targets, Core's check of the chosen deployment
@@ -84,4 +87,6 @@ None.
   alias's key names.
 - Dependencies: alias-grant-as-shared-resource with its review fixes (`grantedDeployment` in the key), not merged
   yet; this change is written on top of it. alias-open-without-user-roles is independent: it changes what an alias
-  without `userRoles` means, not what a granted alias does.
+  without `userRoles` means, not what a granted alias does. alias-override-headers, a separate change, lets an alias
+  set a header the client cannot replace; it is one answer to the steering this change opens, and neither change
+  needs the other.

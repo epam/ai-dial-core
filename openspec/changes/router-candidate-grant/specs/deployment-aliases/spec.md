@@ -21,11 +21,11 @@ they SHALL be those of router-deployment "Limits of a granted candidate".
   `200`
 
 ### Requirement: Alias name in the per-request key
-The per-request key of the target pass SHALL record as `aliasName` the alias's name, or, for an alias that a router
-granted behind an alias with `userRoles`, that alias's name. A key the grant goes on to, for an interceptor in front of
-the target or a call back for it, SHALL carry the same `aliasName`; a key without a grant SHALL have none. The name
-grants nothing: the limits of the target pass SHALL come from the roles of the alias it names, as it is when that
-pass runs.
+The per-request key of the target pass SHALL record the alias's name as `aliasName`. For an alias that a router
+granted it SHALL record instead the alias the router was called through, when that one has `userRoles`, else no
+name. A key the grant goes on to, for an interceptor or a call back, SHALL carry the same
+`aliasName`; a key without a grant SHALL have none. The name grants nothing: the limits of the target pass SHALL
+come from the roles of the alias it names, as it is when that pass runs.
 
 #### Scenario: Alias name in the key
 - **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
@@ -42,10 +42,10 @@ pass runs.
 - **THEN** the per-request key `gpt-4` receives has no grant and no `aliasName`
 
 #### Scenario: Alias name past a granted candidate
-- **WHEN** `front` targets `routers/r-hidden`, and `r-hidden` grants and chooses `hidden-alias`, which targets
-  `hidden-model`
+- **WHEN** `front`, which has `userRoles`, targets `routers/r-hidden`, and `r-hidden` grants and chooses
+  `hidden-alias`, which targets `hidden-model`
 - **THEN** the per-request key `hidden-model` receives has `grantedDeployment` `models/platform/hidden-model` and
-  `aliasName` `front`
+  `aliasName` `front`, not `hidden-alias`
 
 ### Requirement: Alias to a router
 A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the
