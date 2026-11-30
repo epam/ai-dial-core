@@ -13,6 +13,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
+import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.proxy.ProxyClient;
@@ -643,6 +644,84 @@ public class ResponsesControllerTest {
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
         assertEquals(expectedDialId, sentJson.path("id").asText());
+    }
+
+    @Test
+    public void testFailedMetadataWriteFailsTheCreate(Vertx vertx, VertxTestContext textContext) throws Throwable {
+        Application deployment = new Application();
+        deployment.setName("test");
+        deployment.setResponsesEndpoint("http://adapter/responses");
+        HttpClient httpClient = mock(HttpClient.class, RETURNS_DEEP_STUBS);
+        HttpClientRequest proxyRequest = mock(HttpClientRequest.class, RETURNS_DEEP_STUBS);
+        ApiKeyStore apiKeyStore = mock(ApiKeyStore.class);
+        UpstreamRoute upstreamRoute = mock(UpstreamRoute.class, RETURNS_DEEP_STUBS);
+        HttpClientResponse proxyResponse = mock(HttpClientResponse.class, RETURNS_DEEP_STUBS);
+        Upstream upstream = new Upstream(null, "endpoint", null, null, null, 0, 0, "endpoint", null, null, null);
+        ApiKeyData proxyApiKeyData = new ApiKeyData();
+        proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
+        Buffer requestBody = Buffer.buffer("{\"model\":\"test\"}");
+        Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
+        String expectedDialId = ResponseIdUtil.wrapResponseId("endpoint", "upstream-resp-id", "test");
+        ResponseMetadata expectedMapping = ResponseMetadata.builder()
+                .deploymentName("test")
+                .initiatorBucket("Users/test-user/")
+                .build();
+
+        when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn(HEADER_CONTENT_TYPE_APPLICATION_JSON);
+        when(request.body()).thenReturn(Future.succeededFuture(requestBody));
+        when(request.headers()).thenReturn(new HeadersMultiMap());
+        when(request.method()).thenReturn(HttpMethod.POST);
+        when(upstreamRoute.next()).thenReturn(upstream);
+        when(upstreamRoute.get()).thenReturn(upstream);
+        when(context.getRequest()).thenReturn(request);
+        when(context.getResponse()).thenReturn(response);
+        when(context.getConfig()).thenReturn(new Config());
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        when(context.getProxyApiKeyData()).thenReturn(proxyApiKeyData);
+        when(proxyRequest.headers()).thenReturn(new HeadersMultiMap());
+        when(proxyRequest.send(any(Buffer.class))).thenReturn(Future.succeededFuture(proxyResponse));
+        when(proxyResponse.statusCode()).thenReturn(200);
+        when(proxyResponse.body()).thenReturn(Future.succeededFuture(responseBody));
+        when(proxyResponse.headers()).thenReturn(new HeadersMultiMap());
+        when(proxy.getDeploymentService().findCallableDeployment(context, "test")).thenReturn(deployment);
+        when(proxy.getRateLimiter().limitWithSpendCaps(eq(context), eq(deployment)))
+                .thenReturn(Future.succeededFuture(RateLimitResult.SUCCESS));
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
+        when(proxy.getClient()).thenReturn(httpClient);
+        when(proxy.getClientOptions()).thenReturn(new HttpClientOptions());
+        when(httpClient.request(any())).thenReturn(Future.succeededFuture(proxyRequest));
+        when(proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(deployment))
+                .thenReturn(deployment);
+        when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
+        when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
+        when(proxy.getTokenStatsTracker().getUsageStats(context))
+                .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
+        ResponseMetadataService responseMetadataService = proxy.getResponseMetadataService();
+
+        when(context.getUserId()).thenReturn("test-user");
+        doThrow(new IllegalStateException("metadata exists")).when(responseMetadataService).saveMetadata(anyString(), any());
+        when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(Boolean.TRUE));
+        when(context.respond(any(HttpStatus.class), any(ErrorData.class))).thenAnswer(invocation -> complete(textContext));
+        doCallRealMethod().when(context).setDeployment(any());
+        doCallRealMethod().when(context).getDeployment();
+        doCallRealMethod().when(context).setRequestBodyWithTimestamp(any());
+        doCallRealMethod().when(context).getRequestBody();
+        doCallRealMethod().when(context).setUpstreamRoute(any());
+        doCallRealMethod().when(context).getUpstreamRoute();
+        doCallRealMethod().when(context).setProxyResponse(any());
+        doCallRealMethod().when(context).getProxyResponse();
+        doCallRealMethod().when(context).setStoreResponse(anyBoolean());
+        doCallRealMethod().when(context).isStoreResponse();
+
+        controller.handle();
+
+        await(textContext);
+
+        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMapping));
+        verify(context).respond(eq(HttpStatus.BAD_GATEWAY), any(ErrorData.class));
+        // the client never gets the id of a response that has no owner record
+        verify(response, never()).end(any(Buffer.class));
     }
 
     @Test

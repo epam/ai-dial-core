@@ -14,7 +14,7 @@
 ## Verification
 
 - Passed, run one class set at a time: `ResponseIdUtilTest`, `ResponseMetadataServiceTest`, `BackgroundJobServiceTest`,
-  `BackgroundJobSchedulerTest`, `ResponseItemControllerTest`, `ResponsesControllerTest`, `ResponsesApiTest`,
+  `BackgroundJobSchedulerTest`, `ResponseItemControllerTest`, `ResponsesControllerTest` (including a failed metadata write failing the create with `502` and sending no body), `ResponsesApiTest`,
   `EmbeddedOriginApiTest`, `RouterDecisionApiTest`, `AliasApiTest`, and `ResourceServiceInvalidateTest` in `storage`.
 - Not run: the full suite and checkstyle, at the requester's preference; CI runs them.
 - `validate drop-response-mappings --strict` before the archive, `validate --specs --strict` after: passed.
@@ -26,6 +26,5 @@ null), in addition to the item controller's check.
 
 ## Not done
 
-- No controller unit test makes the metadata write fail to show that the create fails, and none shows that `store: false`
-  writes no record; the integration tests cover `store: false` through `ResponsesApiTest`.
+- No controller unit test shows that `store: false` writes no record; `ResponsesApiTest` covers it through HTTP.
 - The `response_mappings` blobs of an earlier Core stay in storage; an operator deletes the bucket.
