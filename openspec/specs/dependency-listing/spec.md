@@ -5,37 +5,41 @@ The list of resources that selected Applications reach through their references:
 
 ## Requirements
 
-### Requirement: The dependency list is POST /v1/ops/dependency/list
-Core SHALL serve the list on `POST /v1/ops/dependency/list` and on no other path. The request body is required.
+### Requirement: The dependency list is the list-dependencies operation of POST /v1/ops/resource
+Core SHALL serve the list on `POST /v1/ops/resource/list-dependencies`, the operation of the route that serves `move`, `copy` and `subscribe`, and on no other path. The request body is required.
 
 #### Scenario: The route answers
-- **WHEN** an authenticated user sends `POST /v1/ops/dependency/list` with a valid body
+- **WHEN** an authenticated user sends `POST /v1/ops/resource/list-dependencies` with a valid body
 - **THEN** the response is `200` with `Content-Type: application/json`
 
+#### Scenario: The former path is gone
+- **WHEN** a caller sends `POST /v1/ops/dependency/list`
+- **THEN** the route does not exist
+
 ### Requirement: The request names the root Applications
-The body SHALL be a JSON object that holds `roots` only: a non-empty list of `{"type": "application", "url": "<resource URL>"}`. Each URL SHALL name an Application, not a folder. The same root named twice SHALL be listed once.
+The body SHALL be a JSON object that holds `resources` only: a non-empty list of `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, not a folder. The same Application named twice SHALL be listed once.
 
 #### Scenario: Root named twice
-- **WHEN** the same Application is named twice in `roots`
+- **WHEN** the same Application is named twice in `resources`
 - **THEN** the answer holds one root entry for it
 
 #### Scenario: Several roots
-- **WHEN** `roots` names two Applications
+- **WHEN** `resources` names two Applications
 - **THEN** the answer holds two root entries, in the order of the request
 
 ### Requirement: An invalid request is refused with 400
-Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON, a field other than `roots`, a missing or empty `roots`, a `type` other than `application`, a URL that does not parse, a URL of another resource type, and a folder. The message SHALL name at most `roots` or the index of a root and SHALL hold no submitted value.
+Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON, a field other than `resources`, a missing or empty `resources`, a field other than `url` in an item (a `type` included), a URL that does not parse, a URL of another resource type, and a folder. The message SHALL name at most `resources` or the index of an item and SHALL hold no submitted value.
 
 #### Scenario: Body that is not a selection
-- **WHEN** a caller sends no body, a body of only whitespace, a body that is not valid JSON, or `{"roots":[]}`
+- **WHEN** a caller sends no body, a body of only whitespace, a body that is not valid JSON, or `{"resources":[]}`
 - **THEN** the response is `400`
 
 #### Scenario: Field that is not part of the request
-- **WHEN** the body holds a field besides `roots`, for example `"extra":"sk-abc123"`
+- **WHEN** the body holds a field besides `resources`, for example `"extra":"sk-abc123"`, or an item holds a `type`
 - **THEN** the response is `400` and the message does not contain the submitted value
 
 #### Scenario: Root that is not an Application
-- **WHEN** a root has `"type":"model"`, or its URL names a Model or a folder
+- **WHEN** an item's URL names a Model or a folder
 - **THEN** the response is `400` and the message does not contain the URL
 
 ### Requirement: A caller that holds a per-request key is refused
@@ -46,11 +50,11 @@ Core SHALL answer `403` to a caller that authenticates with a per-request key (a
 - **THEN** the response is `403` and nothing about the roots is disclosed
 
 ### Requirement: The answer holds one entry per root, each with its dependencies
-A successful answer SHALL be `{"roots": [...]}`: one entry per root, in the order of the request. A root entry SHALL hold `type`, `url`, `name`, `origin` and `dependencies`. An item of `dependencies` SHALL hold `type`, `url`, `name` and `origin`, and no other field. The answer SHALL hold no flag, no list of references, no count and no warning. An element is a root entry or an item.
+A successful answer SHALL be `{"resources": [...]}`: one entry per root, in the order of the request. A root entry SHALL hold `url` and `dependencies`. An item of `dependencies` that has a `url` SHALL hold `url` and no other field, because the URL holds the rest; an item without a `url` has its own requirement. The answer SHALL hold no flag, no list of references, no count and no warning. An element is a root entry or an item.
 
 #### Scenario: Shape of the answer
-- **WHEN** an Application with one Model dependency is the root
-- **THEN** `roots` holds one entry with the four fields and `dependencies`, and `dependencies` holds one item with exactly four fields
+- **WHEN** an Application with one Model dependency in `platform/` is the root
+- **THEN** `resources` holds one entry with `url` and `dependencies`, and `dependencies` holds one item with `url` and no other field
 
 #### Scenario: Application without dependencies
 - **WHEN** the root references nothing
@@ -58,7 +62,7 @@ A successful answer SHALL be `{"roots": [...]}`: one entry per root, in the orde
 
 #### Scenario: Two roots with shared dependencies
 - **WHEN** `support-bot` (which depends on `summarizer`, a prompt, a file, `pii-filter`, `gpt-4o` and `gpt-4o-mini`) and `summarizer` (which depends on `pii-filter`, `gpt-4o` and `gpt-4o-mini`) are the two roots
-- **THEN** `roots` holds the `support-bot` entry and then the `summarizer` entry, the first with six items and the second with three
+- **THEN** `resources` holds the `support-bot` entry and then the `summarizer` entry, the first with six items and the second with three
 
 ### Requirement: The dependencies of a root are every resource it reaches, each once
 The `dependencies` of a root SHALL list every resource reachable from that root through references, once, however many paths, reference forms or cycles reach it, breadth first in the order reached. The root itself SHALL NOT be in its own list. Each root's list SHALL be computed on its own, so a resource that two roots reach is in both lists, and Core SHALL read that resource once.
@@ -95,34 +99,36 @@ The `dependencies` of a root SHALL list every resource reachable from that root 
 - **WHEN** a root depends on `x` and `y`, and `x` depends on `z`
 - **THEN** its `dependencies` list `x`, `y`, `z` in that order
 
+
 ### Requirement: url is the resource URL the caller can send back
-`url` SHALL be the URL of the resource, in the form that the endpoint accepts as a root: for a resource in a user bucket the bucket is in its encrypted form, never the decrypted location. `url` SHALL be `null` for an entity of the file configuration and for a deployment of the configuration that is listed for a caller who is not an explicit admin.
+`url` SHALL be the URL of the resource, in the form that the endpoint accepts as a root: for a resource in a user bucket the bucket is in its encrypted form, never the decrypted location. A deployment in `platform/` SHALL have its URL for every caller, and so SHALL an Interceptor and a schema. `url` SHALL be `null` only for an entity of the file configuration, which has no path in the storage.
 
 #### Scenario: Root URL round trip
-- **WHEN** the `url` of a listed Application is sent as a root of a second request
+- **WHEN** the `url` of a listed Application is sent in `resources` of a second request
 - **THEN** the second request is accepted and lists that Application
 
 #### Scenario: Entity of the file configuration
 - **WHEN** a dependency is a Model that only `aidial.config.json` defines
-- **THEN** its element has `url` null and `origin` `file`
+- **THEN** its item has `url` null, `type` `model`, `name` the name of the deployment and `origin` `file`
+
+#### Scenario: Platform Model for a caller who is not an admin
+- **WHEN** a user's Application names a platform Model whose `user_roles` admit the user
+- **THEN** its item has the `url` `models/platform/<name>` and no other field
 
 #### Scenario: No decrypted bucket
 - **WHEN** a resource in a user bucket is listed
 - **THEN** no field of the answer holds the decrypted bucket location or the user id
 
-### Requirement: origin says where a resource comes from
-`origin` SHALL be `public` for a resource in `public/`, `platform` for one in `platform/`, `file` for an entity of the file configuration, and `private` for one in a user bucket, the caller's own or one shared with the caller.
+### Requirement: An item without a URL is identified by type, name and origin
+An item whose `url` is `null` SHALL hold `type`, `name` and `origin`, so that a reader can tell what it is. `type` SHALL be the name of the type: `application`, `model`, `toolset`, `interceptor`, `application-type-schema` or `catalog-schema`. `name` SHALL be the name of the deployment, and for a schema of the file configuration the digest of its `$id`, because it has no path. `origin` SHALL be `file`. For any other element these values are the segments of the URL and SHALL NOT be written.
 
-#### Scenario: One origin per resource
-- **WHEN** an Application depends on a public Application, a platform Model and a file Interceptor
-- **THEN** the three elements have `origin` `public`, `platform` and `file`
-
-### Requirement: name is the last segment of the path
-`name` SHALL be the last segment of the resource path, with a version suffix such as `__1.0.0` left in. For an entity of the file configuration it SHALL be the name of the deployment, and for a schema of the file configuration the digest of its `$id`.
+#### Scenario: Interceptor of the file configuration
+- **WHEN** a dependency is an Interceptor that only `aidial.config.json` defines
+- **THEN** its item is `{"url": null, "type": "interceptor", "name": "<name>", "origin": "file"}`
 
 #### Scenario: Versioned Application
 - **WHEN** `applications/public/team/bot__1.0.0` is listed
-- **THEN** its `name` is `bot__1.0.0`
+- **THEN** its item is `{"url": "applications/public/team/bot__1.0.0"}` and holds no `name`
 
 ### Requirement: The walk follows Deployments and stops at the other types
 Core SHALL examine the references of an Application, a Model, a ToolSet and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type, to a folder or to an alias SHALL NOT produce an element.
@@ -207,11 +213,11 @@ Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker ag
 
 #### Scenario: Platform-only entity
 - **WHEN** a short name is held only by a platform blob that the merged configuration holds
-- **THEN** the resource is listed with `origin` `platform`
+- **THEN** the resource is listed with its `platform/` URL
 
 #### Scenario: File-only entity
 - **WHEN** a short name is held only by the file configuration
-- **THEN** the resource is listed with `origin` `file`
+- **THEN** the resource is listed as an item without a URL, with `origin` `file`
 
 #### Scenario: Type hint of an interceptors entry
 - **WHEN** an Application's `interceptors` names `x`, and a Model named `x` is also held
@@ -233,15 +239,15 @@ Core SHALL NOT follow a short name that no entity holds, that more than one Depl
 - **THEN** the name resolves to the Application
 
 ### Requirement: A platform blob wins over a file entity of the same name
-When a valid platform blob and an entity of the file configuration share a type and a name (for a schema, the `$id`), Core SHALL list the platform blob with `origin` `platform` and SHALL NOT list the file entity. A file entity that no valid blob replaces SHALL be listed with `origin` `file`.
+When a valid platform blob and an entity of the file configuration share a type and a name (for a schema, the `$id`), Core SHALL list the platform blob by its `platform/` URL and SHALL NOT list the file entity. A file entity that no valid blob replaces SHALL be listed as an item without a URL, with `origin` `file`.
 
 #### Scenario: Blob and file entity share a name
 - **WHEN** a valid platform Model blob and a file Model share a short name
-- **THEN** one element is listed with `origin` `platform`
+- **THEN** one element is listed, with the `platform/` URL
 
 #### Scenario: File entity that no blob replaces
 - **WHEN** a file entity has no platform blob of its type and name
-- **THEN** it is listed with `origin` `file`
+- **THEN** it is listed as an item without a URL, with `origin` `file`
 
 ### Requirement: A schema is located by its $id
 A schema SHALL be identified by its body `$id`; its blob name is arbitrary. For `application_type_schema_id` and `catalog_schema_id` Core SHALL find the platform blobs of that schema type by reading them one body at a time for its `$id`, keep the result for the configuration that the walk resolved against, and then apply the origin rules of a short name. Walks that resolve against the same configuration SHALL share one scan; a publication of the configuration SHALL make the next walk scan again.
@@ -307,7 +313,7 @@ For a caller with explicit admin access (`access.admin.rules`), Core SHALL accep
 
 #### Scenario: Platform dependency
 - **WHEN** an explicit admin lists an Application that depends on the platform Model `m`
-- **THEN** the Model is listed with `origin` `platform`
+- **THEN** the Model is listed with the URL `models/platform/m`
 
 #### Scenario: Restricted deployment
 - **WHEN** a short name resolves to a deployment whose `user_roles` the admin does not hold
@@ -322,11 +328,11 @@ For a caller who is not an explicit admin, Core SHALL accept a root in the calle
 
 #### Scenario: Own bucket
 - **WHEN** a user lists an Application in their own bucket that depends on a file in that bucket
-- **THEN** both are listed with `origin` `private`
+- **THEN** both are listed, each with its URL
 
 #### Scenario: Shared resource
 - **WHEN** a user lists an Application shared with them that depends on a public Application
-- **THEN** the shared Application is listed with `origin` `private` and the public Application with `origin` `public`
+- **THEN** the shared Application and the public Application are listed, each with its URL
 
 #### Scenario: Dependency the caller may not read
 - **WHEN** a user's Application names a file in another user's bucket that is not shared with them
@@ -337,11 +343,11 @@ For a caller who is not an explicit admin, Core SHALL accept a root in the calle
 - **THEN** it is left out
 
 ### Requirement: A caller sees the deployments their roles allow and the interceptors
-For a caller who is not an explicit admin, Core SHALL list a Model, an Application or a ToolSet of the configuration that a short name or a platform URL resolves to only when the deployment's `user_roles` admit the caller, and SHALL follow the references of a listed deployment. It SHALL list an Interceptor and follow it. The deployments SHALL have `url` null and the `origin` that an admin would see.
+For a caller who is not an explicit admin, Core SHALL list a Model, an Application or a ToolSet of the configuration that a short name or a platform URL resolves to only when the deployment's `user_roles` admit the caller, and SHALL follow the references of a listed deployment. It SHALL list an Interceptor and follow it. A deployment in `platform/` SHALL have its URL, as it has for an admin; an entity that only the file configuration defines SHALL be an item without a URL.
 
 #### Scenario: Role allows
 - **WHEN** a user's Application names a Model whose `user_roles` the user holds
-- **THEN** the Model is listed with `url` null
+- **THEN** the Model is listed with its `platform/` URL
 
 #### Scenario: Role does not allow
 - **WHEN** the named Model's `user_roles` do not include any role of the user
@@ -349,7 +355,7 @@ For a caller who is not an explicit admin, Core SHALL list a Model, an Applicati
 
 #### Scenario: ToolSet and its roles
 - **WHEN** a user's Application names a platform ToolSet, once whose `user_roles` the user holds and once whose `user_roles` the user does not hold
-- **THEN** the first ToolSet is listed with `url` null, and the second is neither listed nor followed
+- **THEN** the first ToolSet is listed with its `platform/` URL, and the second is neither listed nor followed
 
 #### Scenario: Through a platform Model
 - **WHEN** a user's Application names a platform Model that the user's roles admit, and the Model names a public File in `icon_url` that the user may read

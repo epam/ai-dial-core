@@ -23,10 +23,10 @@ public class DependencyRequestParserTest {
 
     private static final String MARKER = "SUBMITTED-VALUE-MARKER";
     private static final EncryptionService ENCRYPTION = mock(EncryptionService.class);
-    private static final String PLATFORM_ROOT = "{\"type\":\"application\",\"url\":\"applications/platform/a\"}";
+    private static final String PLATFORM_ROOT = "{\"url\":\"applications/platform/a\"}";
 
-    private static String request(String rootsJson) {
-        return "{\"roots\":" + rootsJson + "}";
+    private static String request(String resourcesJson) {
+        return "{\"resources\":" + resourcesJson + "}";
     }
 
     private static HttpException assertRejected(String body) {
@@ -49,7 +49,7 @@ public class DependencyRequestParserTest {
     @Test
     public void testPublicRootWithVersionAndFolderIsAccepted() {
         DependencyRequest result = DependencyRequestParser.parse(request(
-                "[{\"type\":\"application\",\"url\":\"applications/public/folder/name__1.0.0\"}]"), ENCRYPTION);
+                "[{\"url\":\"applications/public/folder/name__1.0.0\"}]"), ENCRYPTION);
 
         assertEquals("public/", result.roots().get(0).getBucketLocation());
         assertEquals("name__1.0.0", result.roots().get(0).getName());
@@ -58,7 +58,7 @@ public class DependencyRequestParserTest {
     @Test
     public void testRootsKeepTheirOrderAndDuplicates() {
         DependencyRequest result = DependencyRequestParser.parse(request("["
-                + PLATFORM_ROOT + ",{\"type\":\"application\",\"url\":\"applications/platform/b\"}," + PLATFORM_ROOT + "]"), ENCRYPTION);
+                + PLATFORM_ROOT + ",{\"url\":\"applications/platform/b\"}," + PLATFORM_ROOT + "]"), ENCRYPTION);
 
         assertEquals(List.of("a", "b", "a"), result.roots().stream().map(root -> root.getName()).toList());
     }
@@ -67,16 +67,16 @@ public class DependencyRequestParserTest {
     public void testRootInUserBucketIsParsedAndItsLocationIsLeftToThePolicy() {
         when(ENCRYPTION.decrypt("bucketToken")).thenReturn("Users/someone/");
 
-        DependencyRequest result = DependencyRequestParser.parse(request("[{\"type\":\"application\",\"url\":\"applications/bucketToken/own\"}]"), ENCRYPTION);
+        DependencyRequest result = DependencyRequestParser.parse(request("[{\"url\":\"applications/bucketToken/own\"}]"), ENCRYPTION);
 
         assertEquals("Users/someone/", result.roots().get(0).getBucketLocation());
         assertEquals("own", result.roots().get(0).getName());
     }
 
     @Test
-    public void testMissingOrEmptyRootsAreRejected() {
+    public void testMissingOrEmptyResourcesAreRejected() {
         assertRejected("{}");
-        assertRejected("{\"roots\":null}");
+        assertRejected("{\"resources\":null}");
         assertRejected(request("[]"));
         assertRejected("null");
     }
@@ -86,40 +86,41 @@ public class DependencyRequestParserTest {
         assertRejected("");
         assertRejected("   ");
         assertRejected("this is not json " + MARKER);
-        assertRejected("{\"roots\":[" + MARKER);
+        assertRejected("{\"resources\":[" + MARKER);
     }
 
     @Test
     public void testUnknownFieldsAreRejectedAtEveryLevelWithoutEchoingThem() {
-        assertRejected("{\"roots\":[" + PLATFORM_ROOT + "],\"" + MARKER + "\":1}");
-        assertRejected("{\"roots\":[{\"type\":\"application\",\"url\":\"applications/platform/a\",\"" + MARKER + "\":1}]}");
+        assertRejected("{\"resources\":[" + PLATFORM_ROOT + "],\"" + MARKER + "\":1}");
+        assertRejected("{\"resources\":[{\"url\":\"applications/platform/a\",\"" + MARKER + "\":1}]}");
+    }
+
+    @Test
+    public void testTypeOfResourceIsNotAcceptedBecauseTheUrlHoldsIt() {
+        assertRejected(request("[{\"type\":\"application\",\"url\":\"applications/platform/a\"}]"));
     }
 
     @Test
     public void testRootThatIsNotAnApplicationIsRejectedWithItsIndex() {
-        HttpException error = assertRejected(request("[" + PLATFORM_ROOT + ",{\"type\":\"model\",\"url\":\"models/platform/m\"}]"));
+        HttpException error = assertRejected(request("[" + PLATFORM_ROOT + ",{\"url\":\"models/platform/m\"}]"));
 
-        assertTrue(error.getMessage().contains("roots[1]"), error.getMessage());
+        assertTrue(error.getMessage().contains("resources[1]"), error.getMessage());
     }
 
     static Stream<String> badRoots() {
         return Stream.of(
-                "{\"type\":\"" + MARKER + "\",\"url\":\"applications/platform/a\"}",
-                "{\"url\":\"applications/platform/a\"}",
-                "{\"type\":\"application\"}",
+                "{}",
                 "null",
-                "{\"type\":\"application\",\"url\":\"toolsets/platform/t\"}",
-                "{\"type\":\"application\",\"url\":\"models/platform/m\"}",
-                "{\"type\":\"toolset\",\"url\":\"toolsets/platform/t\"}",
-                "{\"type\":\"toolset\",\"url\":\"toolsets/public/t\"}",
-                "{\"type\":\"toolset\",\"url\":\"applications/platform/a\"}",
-                "{\"type\":\"Application\",\"url\":\"applications/platform/a\"}",
-                "{\"type\":\"application\",\"url\":\"applications/" + MARKER + "/a\"}",
-                "{\"type\":\"application\",\"url\":\"" + MARKER + "\"}",
-                "{\"type\":\"application\",\"url\":\"applications/platform\"}",
-                "{\"type\":\"application\",\"url\":\"/applications/platform/a\"}",
-                "{\"type\":\"application\",\"url\":\"applications/public/folder/\"}",
-                "{\"type\":\"application\",\"url\":\"applications/platform/a b\"}");
+                "{\"url\":null}",
+                "{\"url\":\"toolsets/platform/t\"}",
+                "{\"url\":\"models/platform/m\"}",
+                "{\"url\":\"toolsets/public/t\"}",
+                "{\"url\":\"applications/" + MARKER + "/a\"}",
+                "{\"url\":\"" + MARKER + "\"}",
+                "{\"url\":\"applications/platform\"}",
+                "{\"url\":\"/applications/platform/a\"}",
+                "{\"url\":\"applications/public/folder/\"}",
+                "{\"url\":\"applications/platform/a b\"}");
     }
 
     @ParameterizedTest(name = "{0}")

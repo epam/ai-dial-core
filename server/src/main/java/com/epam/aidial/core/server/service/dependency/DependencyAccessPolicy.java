@@ -23,9 +23,4 @@ public interface DependencyAccessPolicy {
      * @param configuration the snapshot of the walk
      */
     Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration);
-
-    /** An entity of the file configuration never has a URL. */
-    default boolean isUrlExposed(ResourceDescriptor target) {
-        return !FileConfigEntities.isFile(target);
-    }
 }

@@ -15,7 +15,7 @@ import javax.annotation.Nullable;
 
 /**
  * The policy of a caller who is not an explicit admin. Stored resources (public, own and shared buckets) are listed by the right to read on the
- * caller's own standing; a Model, an Application or a ToolSet of the configuration is listed by its roles and has no URL; an Interceptor and a schema of
+ * caller's own standing; a Model, an Application or a ToolSet of the configuration is listed by its roles; an Interceptor and a schema of
  * the configuration are listed. A global-reader or administrator standing and the grants of a calling key do not widen the list: the right to
  * read is the caller's own, as {@code AccessService.lookupInitiatorPermissions} answers it, so a caller with such a standing is served here too.
  */
@@ -79,12 +79,6 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
             }
         }
         return allowed;
-    }
-
-    /** An entity of the file configuration has no URL, and neither has a Model, an Application or a ToolSet of the configuration that the caller sees. */
-    @Override
-    public boolean isUrlExposed(ResourceDescriptor target) {
-        return !FileConfigEntities.isFile(target) && !(isConfiguration(target) && ROLE_CHECKED_TYPES.contains(DependencyTypePolicy.resolveType(target)));
     }
 
     /** A resource in {@code public/} or in a user bucket: the right to read decides. */

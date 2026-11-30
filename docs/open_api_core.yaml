@@ -10232,38 +10232,6 @@ paths:
       - lang: cURL
         label: CURL
         source: "curl -X POST https://chat.<company>.com/v1/ops/config/reload \\\n  -H \"Api-Key: DIAL_API_KEY\"            \n"
-  /v1/ops/dependency/list:
-    post:
-      tags:
-      - Dependencies
-      summary: /v1/ops/dependency/list
-      operationId: listDependencies
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DependencyRequestParserDependencyRequestBody"
-        required: true
-      responses:
-        "200":
-          description: "For each selected Application, the flat list of the resources it reaches"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DependencyListResponse"
-        "400":
-          description: "The body is missing, holds a field other than roots, or is not a valid selection of Applications"
-        "403":
-          description: "The caller may not use a selected root, or authenticates with a per-request key"
-        "404":
-          description: A selected Application does not exist
-        "500":
-          description: The server had an error while processing your request.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorData"
-      x-preview: true
   /v1/ops/external-service/credentials:
     post:
       tags:
@@ -11245,6 +11213,38 @@ paths:
     - lang: cURL
       label: CURL
       source: "curl -X POST https://chat.<company>.com/v1/ops/resource/copy \\\n  -H \"Api-Key: DIAL_API_KEY\" \\\n  -d '{\n    \"sourceUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/file.txt\",\n    \"destinationUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/folder/file.txt\",\n    \"overwrite\": true\n  }'            \n"
+  /v1/ops/resource/list-dependencies:
+    post:
+      tags:
+      - Dependencies
+      summary: /v1/ops/resource/list-dependencies
+      operationId: listDependencies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DependencyRequestParserDependencyRequestBody"
+        required: true
+      responses:
+        "200":
+          description: "For each selected Application, the flat list of the resources it reaches"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DependencyListResponse"
+        "400":
+          description: "The body is missing, holds a field other than resources, or is not a valid selection of Applications"
+        "403":
+          description: "The caller may not use a selected root, or authenticates with a per-request key"
+        "404":
+          description: A selected Application does not exist
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/ops/resource/move:
     post:
       tags:
@@ -19864,24 +19864,17 @@ components:
     DependencyListResponse:
       type: object
       properties:
-        roots:
+        resources:
           type: array
           items:
             $ref: "#/components/schemas/DependencyRootEntry"
     DependencyRequestParserDependencyRequestBody:
       type: object
       properties:
-        roots:
+        resources:
           type: array
           items:
-            $ref: "#/components/schemas/DependencyRequestParserDependencyRoot"
-    DependencyRequestParserDependencyRoot:
-      type: object
-      properties:
-        type:
-          type: string
-        url:
-          type: string
+            $ref: "#/components/schemas/ResourceLink"
     DependencyResource:
       type: object
       properties:

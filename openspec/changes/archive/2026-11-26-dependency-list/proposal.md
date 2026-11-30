@@ -11,11 +11,14 @@ answer holds only what that caller may see. It is the single implementation of t
 
 ## What Changes
 
-- `POST /v1/ops/dependency/list` is a new route. It takes `roots`, a list of `{"type":"application","url":...}`, and answers `200` with
-  `{"roots":[...]}`. The route and every class that serves it are new.
-- The answer has one entry per root, with the root's `type`, `url`, `name` and `origin` and a flat `dependencies` list of everything the root
-  reaches; each item has the same four fields. A dependency is listed once in a root's list, also in a cycle or a diamond. A resource that two
-  roots reach is in both lists, and a root that another root needs is also an item in that root's list.
+- `list-dependencies` is a new operation of the route `POST /v1/ops/resource/{operation}`, next to `move`, `copy` and `subscribe`. It takes
+  `resources`, a list of `{"url":...}` that name Applications, and answers `200` with `{"resources":[...]}`. The operation and every class
+  that serves it are new.
+- The answer has one entry per selected resource, with its `url` and a flat `dependencies` list of everything it reaches. An item holds its
+  `url` and nothing else, because the type, the name and the origin of a resource are the segments of its URL. An entity of the file
+  configuration has no URL, so its item holds `url` null with `type`, `name` and `origin`. A dependency is listed once in an entry's list, also in
+  a cycle or a diamond. A resource that two entries reach is in both lists, and an Application that another one needs is also an item in that
+  list.
 - The graph is explored once, breadth first, for all roots: each resource is read once and only what it refers to is kept, never its body.
   Each root's list is then taken from those references.
 - The reference discovery is added: it finds references in the fixed fields and under the schema markers of an Application, a Model and an
@@ -35,7 +38,7 @@ The shape of the request and the answer, with an example, is in `design.md` (D1)
 ## Out of Scope
 
 - A response that lists references (edges), warnings, a per-element reason or a count. The answer is each root with its flat list of dependencies.
-- Roots other than Applications.
+- Roots other than Applications. The root check is one flag per type in `DependencyTypePolicy`, so a later type of root needs no new operation.
 - A limit on the number of elements. The walk is bounded by the size of the graph that the caller may reach.
 - Copy and share on the same walk. Those flows keep their own collectors.
 - Reverse lookup ("who uses this resource") and folder expansion.
@@ -57,8 +60,8 @@ deployment) and `resource-dependencies` (the initiator's reach). It does not cha
 
 ## Impact
 
-- API: `POST /v1/ops/dependency/list` (marked `x-preview`); `docs/open_api_core.yaml` is generated from the annotations. No existing
-  route changes meaning.
+- API: `POST /v1/ops/resource/list-dependencies` (marked `x-preview`); `docs/open_api_core.yaml` is generated from the annotations. No existing
+  route changes meaning; `RouteTemplate.RESOURCE_OPERATIONS` gains the operation.
 - New code in `server`: `DependencyListController`, `DependencyWalker`, `DependencyRequestParser`, `DependencyAccessPolicy` with an admin
   and an initiator implementation, `DependencyResource`, `DependencyRootEntry`, `DependencyListResponse`, `DependencyTypePolicy`,
   `DependencyResourceNames`, `FileConfigEntities`, `DeploymentEdgeDiscovery`, `DiscoveredEdge`, `DiscoveryResult`, `ShortNameResolver`,

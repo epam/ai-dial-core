@@ -302,9 +302,11 @@ public final class DependencyWalker {
         }
 
         private DependencyResource toResource(ResourceDescriptor descriptor) {
+            if (!FileConfigEntities.isFile(descriptor)) {
+                return new DependencyResource(descriptor.getUrl(), null, null, null);
+            }
             String type = DependencyTypePolicy.resolveTypeName(DependencyTypePolicy.resolveType(descriptor));
-            String url = policy.isUrlExposed(descriptor) ? descriptor.getUrl() : null;
-            return new DependencyResource(type, url, descriptor.getName(), DependencyResourceNames.resolveOrigin(descriptor));
+            return new DependencyResource(null, type, descriptor.getName(), DependencyResourceNames.resolveOrigin(descriptor));
         }
     }
 }

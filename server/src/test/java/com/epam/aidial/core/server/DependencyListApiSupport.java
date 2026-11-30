@@ -13,20 +13,20 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
- * What the API tests of {@code POST /v1/ops/dependency/list} share: the path, the body of a request, a blob stored as it is, and a capture
+ * What the API tests of {@code POST /v1/ops/resource/list-dependencies} share: the path, the body of a request, a blob stored as it is, and a capture
  * of the log of the process.
  */
 final class DependencyListApiSupport {
 
-    static final String PATH = "/v1/ops/dependency/list";
+    static final String PATH = "/v1/ops/resource/list-dependencies";
 
     private DependencyListApiSupport() {
     }
 
     static String rootsRequest(String... urls) {
-        StringBuilder request = new StringBuilder("{\"roots\":[");
+        StringBuilder request = new StringBuilder("{\"resources\":[");
         for (int i = 0; i < urls.length; i++) {
-            request.append(i == 0 ? "" : ",").append("{\"type\":\"application\",\"url\":\"").append(urls[i]).append("\"}");
+            request.append(i == 0 ? "" : ",").append("{\"url\":\"").append(urls[i]).append("\"}");
         }
         return request.append("]}").toString();
     }

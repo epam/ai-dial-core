@@ -1,48 +1,49 @@
 # Dependency list
 
-`POST /v1/ops/dependency/list` answers one question: what does an Application need. For each Application you name, it returns the flat list of
+`POST /v1/ops/resource/list-dependencies` answers one question: what does an Application need. For each Application you name, it returns the flat list of
 the resources the Application reaches through its references: other Applications, Models, ToolSets, Interceptors, application type and catalog schemas,
 Files, Skills and Prompts. The call only reads. It copies, moves and changes nothing.
 
 The endpoint is a preview (`x-preview`) and is described in the [OpenAPI specification](open_api_core.yaml). Every authenticated caller can
-use it, and what the answer holds depends on who asks (see [Who sees what](#who-sees-what)).
+use it, and what the answer holds depends on who asks (see [Who sees what](#who-sees-what)). It is an operation of the same route as
+`move`, `copy` and `subscribe`.
 
 ## Request
 
 ```json
 {
-  "roots": [
-    { "type": "application", "url": "applications/public/team/support-bot__1.0" },
-    { "type": "application", "url": "applications/platform/summarizer" }
+  "resources": [
+    { "url": "applications/public/team/support-bot__1.0" },
+    { "url": "applications/platform/summarizer" }
   ]
 }
 ```
 
-`roots` is the only field and must not be empty. Each root is `{"type": "application", "url": "<resource URL>"}`, and the URL names an
-Application, not a folder. The same root named twice is listed once. Any other field, a type other than `application`, a URL that does not
-parse or a URL of another resource type is a `400`.
+`resources` is the only field and must not be empty. Each item is `{"url": "<resource URL>"}`, and the URL names an Application, not a folder.
+The same Application named twice is listed once. Any other field, including a `type` (the URL already holds it), a URL that does not parse or
+a URL of another resource type is a `400`.
 
 ## Answer
 
-The answer has one entry per root, in the order of the request. Each entry holds the identity of the root and its `dependencies`:
+The answer has one entry per selected resource, in the order of the request. Each entry holds the `url` of the resource and its `dependencies`:
 
 ```json
 {
-  "roots": [
+  "resources": [
     {
-      "type": "application", "url": "applications/public/team/support-bot__1.0", "name": "support-bot__1.0", "origin": "public",
+      "url": "applications/public/team/support-bot__1.0",
       "dependencies": [
-        { "type": "application", "url": "applications/platform/summarizer", "name": "summarizer", "origin": "platform" },
-        { "type": "interceptor", "url": null, "name": "pii-filter", "origin": "file" },
-        { "type": "file", "url": "files/public/team/support-bot/icon.png", "name": "icon.png", "origin": "public" },
-        { "type": "model", "url": "models/platform/gpt-4o", "name": "gpt-4o", "origin": "platform" }
+        { "url": "applications/platform/summarizer" },
+        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
+        { "url": "files/public/team/support-bot/icon.png" },
+        { "url": "models/platform/gpt-4o" }
       ]
     },
     {
-      "type": "application", "url": "applications/platform/summarizer", "name": "summarizer", "origin": "platform",
+      "url": "applications/platform/summarizer",
       "dependencies": [
-        { "type": "interceptor", "url": null, "name": "pii-filter", "origin": "file" },
-        { "type": "model", "url": "models/platform/gpt-4o", "name": "gpt-4o", "origin": "platform" }
+        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
+        { "url": "models/platform/gpt-4o" }
       ]
     }
   ]
@@ -51,18 +52,20 @@ The answer has one entry per root, in the order of the request. Each entry holds
 
 | Field | Where | Value |
 |---|---|---|
-| `type` | root entry and item | `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
-| `url` | root entry and item | The URL of the resource, which is also valid as a root of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines and, for a caller who is not an administrator, for a Model, an Application or a ToolSet of the configuration |
-| `name` | root entry and item | The last segment of the path, with a version suffix such as `__1.0` left in. For an entity of the file configuration the name of the deployment, and for a schema of the file configuration the digest of its `$id` |
-| `origin` | root entry and item | `public`, `platform`, `file` (an entity of `aidial.config.json`) or `private` (a user bucket) |
-| `dependencies` | root entry only | The flat list of everything the root reaches. Empty when the root references nothing |
+| `url` | entry and item | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines. The type, the name and the origin of a resource with a URL are the segments of it |
+| `type` | item without a URL | `application`, `model`, `toolset`, `interceptor`, `application-type-schema` or `catalog-schema` |
+| `name` | item without a URL | The name of the deployment; for a schema of the file configuration the digest of its `$id`, because it has no path |
+| `origin` | item without a URL | `file` |
+| `dependencies` | entry only | The flat list of everything the entry reaches. Empty when it references nothing |
 
-The list of a root follows these rules:
+An item that has a `url` holds that field and nothing else. An item that has none holds all four fields, so that a reader can tell what it is.
+
+The list of an entry follows these rules:
 
 - A resource is listed once, however many paths, reference forms or cycles lead to it. The order is breadth first, in the order reached.
-- The root itself is never in its own list, also when the Application names itself or is part of a cycle.
-- A resource that two roots reach is in the list of each. A root that another root needs is an item in that root's list and also an entry of
-  its own.
+- The selected resource itself is never in its own list, also when the Application names itself or is part of a cycle.
+- A resource that two entries reach is in the list of each. An Application that another one needs is an item in that list and also an entry
+  of its own.
 - A reference that points at a resource that does not exist, at a folder, at an absolute URL or at a type the list does not support gives no
   item. It does not fail the request.
 - A dependency whose stored body cannot be read as its type is listed, but what it refers to is not followed through it. It does not fail
@@ -76,22 +79,23 @@ absolute storage path.
 An administrator (a caller that matches `access.admin.rules`) and any other caller get the same walk and the same answer, but not the same
 resources.
 
-**An administrator** may name roots in `public/` and `platform/` and gets the dependencies in `public/`, in `platform/` and in the file
-configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and a root in a user bucket is a
-`400`.
+**An administrator** may name Applications in `public/` and `platform/` and gets the dependencies in `public/`, in `platform/` and in the file
+configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and an Application in a user
+bucket is a `400`.
 
-**Any other caller** may name a root in their own bucket, in a bucket shared with them or in `public/`, and only when they may read it. Each
-dependency is checked on its own, so naming a root never opens its dependencies:
+**Any other caller** may name an Application in their own bucket, in a bucket shared with them or in `public/`, and only when they may read it.
+Each dependency is checked on its own, so naming an Application never opens its dependencies:
 
 - A resource in `public/`, in the caller's own bucket or in a shared bucket is listed when the caller may read it. The right to read comes
   from the caller's own bucket, what is shared with them and the rules of the public folders. A global-reader or administrator standing and the
-  grants of a calling key do not widen the list. The `origin` of such a resource is `public`, or `private` in a user bucket.
+  grants of a calling key do not widen the list.
 - A Model, an Application or a ToolSet of the configuration (a short name or a `platform/` URL) is listed only when its `user_roles` admit one of the
-  roles of the caller, and its references are then followed, so the list shows what the Application uses at run time. It has `url` `null`.
+  roles of the caller, and its references are then followed, so the list shows what the Application uses at run time. One in `platform/` has its
+  `url`, as it has for an administrator; one that only `aidial.config.json` defines has none.
 - An Interceptor and a schema of the configuration are listed.
 - A resource that the caller may not read, or a deployment that their roles do not admit, is left out without a trace: it is not read, not
-  checked for existence, and the status does not change. A root is checked for the right to read before it is looked up, so a root the caller
-  may not read is a `403` whether or not it exists, and a `404` only follows a root that the caller may read.
+  checked for existence, and the status does not change. A selected Application is checked for the right to read before it is looked up, so one
+  the caller may not read is a `403` whether or not it exists, and a `404` only follows one that the caller may read.
 
 ## What the list follows
 
@@ -121,7 +125,7 @@ instead, because the user wrote the reference and the operator is not the one to
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON, holds a field other than `roots`, or a root is not a valid Application. The message names `roots` or the index of the root, never the submitted value |
+| `400` | The body is missing, empty or not JSON, holds a field other than `resources`, or an item is not a valid Application. The message names `resources` or the index of the item, never the submitted value |
 | `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application, or names an Application in `platform/` |
 | `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
 | `500` | The walk failed, for example because the stored body of a selected Application cannot be read as an Application |

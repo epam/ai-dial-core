@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code POST /v1/ops/dependency/list} end to end through the real server: the route, the shape of the answer for an explicit admin, a root
+ * {@code POST /v1/ops/resource/list-dependencies} end to end through the real server: the route, the shape of the answer for an explicit admin, a root
  * that is not usable, and the findings that never fail the request. The walk itself is tested in {@code DependencyWalkerTest}.
  */
 public class DependencyListApiTest extends ResourceBaseTest {
@@ -34,9 +35,9 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     private static List<String> namesOf(JsonNode root) {
-        List<String> names = new ArrayList<>();
-        root.get("dependencies").forEach(item -> names.add(item.get("type").asText() + ":" + item.get("name").asText()));
-        return names;
+        List<String> urls = new ArrayList<>();
+        root.get("dependencies").forEach(item -> urls.add(item.get("url").asText()));
+        return urls;
     }
 
     private static List<String> fieldsOf(JsonNode node) {
@@ -54,16 +55,33 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
         verify(response, 200);
         JsonNode tree = ProxyUtil.MAPPER.readTree(response.body());
-        assertEquals(List.of("roots"), fieldsOf(tree));
-        JsonNode roots = tree.get("roots");
-        assertEquals(1, roots.size());
-        assertEquals(List.of("type", "url", "name", "origin", "dependencies"), fieldsOf(roots.get(0)));
-        assertEquals(List.of("type", "url", "name", "origin"), fieldsOf(roots.get(0).get("dependencies").get(0)));
-        assertEquals("application", roots.get(0).get("type").asText());
-        assertEquals("root", roots.get(0).get("name").asText());
-        assertEquals("applications/platform/root", roots.get(0).get("url").asText());
-        assertEquals("platform", roots.get(0).get("origin").asText());
-        assertEquals(List.of("application:dep"), namesOf(roots.get(0)));
+        assertEquals(List.of("resources"), fieldsOf(tree));
+        JsonNode resources = tree.get("resources");
+        assertEquals(1, resources.size());
+        assertEquals(List.of("url", "dependencies"), fieldsOf(resources.get(0)));
+        assertEquals(List.of("url"), fieldsOf(resources.get(0).get("dependencies").get(0)));
+        assertEquals("applications/platform/root", resources.get(0).get("url").asText());
+        assertEquals(List.of("applications/platform/dep"), namesOf(resources.get(0)));
+    }
+
+    @Test
+    void testEntityOfTheFileConfigurationHasNoUrlAndIsIdentifiedByTypeNameAndOrigin() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"interceptors\":[\"interceptor1\"],"
+                + "\"dependencies\":[\"chat-gpt-35-turbo\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        JsonNode dependencies = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0).get("dependencies");
+        assertEquals(2, dependencies.size(), response.body());
+        List<String> found = new ArrayList<>();
+        for (JsonNode item : dependencies) {
+            assertEquals(List.of("url", "type", "name", "origin"), fieldsOf(item));
+            assertTrue(item.get("url").isNull());
+            assertEquals("file", item.get("origin").asText());
+            found.add(item.get("type").asText() + ":" + item.get("name").asText());
+        }
+        assertEquals(Set.of("interceptor:interceptor1", "model:chat-gpt-35-turbo"), Set.copyOf(found));
     }
 
     @Test
@@ -75,10 +93,8 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        JsonNode root = ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0);
-        assertEquals(List.of("toolset:search", "application:helper"), namesOf(root));
-        assertEquals("toolsets/platform/search", root.get("dependencies").get(0).get("url").asText());
-        assertEquals("platform", root.get("dependencies").get(0).get("origin").asText());
+        JsonNode root = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0);
+        assertEquals(List.of("toolsets/platform/search", "applications/platform/helper"), namesOf(root));
     }
 
     @Test
@@ -87,14 +103,14 @@ public class DependencyListApiTest extends ResourceBaseTest {
         store("platform/applications/dep", "{\"endpoint\":\"http://dep.invalid\",\"dependencies\":[\"applications/platform/leaf\"]}");
         store("platform/applications/leaf", "{\"endpoint\":\"http://leaf.invalid\"}");
         Response first = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
-        String url = ProxyUtil.MAPPER.readTree(first.body()).get("roots").get(0).get("dependencies").get(0).get("url").asText();
+        String url = ProxyUtil.MAPPER.readTree(first.body()).get("resources").get(0).get("dependencies").get(0).get("url").asText();
 
         Response second = list("admin", DependencyListApiSupport.rootsRequest(url));
 
         verify(second, 200);
-        JsonNode root = ProxyUtil.MAPPER.readTree(second.body()).get("roots").get(0);
+        JsonNode root = ProxyUtil.MAPPER.readTree(second.body()).get("resources").get(0);
         assertEquals(url, root.get("url").asText());
-        assertEquals(List.of("application:leaf"), namesOf(root));
+        assertEquals(List.of("applications/platform/leaf"), namesOf(root));
     }
 
     @Test
@@ -104,7 +120,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0)));
+        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
     }
 
     @Test
@@ -119,7 +135,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         }
 
         verify(response, 200);
-        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0)));
+        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
         assertTrue(log.contains("pointer=/dependencies/0 reason=missing"), log);
         assertTrue(log.contains("pointer=/dependencies/1 reason=unsupported"), log);
         assertTrue(log.contains("pointer=/dependencies/3 reason=missing"), log);
@@ -144,7 +160,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest(root, root, userApplicationUrl("user", "own")));
 
         assertEquals(400, response.status());
-        assertTrue(response.body().contains("roots[2]"), response.body());
+        assertTrue(response.body().contains("resources[2]"), response.body());
     }
 
     @Test
@@ -158,7 +174,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
                 () -> assertTimeoutPreemptively(Duration.ofSeconds(20), () -> list("admin", body)));
 
         verify(response, 200);
-        assertEquals(List.of("application:dep"), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0)));
+        assertEquals(List.of("applications/platform/dep"), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
     }
 
     @Test

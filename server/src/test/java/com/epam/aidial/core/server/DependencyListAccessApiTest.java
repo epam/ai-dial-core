@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
- * {@code POST /v1/ops/dependency/list} for a caller who is not an explicit admin, through the real server: what the caller reaches in
+ * {@code POST /v1/ops/resource/list-dependencies} for a caller who is not an explicit admin, through the real server: what the caller reaches in
  * their own bucket, in a shared bucket and in {@code public/}, the deployments their roles admit, the order of the statuses of a root,
  * and what the answer and the log never hold. The policy itself is tested in {@code DependencyAccessPolicyTest}.
  */
@@ -57,14 +57,27 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
 
     private static JsonNode rootOf(Response response) throws Exception {
         verify(response, 200);
-        return ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0);
+        return ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0);
     }
 
+    /** An item with a URL reads as the URL, because nothing else is written; an item without one reads as {@code type:name:origin}. */
     private static List<String> describe(JsonNode root) {
         List<String> items = new ArrayList<>();
-        root.get("dependencies").forEach(item -> items.add(item.get("type").asText() + ":" + item.get("name").asText() + ":"
-                + item.get("origin").asText() + ":" + (item.get("url").isNull() ? "-" : "url")));
+        root.get("dependencies").forEach(item -> {
+            if (item.get("url").isNull()) {
+                items.add(item.get("type").asText() + ":" + item.get("name").asText() + ":" + item.get("origin").asText());
+            } else {
+                assertEquals(List.of("url"), fieldNames(item), "an item with a URL holds nothing else");
+                items.add(item.get("url").asText());
+            }
+        });
         return items;
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> names = new ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 
     @Test
@@ -76,25 +89,21 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         Response response = list("user", "applications/" + bucket + "/own");
 
         JsonNode root = rootOf(response);
-        assertEquals("private", root.get("origin").asText());
+        assertEquals(List.of("url", "dependencies"), fieldNames(root));
         assertEquals("applications/" + bucket + "/own", root.get("url").asText());
-        assertEquals(List.of("file:icon.png:private:url"), describe(root));
-        assertEquals("files/" + bucket + "/icon.png", root.get("dependencies").get(0).get("url").asText());
+        assertEquals(List.of("files/" + bucket + "/icon.png"), describe(root));
         assertFalse(response.body().contains("Users/"), "the answer holds no decrypted bucket");
     }
 
     @Test
-    void testSharedApplicationIsPrivateAndItsPublicDependencyIsPublic() throws Exception {
+    void testSharedApplicationIsListedWithItsPublicDependency() throws Exception {
         openPublicFolder("public/");
         store("public/applications/open", "{\"endpoint\":\"http://open.invalid\"}");
         String shared = userApplicationUrl("admin", "shared");
         store("Users/admin/applications/shared", "{\"endpoint\":\"http://shared.invalid\",\"dependencies\":[\"applications/public/open\"]}");
         shareWithUser(shared, "[\"READ\"]");
 
-        JsonNode root = rootOf(list("user", shared));
-
-        assertEquals("private", root.get("origin").asText());
-        assertEquals(List.of("application:open:public:url"), describe(root));
+        assertEquals(List.of("applications/public/open"), describe(rootOf(list("user", shared))));
     }
 
     @Test
@@ -112,7 +121,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
             log = logs.text();
         }
 
-        assertEquals(List.of("file:mine.png:private:url"), describe(rootOf(response)));
+        assertEquals(List.of("files/" + own + "/mine.png"), describe(rootOf(response)));
         assertFalse(log.contains("pointer=/dependencies/0"), "a hidden dependency leaves no record: " + log);
         assertFalse(response.body().contains("theirs.png"));
     }
@@ -131,7 +140,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/public/closed/b.txt\","
                 + "\"files/public/open/a.txt\"]}");
 
-        assertEquals(List.of("file:a.txt:public:url"), describe(rootOf(list("user", "applications/" + own + "/app"))));
+        assertEquals(List.of("files/public/open/a.txt"), describe(rootOf(list("user", "applications/" + own + "/app"))));
     }
 
     @Test
@@ -141,12 +150,12 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"secured-app\",\"gpt-4\","
                 + "\"chat-gpt-35-turbo\"]}");
 
-        assertEquals(List.of("application:secured-app:file:-", "model:chat-gpt-35-turbo:file:-"),
+        assertEquals(List.of("application:secured-app:file", "model:chat-gpt-35-turbo:file"),
                 describe(rootOf(list("user", "applications/" + own + "/app"))));
     }
 
     @Test
-    void testPlatformModelThatTheRolesAdmitIsFollowedToItsFile() throws Exception {
+    void testPlatformModelThatTheRolesAdmitIsListedByItsUrlAndFollowedToItsFile() throws Exception {
         openPublicFolder("public/open/");
         verify(upload(HttpMethod.PUT, "/v1/files/public/open/icon.png", null, "i", "authorization", "admin"), 200);
         store("platform/models/viaplatform", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"icon_url\":\"files/public/open/icon.png\"}");
@@ -154,7 +163,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         String own = bucketOf("user");
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/viaplatform\"]}");
 
-        assertEquals(List.of("model:viaplatform:platform:-", "file:icon.png:public:url"),
+        assertEquals(List.of("models/platform/viaplatform", "files/public/open/icon.png"),
                 describe(rootOf(list("user", "applications/" + own + "/app"))));
     }
 
@@ -163,7 +172,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         String own = bucketOf("user");
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"interceptors\":[\"interceptor1\"]}");
 
-        assertEquals(List.of("interceptor:interceptor1:file:-"), describe(rootOf(list("user", "applications/" + own + "/app"))));
+        assertEquals(List.of("interceptor:interceptor1:file"), describe(rootOf(list("user", "applications/" + own + "/app"))));
     }
 
     @Test
@@ -210,7 +219,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
             log = logs.text();
         }
 
-        assertEquals(List.of("application:inner:private:url"), describe(rootOf(response)));
+        assertEquals(List.of("applications/" + own + "/inner"), describe(rootOf(response)));
         for (String marker : List.of("ENDPOINT-MARKER", "ROLE-MARKER", "UPSTREAM-MARKER", "KEY-MARKER")) {
             assertFalse(response.body().contains(marker), marker);
             assertFalse(log.contains(marker), marker);
@@ -240,7 +249,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
                     "authorization", "user");
 
             verify(response, 200);
-            JsonNode dependencies = ProxyUtil.MAPPER.readTree(response.body()).get("roots").get(0).get("dependencies");
+            JsonNode dependencies = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0).get("dependencies");
             assertEquals(1, dependencies.size(), response.body());
             assertEquals("chat-gpt-35-turbo", dependencies.get(0).get("name").asText());
         }

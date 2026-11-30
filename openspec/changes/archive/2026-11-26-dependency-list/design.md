@@ -11,7 +11,7 @@ sequenceDiagram
     participant Walker
     participant Policy
     participant Storage
-    Client->>Controller: POST roots
+    Client->>Controller: POST resources
     Controller->>Controller: choose the admin or the initiator policy
     Controller->>Walker: roots and policy
     Walker->>Policy: may the caller read each root
@@ -20,22 +20,22 @@ sequenceDiagram
         Walker->>Policy: may the caller see each target
     end
     Walker->>Walker: take each root's dependencies from the references found
-    Walker-->>Controller: roots with their dependencies
-    Controller-->>Client: 200 roots
+    Walker-->>Controller: resources with their dependencies
+    Controller-->>Client: 200 resources
 ```
 
 ## Decisions
 
 ### D1. The answer is one flat list of dependencies per root, in one fixed shape
-Each root carries the flat list of everything it reaches, so a client reads "what does this Application need" from one entry, with no flag to interpret and no graph to join. The request holds `roots` and nothing else, and the answer mirrors it: `roots`, in the same order, each entry holding the identity of the root and its `dependencies`. An item of `dependencies` has the same four identity fields as a root entry, so a `url` taken from any element is a valid root of a later request. A resource that is a root and is also needed by another root is an entry of its own and an item in the other root's list. `dependencies` is always present, an empty list when the root references nothing. The answer has no flag, no count, no warning and no reference between resources, so memory does not grow with the number of references.
+Each entry carries the flat list of everything it reaches, so a client reads "what does this Application need" from one entry, with no flag to interpret and no graph to join. The request holds `resources` and nothing else, and the answer mirrors it: `resources`, in the same order, each entry holding the `url` of the selected Application and its `dependencies`. The type, the name and the origin of a resource are the segments of its URL, so an item that has a `url` holds that field and nothing else, and a `url` taken from any element is a valid `url` of a later request. The one resource without a path is an entity of the file configuration: its item holds `url` null and `type`, `name` and `origin`, the only fields that tell a reader what it is. An Application that is selected and is also needed by another selected Application is an entry of its own and an item in the other's list. `dependencies` is always present, an empty list when the entry references nothing. The answer has no flag, no count, no warning and no reference between resources, so memory does not grow with the number of references.
 
 Request:
 
 ```json
 {
-  "roots": [
-    { "type": "application", "url": "applications/public/team/support-bot__1.0" },
-    { "type": "application", "url": "applications/platform/summarizer" }
+  "resources": [
+    { "url": "applications/public/team/support-bot__1.0" },
+    { "url": "applications/platform/summarizer" }
   ]
 }
 ```
@@ -44,24 +44,24 @@ Answer:
 
 ```json
 {
-  "roots": [
+  "resources": [
     {
-      "type": "application", "url": "applications/public/team/support-bot__1.0", "name": "support-bot__1.0", "origin": "public",
+      "url": "applications/public/team/support-bot__1.0",
       "dependencies": [
-        { "type": "application",             "url": "applications/platform/summarizer",       "name": "summarizer",  "origin": "platform" },
-        { "type": "application-type-schema", "url": "schemas/platform/quick-app",             "name": "quick-app",   "origin": "platform" },
-        { "type": "interceptor",             "url": null,                                     "name": "pii-filter",  "origin": "file" },
-        { "type": "file",                    "url": "files/public/team/support-bot/icon.png", "name": "icon.png",    "origin": "public" },
-        { "type": "model",                   "url": "models/platform/gpt-4o",                 "name": "gpt-4o",      "origin": "platform" },
-        { "type": "model",                   "url": null,                                     "name": "gpt-4o-mini", "origin": "file" }
+        { "url": "applications/platform/summarizer" },
+        { "url": "schemas/platform/quick-app" },
+        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
+        { "url": "files/public/team/support-bot/icon.png" },
+        { "url": "models/platform/gpt-4o" },
+        { "url": null, "type": "model", "name": "gpt-4o-mini", "origin": "file" }
       ]
     },
     {
-      "type": "application", "url": "applications/platform/summarizer", "name": "summarizer", "origin": "platform",
+      "url": "applications/platform/summarizer",
       "dependencies": [
-        { "type": "interceptor", "url": null,                     "name": "pii-filter",  "origin": "file" },
-        { "type": "model",       "url": "models/platform/gpt-4o", "name": "gpt-4o",      "origin": "platform" },
-        { "type": "model",       "url": null,                     "name": "gpt-4o-mini", "origin": "file" }
+        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
+        { "url": "models/platform/gpt-4o" },
+        { "url": null, "type": "model", "name": "gpt-4o-mini", "origin": "file" }
       ]
     }
   ]
@@ -70,19 +70,19 @@ Answer:
 
 | Field | Where | Value |
 |---|---|---|
-| `type` | root entry and item | `application`, `model`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill`, `prompt` |
-| `url` | root entry and item | The resource URL (a user-bucket URL keeps its encrypted bucket); `null` for an entity of the file configuration and for a configuration deployment shown to a user (D7) |
-| `name` | root entry and item | The last segment of the path; the name of the deployment for an entity of the file configuration; the digest of its `$id` for a schema of the file configuration |
-| `origin` | root entry and item | `public`, `platform`, `file`, or `private` for a user bucket |
-| `dependencies` | root entry only | The flat list of everything the root reaches, each once, breadth first, never the root itself |
+| `url` | entry and item | The resource URL (a user-bucket URL keeps its encrypted bucket); `null` only for an entity of the file configuration (D7) |
+| `type` | item without a URL | `application`, `model`, `toolset`, `interceptor`, `application-type-schema` or `catalog-schema` |
+| `name` | item without a URL | The name of the deployment; the digest of its `$id` for a schema of the file configuration |
+| `origin` | item without a URL | `file` |
+| `dependencies` | entry only | The flat list of everything the entry reaches, each once, breadth first, never the entry itself |
 
-In the example `summarizer` is a root and also a dependency of `support-bot`, and the resources the two roots share are in both lists.
+In the example `summarizer` is selected and is also a dependency of `support-bot`, and the resources the two entries share are in both lists.
 
-### D2. One endpoint under `/v1/ops` for every caller
-The path names the operation, not a use of it, so the same route serves a transfer between environments, a preview and any later consumer, and a later type of root needs no new path. The caller decides the policy: an explicit admin gets the admin policy, any other authenticated caller the initiator policy.
+### D2. One operation of the resource route for every caller
+`list-dependencies` is an operation of `POST /v1/ops/resource/{operation}`, next to `move`, `copy` and `subscribe`, because it takes resource URLs as they do. It names the operation, not a use of it, so the same operation serves a transfer between environments, a preview and any later consumer, and a later type of root needs no new operation. The caller decides the policy: an explicit admin gets the admin policy, any other authenticated caller the initiator policy.
 
 ### D3. One walk, two access policies, each resource authorized on its own
-The walk asks the policy two questions: may this root be used, and may these targets be read and listed (asked once for a whole level of the walk; a listed target is always walked). Reference discovery also asks the policy which locations and types it walks at all (`isSupported`), so that a reference to anything else is logged as unsupported and one the caller may not read is left out without a trace. The walk hands the policy the configuration it resolved names against (the merged one and the file-sourced one), so the roles of a deployment are checked on the same publication as the discovery of its references, and a publication that lands mid-walk cannot make the two disagree. The policy also decides whether the URL of a listed resource is part of the answer, because an entity of the file configuration has none and a configuration deployment shown to a user has none either. Selecting a root never authorizes its dependencies, because a reference can name a resource in another user's bucket. The admin policy checks the right to read in `public/`, accepts `platform/` and the file configuration through the admin gate, and does not check the roles of a deployment.
+The walk asks the policy two questions: may this root be used, and may these targets be read and listed (asked once for a whole level of the walk; a listed target is always walked). Reference discovery also asks the policy which locations and types it walks at all (`isSupported`), so that a reference to anything else is logged as unsupported and one the caller may not read is left out without a trace. The walk hands the policy the configuration it resolved names against (the merged one and the file-sourced one), so the roles of a deployment are checked on the same publication as the discovery of its references, and a publication that lands mid-walk cannot make the two disagree. Selecting a root never authorizes its dependencies, because a reference can name a resource in another user's bucket. The admin policy checks the right to read in `public/`, accepts `platform/` and the file configuration through the admin gate, and does not check the roles of a deployment.
 
 ### D4. The initiator policy asks for the caller's own reach, never the combined permissions
 It uses the right to read from the caller's own bucket, resources shared with the caller and the public folder rules (`lookupInitiatorPermissions`), asked once per level of the walk, and the roles of a deployment for the deployments of the configuration. The combined `lookupPermissions` adds admin standing, global-reader standing and the grants of a calling key, so a global reader would read every `platform/` descriptor and the stand-ins of the file configuration.
@@ -95,8 +95,8 @@ A user's Application works because the platform applies the interceptors and the
 ### D6. An element the caller may not see is left out without a trace
 Not read, not checked for existence, no change of status, no marker in the answer: a marker or a warning would confirm that something exists, and one hidden dependency must not empty the answer. For a root, the right to read is checked before the lookup: a root the caller may not read is `403` whether or not it exists, and `404` only follows a confirmed right to read.
 
-### D7. `url` is the resource URL the caller can send back; `null` where there is none
-A user-bucket URL keeps its encrypted bucket, so a URL from the answer is a valid root and the decrypted location never leaves. An entity of the file configuration has no URL, and a deployment of the configuration that a user sees has no address the user can use, so both have `url` null. `origin` stays `platform` or `file` for them, because the storage layout of deployments the user can already call is not a secret.
+### D7. `url` is the resource URL the caller can send back; `null` only for an entity of the file configuration
+A user-bucket URL keeps its encrypted bucket, so a URL from the answer is a valid `url` of a request and the decrypted location never leaves. A deployment in `platform/` has its URL for every caller, as an Interceptor and a schema of `platform/` do: the item is listed only when the caller's roles admit it, and the storage layout of deployments the user can already call is not a secret. An entity of the file configuration has no path in the storage, so it has `url` null and is identified by `type`, `name` and `origin`; a synthetic path would look like a resource that does not exist and could not be sent back. The type, the name and the origin of any other resource are the segments of its URL, so they are not written.
 
 ### D8. No bucket lock; the configuration pair is read under the publication lock
 The walk only reads records and returns, like a plain `GET` of a resource, so it takes no bucket lock: an admin write would otherwise wait for a read, and a held lock would turn a read into `409`. It reads the merged configuration and the skipped-entity records together under the lock that every configuration publication holds, and the file-sourced configuration after them. The lock is held for two reads, because a rebuild between the reads could pair an entity with the wrong skipped-record set. The price is that a walk waits for a rebuild or an apply that is in progress (seconds for a large configuration), and a configuration write waits for the two reads; the wait is on a worker thread, not on the event loop. Dropping the lock would need `MergedConfigStore` to publish the pair as one immutable snapshot, which is a change to shared configuration code and is not worth it for an overview.
@@ -142,7 +142,7 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 **New classes**
 - `controller/DependencyListController`: the route handler; chooses the policy, answers `403` for a per-request key, decides every status before the body.
 - `service/dependency/DependencyWalker`: the one exploration, the references of each examined resource, the list of each root.
-- `service/dependency/DependencyRequestParser` (`DependencyRequestBody`, `DependencyRoot`, `DependencyRequest`): the body, parsed with the `EncryptionService`.
+- `service/dependency/DependencyRequestParser` (`DependencyRequestBody`, `DependencyRequest`): the body, a list of `ResourceLink`, parsed with the `EncryptionService`.
 - `service/dependency/DependencyAccessPolicy`, `AdminAccessPolicy`, `InitiatorAccessPolicy`, `DependencyTypePolicy`: the two questions of D3 and the type rules.
 - `service/dependency/DependencyResource`, `DependencyRootEntry`, `DependencyListResponse`: the answer. A stored body is bound to its entity in `DependencyWalker.bindStored`.
 - Reference discovery, also in `service/dependency`: `DeploymentEdgeDiscovery`, `DiscoveredEdge`, `DiscoveryResult`, `ShortNameResolver`, `ShortNameResolution`, `SchemaReferenceResolver`, `FileConfigEntities`, `DependencyResourceNames`.
@@ -150,7 +150,7 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 
 **Existing classes, changed additively**
 - `service/ApplicationSchemaService.java:buildReferenceSchema`, `collectMarkerReferences` and a `quiet` schema download; `service/CatalogSchemaService.java:collectMarkerReferences`; the hooks in `validation/DialFileKeyword`, `DialResourceKeyKeyword` and `CatalogFileKeyword`.
-- `data/RouteTemplate.java`, `controller/ControllerSelector.java`, and `openapi-generator` `AnnotationEndpointCollector.java:CONTROLLER_CLASSES`: the route and the OpenAPI entry.
+- `data/RouteTemplate.java` (the `list-dependencies` operation in `RESOURCE_OPERATIONS`), `controller/ControllerSelector.java` (which hands that operation to `DependencyListController`), and `openapi-generator` `AnnotationEndpointCollector.java:CONTROLLER_CLASSES`: the route and the OpenAPI entry.
 
 **Existing classes, relied on unchanged**
 - `security/AccessService.java:lookupInitiatorPermissions`; `security/ConfigAuthorizationService.java:isAdmin`; `config/Deployment` through `RoleBasedEntity:hasAccess`.
@@ -159,4 +159,4 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 - `config/MergedConfigStore.java:get`, `getInvalidEntities`, `getFileSourcedConfig`; `security/ApiKeyStore.java:getMutationLock`.
 - `controller/ResourceController.java:getApplicationData`: a caller with READ already sees `interceptors` and `dependencies` of a stored Application.
 - `service/ApplicationService.java:getApplication`: how an Application in a user bucket is read by URL. It reads the stored body with `ResourceService.getResourceWithMetadata` and converts it to `Application`, so the walker's plain `ResourceService.getResource` and `DependencyWalker.bindStored` read the same body for it; the decryption of route secrets is not needed because no secret is used. The URL carries the encrypted bucket, which `ResourceDescriptorFactory.fromAnyUrl` decrypts and `ResourceDescriptor.getUrl` encrypts again.
-- `security/AccessService.java:lookupInitiatorPermissions` (own bucket, shared, public folder rules) and `config/RoleBasedEntity.java:hasAccess`: what `InitiatorAccessPolicy` asks. Drift from the spec text: "a deployment of the configuration" is read as a Model or an Application, so an Interceptor and a schema of `platform/` keep their URL while a configuration Model or Application has none.
+- `security/AccessService.java:lookupInitiatorPermissions` (own bucket, shared, public folder rules) and `config/RoleBasedEntity.java:hasAccess`: what `InitiatorAccessPolicy` asks. A deployment in `platform/` keeps its URL for the initiator too (D7), so only an entity of the file configuration has none.

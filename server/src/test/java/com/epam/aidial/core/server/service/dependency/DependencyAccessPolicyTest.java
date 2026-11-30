@@ -72,12 +72,10 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testEntityOfTheFileConfigurationIsListedAndItsUrlIsNotExposed() {
+    public void testEntityOfTheFileConfigurationIsListed() {
         ResourceDescriptor entity = FileConfigEntities.newDescriptor(ResourceTypes.MODEL, "fm");
 
         assertEquals(Set.of(entity), listed(ADMIN, entity));
-        assertFalse(ADMIN.isUrlExposed(entity));
-        assertTrue(ADMIN.isUrlExposed(platform(ResourceTypes.MODEL, "m")));
     }
 
     @Test
@@ -232,7 +230,7 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testToolSetOfTheConfigurationNeedsRoleThatAdmitsTheCallerAndHasNoUrl() {
+    public void testToolSetOfTheConfigurationNeedsRoleThatAdmitsTheCaller() {
         UserSetup setup = new UserSetup();
         ToolSet open = new ToolSet();
         ToolSet restricted = new ToolSet();
@@ -246,7 +244,6 @@ public class DependencyAccessPolicyTest {
         assertEquals(Set.of(openDescriptor), listed(setup.policy("user"), setup.snapshot(), openDescriptor, restrictedDescriptor, unknown));
         assertEquals(Set.of(openDescriptor, restrictedDescriptor),
                 listed(setup.policy("user", "power-user"), setup.snapshot(), openDescriptor, restrictedDescriptor, unknown));
-        assertFalse(setup.policy().isUrlExposed(openDescriptor), "a ToolSet of the configuration has no URL for a caller");
         assertEquals(0, setup.lookups.get(), "the roles decide, no lookup of the right to read");
     }
 
@@ -260,21 +257,7 @@ public class DependencyAccessPolicyTest {
         setup.readable.add("open");
 
         assertEquals(Set.of(own, open), listed(setup.policy(), setup.snapshot(), own, others, open));
-        assertTrue(setup.policy().isUrlExposed(own));
         assertFalse(isRootAllowed(setup.policy(), own), "only an Application is a root");
-    }
-
-    @Test
-    public void testUserUrlIsExposedExceptForDeploymentsOfTheConfiguration() {
-        UserAccessPolicy policy = new UserSetup().policy();
-
-        assertFalse(policy.isUrlExposed(platform(ResourceTypes.MODEL, "m")));
-        assertFalse(policy.isUrlExposed(platform(ResourceTypes.APPLICATION, "a")));
-        assertFalse(policy.isUrlExposed(FileConfigEntities.newDescriptor(ResourceTypes.INTERCEPTOR, "i")));
-        assertTrue(policy.isUrlExposed(platform(ResourceTypes.INTERCEPTOR, "i")));
-        assertTrue(policy.isUrlExposed(platform(ResourceTypes.APP_TYPE_SCHEMA, "s")));
-        assertTrue(policy.isUrlExposed(publicResource(ResourceTypes.APPLICATION, "a")));
-        assertTrue(policy.isUrlExposed(descriptor(ResourceTypes.FILE, "tokenMe", OWN, "a.txt")));
     }
 
     @Test
