@@ -95,9 +95,10 @@ pod runs the new version." Rollback to 0.50 or `0.51.0-rc.0` has the same window
 
 ## Code map
 
-- `server/.../data/ApiKeyData.java`: the `rootDeployment` field; a static helper gives the root of a pass (the
-  incoming per-request key's value, or on a root request the first entry of `pathOf(context)`); `initFromContext`
-  sets the field from it.
+- `server/.../data/ApiKeyData.java`: the `rootDeployment` field, left out of a stored key when null
+  (`@JsonInclude(NON_NULL)`, as `budgetIndication` is), so a key without a root keeps the shape an older Core reads;
+  `ApiKeyData.java:rootOf` gives the root of a pass (the incoming per-request key's value, or on a root request the
+  first entry of `pathOf(context)`); `initFromContext` sets the field from it.
 - `server/.../controller/BaseInterceptorController.java:handle`: on a root request, reads the helper before
   `context.setDeployment(interceptor)` and sets the value on the interceptor's key after `initFromContext`.
 - `server/.../data/BackgroundJobRecord.java:from`: stores `rootDeployment` beside `upstreamId`.
@@ -107,6 +108,7 @@ pod runs the new version." Rollback to 0.50 or `0.51.0-rc.0` has the same window
 - Every key is minted through `ApiKeyData.initFromContext`: `ChatCompletionsController`, `ResponsesController`,
   `ResponseItemController`, `MessagesBaseController`, `DeploymentPostController`, `DeploymentFeatureController`,
   `BaseRouteController`, `RouterDecisionFlow` (the decide key), `ApplicationService` and `BaseInterceptorController`.
-- Tests to reuse: `GfLogStoreTest`, `AliasApiTest`, `RouterDecisionApiTest`, `ErrorRowsApiTest`, `ConfigRouteTest`,
-  `BudgetChainCoverageApiTest`, and the configs `aliases.json`, `router-decision.json`,
-  `router-decision-interceptors.json`, `budget-chain-coverage.json` and the routes of the base `aidial.config.json`.
+- Tests: `RootDeploymentAnalyticsLogApiTest` (on `BaseErrorRowsApiTest`: direct call, an application's calls, routes,
+  unknown deployment), the classes that already build the other chains (`AliasApiTest`, `RouterDecisionApiTest` with
+  `router-decision.json` and `router-decision-interceptors.json`, which gets a `guard` model; `ErrorRowsApiTest` for
+  the refused call), `ApiKeyDataTest` and `GfLogStoreTest`.

@@ -116,6 +116,10 @@ public class ApiKeyData {
     // the name of the alias whose call this key serves, recorded by the alias pass next to its grant of the target and
     // carried on with that grant; null otherwise
     private String aliasName;
+    // the deployment or route the client called in the request that started the chain: set on a root request and copied
+    // into every key minted below it, see rootOf. Left out when null, as a key an older Core minted has none
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String rootDeployment;
 
     public ApiKeyData() {
     }
@@ -144,6 +148,21 @@ public class ApiKeyData {
             path.add(context.getRoute().getName());
         }
         return path;
+    }
+
+    /**
+     * The deployment or route the client called in the request that started the chain: what the incoming per-request key
+     * carries, or on a root request the first entry of the pass's path, which is the router of a decided pass. A pass
+     * that enters an interceptor chain reads it before it switches to the interceptor, whose name would then come first.
+     */
+    @Nullable
+    public static String rootOf(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        if (apiKeyData.getPerRequestKey() != null) {
+            return apiKeyData.getRootDeployment();
+        }
+        List<String> path = pathOf(context);
+        return path.isEmpty() ? null : path.getFirst();
     }
 
     public static void initFromContext(ApiKeyData proxyApiKeyData, ProxyContext context) {
@@ -205,6 +224,7 @@ public class ApiKeyData {
             }
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
+        proxyApiKeyData.setRootDeployment(rootOf(context));
         proxyApiKeyData.setSpanId(context.getSpanId());
     }
 

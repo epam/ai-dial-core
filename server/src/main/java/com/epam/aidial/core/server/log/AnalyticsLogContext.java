@@ -67,6 +67,8 @@ public class AnalyticsLogContext {
 
     private final String deploymentName;
     private final String parentDeployment;
+    // the deployment or route the client called in the request that started the chain, see ApiKeyData.rootOf
+    private final String rootDeployment;
     private final List<String> executionPath;
     // set on the router row of a decided request only
     private final RouterDecision.AnalyticsDecision decision;
@@ -133,6 +135,7 @@ public class AnalyticsLogContext {
                 .parentDeployment(context.getDecision() != null
                         ? context.getDecision().getRouterName()
                         : getParentDeployment(context.getSourceDeployment(), context.getInterceptors(), context.getExecutionPath()))
+                .rootDeployment(ApiKeyData.rootOf(context))
                 .executionPath(context.getExecutionPath())
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
@@ -177,6 +180,7 @@ public class AnalyticsLogContext {
                 .requestHeaders(record.requestHeaders())
                 .deploymentName(record.deploymentName())
                 .parentDeployment(record.parentDeployment())
+                .rootDeployment(record.rootDeployment())
                 .executionPath(record.executionPath())
                 .requestProtocol(record.requestProtocol())
                 .requestMethod(record.requestMethod())

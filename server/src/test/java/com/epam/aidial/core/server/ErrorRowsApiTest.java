@@ -181,6 +181,8 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
         List<AnalyticsLogContext> rows = rows(2);
         assertEquals(200, rows.get(0).getResponseStatusCode());
         assertErrorRow(rows.get(1), "gpt-3-turbo", 429);
+        // analytics-log "Root deployment in the analytics row", scenario "Refused call": Core refused before the pass had its key
+        assertEquals("gpt-3-turbo", rows.get(1).getRootDeployment());
     }
 
     @Test

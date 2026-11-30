@@ -154,6 +154,7 @@ An error row has the usual fields and no new ones:
 | `request.body`                 | Kept only for a `400`, `422` or `500`, the answers the body may have caused, and never for a spending-limit refusal. A broken stream keeps it. |
 | `response.body`                | Empty or absent: the text of Core's answer is in the WARN line.                                     |
 | `deployment`, `execution_path` | Absent when Core answered before it resolved the deployment or created the per-request key, as for an unknown deployment. |
+| `root_deployment`              | As in any row: absent for a client's call to an unknown deployment, present for an application's.   |
 
 So a broken stream looks like a delivered answer except that it has no tokens.
 
@@ -187,6 +188,21 @@ upstream that answered: it is the child entry, whose `trace.core_parent_span_id`
 `trace.core_span_id` is the `trace.core_parent_span_id` of an entry with the same `deployment`.
 
 This field puts the upstream id in the analytics log only; spans do not carry it.
+
+## Root deployment in analytics
+
+Every analytics log entry of a request carries `root_deployment`, right after `parent_deployment` (or after
+`deployment` in an entry with no parent): the deployment or route the client called. Group spend by it to show cost
+under what the user called, an alias, a router, an application or a model, rather than under the model that answered.
+
+- Every entry of one request has the same value: an alias's target, a router's choice, an application's calls, an
+  interceptor's own calls and the calls below them, and a background Responses job's entry when the job ends.
+- Interceptors never count as the root, global ones included.
+- A route the client called is the root of its entries; `route_name` tells it apart from a deployment of the same name.
+- An entry has none when the client called a deployment that does not exist, and when the call's per-request key was
+  minted by a Core version without the field.
+
+DIAL Core carries the value down the chain on the per-request key and in the background job record.
 
 ## Storage and rate-limit spans
 
