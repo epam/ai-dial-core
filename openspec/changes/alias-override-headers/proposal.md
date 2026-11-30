@@ -16,8 +16,8 @@ So an admin needs a way to say "this header is the alias's, not the client's".
 - An alias of type `model`, `application` or `router` may declare `overrideHeaders`: headers the alias pass sets on
   the request it forwards to the target, in place of a value the client sent and of a `defaultHeaders` value of the
   same name. The target pass reads them as headers the client sent, as it does `defaultHeaders`. They are set on the
-  requests on which `defaultHeaders` are set: chat completions, embeddings, Responses and Messages, token count
-  included. A deployment feature request (rate, tokenize, truncate prompt, configuration) and an MCP call take none.
+  requests on which `defaultHeaders` are set: chat and legacy completions, embeddings, Responses and Messages, token
+  count included. A deployment feature request (rate, tokenize, truncate prompt, configuration) and an MCP call take none.
 - A listing entry of an alias shows no override headers, as it shows no default headers.
 - A stored alias (`/v1/aliases/public/`, `/v1/aliases/platform/`) keeps `overrideHeaders`. An alias of type `toolset`
   has none, as for `defaultHeaders`: the config file ignores them, and a `PUT` with them answers `400`.
@@ -31,6 +31,8 @@ Out of scope:
   `defaultHeaders`.
 - Putting the request's headers back between the candidates of a router. The headers of a candidate that is an alias
   stay on the request after the candidate fails, as its `defaultHeaders` do today (design.md, Risks).
+- The copy of `X-CONVERSATION-ID` and `X-JOB-TITLE` that Core keeps in the per-request key: it is taken before the
+  alias sets its headers, so it holds the client's value (design.md, Risks).
 
 ## Capabilities
 

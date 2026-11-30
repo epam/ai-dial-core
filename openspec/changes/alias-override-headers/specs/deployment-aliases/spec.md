@@ -4,14 +4,14 @@
 
 ### Requirement: Override headers of an alias
 An alias of type `model`, `application` or `router`, of the config file or stored, MAY declare `overrideHeaders`. On
-chat completions, embeddings, Responses and Messages requests, token count included, the alias pass SHALL set each
-of them on the request it forwards to the target, in place of the client's value and of a default of the same name.
-The target pass SHALL treat them as headers the client sent, with the same exclusions. The config file SHALL ignore
-them on an alias of type `toolset`.
+chat and legacy completions, embeddings, Responses and Messages requests, with token count, the alias pass SHALL set
+each of them on the request it forwards to the target, in place of the client's value and of a default of the same
+name. The target pass SHALL treat them as headers the client sent, with the same exclusions. On a `toolset` alias
+the config file SHALL ignore them.
 
 #### Scenario: Client value replaced
 - **WHEN** `pinned` targets `routers/r1` and has `overrideHeaders: {"X-DIAL-ROUTER-TIER": "strong"}`, and a client
-  calls `pinned` with `X-DIAL-ROUTER-TIER: hi-end`
+  calls `pinned` with the header `x-dial-router-tier: hi-end` sent twice
 - **THEN** the decide request `r1` receives has `X-DIAL-ROUTER-TIER: strong` and no other value of that header
 
 #### Scenario: Header set when the client sent none
@@ -28,8 +28,9 @@ them on an alias of type `toolset`.
 - **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
 
 #### Scenario: Responses request
-- **WHEN** a client sends `POST /openai/v1/responses` with `"model": "pinned"` and `X-DIAL-ROUTER-TIER: hi-end`
-- **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
+- **WHEN** `pinned-r3` targets `routers/r3`, which serves `openaiResponses`, and has the same `overrideHeaders`, and
+  a client sends `POST /openai/v1/responses` with `"model": "pinned-r3"` and `X-DIAL-ROUTER-TIER: hi-end`
+- **THEN** the decide request `r3` receives has `X-DIAL-ROUTER-TIER: strong`
 
 #### Scenario: Embeddings request
 - **WHEN** `r1` serves `openaiEmbeddings`, and a client sends `POST /openai/deployments/pinned/embeddings` with
@@ -51,12 +52,12 @@ them on an alias of type `toolset`.
 - **WHEN** the config file has an alias with target `toolsets/search` and `overrideHeaders: {"X-Team": "a"}`
 - **THEN** the config loads, and an MCP call through the alias does not carry `X-Team: a`
 
-#### Scenario: Header of a platform alias
+#### Scenario: Override of a platform alias
 - **WHEN** an admin stores `plt-pinned` under `/v1/aliases/platform/` with target `models/gpt-4-internal` and
   `overrideHeaders: {"X-Team": "b"}`, the config is reloaded, and a client calls `plt-pinned` with `X-Team: c`
 - **THEN** the upstream of `gpt-4-internal` receives `X-Team: b`
 
-#### Scenario: Direct call unaffected
+#### Scenario: Direct call unaffected by an override
 - **WHEN** a client calls `pinned`, and then a client who may call `r1` calls it directly with
   `X-DIAL-ROUTER-TIER: hi-end`
 - **THEN** the decide request of the direct call has `X-DIAL-ROUTER-TIER: hi-end`
@@ -71,7 +72,8 @@ them on an alias of type `toolset`.
 
 ### Requirement: Default headers of an alias
 For an alias of type `model`, `application` or `router`, of the config file or stored through `/v1/aliases/`, the
-alias pass SHALL set each header of the alias's `defaultHeaders` that the client did not send, and that its `overrideHeaders` do not name, on the request it
+alias pass SHALL set each header of the alias's `defaultHeaders` that the client did not send, and that its
+`overrideHeaders` do not name, on the request it
 forwards to the target, as for a deployment's default headers. The target pass SHALL treat them as headers the client
 sent.
 

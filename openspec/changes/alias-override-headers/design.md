@@ -69,8 +69,12 @@ already holds.
   lacked. So an alias that a router may choose must not override a header the router reads: Core does not check
   this, and putting the headers back between candidates is out of scope.
 - What Core records from the alias pass's request after this step shows the alias's value, not the client's: the
-  request headers and the conversation id of the pass's analytics row. The trace span keeps the conversation id the
-  client sent, because it is read when the request arrives.
+  request headers and the conversation id of the pass's analytics row. The alias pass's trace span keeps the
+  conversation id the client sent, because it is read when the request arrives.
+- An override of `X-CONVERSATION-ID` or `X-JOB-TITLE` does not reach the per-request key. Core copies these two
+  headers into the key before this step, and every key further down inherits the copy. The target pass sees the
+  override on its request; a pass further down whose request lacks the header, such as a model an application
+  calls, reads the client's value from the key.
 - An override, like a default, travels to every origin downstream: an interceptor, the decide request, the chosen
   deployment. It is no place for a credential.
 - An admin can replace a header a client relies on, such as a conversation id. That is what the field is for; the
@@ -88,8 +92,12 @@ remove it before rolling back.
 - Alias pass: `AliasPasses.java:build` (where `defaultHeaders` go on the pass), `AliasPass.java:getAlias`,
   `AliasApplicationPass.java`.
 - Applying: `ApplyDefaultDeploymentSettingsFn.java:applyDefaultHeaders`, `ApplyDefaultDeploymentSettingsFn.java:applyDefaults`.
-  Every interface's chain builds this step itself (`BaseChatCompletionController.java`, `ResponsesController.java`,
-  `MessagesBaseController.java`, `MessagesController.java`), so the override belongs in the step, not in a chain.
+  Every interface's chain builds this step itself (`BaseChatCompletionController.java`, which also serves legacy
+  completions and embeddings, `ResponsesController.java`, `MessagesBaseController.java`, `MessagesController.java`),
+  so the override belongs in the step, not in a chain. `ChatCompletionInterceptorController.java` and
+  `ResponsesInterceptorController.java` build it too, and an alias pass never reaches them.
+- The key's copy of two headers: `ApiKeyData.java:collectHttpHeaders`, read back by `ProxyContext.java:getRequestHeader`
+  (unchanged).
 - On to the target: `BaseDeploymentPostController.java:sendProxyRequest` copies the request's headers and
   `ProxyClient.java:aliasTarget` hands them to the target pass (unchanged).
 - Stored alias: `StoredAliases.java` (`FIELDS`, `SPELLINGS`, `fromRequest` with its `400` message, `toJson`); the field
@@ -97,7 +105,8 @@ remove it before rolling back.
   platform alias through `StoredAliases.java:toJson` on reload, so a field `toJson` misses is lost only then.
 - Listing: `AliasPasses.java:view` copies no headers (unchanged).
 - Decide request: `RouterDecisionClient.java:routerHeaders` (copies the request's headers; unchanged).
-- Routes without default headers, unchanged: `DeploymentFeatureController.java`, `McpProxyController.java`.
+- Routes without default headers, unchanged: `DeploymentFeatureController.java`, `McpProxyController.java`,
+  `ResponseItemController.java` (the requests for a stored response).
 - Tests: `AliasApiTest` and `RouterDecisionApiTest` (the default headers cases: "Header reaches the decide request",
   "Client value kept"), `AliasPublicApiTest`, `AliasPlatformApiTest`, `StoredAliasesTest`; fixtures
   `dial-config/aliases.json`, `dial-config/router-decision.json`.
