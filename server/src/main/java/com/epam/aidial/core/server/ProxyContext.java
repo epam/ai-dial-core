@@ -131,7 +131,8 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
-    // read from the log layout, which AsyncTaskExecutor may run on a virtual thread sharing this Vert.x context
+    // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread
+    // sharing this Vert.x context
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
     // the merged chat completions body, or the terminal Responses frame - whichever surface streamed
     private String assembledStreamingResponse;
