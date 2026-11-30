@@ -2,7 +2,8 @@
 
 ## 1. Declaration
 
-- [ ] 1.1 `ConfigPostProcessorTest`: `routerGrantsBlankEntryRejected` ("Blank entry rejected"),
+- [ ] 1.1 `ConfigPostProcessorTest`: `routerGrantsBlankEntryRejected` ("Blank entry rejected", a blank and a `null`
+  entry),
   `routerGrantsUnknownNameAccepted` ("Unknown name accepted"), `routerGrantsWithoutDecisionModeRejected` ("Grants
   without decision mode rejected").
 - [ ] 1.2 `Router.Decision.grants` (D1); `ConfigPostProcessor.validateDecision` rejects a blank entry (D7).
@@ -14,7 +15,8 @@
   `grants`), both serving chat completions, Responses and Messages, `r-grant` embeddings too; aliases `front` and
   `front-both` over `r-hidden` and `plain-front` over `r-grant`; `hidden-model` (the three interfaces), `hidden-b`,
   `hidden-embed` (an embedding model), `hidden-alias`, `open-as-target` (no `userRoles`, over `hidden-model`),
-  `closed-model`, `hidden-translated` and the application `relay-app`; roles `default-user` and `limited-user` with a
+  `closed-model`, `hidden-translated`, the application `relay-app` and the alias `relay-alias` over it (admits
+  `default-user` only); roles `default-user` and `limited-user` with a
   `day` token limit for `hidden-model`; keys for a caller with `default-user`, with `limited-user` and with both. The
   names `tier` and `app` are taken there; `private-model` and `gpt-4` exist.
 - [ ] 2.2 `dial-config/router-decision-interceptors.json`: the interceptor `i2`, `hidden-int` behind it, a hidden
@@ -33,7 +35,8 @@
   `grantedCandidateClosedToPerRequestKeysServed` ("Candidate closed to per-request keys"),
   `steeredChoiceInsideGrantsServed` ("Choice the caller steered"), `tokenCountThroughTheChain` ("Token count through
   the chain"). For "Entries of grants": `unreadableResourceNamedInGrantsStillForbidden` ("Resource the caller cannot
-  read"), `readableResourceNamedInGrantsNotGranted` ("Resource the caller can read").
+  read"), `readableResourceNamedInGrantsNotGranted` ("Resource the caller can read"). Only the second can fail when
+  a resource is granted by mistake: the read check of the first runs whatever the grant says.
 - [ ] 3.2 `RouterDecisionApiTest` for "Grant of a candidate in the per-request key": `grantedModelKeyHoldsTheGrant`
   ("Grant in the key of a granted model"), `interceptorOfGrantedCandidateCallsBack` ("Interceptor in front of a
   granted candidate"), `translatorOfGrantedCandidateCallsBack` ("Translator call back of a granted candidate"),
@@ -47,7 +50,8 @@
   `grantedAliasPassesTheCallingAliasOn` ("Roles passed on by a granted alias" and deployment-aliases "Alias name past
   a granted candidate"), `grantedCandidateOfRouterCalledDirectlyTakesAllRoles` ("Router called directly"),
   `grantedAliasBehindAliasWithoutUserRolesTakesAllRoles` ("Alias without userRoles in front of the router"),
-  `grantedModelBehindAliasWithoutUserRolesTakesAllRoles` ("Model behind an alias without userRoles").
+  `grantedModelBehindAliasWithoutUserRolesTakesAllRoles` ("Model behind an alias without userRoles"),
+  `grantedCandidateOfRouterCalledByAnApplicationTakesAllRoles` ("Router called by an application behind an alias").
   `chosenDeploymentTheCallerMayNotCallThroughAnAlias` keeps "Chosen deployment the caller may not call".
 - [ ] 3.4 `ApiKeyDataTest`: a key minted for the origin or the interceptors of the deployment the pass was granted
   gets the grant, a key of another deployment gets nothing, a decide request key gets no candidate's grant, and an
@@ -72,15 +76,17 @@
 ## 4. Stored responses
 
 - [ ] 4.1 `RouterDecisionApiTest` for "Stored response of a granted candidate":
+  `storedResponseOfUngrantedCandidateReadBackAsBefore` ("Response of a candidate the router does not grant"),
   `storedResponseOfGrantedCandidateReadBack` ("Read back"), `storedResponseOfGrantedAliasReadBackThroughTheChain`
   ("Read back through the chain"), `storedResponseOfGrantedCandidateReadBackBehindGlobalInterceptor` ("Read back
   behind a global interceptor"), `backgroundResponseThroughTheChain` ("Background response through the chain": the
-  job ends through Core's own poll, shown by the rows it writes),
+  job ends through Core's own poll, shown by the usage in the model's row),
   `storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed` ("Candidate behind its own interceptors"),
   `storedResponseOfCandidateNoLongerGranted` ("Candidate no longer granted": a router stored with
   `PUT /v1/routers/platform/`, then stored again without the name).
 - [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D6), for
-  the caller's key and for the key of a background job's poll.
+  the caller's key and for the key of a background job's poll. The lookup only adds the grant: a request it does not
+  open is checked as today.
 - [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` with
   `--tests`.
 

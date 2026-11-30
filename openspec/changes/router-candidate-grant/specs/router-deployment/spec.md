@@ -70,11 +70,12 @@ that `grants` does not name SHALL be checked as before.
 
 ### Requirement: Entries of grants
 An entry of `grants` SHALL grant the config deployment or the stored alias it names, by the name a verdict gives a
-candidate. An entry that names another resource SHALL grant nothing. Core SHALL reject a blank entry with
+candidate. An entry that names another resource SHALL grant nothing. Core SHALL reject a blank or `null` entry with
 `decision.grants holds deployment names`, and SHALL NOT check that a named deployment exists.
 
 #### Scenario: Blank entry rejected
-- **WHEN** the config declares `routers.r1` with `mode: decision` and `decision: {"grants": ["m1", " "]}`
+- **WHEN** the config declares `routers.r1` with `mode: decision` and `decision: {"grants": ["m1", " "]}`, or
+  `decision: {"grants": ["m1", null]}`
 - **THEN** the config is rejected with a message containing `decision.grants holds deployment names`
 
 #### Scenario: Unknown name accepted
@@ -162,11 +163,23 @@ candidate is served SHALL carry that alias's name as `aliasName`, or none.
 - **WHEN** the same caller calls `plain-front`, and `r-grant` grants and chooses `hidden-model`
 - **THEN** the answer is `429`
 
+#### Scenario: Router called by an application behind an alias
+- **WHEN** `relay-alias`, which admits `default-user` only, targets the application `relay-app`, the same caller calls
+  `relay-alias`, `relay-app` calls `r-grant` with its per-request key, and `r-grant` grants and chooses `hidden-model`
+- **THEN** that call answers `429`: the alias the application was reached through is not the one the router was
+  called through
+
 ### Requirement: Stored response of a granted candidate
 Core SHALL serve the requests for a stored response (read, cancel, delete) that a granted candidate created in the
 router's pass to a caller who may call the alias or router the response was created through, as long as that
 router's `grants` names the candidate. A response created behind the candidate's own interceptors SHALL NOT be opened
-by this rule. The response's other rules SHALL apply unchanged.
+by this rule. A request this rule does not open SHALL be checked as before, and the response's other rules SHALL
+apply unchanged.
+
+#### Scenario: Response of a candidate the router does not grant
+- **WHEN** a client creates a response with `"store": true` through `r-grant`, which chooses `gpt-4`, a model the
+  caller may call and `grants` does not name, and then sends `GET /openai/v1/responses/{id}`
+- **THEN** Core answers `200`, as before
 
 #### Scenario: Read back
 - **WHEN** a client creates a response through `r-grant` with `"store": true`, `r-grant` grants and chooses
@@ -186,8 +199,8 @@ by this rule. The response's other rules SHALL apply unchanged.
 #### Scenario: Background response through the chain
 - **WHEN** a client sends `POST /openai/v1/responses` with `"model": "front"` and `"background": true`, `r-hidden`
   grants and chooses `hidden-alias`, and the client then polls `GET /openai/v1/responses/{id}`
-- **THEN** the create answers `200`, each poll answers `200` with the job's status, and when the job ends Core writes
-  the `hidden-model` row and the router row, as "Row of a decided background job" states
+- **THEN** the create answers `200`, each poll answers `200` with the job's status, and Core's own polls of the job
+  are not refused: when the job ends, the `hidden-model` row carries the job's usage
 
 #### Scenario: Candidate no longer granted
 - **WHEN** `r-plt` is stored under `/v1/routers/platform/` with `grants: ["hidden-model"]`, a client creates a

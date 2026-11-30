@@ -29,8 +29,9 @@ and Core grants the chosen one for that request.
   second alias and a model can be served with only the first alias open to callers.
 - The per-request key Core mints while it serves a granted candidate holds the right to call the candidate
   (`grantedDeployment` and `READ` on its url), so the interceptors in front of it and calls back for it are
-  accepted. **Behaviour change**: today no key past a router's decision holds a grant. The grant does not let its
-  holder call another deployment, and the decide request key does not get it.
+  accepted. **Behaviour change**: today no key holds the grant of a deployment a router chose; only the key an alias
+  candidate mints for its own target holds a grant, as on any alias call. The grant does not let its holder call
+  another deployment, and the decide request key does not get it.
 - The limits of a granted candidate come from the caller's roles in the `userRoles` of the alias the router was
   called through, or from all the caller's roles when the router was called directly or through an alias without
   `userRoles`. A granted alias passes the same roles on to its target.

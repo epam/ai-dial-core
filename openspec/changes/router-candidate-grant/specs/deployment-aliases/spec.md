@@ -6,7 +6,7 @@
 The limits of the target pass of an alias call SHALL be those of the caller's roles that are in the alias's
 `userRoles`. For an alias without `userRoles` they SHALL be those a direct call of the target has: the caller's roles
 in the target's `userRoles`, or all the caller's roles when the target has none. For an alias that a router granted
-they SHALL be those of router-deployment "Limits of a granted candidate".
+they SHALL instead be those of router-deployment "Limits of a granted candidate".
 
 #### Scenario: Limit of a role the alias does not admit
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
@@ -21,11 +21,11 @@ they SHALL be those of router-deployment "Limits of a granted candidate".
   `200`
 
 ### Requirement: Alias name in the per-request key
-The per-request key of the target pass SHALL record the alias's name as `aliasName`. For an alias that a router
-granted it SHALL record instead the alias the router was called through, when that one has `userRoles`, else no
-name. A key the grant goes on to, for an interceptor or a call back, SHALL carry the same
-`aliasName`; a key without a grant SHALL have none. The name grants nothing: the limits of the target pass SHALL
-come from the roles of the alias it names, as it is when that pass runs.
+The per-request key of the target pass SHALL record the name of the alias as `aliasName`, except for an alias a
+router granted. A key that the grant of the target goes on to, for an interceptor in front of the target or a call
+back for it, SHALL carry the same `aliasName`; a key that does not get the grant SHALL have none. The name SHALL
+grant nothing itself: the limits of the target pass SHALL come from the roles of the alias that name stands for, as
+it is when the target pass runs.
 
 #### Scenario: Alias name in the key
 - **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
@@ -51,7 +51,8 @@ come from the roles of the alias it names, as it is when that pass runs.
 A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the
 target pass: the router decides in decision mode, or receives the request in the other modes. The alias SHALL grant
 the caller the right to call the router only; a deployment the router chooses SHALL be served by the router's own
-grant (router-deployment "Granted candidates"), or else checked against the caller's own rights.
+grant (router-deployment "Granted candidates" and "Limits of a granted candidate"), or else checked against the
+caller's own rights.
 
 #### Scenario: Decision through an alias
 - **WHEN** `strong` targets `routers/r1`, `r1` is in decision mode and answers `{"candidates": ["gpt-4"]}`, and a
