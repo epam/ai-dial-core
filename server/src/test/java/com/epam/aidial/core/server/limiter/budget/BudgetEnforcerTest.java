@@ -318,12 +318,12 @@ class BudgetEnforcerTest {
     void testChargeGoesToThePayersRowOfTheModel() {
         index(Map.of("p", policy(1, "1", null)), Map.of("ORG/a", assignment("p")));
         var instance = config.getCostObjectIndex().getInstances("ORG").get(0);
-        BudgetPayer payer = new BudgetPayer("ORG", instance, "alice");
-        when(store.charge(any(), any(), any(), any(), any(), anyLong(), any())).thenReturn(Future.succeededFuture());
+        BudgetPayer payer = new BudgetPayer("ORG", instance, "alice", "gpt");
+        when(store.charge(any(), any(), any(), any(), any(), any(), anyLong(), any())).thenReturn(Future.succeededFuture());
 
         enforcer.charge(payer, "gpt", BigDecimal.TEN, NOW, SCHEDULE);
 
-        verify(store).charge("ORG", instance, "alice", "gpt", BigDecimal.TEN, NOW, SCHEDULE);
+        verify(store).charge("ORG", instance, "alice", "gpt", "gpt", BigDecimal.TEN, NOW, SCHEDULE);
     }
 
     @Test
@@ -447,9 +447,9 @@ class BudgetEnforcerTest {
         index(Map.of("first", policy(1, null, "20"), "second", policy(2, "10", null)),
                 Map.of("ORG/a", assignment("first"), "ORG/b", assignment("second")));
         // on the last day of a month the day and the month reset at the same instant
-        when(store.load(eq("ORG"), eq(instance("ORG/a")), eq("alice"), eq(lastDayOfMonth), any())).thenReturn(Future.succeededFuture(
+        when(store.load(eq("ORG"), eq(instance("ORG/a")), eq("alice"), any(), eq(lastDayOfMonth), any())).thenReturn(Future.succeededFuture(
                 new BudgetUsage(BigDecimal.ZERO, new BigDecimal("20"), MONTH_RESET, MONTH_RESET)));
-        when(store.load(eq("ORG"), eq(instance("ORG/b")), eq("alice"), eq(lastDayOfMonth), any())).thenReturn(Future.succeededFuture(
+        when(store.load(eq("ORG"), eq(instance("ORG/b")), eq("alice"), any(), eq(lastDayOfMonth), any())).thenReturn(Future.succeededFuture(
                 new BudgetUsage(new BigDecimal("10"), new BigDecimal("10"), MONTH_RESET, MONTH_RESET)));
 
         RateLimitResult result = enforcer.checkWithSpendCaps(context, model, lastDayOfMonth, SCHEDULE).result();
@@ -540,7 +540,7 @@ class BudgetEnforcerTest {
                 Map.of("ORG/a", assignment("first"), "ORG/b", assignment("second")));
 
         assertEquals(SpendCaps.EMPTY, enforcer.readSpendCaps(context, NOW, SCHEDULE).result());
-        verify(store, never()).load(any(), any(), any(), anyLong(), any());
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
     }
 
     @Test
@@ -548,7 +548,7 @@ class BudgetEnforcerTest {
         index(Map.of("p", policy(1, TWO_POW_53, null)), Map.of("ORG/a", assignment("p")));
 
         assertEquals(SpendCaps.EMPTY, enforcer.readSpendCaps(context, NOW, SCHEDULE).result());
-        verify(store, never()).load(any(), any(), any(), anyLong(), any());
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
     }
 
     @Test
@@ -561,8 +561,35 @@ class BudgetEnforcerTest {
         assertTrue(error instanceof IllegalArgumentException, String.valueOf(error));
     }
 
+    @Test
+    void testPayerOfBudgetKeptPerObjectCarriesTheMatchedObject() {
+        Policy perObject = policy(1, "10", null);
+        perObject.setPer(List.of("object"));
+        index(Map.of("p", perObject), Map.of("ORG/a", assignment("p")));
+        usage("ORG/a", "1", "1");
+
+        RateLimitResult result = enforcer.checkWithSpendCaps(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.OK, result.status());
+        assertEquals(1, result.spendCaps().windows().size());
+        var captor = org.mockito.ArgumentCaptor.forClass(BudgetCheck.class);
+        verify(context, org.mockito.Mockito.atLeastOnce()).setBudgetCheck(captor.capture());
+        assertEquals("gpt", captor.getValue().payer().object());
+        verify(store).load(eq("ORG"), eq(instance("ORG/a")), eq("alice"), eq("gpt"), eq(NOW), any());
+    }
+
+    @Test
+    void testReadSpendCapsOfBudgetKeptPerObjectIsEmptyWithoutReading() {
+        Policy perObject = policy(1, "10", null);
+        perObject.setPer(List.of("subject", "object"));
+        index(Map.of("p", perObject), Map.of("ORG/a", assignment("p")));
+
+        assertEquals(SpendCaps.EMPTY, enforcer.readSpendCaps(context, NOW, SCHEDULE).result());
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
+    }
+
     private void failLoad(String instanceId) {
-        when(store.load(eq("ORG"), eq(instance(instanceId)), eq("alice"), eq(NOW), any()))
+        when(store.load(eq("ORG"), eq(instance(instanceId)), eq("alice"), any(), eq(NOW), any()))
                 .thenReturn(Future.failedFuture(new IllegalArgumentException("not a counter")));
     }
 
@@ -636,7 +663,7 @@ class BudgetEnforcerTest {
 
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, result.status());
         assertEquals(SpendingRefusal.BUDGET_EXHAUSTED, result.refusal());
-        verify(store, never()).load(eq("ORG"), eq(instance("ORG/a")), any(), anyLong(), any());
+        verify(store, never()).load(eq("ORG"), eq(instance("ORG/a")), any(), any(), anyLong(), any());
     }
 
     @Test
@@ -745,7 +772,7 @@ class BudgetEnforcerTest {
     private void usage(String instanceId, String day, String month) {
         var instance = config.getCostObjectIndex().getInstances("ORG").stream()
                 .filter(candidate -> candidate.id().equals(instanceId)).findFirst().orElseThrow();
-        when(store.load(eq("ORG"), eq(instance), eq("alice"), eq(NOW), any())).thenReturn(Future.succeededFuture(
+        when(store.load(eq("ORG"), eq(instance), eq("alice"), any(), eq(NOW), any())).thenReturn(Future.succeededFuture(
                 new BudgetUsage(new BigDecimal(day), new BigDecimal(month), DAY_RESET, MONTH_RESET)));
     }
 

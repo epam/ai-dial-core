@@ -26,7 +26,7 @@ descriptors through a plugin directory's code SHALL return only that directory's
 #### Scenario: Provider in a subpackage of the plugin API
 - **WHEN** `<plugins.dir>/samples/forward/` holds the jar of the repository's sample plugin, whose provider is
   `com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider`
-- **THEN** Core starts and serves type `forward`
+- **THEN** Core starts and serves plugin id `forward`
 
 #### Scenario: Jar named by a manifest Class-Path
 - **WHEN** a plugin directory holds a jar whose manifest `Class-Path` names a jar outside the directory, and that jar

@@ -93,7 +93,10 @@ interfaces have plugin-private implementations.
 
 ### D3. Core-to-plugin calls run under the plugin's loader through decorators made by the registry
 
-After the startup checks, the registry wraps each directory provider in a decorator holding the directory's loader.
+The registry creates each directory's providers and reads what they declare (`id()`, `description()`, `targets()`,
+`settingsSchema()`) with the directory's loader as the TCCL. After the startup checks, it wraps each directory
+provider in a decorator holding that loader. The decorator forwards every method of `PluginProvider`, default ones
+included: one it left to the interface's default would hide what the provider declares.
 Each call sets the TCCL to that loader and restores the previous one in `finally`, nested calls included. Whatever
 the provider hands back is wrapped in turn: the plugin from `create`, the response its `handle` future completes
 with, and that response's body stream. `PluginManager`, `ConfigPostProcessor` and the embedded proxy classes call
@@ -113,7 +116,7 @@ a new call site could forget it.
 
 While opening a directory's jars, Core reads entry names (not class bytes), including `META-INF/versions/<n>/`
 entries, and counts those under a shared prefix. One warning per directory names it, the number of such jars, the
-first ten jar names and a count per prefix. Malformed-jar, duplicate-provider, duplicate-type and missing-provider
+first ten jar names and a count per prefix. Malformed-jar, duplicate-provider, duplicate-id and missing-provider
 errors stay as they are.
 
 **Rejected: refuse such a plugin** - fat jars commonly carry these classes, and the ignored copies are harmless.
@@ -183,9 +186,9 @@ Startup also reads the entry names of every jar in an enabled plugin directory o
 
 On `development`:
 
-- `server/src/main/java/com/epam/aidial/core/server/plugin/PluginRegistry.java:load`, `addProviders`, `listJars`:
-  directory loaders, provider discovery under the directory's TCCL, the bundled-shared warning and the wrapping of
-  directory providers after the checks.
+- `server/src/main/java/com/epam/aidial/core/server/plugin/PluginRegistry.java:load`, `addProviders`, `describe`,
+  `listJars`, `Entry`: directory loaders, provider discovery and the reading of what a provider declares under the
+  directory's TCCL, the bundled-shared warning, and the wrapping of each directory entry's provider after the checks.
 - `server/src/main/java/com/epam/aidial/core/server/plugin/PluginManager.java:create`, `createOutsideRequest`,
   `closePlugin`: unchanged callers of the wrapped provider and plugin.
 - `server/src/main/java/com/epam/aidial/core/server/config/ConfigPostProcessor.java:validatePlugin`: unchanged caller

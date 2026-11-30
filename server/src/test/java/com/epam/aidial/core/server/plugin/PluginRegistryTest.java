@@ -2,11 +2,16 @@ package com.epam.aidial.core.server.plugin;
 
 import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.config.JarEchoPluginProvider;
+import com.epam.aidial.core.server.config.LegacyTypePluginProvider;
 import com.epam.aidial.core.server.config.TestEchoPluginProvider;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
+import com.epam.aidial.core.server.data.PluginProviderItem;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import okhttp3.mockwebserver.MockWebServer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,29 +44,34 @@ class PluginRegistryTest {
     @TempDir(cleanup = CleanupMode.NEVER)
     Path dir;
 
+    @AfterEach
+    void clearRemoteRefUrl() {
+        System.clearProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY);
+    }
+
     @Test
     void testJarInThePluginDirectoryIsLoaded() throws IOException {
         writeJar("custom/echo/jar-echo.jar", JarEchoPluginProvider.class.getName());
 
         PluginRegistry registry = PluginRegistry.load(settings());
 
-        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.TYPE)).getClass().getName());
-        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
+        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
+        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 
     @Test
     void testMissingDirectoryLoadsOnlyTheClasspathProviders() {
         PluginRegistry registry = PluginRegistry.load(new JsonObject().put("dir", dir.resolve("missing").toString()));
 
-        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
-        assertInstanceOf(TestOriginPluginProvider.class, registry.get(TestOriginPluginProvider.TYPE));
-        assertNull(registry.get(JarEchoPluginProvider.TYPE));
+        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
+        assertInstanceOf(TestOriginPluginProvider.class, registry.get(TestOriginPluginProvider.ID));
+        assertNull(registry.get(JarEchoPluginProvider.ID));
     }
 
     @Test
-    void testDuplicateTypeFailsTheLoadNamingBothDirectories() throws IOException {
+    void testDuplicatePluginIdFailsTheLoadNamingBothDirectories() throws IOException {
         writeJar("builtin/echo/a.jar", JarEchoPluginProvider.class.getName());
-        writeJar("custom/echo/b.jar", JarEchoPluginProvider.SameType.class.getName());
+        writeJar("custom/echo/b.jar", JarEchoPluginProvider.SameId.class.getName());
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
 
@@ -140,36 +150,36 @@ class PluginRegistryTest {
 
         PluginRegistry registry = PluginRegistry.load(settings());
 
-        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.TYPE)).getClass().getName());
+        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
     }
 
     @Test
     void testEachPluginDirectoryLoadsItsOwnClasses() throws IOException {
-        writeIsolatedPlugin("custom/a", "type-a");
-        writeIsolatedPlugin("custom/b", "type-b");
+        writeIsolatedPlugin("custom/a", "id-a");
+        writeIsolatedPlugin("custom/b", "id-b");
 
         PluginRegistry registry = PluginRegistry.load(settings());
 
-        // One provider class name and one helper class name in both directories: each provider's type() calls the
+        // One provider class name and one helper class name in both directories: each provider's id() calls the
         // helper of its own directory
-        PluginProvider a = unwrap(registry.get("type-a"));
-        PluginProvider b = unwrap(registry.get("type-b"));
+        PluginProvider a = unwrap(registry.get("id-a"));
+        PluginProvider b = unwrap(registry.get("id-b"));
         assertNotNull(a);
         assertNotNull(b);
         assertEquals(a.getClass().getName(), b.getClass().getName());
         assertNotSame(a.getClass(), b.getClass());
         // Directory providers are scoped to their own loader; the classpath's are not wrapped
-        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("type-a")).loader());
-        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("type-b")).loader());
-        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
+        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-a")).loader());
+        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-b")).loader());
+        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 
     @Test
     void testCorePrivateClassesAreHiddenFromPluginDirectories() throws IOException {
-        // type() names every Core class its own loader can see: a Core class, Guava and Kotlin, all on Core's classpath
+        // id() names every Core class its own loader can see: a Core class, Guava and Kotlin, all on Core's classpath
         writeCompiledPlugin("custom/probe", "com.example.ProbeProvider", Map.of("ProbeProvider.java",
                 "package com.example; public class ProbeProvider extends " + JarEchoPluginProvider.class.getName() + " {"
-                        + " @Override public String type() { StringBuilder seen = new StringBuilder(\"probe\");"
+                        + " @Override public String id() { StringBuilder seen = new StringBuilder(\"probe\");"
                         + " for (String name : new String[]{\"" + PluginRegistry.class.getName() + "\", \"com.google.common.collect.ImmutableList\","
                         + " \"kotlin.Unit\"}) { try { Class.forName(name, false, ProbeProvider.class.getClassLoader()); seen.append(':').append(name); }"
                         + " catch (ClassNotFoundException e) { } } return seen.toString(); } }"));
@@ -198,12 +208,156 @@ class PluginRegistryTest {
     }
 
     @Test
-    void testBlankTypeFailsTheLoad() throws IOException {
-        writeJar("custom/no-type/no-type.jar", JarEchoPluginProvider.NoType.class.getName());
+    void testBlankPluginIdFailsTheLoad() throws IOException {
+        writeJar("custom/no-type/no-type.jar", JarEchoPluginProvider.NoId.class.getName());
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
 
-        assertTrue(error.getMessage().contains("declares no type"), error.getMessage());
+        assertTrue(error.getMessage().contains("declares no id"), error.getMessage());
+    }
+
+    @Test
+    void testProviderOverridingOnlyTypeLoadsUnderThatId() throws IOException {
+        writeJar("custom/legacy/legacy.jar", LegacyTypePluginProvider.class.getName());
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertEquals(LegacyTypePluginProvider.class.getName(), unwrap(registry.get(LegacyTypePluginProvider.ID)).getClass().getName());
+    }
+
+    @Test
+    void testInvalidSettingsSchemaFailsTheLoad() throws IOException {
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.BadSchema.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("settings schema"), message);
+    }
+
+    @Test
+    void testSchemaOfAnotherDraftFailsTheLoad() throws IOException {
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.OtherDraft.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("$schema"), message);
+    }
+
+    @Test
+    void testSubschemaOfAnotherDraftFailsTheLoad() throws IOException {
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.NestedOtherDraft.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("$schema"), message);
+    }
+
+    @Test
+    void testPropertyNamedSchemaLoads() throws IOException {
+        writeJar("custom/good/good.jar", JarEchoPluginProvider.PropertyNamedSchema.class.getName());
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertNotNull(registry.settingsSchema("good"));
+    }
+
+    @Test
+    void testRefIntoTheMetaSchemaLoads() throws IOException {
+        writeJar("custom/good/good.jar", JarEchoPluginProvider.MetaSchemaPointer.class.getName());
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertNotNull(registry.settingsSchema("good"));
+    }
+
+    @Test
+    void testDraft07NamedByItsHttpsAddressLoads() throws IOException {
+        writeJar("custom/good/good.jar", JarEchoPluginProvider.HttpsDraft.class.getName());
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertEquals(JarEchoPluginProvider.HttpsDraft.class.getName(), unwrap(registry.get("good")).getClass().getName());
+        assertNotNull(registry.settingsSchema("good"));
+        PluginProviderItem listed = registry.list().stream().filter(item -> item.id().equals("good")).findFirst().orElseThrow();
+        assertEquals(new ObjectMapper().readTree(JarEchoPluginProvider.HttpsDraft.SCHEMA), listed.settingsSchema());
+        assertEquals("custom/good", listed.directory());
+    }
+
+    @Test
+    void testNoTargetsFailsTheLoad() throws IOException {
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.NoTargets.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("targets"), message);
+    }
+
+    @Test
+    void testListIsOrderedByIdWithTheMetadata() throws IOException {
+        writeJar("custom/echo/echo.jar", JarEchoPluginProvider.class.getName());
+
+        List<PluginProviderItem> listed = PluginRegistry.load(settings()).list();
+
+        List<String> ids = listed.stream().map(PluginProviderItem::id).toList();
+        assertEquals(ids.stream().sorted().toList(), ids);
+        PluginProviderItem echo = listed.stream().filter(item -> item.id().equals(JarEchoPluginProvider.ID)).findFirst().orElseThrow();
+        assertEquals("1.2.0", echo.version());
+        assertEquals(JarEchoPluginProvider.DESCRIPTION, echo.description());
+        PluginProviderItem classpath = listed.stream().filter(item -> item.id().equals(TestEchoPluginProvider.ID)).findFirst().orElseThrow();
+        assertNull(classpath.directory());
+        assertNull(classpath.version());
+    }
+
+    @Test
+    void testRemoteReferenceFailsTheLoadWithNoFetch() throws IOException {
+        try (MockWebServer server = new MockWebServer()) {
+            server.start();
+            System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, server.url("/schema.json").toString());
+            writeJar("custom/bad/bad.jar", JarEchoPluginProvider.RemoteRef.class.getName());
+
+            String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+            assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains(JarEchoPluginProvider.RemoteRef.url()), message);
+            assertEquals(0, server.getRequestCount());
+        }
+    }
+
+    @Test
+    void testRemoteReferenceNoKeywordUsesFailsTheLoad() throws IOException {
+        System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, "http://localhost:1/unused.json");
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.UnusedRef.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("http://localhost:1/unused.json"), message);
+    }
+
+    @Test
+    void testRemoteReferenceInPropertyNamedDefaultFailsTheLoad() throws IOException {
+        System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, "http://localhost:1/unused.json");
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.PropertyNamedDefault.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("http://localhost:1/unused.json"), message);
+    }
+
+    @Test
+    void testRefAndSchemaAsDataLoad() throws IOException {
+        writeJar("custom/good/good.jar", JarEchoPluginProvider.DataLiterals.class.getName());
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertNotNull(registry.settingsSchema("good"));
+    }
+
+    @Test
+    void testThrowingMetadataFailsTheLoad() throws IOException {
+        writeJar("custom/bad/bad.jar", JarEchoPluginProvider.ThrowingSchema.class.getName());
+
+        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+
+        assertTrue(message.contains(JarEchoPluginProvider.ThrowingSchema.class.getName()) && message.contains("custom/bad"), message);
     }
 
     @Test
@@ -222,8 +376,8 @@ class PluginRegistryTest {
 
         PluginRegistry registry = PluginRegistry.load(settings());
 
-        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.TYPE)).getClass().getName());
-        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.TYPE)).getClass().getName());
+        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
+        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
     }
 
     @Test
@@ -234,8 +388,8 @@ class PluginRegistryTest {
         // The string form, as an environment variable gives it
         PluginRegistry registry = PluginRegistry.load(settings().put("exclude", "builtin/*"));
 
-        assertNull(registry.get(JarEchoPluginProvider.TYPE));
-        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.TYPE)).getClass().getName());
+        assertNull(registry.get(JarEchoPluginProvider.ID));
+        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
     }
 
     @Test
@@ -245,9 +399,9 @@ class PluginRegistryTest {
 
         PluginRegistry registry = PluginRegistry.load(settings().put("exclude", "builtin/echo, custom/other,"));
 
-        assertNull(registry.get(JarEchoPluginProvider.TYPE));
-        assertNull(registry.get(OtherPluginProvider.TYPE));
-        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
+        assertNull(registry.get(JarEchoPluginProvider.ID));
+        assertNull(registry.get(OtherPluginProvider.ID));
+        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 
     @Test
@@ -258,8 +412,8 @@ class PluginRegistryTest {
         // Array items are stripped and blank ones dropped, as in the string form
         PluginRegistry registry = PluginRegistry.load(settings().put("include", new JsonArray().add(" custom/* ").add("")));
 
-        assertNull(registry.get(JarEchoPluginProvider.TYPE));
-        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.TYPE)).getClass().getName());
+        assertNull(registry.get(JarEchoPluginProvider.ID));
+        assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
     }
 
     @Test
@@ -273,13 +427,13 @@ class PluginRegistryTest {
 
     @Test
     void testExcludedBuiltInIsReplacedByMountedBuild() throws IOException {
-        writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.SameType.class.getName());
+        writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.SameId.class.getName());
         writeJar("custom/echo/echo.jar", JarEchoPluginProvider.class.getName());
 
         PluginRegistry registry = PluginRegistry.load(settings().put("exclude", new JsonArray().add("builtin/echo")));
 
-        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.TYPE)).getClass().getName());
-        assertNotSame(JarEchoPluginProvider.class, unwrap(registry.get(JarEchoPluginProvider.TYPE)).getClass());
+        assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
+        assertNotSame(JarEchoPluginProvider.class, unwrap(registry.get(JarEchoPluginProvider.ID)).getClass());
     }
 
     @Test
@@ -289,7 +443,7 @@ class PluginRegistryTest {
 
         PluginRegistry registry = PluginRegistry.load(settings().put("exclude", new JsonArray().add("custom/broken")));
 
-        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
+        assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 
     @Test
@@ -369,18 +523,18 @@ class PluginRegistryTest {
     }
 
     /**
-     * Writes {@code <pluginDir>/plugin.jar} with the classes {@code com.example.Shared}, whose {@code type()} answers
+     * Writes {@code <pluginDir>/plugin.jar} with the classes {@code com.example.Shared}, whose {@code id()} answers
      * {@code type}, and {@code com.example.IsolatedProvider}, which declares the type {@code Shared} answers. Neither
      * class is on the test classpath, so the plugin's own class loader defines them.
      */
-    private void writeIsolatedPlugin(String pluginDir, String type) throws IOException {
+    private void writeIsolatedPlugin(String pluginDir, String id) throws IOException {
         writeCompiledPlugin(pluginDir, "com.example.IsolatedProvider", Map.of(
-                "Shared.java", "package com.example; public class Shared { public static String type() { return \"%s\"; } }".formatted(type),
+                "Shared.java", "package com.example; public class Shared { public static String id() { return \"%s\"; } }".formatted(id),
                 "IsolatedProvider.java", "package com.example; public class IsolatedProvider extends " + JarEchoPluginProvider.class.getName()
                         + " { static { checkLoader(); } public IsolatedProvider() { checkLoader(); }"
                         + " private static void checkLoader() { if (Thread.currentThread().getContextClassLoader() != IsolatedProvider.class.getClassLoader())"
                         + " throw new IllegalStateException(\"wrong context loader\"); }"
-                        + " @Override public String type() { checkLoader(); return Shared.type(); } }"));
+                        + " @Override public String id() { checkLoader(); return Shared.id(); } }"));
     }
 
     /**
@@ -413,15 +567,15 @@ class PluginRegistryTest {
     }
 
     /**
-     * A second jar-registered provider, of type {@code jar-other}.
+     * A second jar-registered provider, of id {@code jar-other}.
      */
     public static class OtherPluginProvider extends JarEchoPluginProvider {
 
-        static final String TYPE = "jar-other";
+        static final String ID = "jar-other";
 
         @Override
-        public String type() {
-            return TYPE;
+        public String id() {
+            return ID;
         }
     }
 }

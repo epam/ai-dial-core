@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
@@ -131,6 +132,8 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
+    // set once the job record of a streamed background request is being saved: from then on its poller writes the terminal row
+    private boolean backgroundJobRecorded;
     // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread
     // sharing this Vert.x context
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
@@ -144,6 +147,12 @@ public class ProxyContext {
      * current span, the alias pass's, which an origin plugin's call does not.
      */
     private boolean aliasTargetPass;
+    /**
+     * The alias whose target pass this request is, named by the per-request key and found when the deployment is looked
+     * up to be called ({@code DeploymentService.findCallableDeployment}); the rate limits of the target come from the
+     * roles it admits.
+     */
+    private Alias callingAlias;
     // the tree the chain serialised into requestBody, kept for the plugin of an embedded interface until it is called
     private ObjectNode requestTree;
     // the hosts of the in-process calls this pass's plugin makes, one per attempt

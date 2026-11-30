@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.plugin;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.PluginProvider;
+import com.epam.aidial.core.plugin.PluginTarget;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -14,6 +15,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.streams.ReadStream;
 
 import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -41,9 +43,26 @@ final class ScopedPlugins {
 
     record ScopedProvider(PluginProvider delegate, ClassLoader loader) implements PluginProvider {
 
+        // Every method of the provider, default ones included: a wrapper that kept a default would hide what the
+        // provider declares. type() stays the default, which Core never calls: the default id() of the delegate does
         @Override
-        public String type() {
-            return call(loader, delegate::type);
+        public String id() {
+            return call(loader, delegate::id);
+        }
+
+        @Override
+        public String description() {
+            return call(loader, delegate::description);
+        }
+
+        @Override
+        public Set<PluginTarget> targets() {
+            return call(loader, delegate::targets);
+        }
+
+        @Override
+        public ObjectNode settingsSchema() {
+            return call(loader, delegate::settingsSchema);
         }
 
         @Override

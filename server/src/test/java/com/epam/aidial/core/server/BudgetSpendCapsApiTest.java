@@ -1602,7 +1602,7 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
         Config config = dial.getProxy().getConfigStore().get();
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .charge(costObject, instance(config, instanceId), "user", model, new BigDecimal(dollars),
+                .charge(costObject, instance(config, instanceId), "user", null, model, new BigDecimal(dollars),
                         System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
@@ -1624,7 +1624,7 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
         // the layout is copied from the store: if it drifts, fail here rather than test a readable counter
         Config config = dial.getProxy().getConfigStore().get();
         CompletableFuture<?> load = new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .load(costObject, instance(config, instanceId), "user", System.currentTimeMillis(), config.getRateLimitSchedule())
+                .load(costObject, instance(config, instanceId), "user", null, System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture();
         assertThrows(ExecutionException.class, () -> load.get(10, TimeUnit.SECONDS));
     }

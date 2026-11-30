@@ -4,6 +4,7 @@ import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.PluginProvider;
+import com.epam.aidial.core.plugin.PluginTarget;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,14 +24,16 @@ import io.vertx.core.streams.ReadStream;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Origin plugin provider of type {@code test-origin}, registered on the test classpath. It answers like an HTTP
+ * Origin plugin provider of id {@code test-origin}, registered on the test classpath. It answers like an HTTP
  * origin, by the path: a chat completion (SSE when the body asks for {@code stream}), an embedding list, a response
  * and its item operations, an Anthropic message and its token count. The setting {@code greeting} is the text it
  * answers with. Client headers, which Core forwards to an origin, steer the other cases:
@@ -42,7 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *   so does a {@code GET} of a stored response with {@code stream=true};</li>
  *   <li>{@code X-Test-Call: <path>} calls that path through the host with the request's {@code bodyTree} and relays the
  *   call's answer, a cancel of it counted in {@link #CANCELLED} and passed on. The call carries every header but the
- *   {@code X-Test-Call*} ones, so a plugin of this type serving the target does not call again;</li>
+ *   {@code X-Test-Call*} ones, so a plugin of this id serving the target does not call again;</li>
  *   <li>{@code X-Test-Call-Again} makes the call carry the {@code X-Test-Call*} headers too, so such a target calls again;</li>
  *   <li>{@code X-Test-Call-Model: <name>} sets {@code model} in the tree first;</li>
  *   <li>{@code X-Test-Call-Method: <method>} makes the call with that method, without a body for a method other than
@@ -75,7 +78,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class TestOriginPluginProvider implements PluginProvider {
 
-    public static final String TYPE = "test-origin";
+    public static final String ID = "test-origin";
 
     /**
      * Every request a {@code test-origin} plugin was called with, oldest first.
@@ -127,8 +130,16 @@ public class TestOriginPluginProvider implements PluginProvider {
     }
 
     @Override
-    public String type() {
-        return TYPE;
+    public String id() {
+        return ID;
+    }
+
+    /**
+     * Only {@code router}, though models and applications name its entries: targets are a hint Core does not check.
+     */
+    @Override
+    public Set<PluginTarget> targets() {
+        return EnumSet.of(PluginTarget.ROUTER);
     }
 
     @Override

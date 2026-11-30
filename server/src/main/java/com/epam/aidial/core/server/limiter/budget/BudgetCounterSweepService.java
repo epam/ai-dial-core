@@ -49,8 +49,10 @@ public class BudgetCounterSweepService implements AutoCloseable {
 
     private static final String BUDGETS_FOLDER = "budgets";
     private static final String COSTS_ROW = "costs";
-    // folders above a row: <costObject>/budgets/<instance>/<user>/<model>
+    // folders above a row: <costObject>/budgets/<instance>/<per-key>/<model>, with the matched object before the model
+    // when the budget is kept per object
     private static final int ROW_FOLDERS = 5;
+    private static final int ROW_FOLDERS_PER_OBJECT = 6;
     private static final String STATE_KEY = "budget_counter_sweep";
 
     private final ResourceService resourceService;
@@ -135,7 +137,7 @@ public class BudgetCounterSweepService implements AutoCloseable {
 
     private void sweepRow(ResourceDescriptor row, long now) {
         List<String> folders = row.getParentFolders();
-        if (folders.size() != ROW_FOLDERS || !BUDGETS_FOLDER.equals(folders.get(1)) || !COSTS_ROW.equals(row.getName())) {
+        if ((folders.size() != ROW_FOLDERS && folders.size() != ROW_FOLDERS_PER_OBJECT) || !BUDGETS_FOLDER.equals(folders.get(1)) || !COSTS_ROW.equals(row.getName())) {
             return;
         }
         scannedCounter.increment();

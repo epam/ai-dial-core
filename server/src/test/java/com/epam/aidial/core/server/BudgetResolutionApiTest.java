@@ -606,7 +606,7 @@ class BudgetResolutionApiTest extends ResourceBaseTest {
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         BudgetInstance instance = findInstance(config, instanceId);
         new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .charge(costObject, instance, userId, model, new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
+                .charge(costObject, instance, userId, null, model, new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
@@ -616,7 +616,7 @@ class BudgetResolutionApiTest extends ResourceBaseTest {
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         BudgetCounterStore store = new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService());
         awaitCondition(() -> {
-            BigDecimal day = store.loadBlocking(costObject, findInstance(config, instanceId), "alice", System.currentTimeMillis(),
+            BigDecimal day = store.loadBlocking(costObject, findInstance(config, instanceId), "alice", null, System.currentTimeMillis(),
                     config.getRateLimitSchedule()).day();
             return day.compareTo(new BigDecimal(dollars)) == 0;
         });

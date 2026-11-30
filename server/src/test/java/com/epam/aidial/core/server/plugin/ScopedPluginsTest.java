@@ -3,9 +3,11 @@ package com.epam.aidial.core.server.plugin;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.PluginProvider;
+import com.epam.aidial.core.plugin.PluginTarget;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
@@ -13,8 +15,10 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.streams.ReadStream;
 import org.junit.jupiter.api.Test;
 
+import java.util.EnumSet;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -36,13 +40,21 @@ class ScopedPluginsTest {
     void testProviderCallsRunUnderPluginLoaderAndRestore() {
         PluginProvider delegate = mock(PluginProvider.class);
         Plugin plugin = mock(Plugin.class);
-        when(delegate.type()).thenAnswer(ignored -> expectOrigin("t"));
+        ObjectNode schema = JsonNodeFactory.instance.objectNode();
+        when(delegate.id()).thenAnswer(ignored -> expectOrigin("t"));
+        when(delegate.description()).thenAnswer(ignored -> expectOrigin("d"));
+        when(delegate.targets()).thenAnswer(ignored -> expectOrigin(EnumSet.of(PluginTarget.MODEL)));
+        when(delegate.settingsSchema()).thenAnswer(ignored -> expectOrigin(schema));
         when(delegate.validate(any())).thenAnswer(ignored -> expectOrigin(List.of()));
         when(delegate.create(any(), any())).thenAnswer(ignored -> expectOrigin(plugin));
         doAnswer(ignored -> expectOrigin(null)).when(plugin).close();
         PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin);
 
-        provider.type();
+        // what the provider declares reaches Core through the wrapper, not the interface's defaults
+        assertEquals("t", provider.id());
+        assertEquals("d", provider.description());
+        assertEquals(EnumSet.of(PluginTarget.MODEL), provider.targets());
+        assertSame(schema, provider.settingsSchema());
         provider.validate(JsonNodeFactory.instance.objectNode());
         Plugin created = provider.create(JsonNodeFactory.instance.objectNode(), null);
         assertSame(previous, Thread.currentThread().getContextClassLoader());

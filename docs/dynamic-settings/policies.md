@@ -165,6 +165,38 @@ Two consequences to keep in mind:
 * An interceptor in front of a model starts the chain again at the model, so budgets that name only the tier aliases
   do not cover that model. Add the model to the package when its calls should be covered.
 
+# What a budget's amount is shared by: `per`
+
+A budget policy's `per` sets what one counter is shared by, and so what its `cost` amount is the amount of:
+
+| `per` | One counter for | Example |
+|---|---|---|
+| `["subject"]` | each user | "$100 per user" |
+| `[]` | everyone the budget reaches: a pool | "$5,000 for the team" |
+| `["object"]` | each matched object | "$300 per tier" |
+| `["subject", "object"]` | each user and each matched object | "$50 per user per tier" |
+
+Any other value, a different order or a repeated element, is refused with 422.
+
+The **matched object** of a call is the name of its [coverage chain](#which-budgets-cover-a-call) that the budget's
+`object` covers: for a budget naming tier aliases or a package of them, the alias the caller used (`strong`); for a
+list of models, the model; for `"*"`, the model. Counting follows the matched object, not the model that answered, so
+`$300 per tier` counts `strong` and `medium` apart whichever model the router picked. A pool, or a budget kept per
+object, is drawn on by everyone who reaches it, including callers that indicate it with `X-DIAL-BUDGET`.
+
+Counter rows live under `<costObject>/budgets/<id>/` and then, by `per`: `<user>` (as before), `_`,
+`_/<object>` or `<user>/<object>`, and `<model>/costs`. `_` is reserved for "everyone"; a user whose id is `_` is
+stored under another key and never shares the pool.
+
+`budgets[]` of `GET /v1/user/limits` and `GET /v1/user/usage` reports the slice the caller draws on. A pool shows the
+pot's `used`, the same for everyone. A budget kept per object has one entry per object, with the policy's `per` and
+`slice` (the object) added: an entry for each deployment the policy names, a package replaced by its members, and for
+`"*"` an entry for each object that has spent in the current windows.
+
+Do not edit the `per` of a policy that has spend. The counters of the old shape are not read by the new one and the
+new slices start at zero; create a new policy and assign it instead. Roll the new shapes out only after every instance
+runs a version that supports them.
+
 # Spending limits in the analytics log
 
 The analytics log row of a JWT caller's model call whose limits Core checks carries a `spending_limits` object,

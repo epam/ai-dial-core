@@ -29,7 +29,8 @@
 - [x] 2.1 `PluginClassLoaderScope` and `ScopedPlugins` decorators for provider, plugin, response and body stream;
   the registry wraps directory providers after its checks (design D3). Tests: `PluginClassLoaderScopeTest`,
   `ScopedPluginsTest` (each call under the plugin loader and restored, nested and on exception, restored before the
-  future completes, nulls kept).
+  future completes, nulls kept, and `id()`, `description()`, `targets()` and `settingsSchema()` forwarded rather than
+  left to the interface's defaults).
 - [x] 2.2 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.plugin.*"`; verify both succeed.
 - [x] 2.3 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged.
