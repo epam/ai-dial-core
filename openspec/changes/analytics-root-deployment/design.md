@@ -7,7 +7,7 @@ with its `deployment`, its `parent_deployment` and the `execution_path` of the k
 caller's path from the caller's per-request key and adds its own name; a decided pass adds the router before the
 deployment it chose. A deployment's interceptors, global ones included, come right before it in the path, because
 each interceptor pass mints a key under the interceptor's name, so a root model `m` with interceptors `i1, i2` has
-`["i1", "i2", "m"]`. That interceptor key also holds the deployment the chain leads to (`m`), but its path does not:
+`["i1", "i2", "m"]`; an alias runs none, its target pass runs them. That interceptor key also holds the deployment the chain leads to (`m`), but its path does not:
 when `i1` calls another model `guard` instead of the next interceptor, `guard`'s path is `["i1", "guard"]`. The router
 row of a decided request is copied from the serving row, and a background Responses job writes its row at job end
 from a record that stores the starting pass's path.
