@@ -24,7 +24,7 @@ notice a failed write and ends as answered.
 ## ADDED Requirements
 
 ### Requirement: Error rows for answers Core gives itself
-With `analytics.errorRows` on, Core SHALL write one analytics row for every error answer it gives itself on
+With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for every error answer it gives itself on
 `/openai/deployments/{id}/...`, `/openai/v1/chat/completions`, `/openai/v1/responses`, `/anthropic/v1/messages`, a deployment's
 feature calls, its MCP proxy and routes: every answer with a status outside 200-299 that Core logs at WARN as
 `Responding with error`. `response.status` SHALL be the status the client got.
@@ -152,11 +152,11 @@ feature calls, its MCP proxy and routes: every answer with a status outside 200-
 - **THEN** the client gets `500` and one row is written for each, the row written with the setting off
 
 #### Scenario: Setting off
-- **WHEN** `analytics.errorRows` is `false` and any of the above happens
+- **WHEN** `analytics.collectFailedRequests` is `false` and any of the above happens
 - **THEN** no row is written, as before
 
 ### Requirement: Error rows for a relay that breaks
-With `analytics.errorRows` on, Core SHALL write one analytics row for a pass of a `Model` whose origin's answer breaks after its
+With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for a pass of a `Model` whose origin's answer breaks after its
 headers, and for a pass of an application whose relay breaks. `response.status` SHALL be the status Core had set for the
 answer, as for the row of a client that left a `Model`.
 
@@ -192,11 +192,11 @@ answer, as for the row of a client that left a `Model`.
 - **THEN** one row is written for the pass
 
 #### Scenario: Setting off, the origin breaks
-- **WHEN** `analytics.errorRows` is off and a model's origin breaks its stream after the headers
+- **WHEN** `analytics.collectFailedRequests` is off and a model's origin breaks its stream after the headers
 - **THEN** no row is written, as before
 
 ### Requirement: No error row for what Monitoring does not log
-With `analytics.errorRows` on, Core SHALL NOT write an error row for a `401` or a `413`, which Core does not log at WARN,
+With `analytics.collectFailedRequests` on, Core SHALL NOT write an error row for a `401` or a `413`, which Core does not log at WARN,
 nor for an origin's error answer that Core relays, which already has its row.
 
 #### Scenario: Unknown key
@@ -212,7 +212,7 @@ nor for an origin's error answer that Core relays, which already has its row.
 - **THEN** the client gets `500` and one row is written, with `response.status: "500"`, the row written with the setting off
 
 ### Requirement: One row per pass, and the passes that keep none
-Core SHALL write at most one analytics row for a pass. With `analytics.errorRows` on it SHALL NOT write an error row for the
+Core SHALL write at most one analytics row for a pass. With `analytics.collectFailedRequests` on it SHALL NOT write an error row for the
 call to an interceptor, nor for a request that asks a router in decision mode to decide, from when the router is resolved
 until a candidate it chose is resolved (router-deployment "Decision failures").
 

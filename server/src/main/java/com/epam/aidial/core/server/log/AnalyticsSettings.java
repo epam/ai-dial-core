@@ -23,14 +23,14 @@ import javax.annotation.Nullable;
  * @param maxPendingBodyHeapPercent the percent of the JVM's maximum heap that the bodies held by rows waiting to be
  *                         written may fill (10 when absent); once they reach it, new rows are written without bodies. 0 or below
  *                         means no limit.
- * @param errorRows        true when an error answer that Core gives itself, and a stream that breaks after its headers, also write a
+ * @param collectFailedRequests true when an error answer that Core gives itself, and a stream that breaks after its headers, also write a
  *                         row, which has no tokens and the status the client got.
  */
 @Slf4j
 public record AnalyticsSettings(boolean collectClaims, boolean collectAllClaims, List<ClaimPath> claimsAllowlist,
                                 boolean collectHeaders, List<Pattern> headersBlacklist,
                                 @Nullable List<Pattern> headersAllowlist, double maxPendingBodyHeapPercent,
-                                boolean errorRows) {
+                                boolean collectFailedRequests) {
 
     private static final String ALL_CLAIMS = "*";
 
@@ -66,7 +66,7 @@ public record AnalyticsSettings(boolean collectClaims, boolean collectAllClaims,
                 parseHeaderPatterns(settings.getJsonArray("headersBlacklist")),
                 parseHeaderPatterns(settings.getJsonArray("headersAllowlist")),
                 settings.getDouble("maxPendingBodyHeapPercent", 10.0),
-                settings.getBoolean("errorRows", true));
+                settings.getBoolean("collectFailedRequests", true));
     }
 
     private static List<String> parseClaimPaths(JsonArray value) {

@@ -37,13 +37,13 @@ public class AnalyticsSettingsTest {
 
     @Test
     public void testErrorRowsDefaultsToTrue() {
-        assertTrue(AnalyticsSettings.from(new JsonObject()).errorRows());
-        assertFalse(AnalyticsSettings.from(new JsonObject().put("errorRows", false)).errorRows());
+        assertTrue(AnalyticsSettings.from(new JsonObject()).collectFailedRequests());
+        assertFalse(AnalyticsSettings.from(new JsonObject().put("collectFailedRequests", false)).collectFailedRequests());
     }
 
     @Test
     public void testErrorRowsRead() {
-        assertTrue(AnalyticsSettings.from(new JsonObject().put("errorRows", true)).errorRows());
+        assertTrue(AnalyticsSettings.from(new JsonObject().put("collectFailedRequests", true)).collectFailedRequests());
     }
 
     @Test

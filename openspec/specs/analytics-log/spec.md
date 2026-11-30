@@ -198,19 +198,19 @@ they are. A background Responses job's row SHALL carry the cost object of the re
 
 ### Requirement: Error rows are on by default
 Core SHALL write the rows of "Error rows for answers Core gives itself" and "Error rows for a relay that breaks" unless
-`analytics.errorRows` (env `aidial.analytics.errorRows`) is `false`. Absent, it SHALL be `true`. With it off, every row SHALL be
+`analytics.collectFailedRequests` (env `aidial.analytics.collectFailedRequests`) is `false`. Absent, it SHALL be `true`. With it off, every row SHALL be
 what Core writes without this setting.
 
 #### Scenario: Setting absent
-- **WHEN** Core runs without `analytics.errorRows` and a model's only upstream answers `429` with `maxRetryAttempts: 1`
+- **WHEN** Core runs without `analytics.collectFailedRequests` and a model's only upstream answers `429` with `maxRetryAttempts: 1`
 - **THEN** the client gets `503` and one row is written, with `response.status: "503"`
 
 #### Scenario: Setting off
-- **WHEN** `analytics.errorRows` is `false` and a model's only upstream answers `429` with `maxRetryAttempts: 1`
+- **WHEN** `analytics.collectFailedRequests` is `false` and a model's only upstream answers `429` with `maxRetryAttempts: 1`
 - **THEN** the client gets `503` and no row is written
 
 #### Scenario: Setting off, a successful pass
-- **WHEN** `analytics.errorRows` is `false` and a model answers `200`
+- **WHEN** `analytics.collectFailedRequests` is `false` and a model answers `200`
 - **THEN** the row is the row Core writes without the setting
 
 ### Requirement: Error rows use the fields of any row

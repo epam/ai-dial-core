@@ -24,7 +24,7 @@ setting to `false`.
 
 ## What Changes
 
-- New static setting `analytics.errorRows` (env `aidial.analytics.errorRows`), a boolean, default `true`. With it `false`, Core
+- New static setting `analytics.collectFailedRequests` (env `aidial.analytics.collectFailedRequests`), a boolean, default `true`. With it `false`, Core
   behaves exactly as today: the same rows, the same fields, no extra row.
 - With it on, Core writes **one row for every error answer it gives itself** on the LLM surfaces (chat completions, embeddings,
   Responses, Messages), on a deployment's feature calls (tokenize, truncate and rate; `configuration` is a GET, and a request that is not a POST writes no row), on its MCP proxy and on routes:
@@ -53,7 +53,7 @@ None.
 - `app-to-model-accounting`: "Passes without an analytics row" keeps only the interceptor, and "Client gone from an
   application" leaves its row to the new requirements, which say which answers and breaks write a row and which passes never
   do; the setting-off behaviour is their "Setting off" scenarios.
-- `analytics-log`: new requirements for the `analytics.errorRows` setting and for the fields of these rows; "Rows without bodies
+- `analytics-log`: new requirements for the `analytics.collectFailedRequests` setting and for the fields of these rows; "Rows without bodies
   for an alias pass" logs a refusing target as a direct call, and in "Spending limits in the analytics row" a refusal's row
   carries the outcome.
 - `router-deployment`: "Decision record" no longer says the router row is the only row when every candidate fails.

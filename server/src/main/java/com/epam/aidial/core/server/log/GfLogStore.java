@@ -105,7 +105,7 @@ public class GfLogStore implements LogStore {
 
     @Override
     public boolean isErrorRowsEnabled() {
-        return settings.errorRows();
+        return settings.collectFailedRequests();
     }
 
     @Override

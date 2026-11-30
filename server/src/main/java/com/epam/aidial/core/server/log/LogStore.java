@@ -7,12 +7,12 @@ public interface LogStore {
 
     void save(AnalyticsLogContext logContext);
 
-    /** From {@code analytics.errorRows}. */
+    /** From {@code analytics.collectFailedRequests}. */
     default boolean isErrorRowsEnabled() {
         return false;
     }
 
-    /** Saves the row of a pass that ended in an error, when {@code analytics.errorRows} is on. */
+    /** Saves the row of a pass that ended in an error, when {@code analytics.collectFailedRequests} is on. */
     default void saveErrorRow(ProxyContext context) {
         saveErrorRow(context, true);
     }
@@ -26,7 +26,7 @@ public interface LogStore {
     }
 
     /**
-     * Saves the row of an error answer that Core gave itself, when {@code analytics.errorRows} is on and the status of the response is
+     * Saves the row of an error answer that Core gave itself, when {@code analytics.collectFailedRequests} is on and the status of the response is
      * outside 200-299: the answers that {@code ProxyContext.respond} logs at WARN. Call it right after {@code respond(...)}. The row
      * keeps its bodies only for a 400, a 422 or a 500, the answers the body may have caused, and not when spending limits refused the call.
      */

@@ -49,14 +49,14 @@ Notes from implementing (each is also in design.md where it changes a decision):
 ## 1. The setting (already in the first draft, stays)
 
 - [x] 1.1 `AnalyticsSettingsTest#testErrorRowsDefaultsToTrue` and `#testErrorRowsRead` (analytics-log, "Setting absent").
-- [x] 1.2 `errorRows` in `AnalyticsSettings`, the default method `LogStore.isErrorRowsEnabled()` and its override in `GfLogStore`.
+- [x] 1.2 `collectFailedRequests` in `AnalyticsSettings`, the default method `LogStore.isErrorRowsEnabled()` and its override in `GfLogStore`.
 - [x] 1.3 `ResourceBaseTest.createLogStore` delegates `isErrorRowsEnabled()`; `ErrorRowsApiTest#testSettingAbsentIsOn` and
   `ErrorRowsDisabledApiTest#testSettingReachesTheStore`.
-- [x] 1.4 `"errorRows": true` in the `analytics` object of `server/src/main/resources/aidial.settings.json`; the test-resources file
+- [x] 1.4 `"collectFailedRequests": true` in the `analytics` object of `server/src/main/resources/aidial.settings.json`; the test-resources file
   is not changed.
-- [x] 1.5 Rewrite the `analytics.errorRows` row of the settings table in `README.md` for this scope: default `true`, one row for every
+- [x] 1.5 Rewrite the `analytics.collectFailedRequests` row of the settings table in `README.md` for this scope: default `true`, one row for every
   error answer Core gives itself on the LLM surfaces and for a stream that breaks after its headers, `response.status` is the
-  client's, no new field, `401` and `413` write none, env var `aidial.analytics.errorRows`. Verify the row has the table's four
+  client's, no new field, `401` and `413` write none, env var `aidial.analytics.collectFailedRequests`. Verify the row has the table's four
   columns.
 
 ## 2. Answers Core gives itself (point A: the `respond(...)` helpers)

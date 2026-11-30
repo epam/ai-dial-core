@@ -133,7 +133,7 @@ are unchanged.
 
 ## Error rows in the analytics log
 
-Core writes an analytics row when it relays an answer. With `analytics.errorRows` (env `aidial.analytics.errorRows`,
+Core writes an analytics row when it relays an answer. With `analytics.collectFailedRequests` (env `aidial.analytics.collectFailedRequests`,
 default `true`) it also writes one row for each failure it logs at WARN:
 
 - **An error answer Core gives itself** (`Responding with error`): no upstream left, an origin it cannot reach, its own

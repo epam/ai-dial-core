@@ -92,7 +92,7 @@ for rows the limit already bounds.
 
 ### D7. The rows are on by default, and the bodies waiting to be written are bounded by default
 
-`analytics.errorRows` defaults to `true`, and `analytics.maxPendingBodyHeapPercent` to 10 (absent, it meant no limit). Rows
+`analytics.collectFailedRequests` defaults to `true`, and `analytics.maxPendingBodyHeapPercent` to 10 (absent, it meant no limit). Rows
 on by default make their volume a cost for every installation, hence the limit, together with D6. Both are static settings,
 read at start-up like every `analytics` setting. The log store answers whether the rows are on; a store that does not say
 so writes none.
@@ -141,7 +141,7 @@ a2m is `app-to-model-accounting`.
 | An application's relay breaks, or its client leaves | WARN, no row | one row, status `200` | a2m "Client gone from an application", "Error rows for a relay that breaks" |
 | Bodies of an error row | - | `request.body` only for a `400`, `422` or `500` not refused by spending limits, with an empty `response.body`; a broken stream keeps `request.body` | analytics-log "Error rows use the fields of any row" |
 | `analytics.maxPendingBodyHeapPercent` absent | no limit | 10% of the maximum heap | analytics-log "A limit on bodies waiting to be logged by default" |
-| `analytics.errorRows: false` | - | every row as today | analytics-log "Error rows are on by default" |
+| `analytics.collectFailedRequests: false` | - | every row as today | analytics-log "Error rows are on by default" |
 | `401`, `413`, a relayed origin error, an interceptor call, an undecided router | no error row | unchanged | a2m "No error row for what Monitoring does not log", "One row per pass, and the passes that keep none" |
 
 ## Effect per request
@@ -161,7 +161,7 @@ setting off and on is deferred (needs Docker).
 ## Risks / Trade-offs
 
 - **A consumer that sums requests from the rows counts these too.** → Documented in `README.md` and `docs/tracing.md`; such
-  a consumer already meets the row of a relayed `500`; `analytics.errorRows: false` turns the rows off.
+  a consumer already meets the row of a relayed `500`; `analytics.collectFailedRequests: false` turns the rows off.
 - **A broken stream's row has status `200`**, which looks like a delivered answer. → It has no tokens, except the usage a
   Messages stream already relayed; `docs/tracing.md` says so (D5).
 - **One row per failed request during an outage or a retry storm.** → No bodies except as D6 says, and the 10% limit bounds
@@ -180,7 +180,7 @@ setting off and on is deferred (needs Docker).
 ## Migration Plan
 
 After an upgrade Core writes the new rows, and a row whose bodies would take the waiting bodies past 10% of the maximum heap
-is written without them. To keep the rows as before, set `analytics.errorRows: false` (env `aidial.analytics.errorRows`) and
+is written without them. To keep the rows as before, set `analytics.collectFailedRequests: false` (env `aidial.analytics.collectFailedRequests`) and
 restart Core; for no body limit, set `analytics.maxPendingBodyHeapPercent: 0`. Rows already written stay.
 
 ## Code map
