@@ -3,16 +3,17 @@
 ## ADDED Requirements
 
 ### Requirement: Granted candidates
-A router's `decision` object SHALL accept an optional `grants`, a list of deployment names (see Entries of grants).
-For a config deployment or stored alias that `grants` names Core SHALL NOT check whether the caller may call it:
-neither its `userRoles`, nor what an alias without `userRoles` takes from its target, nor
-`features.accessibleByPerRequestKey`, whoever called the router and whatever made the router choose it. A candidate
-that `grants` does not name SHALL be checked as before.
+A router grants a deployment when its `resourceDependencies` holds a delegated link to it (see Delegated links of a
+router). For a candidate the router grants Core SHALL NOT check whether the caller may call it: neither its
+`userRoles`, nor what an alias without `userRoles` takes from its target, nor `features.accessibleByPerRequestKey`,
+whoever called the router and whatever made the router choose it. A candidate the router does not grant SHALL be
+checked as before.
 
 #### Scenario: Hidden model served
-- **WHEN** `routers.r-grant` declares `mode: decision` and `decision: {"grants": ["hidden-model"]}`, `hidden-model` has
-  `userRoles: []`, the router answers `{"candidates": ["hidden-model"]}`, and a caller who may call `r-grant` sends
-  `POST /openai/deployments/r-grant/chat/completions`
+- **WHEN** `routers.r-grant` declares `mode: decision` and `resourceDependencies: [{"kind": "dial.resourceLink",
+  "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}]`,
+  `hidden-model` has `userRoles: []`, the router answers `{"candidates": ["hidden-model"]}`, and a caller who may call
+  `r-grant` sends `POST /openai/deployments/r-grant/chat/completions`
 - **THEN** `hidden-model` serves the request, and the same caller gets `403` from `hidden-model` directly
 
 #### Scenario: Model named in the body
@@ -26,29 +27,29 @@ that `grants` does not name SHALL be checked as before.
 
 #### Scenario: Fallback past a granted candidate
 - **WHEN** `r-grant` answers `{"candidates": ["hidden-model", "private-model"]}`, the upstream of `hidden-model`
-  answers `503`, and the caller's roles do not admit `private-model`, which `grants` does not name
+  answers `503`, and the caller's roles do not admit `private-model`, which the router does not grant
 - **THEN** nothing is sent to `private-model`: it is skipped with reason `forbidden`
 
 #### Scenario: Granted alias without userRoles
-- **WHEN** `grants` names `open-as-target`, an alias without `userRoles` that targets `hidden-model`, and the router
-  answers `{"candidates": ["open-as-target"]}`
+- **WHEN** `r-grant` has a delegated link to `aliases/platform/open-as-target`, an alias without `userRoles` that
+  targets `hidden-model`, and answers `{"candidates": ["open-as-target"]}`
 - **THEN** `hidden-model` serves the request, and the same caller gets `403` from `open-as-target` directly
 
 #### Scenario: Candidate the router does not grant
-- **WHEN** `r-grant` answers `{"candidates": ["private-model"]}`, `private-model` is not in its `grants` and the
+- **WHEN** `r-grant` answers `{"candidates": ["private-model"]}`, it has no delegated link to `private-model` and the
   caller's roles do not admit it
-- **THEN** the candidate is skipped with reason `forbidden`, as for a router without `grants`
+- **THEN** the candidate is skipped with reason `forbidden`, as for a router without delegated links
 
 #### Scenario: Hidden alias over a hidden model
-- **WHEN** `grants` names `hidden-alias`, which has `userRoles: []` and targets `hidden-model`, and the router answers
-  `{"candidates": ["hidden-alias"]}`
+- **WHEN** `r-grant` has a delegated link to `aliases/platform/hidden-alias`, which has `userRoles: []` and targets
+  `hidden-model`, and answers `{"candidates": ["hidden-alias"]}`
 - **THEN** `hidden-model` serves the request, the key it receives has `executionPath`
   `["r-grant", "hidden-alias", "hidden-model"]`, and the same caller gets `403` from `hidden-alias` directly
 
 #### Scenario: Only the first name of a chain is open
 - **WHEN** the alias `front` with `userRoles: ["default-user"]` targets `routers/r-hidden`, `r-hidden` has
-  `userRoles: []` and `grants: ["hidden-alias"]` and answers `{"candidates": ["hidden-alias"]}`, and a caller with
-  `default-user` sends a chat completion to `front`
+  `userRoles: []` and a delegated link to `aliases/platform/hidden-alias` and answers
+  `{"candidates": ["hidden-alias"]}`, and a caller with `default-user` sends a chat completion to `front`
 - **THEN** the answer is `200` with the answer of `hidden-model`, the key the model receives has `executionPath`
   `["front", "r-hidden", "hidden-alias", "hidden-model"]`, and the same caller gets `403` from `r-hidden`,
   `hidden-alias` and `hidden-model` directly
@@ -68,29 +69,37 @@ that `grants` does not name SHALL be checked as before.
   chooses `hidden-alias`, whose target serves the Messages interface
 - **THEN** the answer is `200` with the count of the target's origin
 
-### Requirement: Entries of grants
-An entry of `grants` SHALL grant the config deployment or the stored alias it names, by the name a verdict gives a
-candidate. An entry that names another resource SHALL grant nothing. Core SHALL reject a blank or `null` entry with
-`decision.grants holds deployment names`, and SHALL NOT check that a named deployment exists.
+### Requirement: Delegated links of a router
+A router in decision mode MAY declare `resourceDependencies` (`resource_dependencies`): entries of the
+resource-dependencies shape with `delegate: true`, `read` as the only access and a `target.url` of a config model,
+application or alias (`<models|applications|aliases>/platform/<name>`) or a stored alias (`aliases/public/<name>`).
+Core SHALL reject, with `Invalid resource dependencies`, a router with another entry or with the section in another
+mode, and SHALL NOT check that a target exists.
 
-#### Scenario: Blank entry rejected
-- **WHEN** the config declares `routers.r1` with `mode: decision` and `decision: {"grants": ["m1", " "]}`, or
-  `decision: {"grants": ["m1", null]}`
-- **THEN** the config is rejected with a message containing `decision.grants holds deployment names`
+#### Scenario: Entry that is not a delegated link
+- **WHEN** the config declares `routers.r1` with `mode: decision` and an entry of `resourceDependencies` without
+  `delegate`, with `delegate: false`, with `access: ["read", "write"]`, without `linkId`, with a `linkId` another
+  entry has, with a `kind` other than `dial.resourceLink`, or a `null` entry
+- **THEN** each config is rejected with a message containing `Invalid resource dependencies`
 
-#### Scenario: Unknown name accepted
-- **WHEN** the config declares `routers.r1` with `mode: decision` and `decision: {"grants": ["no-such-model"]}`
+#### Scenario: Target a router may not link
+- **WHEN** an entry targets `routers/platform/r2`, `toolsets/platform/search`, `applications/public/app`,
+  `aliases/platform/` or `files/public/f`
+- **THEN** each config is rejected with a message containing `Invalid resource dependencies`
+
+#### Scenario: Unknown target accepted
+- **WHEN** an entry targets `models/platform/no-such-model`
 - **THEN** the config loads
 
-#### Scenario: Resource the caller cannot read
-- **WHEN** `grants` names the url of an application in another user's bucket, and the router answers that url as its
-  only candidate
-- **THEN** the candidate is skipped with reason `forbidden`
+#### Scenario: Links without decision mode rejected
+- **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, a delegated link and no `mode`
+- **THEN** the config is rejected with a message containing `Invalid resource dependencies`
 
-#### Scenario: Resource the caller can read
-- **WHEN** `grants` names the url of a public application that declares `features.accessibleByPerRequestKey: false`,
-  the router answers that url as its only candidate, and a caller sends a chat completion to `front`
-- **THEN** the candidate is skipped with reason `forbidden`, as when `grants` does not name it
+#### Scenario: Platform router
+- **WHEN** an admin sends `PUT /v1/routers/platform/r-plt` with `mode: decision` and `resource_dependencies` that hold
+  a delegated link to `models/platform/hidden-model`
+- **THEN** Core answers `200`, `GET /v1/routers/platform/r-plt` returns the entry, and `r-plt` grants `hidden-model`
+  on the next call
 
 ### Requirement: Grant of a candidate in the per-request key
 The per-request key Core sends to a granted candidate's origin, or to its interceptors, SHALL hold the right to call
@@ -121,12 +130,12 @@ key SHALL hold no candidate's grant.
 
 #### Scenario: Fallback to a candidate the router does not grant
 - **WHEN** `r-grant` answers `{"candidates": ["hidden-model", "gpt-4"]}`, the upstream of `hidden-model` answers
-  `503`, and the caller may call `gpt-4`, which `grants` does not name
+  `503`, and the caller may call `gpt-4`, which the router does not grant
 - **THEN** `gpt-4` serves the request, and the per-request key it receives has no `grantedDeployment`
 
 #### Scenario: Decide request key holds no candidate's grant
 - **WHEN** the router, on receiving the decide request, or a second one after a granted candidate failed, calls
-  `hidden-model`, which its `grants` names, with the decide request's `API-KEY`, and the caller's roles do not admit
+  `hidden-model`, which it grants, with the decide request's `API-KEY`, and the caller's roles do not admit
   `hidden-model`
 - **THEN** Core answers that call `403`
 
@@ -172,13 +181,13 @@ candidate is served SHALL carry that alias's name as `aliasName`, or none.
 ### Requirement: Stored response of a granted candidate
 Core SHALL serve the requests for a stored response (read, cancel, delete) that a granted candidate created in the
 router's pass to a caller who may call the alias or router the response was created through, as long as that
-router's `grants` names the candidate. A response created behind the candidate's own interceptors SHALL NOT be opened
-by this rule. A request this rule does not open SHALL be checked as before, and the response's other rules SHALL
-apply unchanged.
+router grants the candidate. A response created behind the candidate's own interceptors SHALL NOT be opened by this
+rule. A request this rule does not open SHALL be checked as before, and the response's other rules SHALL apply
+unchanged.
 
 #### Scenario: Response of a candidate the router does not grant
 - **WHEN** a client creates a response with `"store": true` through `r-grant`, which chooses `gpt-4`, a model the
-  caller may call and `grants` does not name, and then sends `GET /openai/v1/responses/{id}`
+  caller may call and the router does not grant, and then sends `GET /openai/v1/responses/{id}`
 - **THEN** Core answers `200`, as before
 
 #### Scenario: Read back
@@ -203,8 +212,8 @@ apply unchanged.
   are not refused: when the job ends, the `hidden-model` row carries the job's usage
 
 #### Scenario: Candidate no longer granted
-- **WHEN** `r-plt` is stored under `/v1/routers/platform/` with `grants: ["hidden-model"]`, a client creates a
-  response through it with `"store": true`, an admin stores `r-plt` again without `hidden-model` in `grants`, and the
+- **WHEN** `r-plt` is stored under `/v1/routers/platform/` with a delegated link to `models/platform/hidden-model`, a
+  client creates a response through it with `"store": true`, an admin stores `r-plt` again without that link, and the
   client sends `GET /openai/v1/responses/{id}`
 - **THEN** Core answers `403`
 
@@ -246,29 +255,4 @@ is a router SHALL be rejected.
 - **WHEN** `r1` serves `openaiEmbeddings` in decision mode, a client sends `POST /openai/deployments/r1/embeddings`
   and the router answers `{"candidates": ["ada"]}`
 - **THEN** `ada`'s origin receives `POST .../openai/deployments/ada/embeddings` and the client receives its answer
-
-### Requirement: Decision router settings
-Core SHALL read a router's optional `decision` object with `body` (default `false`), `timeoutMs` (default 5000, must be
-positive), `maxDecisions` (see Decision limit) and `grants` (see Granted candidates), and SHALL reject it on a router
-not in decision mode (`decision requires mode 'decision'`). On a router in decision mode Core SHALL reject a translated interface (`A router in mode
-'decision' serves no interface through a translator`) and SHALL accept one served by a plugin url.
-
-#### Scenario: Decision settings without decision mode rejected
-- **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, `decision: {"maxDecisions": 2}` and no `mode`
-- **THEN** the config is rejected with a message containing `decision requires mode 'decision'`
-
-#### Scenario: Grants without decision mode rejected
-- **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, `decision: {"grants": ["m1"]}` and no `mode`
-- **THEN** the config is rejected with a message containing `decision requires mode 'decision'`
-
-#### Scenario: Translated interface on a decision router rejected
-- **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, `mode: decision` and
-  `interfaces.anthropicMessages: {"mode": "translator", "translator": {"out": "openaiChatCompletions", "baseUrl": "http://t"}}`
-- **THEN** the config is rejected with a message containing `A router in mode 'decision' serves no interface through a
-  translator`
-
-#### Scenario: Embedded interface on a decision router accepted
-- **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, `mode: decision` and
-  `interfaces.anthropicMessages: {"base_url": "dial-plugin://p1"}`
-- **THEN** the config loads, and `GET /v1/routers/r1` answers `200`
 

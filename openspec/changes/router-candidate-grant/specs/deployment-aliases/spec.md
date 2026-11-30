@@ -38,7 +38,7 @@ it is when the target pass runs.
 - **THEN** after the limit is used up a call of `both-v1` answers `429` and a call of `plain-v1` answers `200`
 
 #### Scenario: No alias name past a router's decision
-- **WHEN** an alias targets a router, and the router chooses `gpt-4`, which its `grants` does not name
+- **WHEN** an alias targets a router, and the router chooses `gpt-4`, which it does not grant
 - **THEN** the per-request key `gpt-4` receives has no grant and no `aliasName`
 
 #### Scenario: Alias name past a granted candidate
