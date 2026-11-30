@@ -75,7 +75,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         }
         context.setTraceOperation("Send request to %s interceptor".formatted(interceptorName));
         // read while the pass still holds what the client called: once it serves the interceptor, the interceptor comes first
-        String rootDeployment = ApiKeyData.rootOf(context);
+        String rootDeployment = ApiKeyData.resolveRootDeployment(context);
         context.setDeployment(interceptor);
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);

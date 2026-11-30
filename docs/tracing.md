@@ -191,8 +191,8 @@ This field puts the upstream id in the analytics log only; spans do not carry it
 
 ## Root deployment in analytics
 
-Every analytics log entry of a request carries `root_deployment`, right after `parent_deployment` (or after
-`deployment` in an entry with no parent): the deployment or route the client called. To show cost under what the user
+Every analytics log entry of a request carries `root_deployment`, after `deployment` and `parent_deployment` and
+before `execution_path`: the deployment or route the client called. To show cost under what the user
 called, an alias, a router, an application or a model, sum `token_usage.deployment_price` over the entries with one
 `root_deployment`. Do not sum `token_usage.price`: an alias, router or application entry already includes the calls
 below it, so that sum counts a model call more than once.

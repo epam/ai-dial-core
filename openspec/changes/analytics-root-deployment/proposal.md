@@ -36,6 +36,7 @@ None.
 ### Modified Capabilities
 
 - `analytics-log`: adds the requirement "Root deployment in the analytics row".
+- `app-to-model-accounting`: adds the requirement "Root deployment in the key".
 
 ## Impact
 

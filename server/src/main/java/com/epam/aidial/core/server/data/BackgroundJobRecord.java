@@ -94,7 +94,7 @@ public record BackgroundJobRecord(
                         .map(Upstream::getEndpoint)
                         .orElse(null))
                 .upstreamId(AnalyticsLogContext.resolveUpstreamId(context))
-                .rootDeployment(ApiKeyData.rootOf(context))
+                .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .build();
     }
 }

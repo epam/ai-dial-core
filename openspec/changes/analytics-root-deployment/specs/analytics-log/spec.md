@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Root deployment in the analytics row
-An analytics row SHALL carry `root_deployment`, after `parent_deployment` or, without one, after `deployment`: the
+An analytics row SHALL carry `root_deployment`, after `deployment` and `parent_deployment`, before `execution_path`: the
 deployment or route the client called in the request that started the chain. All rows of one request SHALL carry the
 same value, the calls an interceptor makes, the calls below them and a background Responses job's row included. A row
 SHALL have none when Core answers a client's own call before it resolves the deployment or route, or when its call's

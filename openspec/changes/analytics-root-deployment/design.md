@@ -45,9 +45,10 @@ unattributed, so every install reads the field by one rule.
 **Rejected: fall back to the path** - dev and prod would group the same kind of row by two rules, and a lost root
 would look like a correct one.
 
-### D5. The field is a top-level `root_deployment`, after `parent_deployment` or `deployment`
-A consumer that reads the chain fields finds it next to them. A root row has no `parent_deployment`, so the field then
-follows `deployment`. The key and the record name it `rootDeployment`.
+### D5. The field is a top-level `root_deployment`, after `deployment` and `parent_deployment`, before `execution_path`
+A consumer that reads the chain fields finds it next to them, in a root row and a route row too. The key and the record
+name it `rootDeployment`. The consent check already calls the first `executionPath` entry the root deployment, and
+that entry can be an interceptor; the two meanings differ on purpose and stay apart.
 
 **Rejected: `initial_deployment`** - Core already uses "initial deployment" for the deployment an interceptor chain
 leads to, which is not the root of a request that started at an application or a router.
@@ -55,7 +56,7 @@ leads to, which is not the root of a request that started at an application or a
 
 ### D6. The field ships in 0.51, and the window of the upgrade to it is accepted
 Prod moves to 0.51, and a budget breakdown reads only rows that carry the field. Shipping it in 0.51 means every prod
-row of 0.51 has it. The price is the upgrade window in Risks (Siarhei, 2026-12-01).
+row of 0.51 has it. The price is the upgrade window in Risks (maintainer decision, 2026-12-01).
 
 **Rejected: two steps, `ignoreUnknown` on the key in 0.51.0 and the field in a later 0.51 patch** - no window, but
 prod must deploy twice in order, and the rows of 0.51.0 have no root.
@@ -98,7 +99,7 @@ pod runs the new version." Rollback to 0.50 or `0.51.0-rc.0` has the same window
 
 - `server/.../data/ApiKeyData.java`: the `rootDeployment` field, left out of a stored key when null
   (`@JsonInclude(NON_NULL)`, as `budgetIndication` is), so a key without a root keeps the shape an older Core reads;
-  `ApiKeyData.java:rootOf` gives the root of a pass (the incoming per-request key's value, or on a root request the
+  `ApiKeyData.java:resolveRootDeployment` gives the root of a pass (the incoming per-request key's value, or on a root request the
   first entry of `pathOf(context)`); `initFromContext` sets the field from it.
 - `server/.../controller/BaseInterceptorController.java:handle`: on a root request, reads the helper before
   `context.setDeployment(interceptor)` and sets the value on the interceptor's key after `initFromContext`.

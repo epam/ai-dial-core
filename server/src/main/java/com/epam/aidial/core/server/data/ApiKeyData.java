@@ -117,7 +117,7 @@ public class ApiKeyData {
     // carried on with that grant; null otherwise
     private String aliasName;
     // the deployment or route the client called in the request that started the chain: set on a root request and copied
-    // into every key minted below it, see rootOf. Left out when null: a Core that does not ignore unknown fields refuses
+    // into every key minted below it, see resolveRootDeployment. Left out when null: a Core that does not ignore unknown fields refuses
     // a stored key that has it, so a key without a root keeps the shape such a Core reads
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String rootDeployment;
@@ -157,7 +157,7 @@ public class ApiKeyData {
      * that enters an interceptor chain reads it before it switches to the interceptor, whose name would then come first.
      */
     @Nullable
-    public static String rootOf(ProxyContext context) {
+    public static String resolveRootDeployment(ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
         if (apiKeyData.getPerRequestKey() != null) {
             return apiKeyData.getRootDeployment();
@@ -225,7 +225,7 @@ public class ApiKeyData {
             }
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
-        proxyApiKeyData.setRootDeployment(rootOf(context));
+        proxyApiKeyData.setRootDeployment(resolveRootDeployment(context));
         proxyApiKeyData.setSpanId(context.getSpanId());
     }
 

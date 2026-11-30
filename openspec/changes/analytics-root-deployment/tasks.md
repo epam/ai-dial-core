@@ -21,6 +21,8 @@
   - Unknown deployment: `RootDeploymentAnalyticsLogApiTest.testUnknownDeployment`.
   - Forbidden deployment: `ErrorRowsApiTest.testForbiddenDeployment`.
   - Application calling an unknown deployment: `RootDeploymentAnalyticsLogApiTest.testApplicationCallingAnUnknownDeployment`.
+  - `app-to-model-accounting` "Root deployment in the key": root key, root key after a decision and child key in
+    `ApiKeyDataTest` (1.3); interceptor key in `RouterDecisionApiTest.rootOfCallBehindGlobalInterceptor`.
 - [x] 1.2 `GfLogStoreTest`: `root_deployment` is written after `parent_deployment`, after `deployment` when the row has
   no parent, and not at all when the row has none; a row built from a `BackgroundJobRecord` carries the record's
   `rootDeployment`.

@@ -36,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -1240,15 +1241,21 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("m-int", row.getRootDeployment());
     }
 
-    // analytics-log "Root deployment in the analytics row", scenario "Global interceptor"
+    // analytics-log "Root deployment in the analytics row", scenario "Global interceptor"; app-to-model-accounting
+    // "Root deployment in the key", scenario "Interceptor key"
     @Test
     @DialConfigLocation(INTERCEPTOR_CONFIG)
     void rootOfCallBehindGlobalInterceptor() {
         List<AnalyticsLogContext> rows = captureRows();
+        AtomicReference<ApiKeyData> interceptorKey = new AtomicReference<>();
         try (TestWebServer server = server()) {
-            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", this::passOn);
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> {
+                interceptorKey.set(readKey(request.getHeader("api-key")));
+                return passOn(request);
+            });
             verify(sendChat("gpt-4"), 200);
         }
+        assertEquals("gpt-4", interceptorKey.get().getRootDeployment());
         AnalyticsLogContext row = awaitRows(rows, 1).getFirst();
         assertEquals(List.of("i1", "gpt-4"), row.getExecutionPath());
         assertEquals("gpt-4", row.getRootDeployment());
@@ -1291,9 +1298,10 @@ class RouterDecisionApiTest extends ResourceBaseTest {
             verify(sendChat("strong"), 200);
         }
         awaitRows(rows, 4);
-        // one row per deployment of the chain, the router row included; a second row for one of them fails toMap
-        Map<String, String> roots = rows.stream()
-                .collect(Collectors.toMap(AnalyticsLogContext::getDeploymentName, AnalyticsLogContext::getRootDeployment));
+        // one row per deployment of the chain, the router row included; a second row for one of them fails toMap, and a
+        // row without a root shows as "none" in the diff
+        Map<String, String> roots = rows.stream().collect(Collectors.toMap(AnalyticsLogContext::getDeploymentName,
+                row -> Objects.toString(row.getRootDeployment(), "none")));
         assertEquals(Map.of("strong", "strong", "r-tier", "strong", "alias-gpt", "strong", "gpt-4", "strong"), roots);
     }
 
