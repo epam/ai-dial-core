@@ -96,7 +96,7 @@ by that plugin only (deployment-origin), never by `endpoint` or `responsesEndpoi
 
 #### Scenario: Embedded interface goes to the plugin
 - **WHEN** an application declares `baseUrl: http://app` and
-  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of type `test-origin`, and a
+  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of id `test-origin`, and a
   client sends `POST /openai/deployments/<application>/chat/completions`
 - **THEN** the `test-origin` plugin answers the request and nothing is sent to `http://app`
 
@@ -436,7 +436,7 @@ reached, and SHALL call no plugin.
 
 #### Scenario: Interceptor naming a translator with a plugin
 - **WHEN** interceptor `i` declares `interfaces.openaiChatCompletions: {"mode": "translator", "translator": "t1"}`,
-  `translators.t1` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of type `test-origin`, and a client sends a chat
+  `translators.t1` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of id `test-origin`, and a client sends a chat
   completion for a model with interceptor `i`
 - **THEN** the client gets the answer of a request whose interceptor cannot be reached, and the plugin is not called
 
@@ -459,7 +459,7 @@ be answered `502` without calling a plugin.
 
 #### Scenario: Custom application naming a translator with a plugin
 - **WHEN** a custom application in a user bucket declares `interfaces.anthropicMessages: {"mode": "translator",
-  "translator": "a2c"}`, `translators.a2c` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of type `test-origin`, and
+  "translator": "a2c"}`, `translators.a2c` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of id `test-origin`, and
   its owner sends `POST /anthropic/v1/messages` for it
 - **THEN** Core answers `502` and the plugin is not called
 
@@ -483,7 +483,7 @@ be answered `502` without calling a plugin.
 
 #### Scenario: Stored custom application not served by a plugin
 - **WHEN** a custom application blob in a user bucket declares
-  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of type `test-origin`, and its
+  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of id `test-origin`, and its
   owner sends a chat completion for it
 - **THEN** Core answers `502` and the plugin is not called
 
@@ -507,7 +507,7 @@ make the deployment invalid.
 
 #### Scenario: Deployment-level plugin url serves the entries without a base url
 - **WHEN** application `a` declares `baseUrl: dial-plugin://p1` and `interfaces: {"openaiChatCompletions": {},
-  "openaiEmbeddings": {"base_url": "http://app"}}`, `plugins.p1` is of type `test-origin`, and a client sends a chat
+  "openaiEmbeddings": {"base_url": "http://app"}}`, `plugins.p1` is of id `test-origin`, and a client sends a chat
   completion and then an embeddings request for `a`
 - **THEN** the `test-origin` plugin answers the chat completion, and the embeddings request is sent to
   `http://app/openai/deployments/a/embeddings`
