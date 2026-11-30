@@ -22,6 +22,10 @@ import java.util.regex.PatternSyntaxException;
 public class PolicyAssignmentValidator {
 
     public static final String SUBJECT_PER = "subject";
+    public static final String OBJECT_PER = "object";
+
+    private static final List<List<String>> PER_SHAPES = List.of(
+            List.of(SUBJECT_PER), List.of(), List.of(OBJECT_PER), List.of(SUBJECT_PER, OBJECT_PER));
 
     /**
      * The subject source of the caller's roles, which unlike most claims holds several values at once.
@@ -72,11 +76,11 @@ public class PolicyAssignmentValidator {
         if (policy.getObject() == null) {
             return "object is required";
         }
-        if (policy.getPer() == null || policy.getPer().isEmpty()) {
+        if (policy.getPer() == null) {
             return "per is required";
         }
-        if (!policy.getPer().equals(List.of(SUBJECT_PER))) {
-            return "per " + policy.getPer() + " is not supported yet, use [\"" + SUBJECT_PER + "\"]";
+        if (!PER_SHAPES.contains(policy.getPer())) {
+            return "per " + policy.getPer() + " is not supported, use [\"subject\"], [], [\"object\"] or [\"subject\", \"object\"]";
         }
         String error = validateAmounts(policy.getCost());
         if (error != null) {
