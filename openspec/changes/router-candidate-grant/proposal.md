@@ -74,7 +74,8 @@ None.
   validation (`ConfigPostProcessor`). One new config field, `decision.grants`; no setting.
 - Records: the per-request key of a granted candidate gains `grantedDeployment`, a `perRequestSharedResources` entry
   and, behind an alias with `userRoles`, `aliasName`; the key of a granted alias's target may have no `aliasName`. The
-  fields exist since alias-grant-as-shared-resource.
+  fields exist already: the entry and `aliasName` since alias-grant-as-shared-resource, `grantedDeployment` since
+  alias-granted-deployment.
 - Motivation: issue #2361, open item "Three-hop lend spike (router workstream)", and the "decide-time grant" that
   alias-grant-as-shared-resource left out of scope. From "Delegated link v1 — the alias cut" (10 Nov 2026), section
   5, this change takes the router's declared reach with concrete targets, Core's check of the chosen deployment
@@ -84,9 +85,10 @@ None.
   `grants`, not only an alias, and the grant passes `accessibleByPerRequestKey`, as an alias's grant does.
 - Supersedes: alias-router-target decision 9, in what a chosen deployment is checked against when the router grants
   it (the alias's own grant still stops at the decision); alias-grant-as-shared-resource D7, in which alias a granted
-  alias's key names.
-- Dependencies: alias-grant-as-shared-resource with its review fixes (`grantedDeployment` in the key), not merged
-  yet; this change is written on top of it. alias-open-without-user-roles is independent: it changes what an alias
+  alias's key names; alias-granted-deployment D1, in who writes `grantedDeployment` (a pass that serves a granted
+  candidate does too) and in what the grant check reads (the pass's own grant next to the key's field).
+- Dependencies: alias-granted-deployment (`grantedDeployment` in the key), not merged yet; this change is written on
+  top of it. alias-open-without-user-roles is independent: it changes what an alias
   without `userRoles` means, not what a granted alias does. alias-override-headers, a separate change, lets an alias
   set a header the client cannot replace; it is one answer to the steering this change opens, and neither change
   needs the other.

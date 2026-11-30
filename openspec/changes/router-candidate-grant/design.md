@@ -63,7 +63,9 @@ or the interceptors of the deployment it was granted (D3) gets that deployment's
 `READ` on it. This holds for the deciding pass and for the pass of a stored response request (D6), which goes
 through the candidate's interceptors too. From there the existing rule applies unchanged: the grant goes on for the
 deployment a pass acts for, and for no other. A granted alias mints the grant of its target, as any alias pass does.
-A decide request key, the first or a later one, gets nothing.
+A decide request key, the first or a later one, gets nothing. One url in `grantedDeployment` stays enough: a key
+serves the pass of one deployment and candidates are served one at a time, so the set of urls that
+alias-granted-deployment expected a router's grant to need is not needed.
 
 **Rejected: reading the right from the execution path (the router just before the deployment)** - a path is not a
 right: every pass below the candidate would pass too.
@@ -179,7 +181,7 @@ every node runs this version, and remove it before rolling back.
   `RouterDecision.java:answerName` (`getAnswerName` falls back to the router's name and cannot be used).
   `DeploymentService.java:findCallingAlias` reads the incoming key's `aliasName`, which is right for a key's grant and
   wrong for the pass's grant: an application reached through one alias may call the router. `findCallableDeployment`,
-  `ProxyContext.java:getCallingAlias`, `RateLimiter.java:getLimitByUser` (a granted deployment with no calling alias:
+  `ProxyContext.java:callingAlias`, `RateLimiter.java:getLimitByUser` (a granted deployment with no calling alias:
   all the caller's roles, where today the deployment's own `userRoles` are read).
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and
   `ResponsesController.java:rewriteResponseId` (`ResponseMapping.router`, written only where the pass has the
@@ -190,5 +192,5 @@ every node runs this version, and remove it before rolling back.
 - Tests: `RouterDecisionApiTest` with `dial-config/router-decision.json` and `router-decision-interceptors.json`
   (`forbiddenFirstCandidateSkipped`, `decisionThroughAnAlias`, `aliasOverRouterAfterGlobalInterceptor`,
   `storedResponseThroughAnAliasReadBackNamesTheAlias`), `AliasInProcessApiTest.routerInDecisionModeBehindAnAlias`,
-  `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheLending`, `ApiKeyDataTest`, `DeploymentServiceGrantTest`,
+  `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheGrant`, `ApiKeyDataTest`, `DeploymentServiceGrantTest`,
   `ConfigPostProcessorTest`.
