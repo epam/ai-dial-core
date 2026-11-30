@@ -263,7 +263,7 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void keyHandedOnByTheTargetDoesNotCarryTheLending() {
+    void keyHandedOnByTheTargetDoesNotCarryTheGrant() {
         AtomicInteger nestedStatus = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/relay/chat/completions", request -> {
@@ -490,7 +490,7 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void interceptorOfTheTargetKeepsTheLending() {
+    void interceptorOfTheTargetKeepsTheGrant() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/interceptor", request -> {
                 Response next = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,

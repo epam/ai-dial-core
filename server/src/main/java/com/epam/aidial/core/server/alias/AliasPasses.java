@@ -43,7 +43,7 @@ public class AliasPasses {
         String base = Strings.CS.removeEnd(localBaseUrl, "/");
         String targetSegment = resourceTarget ? targetName : UrlUtil.encodePathSegment(targetName);
         if (presentation == AliasPresentation.TOOLSET) {
-            AliasToolSetPass pass = new AliasToolSetPass(alias, targetName, resourceTarget, targetDependencies);
+            AliasToolSetPass pass = new AliasToolSetPass(alias, targetDependencies);
             pass.setName(alias.getName());
             pass.setForwardPerRequestKey(true);
             if (target instanceof ToolSet toolSet) {
@@ -57,7 +57,7 @@ public class AliasPasses {
             return pass;
         }
 
-        AliasApplicationPass pass = new AliasApplicationPass(alias, targetName, resourceTarget, targetDependencies);
+        AliasApplicationPass pass = new AliasApplicationPass(alias, targetDependencies);
         pass.setName(alias.getName());
         // set on the request where the client sent none, so the target pass reads them as the client's
         pass.setDefaultHeaders(alias.getDefaultHeaders());
