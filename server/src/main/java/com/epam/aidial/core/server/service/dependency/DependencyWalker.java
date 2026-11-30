@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.data.folder.FolderResourceMarker;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
@@ -52,7 +54,7 @@ public final class DependencyWalker {
     private final CatalogSchemaService catalogSchemaService;
     private final EncryptionService encryptionService;
     private final ComplexResourceService complexResourceService;
-    private final PlatformSchemaScan platformSchemaScan;
+    private final PlatformBlobIndex platformBlobIndex;
 
     /**
      * @param snapshotSource what a walk resolves every name against, read once per walk
@@ -60,14 +62,14 @@ public final class DependencyWalker {
     public DependencyWalker(Supplier<ConfigSnapshot> snapshotSource, ResourceService resourceService,
                             ApplicationSchemaService applicationSchemaService, CatalogSchemaService catalogSchemaService,
                             EncryptionService encryptionService, ComplexResourceService complexResourceService,
-                            PlatformSchemaScan platformSchemaScan) {
+                            PlatformBlobIndex platformBlobIndex) {
         this.snapshotSource = snapshotSource;
         this.resourceService = resourceService;
         this.applicationSchemaService = applicationSchemaService;
         this.catalogSchemaService = catalogSchemaService;
         this.encryptionService = encryptionService;
         this.complexResourceService = complexResourceService;
-        this.platformSchemaScan = platformSchemaScan;
+        this.platformBlobIndex = platformBlobIndex;
     }
 
     private boolean isStored(ResourceDescriptor descriptor) {
@@ -90,8 +92,8 @@ public final class DependencyWalker {
     public DependencyListResponse walk(List<ResourceDescriptor> roots, DependencyAccessPolicy policy) {
         List<ResourceDescriptor> distinctRoots = List.copyOf(new LinkedHashSet<>(roots));
         ConfigSnapshot configuration = snapshotSource.get();
-        DeploymentEdgeDiscovery discovery = new DeploymentEdgeDiscovery(configuration, resourceService, applicationSchemaService,
-                catalogSchemaService, encryptionService, platformSchemaScan, policy::isSupported);
+        DeploymentEdgeDiscovery discovery = new DeploymentEdgeDiscovery(configuration, applicationSchemaService,
+                catalogSchemaService, encryptionService, platformBlobIndex, policy::isSupported);
         long begun = System.nanoTime();
         Exploration exploration = new Exploration(discovery, configuration, policy);
         DependencyListResponse response = exploration.run(distinctRoots);
@@ -165,7 +167,7 @@ public final class DependencyWalker {
         private List<ResourceDescriptor> examine(ResourceDescriptor descriptor, boolean isRoot) {
             List<ResourceDescriptor> targets;
             try {
-                targets = readTargets(descriptor);
+                targets = !isRoot && isSkipped(descriptor) ? null : readTargets(descriptor);
             } catch (UnboundBodyException e) {
                 if (isRoot) {
                     throw e;
@@ -180,6 +182,13 @@ public final class DependencyWalker {
                 logMissing(descriptor);
             }
             return targets;
+        }
+
+        /** A platform blob that the merged configuration skipped as invalid is treated as missing, as by its short name: not read, not listed. */
+        private boolean isSkipped(ResourceDescriptor descriptor) {
+            return ResourceDescriptor.PLATFORM_LOCATION.equals(descriptor.getBucketLocation())
+                    && configuration.invalidEntities().getOrDefault(DependencyTypePolicy.resolveType(descriptor), Map.of())
+                    .containsKey(MergedConfigStore.canonicalId(descriptor));
         }
 
         /**

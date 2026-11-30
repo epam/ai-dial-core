@@ -40,7 +40,7 @@ public record MarkerCollection(List<MarkerReference> references, List<Collection
 
     /**
      * Validates the properties against the schema with a {@link MarkerRecorder} registered and returns what was recorded together with one
-     * issue for each violated location and keyword. A schema that the library cannot evaluate gives {@code SCHEMA_UNAVAILABLE}. The issues
+     * issue for each violated location. A schema that the library cannot evaluate gives {@code SCHEMA_UNAVAILABLE}. The issues
      * carry no library message and no value, because a message can hold the instance value or an IRI.
      *
      * @param properties the properties of the application or of the catalog entry, which are serialized as they are
@@ -65,18 +65,17 @@ public record MarkerCollection(List<MarkerReference> references, List<Collection
     }
 
     /**
-     * One issue per violated location and keyword, sorted by pointer so that the result is deterministic; it holds no library message,
-     * which can contain the instance value.
+     * One issue per violated location, sorted by pointer so that the result is deterministic. A location that breaks several keywords is one
+     * issue, because an issue holds only its pointer and a second one would repeat it; it holds no library message, which can contain the
+     * instance value.
      */
     private static List<CollectionIssue> buildInstanceIssues(Set<ValidationMessage> messages) {
-        Map<List<String>, CollectionIssue> issues = new LinkedHashMap<>();
+        Map<String, CollectionIssue> issuesByPointer = new LinkedHashMap<>();
         for (ValidationMessage message : messages) {
             String pointer = MarkerRecorder.toPointer(message.getInstanceLocation());
-            String keyword = String.valueOf(message.getType());
-            issues.putIfAbsent(List.of(pointer, keyword),
-                    new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, pointer));
+            issuesByPointer.putIfAbsent(pointer, new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, pointer));
         }
-        List<CollectionIssue> result = new ArrayList<>(issues.values());
+        List<CollectionIssue> result = new ArrayList<>(issuesByPointer.values());
         result.sort(Comparator.comparing(CollectionIssue::pointer));
         return result;
     }

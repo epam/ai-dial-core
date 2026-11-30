@@ -22,7 +22,6 @@ import com.epam.aidial.core.server.validation.DialFileKeyword;
 import com.epam.aidial.core.server.validation.DialMetaKeyword;
 import com.epam.aidial.core.server.validation.DialResourceKeyKeyword;
 import com.epam.aidial.core.server.validation.ListCollector;
-import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -35,6 +34,10 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import com.networknt.schema.CollectorContext;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonMetaSchema;
@@ -63,6 +66,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.metaschemas.MetaSchemaHolder.APPLICATION_TYPE_COMPLETION_ENDPOINT;
@@ -131,6 +135,13 @@ public class ApplicationSchemaService {
 
     private final HttpClient httpClient;
 
+    /** How long the dependency list keeps the document that a Runner returned, so that naming an Application in a loop does not download it each time. */
+    private static final Duration RUNNER_DOCUMENT_TTL = Duration.ofSeconds(30);
+    private static final int RUNNER_DOCUMENT_LIMIT = 100;
+
+    /** The documents of the Runners by endpoint, for the dependency list only; request processing has its own cache. */
+    private final Cache<String, ObjectNode> runnerDocuments;
+
     private static final class CachedSchema {
         // the schema text in the config this entry was built from, before any download: the entry is current
         // while the config still holds the same text
@@ -170,17 +181,30 @@ public class ApplicationSchemaService {
             builder.proxy(proxySelector);
         }
         this.httpClient = builder.build();
+        this.runnerDocuments = newRunnerDocuments(Ticker.systemTicker());
     }
 
     @VisibleForTesting
     ApplicationSchemaService(ResourceService resourceService, ConfigStore configStore,
                              ComplexResourceService complexResourceService,
                              EncryptionService encryptionService, HttpClient httpClient) {
+        this(resourceService, configStore, complexResourceService, encryptionService, httpClient, Ticker.systemTicker());
+    }
+
+    @VisibleForTesting
+    ApplicationSchemaService(ResourceService resourceService, ConfigStore configStore,
+                             ComplexResourceService complexResourceService,
+                             EncryptionService encryptionService, HttpClient httpClient, Ticker ticker) {
         this.resourceService = resourceService;
         this.configStore = configStore;
         this.complexResourceService = complexResourceService;
         this.encryptionService = encryptionService;
         this.httpClient = httpClient;
+        this.runnerDocuments = newRunnerDocuments(ticker);
+    }
+
+    private static Cache<String, ObjectNode> newRunnerDocuments(Ticker ticker) {
+        return CacheBuilder.newBuilder().ticker(ticker).expireAfterWrite(RUNNER_DOCUMENT_TTL).maximumSize(RUNNER_DOCUMENT_LIMIT).build();
     }
 
     @VisibleForTesting
@@ -256,7 +280,7 @@ public class ApplicationSchemaService {
         }
         String url = schema.get(MetaSchemaHolder.DIAL_APPLICATION_TYPE_SCHEMA_ENDPOINT).textValue();
         try {
-            ObjectNode appSchema = downloadAppSchema(url, true);
+            ObjectNode appSchema = downloadRunnerDocument(url);
             merge(appSchema, schema);
             return new CachedSchema(source, appSchema.toString(), appSchema);
         } catch (Exception e) {
@@ -338,6 +362,19 @@ public class ApplicationSchemaService {
         while (fieldNames.hasNext()) {
             String field = fieldNames.next();
             appSchema.set(field, schema.get(field));
+        }
+    }
+
+    /**
+     * The document of a Runner for the dependency list: a copy of the one kept for {@link #RUNNER_DOCUMENT_TTL}, which concurrent callers
+     * download once. The caller merges into what it gets, so the kept document is never handed out. A failed download is not kept.
+     */
+    @SneakyThrows
+    private ObjectNode downloadRunnerDocument(String url) {
+        try {
+            return runnerDocuments.get(url, () -> downloadAppSchema(url, true)).deepCopy();
+        } catch (ExecutionException | UncheckedExecutionException e) {
+            throw e.getCause();
         }
     }
 
@@ -608,9 +645,10 @@ public class ApplicationSchemaService {
     }
 
     /**
-     * Builds the schema from the given configuration, live: the cache is neither read nor written, so the dependency list never sees a stale
-     * schema and never replaces the one of request processing. A missing or unusable schema is an {@link ReferenceSchema} with an issue;
-     * any other failure propagates.
+     * Builds the schema from the given configuration without the cache of request processing, which it neither reads nor writes, so the
+     * dependency list never replaces the schema that request processing uses. The document of a Runner is the exception to "live": it is kept for
+     * {@link #RUNNER_DOCUMENT_TTL}, so a caller cannot make Core download it on every request. A missing or unusable schema is an
+     * {@link ReferenceSchema} with an issue; any other failure propagates.
      */
     public ReferenceSchema buildReferenceSchema(URI schemaId, Config config) {
         String source = config.getCustomApplicationSchema(schemaId);
@@ -628,16 +666,6 @@ public class ApplicationSchemaService {
         } catch (JsonSchemaException e) {
             return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE);
         }
-    }
-
-    /**
-     * Collects the marked values of the application's properties against a schema that the caller already holds, with their RFC 6901
-     * pointer; nothing is parsed, checked or authorized.
-     *
-     * <p>Issues carry no library message and no value, because a message can hold the instance value or an IRI.
-     */
-    public MarkerCollection collectMarkerReferences(Application application, JsonSchema schema) {
-        return MarkerCollection.collect(schema, application.getApplicationProperties());
     }
 
     @SuppressWarnings("unchecked")

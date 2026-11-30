@@ -21,6 +21,7 @@ answer holds only what that caller may see. It is the single implementation of t
   list.
 - The graph is explored once, breadth first, for all roots: each resource is read once and only what it refers to is kept, never its body.
   Each root's list is then taken from those references.
+- `MergedConfigStore` keeps `PlatformBlobIndex`, where the platform blobs of the Deployment and schema types are, by short name and by schema `$id`: a full rebuild fills it from what it reads, and a write of one entity passes on the indexes of the other types. The walk asks it instead of probing or scanning the storage.
 - The reference discovery is added: it finds references in the fixed fields and under the schema markers of an Application, a Model and an
   Interceptor, resolves short names against the merged configuration with their origin, and locates schemas by `$id`.
 - Two access policies share one walk and one answer format. An explicit admin walks `public/`, `platform/` and the file configuration.
@@ -43,7 +44,7 @@ The shape of the request and the answer, with an example, is in `design.md` (D1)
 - Copy and share on the same walk. Those flows keep their own collectors.
 - Reverse lookup ("who uses this resource") and folder expansion.
 - Scanning the content of schemas, Prompts, Files and Skills for references.
-- A change of `MergedConfigStore` or of request-time schema retrieval.
+- A change of what the merged configuration holds, or of request-time schema retrieval.
 
 ## Capabilities
 
@@ -66,8 +67,8 @@ deployment) and `resource-dependencies` (the initiator's reach). It does not cha
   and an initiator implementation, `DependencyResource`, `DependencyRootEntry`, `DependencyListResponse`, `DependencyTypePolicy`,
   `DependencyResourceNames`, `FileConfigEntities`, `DeploymentEdgeDiscovery`, `DiscoveredEdge`, `DiscoveryResult`, `ShortNameResolver`,
   `ShortNameResolution`, `SchemaReferenceResolver`, and the `validation` marker classes (`MarkerCollection`, `MarkerRecorder`, the issue types).
-- Existing code changed, additively: `ApplicationSchemaService` (`buildReferenceSchema`, `collectMarkerReferences`, a `quiet` flag on the
-  schema download that only this feature sets) and `CatalogSchemaService.collectMarkerReferences`; `DialFileKeyword`,
+- Existing code changed, additively: `ApplicationSchemaService` (`buildReferenceSchema`, a 30-second cache of the documents of the Runners, a `quiet` flag on the
+  schema download that only this feature sets) and `CatalogSchemaService.collectMarkerReferences`; `MergedConfigStore` (the index of the platform blobs, filled by the rebuild and passed on by every publication); `DialFileKeyword`,
   `DialResourceKeyKeyword` and `CatalogFileKeyword` call `MarkerRecorder.record`, which does nothing unless a recorder is registered.
   Request-time behavior of these classes is unchanged. `ControllerSelector`, `RouteTemplate` and the OpenAPI collector get the route.
 - Admin writes: none waits for a bucket lock of the walk, because it takes none. A configuration write waits for the two reads that the walk makes

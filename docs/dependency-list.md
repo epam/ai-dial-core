@@ -66,7 +66,7 @@ The list of an entry follows these rules:
 - The selected resource itself is never in its own list, also when the Application names itself or is part of a cycle.
 - A resource that two entries reach is in the list of each. An Application that another one needs is an item in that list and also an entry
   of its own.
-- A reference that points at a resource that does not exist, at a folder, at an absolute URL or at a type the list does not support gives no
+- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an absolute URL or at a type the list does not support gives no
   item. It does not fail the request.
 - A dependency whose stored body cannot be read as its type is listed, but what it refers to is not followed through it. It does not fail
   the request either; a selected Application in that state does (see the statuses below).
@@ -111,7 +111,7 @@ For an Application, a Model, a ToolSet and an Interceptor Core reads these refer
 
 For an Application Core also reads `application_type_schema_id` and the marked values of `application_properties`.
 
-A short name is looked up among the deployments of the configuration. A name that nothing holds, that more than one type holds, or whose origin
+A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type. A name that nothing holds, that more than one type holds, or whose origin
 Core cannot establish is not followed. Schemas, Files, Skills and Prompts are listed when they exist and are never read for references.
 `function.source_folder`, `user_roles`, `interfaces.*.translator`, inline `routes`, Routers, Projects and Conversations are not examined.
 
@@ -139,8 +139,8 @@ be in it.
 
 ## Remote application type schemas
 
-An application type schema that declares `dial:applicationTypeSchemaEndpoint` is requested from that endpoint during the call, so that the
-references under its markers can be found. The endpoint comes from the stored schema and never from the request, and a schema is requested at
-most once per call. If the request fails, answers with an error status or returns a document that cannot be used, the references that depend
+An application type schema that declares `dial:applicationTypeSchemaEndpoint` is requested from that endpoint, so that the references under its
+markers can be found. The document is kept for 30 seconds, so a call within that time makes no request, and a failed request is not kept. The
+endpoint comes from the stored schema and never from the request, and a schema is requested at most once per call. If the request fails, answers with an error status or returns a document that cannot be used, the references that depend
 on the schema are not followed, one record with the reason `schema-unavailable` is logged, and the answer is still `200`. The schema itself is
 still listed, because it does not depend on itself.

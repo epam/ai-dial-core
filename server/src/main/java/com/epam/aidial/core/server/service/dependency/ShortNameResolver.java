@@ -4,12 +4,11 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
-import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
-import com.epam.aidial.core.storage.service.ResourceService;
 
 import java.util.EnumSet;
 import java.util.List;
@@ -31,13 +30,13 @@ final class ShortNameResolver {
     private final Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities;
     @Nullable
     private final Config fileConfig;
-    private final ResourceService resourceService;
+    private final PlatformBlobIndex platformBlobIndex;
 
-    ShortNameResolver(ConfigSnapshot snapshot, ResourceService resourceService) {
+    ShortNameResolver(ConfigSnapshot snapshot, PlatformBlobIndex platformBlobIndex) {
         this.merged = snapshot.merged();
         this.invalidEntities = snapshot.invalidEntities();
         this.fileConfig = snapshot.file();
-        this.resourceService = resourceService;
+        this.platformBlobIndex = platformBlobIndex;
     }
 
     /**
@@ -55,9 +54,6 @@ final class ShortNameResolver {
     }
 
     private ShortNameResolution resolveAmong(List<ResourceTypes> candidates, String name) {
-        if (name.isEmpty() || name.indexOf('/') >= 0) {
-            throw new IllegalArgumentException("Not a short name");
-        }
         List<ResourceTypes> holders = candidates.stream().filter(type -> DependencyTypePolicy.findDeployment(merged, type, name) != null).toList();
         Set<ResourceTypes> skipped = findSkipped(candidates, name);
 
@@ -71,20 +67,19 @@ final class ShortNameResolver {
     }
 
     /**
-     * A valid platform blob wins over a file entity of the same type and name, whichever entity the merged map holds; the file
-     * configuration's entity is the origin only when no valid blob exists and the merged map holds an equal one. Anything else leaves the origin unknown.
+     * A valid platform blob wins over a file entity of the same type and name, whichever entity the merged map holds, and it needs no file
+     * configuration to say so; the file configuration's entity is the origin only when no valid blob exists and the merged map holds an equal
+     * one. Anything else leaves the origin unknown.
      */
     private ShortNameResolution resolveHeld(ResourceTypes type, String name, Set<ResourceTypes> skipped) {
+        if (hasPlatformBlob(type, name) && !skipped.contains(type)) {
+            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.PLATFORM);
+        }
         if (fileConfig == null) {
             return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null);
         }
         Deployment fileEntity = DependencyTypePolicy.findDeployment(fileConfig, type, name);
         boolean isFileEntity = fileEntity != null && fileEntity.equals(DependencyTypePolicy.findDeployment(merged, type, name));
-        boolean hasValidBlob = hasPlatformBlob(type, name) && !skipped.contains(type);
-
-        if (hasValidBlob) {
-            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.PLATFORM);
-        }
         if (isFileEntity) {
             return new ShortNameResolution(Outcome.FOUND, type, name, Origin.FILE);
         }
@@ -99,10 +94,13 @@ final class ShortNameResolver {
         return new ShortNameResolution(hasBlob ? Outcome.ORIGIN_UNKNOWN : Outcome.NOT_FOUND, null, name, null);
     }
 
+    /** A type is skipped by a name when the skipped record is of the blob at the top of the folder of the type or of one of the blobs that lie under that name. */
     private Set<ResourceTypes> findSkipped(List<ResourceTypes> candidates, String name) {
         Set<ResourceTypes> skipped = EnumSet.noneOf(ResourceTypes.class);
         for (ResourceTypes type : candidates) {
-            if (invalidEntities.getOrDefault(type, Map.of()).containsKey(buildPlatformCanonicalId(type, name))) {
+            Map<String, InvalidEntityRecord> invalidOfType = invalidEntities.getOrDefault(type, Map.of());
+            if (invalidOfType.containsKey(buildPlatformCanonicalId(type, name))
+                    || listPlatformBlobPaths(type, name).stream().anyMatch(path -> invalidOfType.containsKey(buildPlatformCanonicalId(type, path)))) {
                 skipped.add(type);
             }
         }
@@ -110,11 +108,11 @@ final class ShortNameResolver {
     }
 
     private boolean hasPlatformBlob(ResourceTypes type, String name) {
-        if (!DependencyTypePolicy.isBound(type, ResourceDescriptor.PLATFORM_BUCKET)) {
-            return false; // entities of this type are never stored in the platform bucket, so there is nothing to probe
-        }
-        return resourceService.hasResource(ResourceDescriptorFactory.fromDecoded(
-                type, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, name));
+        return !listPlatformBlobPaths(type, name).isEmpty();
+    }
+
+    private List<String> listPlatformBlobPaths(ResourceTypes type, String name) {
+        return platformBlobIndex.listBlobPaths(type, merged).getOrDefault(name, List.of());
     }
 
     private static String buildPlatformCanonicalId(ResourceTypes type, String name) {

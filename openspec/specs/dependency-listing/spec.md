@@ -202,11 +202,15 @@ Core SHALL classify a value of `dependencies`, of a marker or of `icon_url` in t
 - **THEN** the file is listed; for an absolute URL or for any other value no element is produced
 
 ### Requirement: A URL-form reference names the stored resource
-A reference in URL form, such as `applications/platform/x`, SHALL be taken as the stored resource that its type, bucket and name identify, whatever the merged configuration holds under the same short name. A target that does not exist SHALL NOT be listed.
+A reference in URL form, such as `applications/platform/x`, SHALL be taken as the stored resource that its type, bucket and name identify, whatever the merged configuration holds under the same short name. A target that does not exist SHALL NOT be listed, and neither SHALL a platform blob that the merged configuration skipped as invalid, as it is not when reached by its short name. A selected Application is examined in either case.
 
 #### Scenario: URL form beside a Model of the same name
 - **WHEN** an Application's `dependencies` names `applications/platform/x` and a Model holds the short name `x`
 - **THEN** the Application `x` is listed and the Model is not
+
+#### Scenario: URL form of a skipped platform blob
+- **WHEN** an Application's `dependencies` names `applications/platform/x` by URL and the merged configuration skipped that blob as invalid
+- **THEN** nothing is listed for it and its references are not followed
 
 ### Requirement: A short name is resolved against one configuration pair
 Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker against the merged configuration and the skipped-entity records of one publication, read together, and the file-sourced configuration read after them. It SHALL look up an `interceptors` entry among interceptors only and any other short name among the Deployment types.
@@ -222,6 +226,10 @@ Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker ag
 #### Scenario: Type hint of an interceptors entry
 - **WHEN** an Application's `interceptors` names `x`, and a Model named `x` is also held
 - **THEN** only interceptors are searched
+
+#### Scenario: Platform entity in a folder
+- **WHEN** a Model lies in a folder of the platform, as `platform/models/team/m`, and an Application names `m`
+- **THEN** the Model is listed with its `platform/` URL, and a skipped record of that blob makes the name skipped
 
 ### Requirement: A name that cannot be placed is not followed
 Core SHALL NOT follow a short name that no entity holds, that more than one Deployment type holds, or whose origin the file configuration, the platform blob and the skipped-entity records do not establish. It SHALL NOT choose a candidate by map order or type priority. A skipped entity SHALL NOT make a name ambiguous and SHALL NOT be listed.
@@ -250,26 +258,30 @@ When a valid platform blob and an entity of the file configuration share a type 
 - **THEN** it is listed as an item without a URL, with `origin` `file`
 
 ### Requirement: A schema is located by its $id
-A schema SHALL be identified by its body `$id`; its blob name is arbitrary. For `application_type_schema_id` and `catalog_schema_id` Core SHALL find the platform blobs of that schema type by reading them one body at a time for its `$id`, keep the result for the configuration that the walk resolved against, and then apply the origin rules of a short name. Walks that resolve against the same configuration SHALL share one scan; a publication of the configuration SHALL make the next walk scan again.
+A schema SHALL be identified by its body `$id`; its blob name is arbitrary. For `application_type_schema_id` and `catalog_schema_id` Core SHALL find the platform blobs of the schema type by the `$id` in an index that the configuration store keeps, and then apply the origin rules of a short name. A full rebuild SHALL fill the index as it reads the blobs. A write of one entity SHALL leave the indexes of the other types as they are; the next reader SHALL scan the type written.
 
 #### Scenario: Blob name differs from the schema id
 - **WHEN** an Application's `application_type_schema_id` names a schema whose platform blob has another name
 - **THEN** the schema is located by its `$id` and listed
 
-#### Scenario: One scan per schema type
-- **WHEN** two Applications of one walk name application type schemas and one names a catalog schema
-- **THEN** Core lists the platform application type schema blobs once and the platform catalog schema blobs once
+#### Scenario: Index of a rebuild
+- **WHEN** the store has rebuilt its configuration and a walk names an application type schema and a catalog schema
+- **THEN** the walk lists no platform schema blob and reads none
 
-#### Scenario: Walks between two publications share a scan
-- **WHEN** two walks resolve against the same configuration
-- **THEN** the second walk lists no platform schema blob, and after a publication of the configuration the next walk lists them again
+#### Scenario: Write of an entity of another type
+- **WHEN** a Model is written and a walk then names a schema
+- **THEN** the walk lists no platform schema blob
 
-### Requirement: A remote application type schema is fetched live and read with local references only
-To evaluate a schema that declares `dial:applicationTypeSchemaEndpoint`, Core SHALL request it from that endpoint during the walk through the existing schema download, never from the request, and SHALL NOT change what request processing later sees for the schema. Core SHALL refuse every `$ref` that is not local to the document.
+#### Scenario: Write of a schema
+- **WHEN** a schema is written and two walks then name it
+- **THEN** the platform blobs of that schema type are listed once, by the first walk
 
-#### Scenario: Live request
+### Requirement: A remote application type schema is kept for 30 seconds and read with local references only
+To evaluate a schema that declares `dial:applicationTypeSchemaEndpoint`, Core SHALL request it from that endpoint through the existing schema download, never from the request, and SHALL NOT change what request processing later sees. Core SHALL keep the document for 30 seconds without requesting it again, and SHALL NOT keep a failed request. Core SHALL refuse every `$ref` that is not local to the document.
+
+#### Scenario: Request and kept document
 - **WHEN** a walk touches an Application whose type schema declares an endpoint
-- **THEN** Core requests the schema during the walk, and a second walk makes its own request
+- **THEN** Core requests the schema during the walk, and a second walk within 30 seconds evaluates the document that was kept, without a request
 
 #### Scenario: Remote reference
 - **WHEN** a runner document contains a `$ref` to `http://...`, `file:...` or `classpath:...`

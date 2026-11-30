@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.config.FileConfigStore;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.config.PlatformEntityLocationStrategy;
 import com.epam.aidial.core.server.config.SecretFieldProcessor;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -13,6 +14,8 @@ import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
+import com.epam.aidial.core.storage.data.MetadataBase;
+import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -34,13 +37,15 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 
 /**
  * Shared harness of the tests that drive a real {@link MergedConfigStore} over a mocked file store and a mocked {@link ResourceService}.
- * A blob listed through {@link #stubBlobs} is visible to the rebuild scan and to {@code hasResource}; a lag between the two is set up
- * with {@link #platformBlobExists}.
+ * A blob listed through {@link #stubBlobs} is seen by the rebuild, whose index of the platform blobs the store then holds; a lag between that
+ * index and the storage is set up with {@link #scanningIndexOver}.
  */
 @ExtendWith(MockitoExtension.class)
 abstract class MergedConfigStoreTestSupport {
@@ -123,14 +128,13 @@ abstract class MergedConfigStoreTestSupport {
         return ResourceDescriptorFactory.fromDecoded(type, "platform", "platform/", name);
     }
 
-    /** Makes the scan list exactly these platform blobs, and {@code hasResource} report each of them present. */
+    /** Makes the rebuild list exactly these platform blobs. */
     protected void stubBlobs(Blob... blobs) {
         lenient().when(resourceService.listResources(any(), any())).thenReturn(List.of());
         Map<ResourceTypes, List<Pair<ResourceItemMetadata, String>>> byType = new LinkedHashMap<>();
         for (Blob blob : blobs) {
             byType.computeIfAbsent(blob.type(), t -> new ArrayList<>())
                     .add(Pair.of(new ResourceItemMetadata(platformDescriptor(blob.type(), blob.name())), blob.body()));
-            platformBlobExists(blob.type(), blob.name(), true);
         }
         byType.forEach((type, items) -> lenient().when(resourceService.listResources(
                 argThat(descriptor -> descriptor != null && descriptor.getType() == type
@@ -138,12 +142,20 @@ abstract class MergedConfigStoreTestSupport {
                 any())).thenReturn(items));
     }
 
-    /** Sets what {@code hasResource} answers for one platform descriptor, independently of what the scan lists. */
-    protected void platformBlobExists(ResourceTypes type, String name, boolean exists) {
-        lenient().when(resourceService.hasResource(argThat(descriptor -> descriptor != null
-                && descriptor.getType() == type
-                && "platform".equals(descriptor.getBucketName())
-                && name.equals(descriptor.getName())))).thenReturn(exists);
+    /**
+     * An index that has not seen any rebuild, so that it scans the storage when asked, and the storage holds exactly these platform blobs:
+     * what a blob written after the rebuild, or removed after it, looks like.
+     */
+    protected PlatformBlobIndex scanningIndexOver(Blob... blobs) {
+        Map<ResourceTypes, List<MetadataBase>> byType = new LinkedHashMap<>();
+        for (Blob blob : blobs) {
+            byType.computeIfAbsent(blob.type(), t -> new ArrayList<>()).add(new ResourceItemMetadata(platformDescriptor(blob.type(), blob.name())));
+        }
+        lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
+            ResourceDescriptor folder = invocation.getArgument(0);
+            return new ResourceFolderMetadata(folder, byType.getOrDefault((ResourceTypes) folder.getType(), List.of()), null);
+        });
+        return new PlatformBlobIndex(resourceService);
     }
 
     /** Makes {@code getResource} return this body for the platform descriptor, as a replica event handler reads it. */

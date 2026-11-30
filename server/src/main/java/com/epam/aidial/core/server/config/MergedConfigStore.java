@@ -168,6 +168,7 @@ public final class MergedConfigStore implements ConfigStore {
     private final boolean softValidation;
     private final String thisPodId;
     private final PluginRegistry pluginRegistry;
+    private final PlatformBlobIndex platformBlobIndex;
 
     private FileConfigStore fileConfigStore;
     private volatile Config config;
@@ -240,6 +241,7 @@ public final class MergedConfigStore implements ConfigStore {
         this.softValidation = softValidation;
         this.thisPodId = thisPodId == null ? "" : thisPodId;
         this.pluginRegistry = Objects.requireNonNull(pluginRegistry, "pluginRegistry must not be null");
+        this.platformBlobIndex = new PlatformBlobIndex(resourceService);
 
         Gauge.builder("dial_config_skipped_entities", this, MergedConfigStore::countInvalidEntities)
                 .description("Number of entities skipped from in-memory Config (design 02 §4.1)")
@@ -279,6 +281,10 @@ public final class MergedConfigStore implements ConfigStore {
      */
     public Config getFileSourcedConfig() {
         return fileConfigStore == null ? null : fileConfigStore.get();
+    }
+
+    public PlatformBlobIndex getPlatformBlobIndex() {
+        return platformBlobIndex;
     }
 
     /**
@@ -798,6 +804,7 @@ public final class MergedConfigStore implements ConfigStore {
             refreshCostObjectIndex(next, touched);
             requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, touched);
 
+            platformBlobIndex.carryForward(this.config, next, touched);
             this.config = next;
             this.invalidEntities = freeze(nextInvalid);
         } finally {
@@ -891,6 +898,7 @@ public final class MergedConfigStore implements ConfigStore {
                     ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             next.setSpendingLimits(settings.getSpendingLimits() == null
                     ? new SpendingLimits() : settings.getSpendingLimits());
+            platformBlobIndex.carryForward(this.config, next, Set.of());
             this.config = next;
             this.settingsFromApi = true;
             return next;
@@ -913,6 +921,7 @@ public final class MergedConfigStore implements ConfigStore {
             next.setRetriableErrorCodes(base.getRetriableErrorCodes());
             next.setRateLimitSchedule(base.getRateLimitSchedule());
             next.setSpendingLimits(base.getSpendingLimits());
+            platformBlobIndex.carryForward(this.config, next, Set.of());
             this.config = next;
             this.settingsFromApi = false;
             return next;
@@ -939,6 +948,7 @@ public final class MergedConfigStore implements ConfigStore {
         refreshCostObjectIndex(next, EnumSet.of(type));
         requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
+        platformBlobIndex.carryForward(this.config, next, EnumSet.of(type));
         this.config = next;
         this.invalidEntities = freeze(nextInvalid);
         return next;
@@ -960,6 +970,7 @@ public final class MergedConfigStore implements ConfigStore {
         refreshCostObjectIndex(next, EnumSet.of(type));
         requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
+        platformBlobIndex.carryForward(this.config, next, EnumSet.of(type));
         this.config = next;
         this.invalidEntities = freeze(nextInvalid);
         return next;
@@ -1358,6 +1369,9 @@ public final class MergedConfigStore implements ConfigStore {
         // interceptors, translators, and toolsets actually trigger onSkip (roles, schemas, keys,
         // routes do not), but we track all short-name-keyed types for completeness.
         Map<ResourceTypes, Set<String>> apiSourcedKeys = new EnumMap<>(ResourceTypes.class);
+        // The platform blob paths by key (a schema's $id, any other entity's short name), kept for PlatformBlobIndex: this scan has read every
+        // blob already, so the index costs nothing here and the first reader of the published Config scans nothing.
+        Map<ResourceTypes, Map<String, List<String>>> platformBlobPathsByType = new EnumMap<>(ResourceTypes.class);
 
         for (ResourceTypes type : MANAGED_TYPES) {
             for (String scope : locationStrategy.listScopes(type)) {
@@ -1377,6 +1391,9 @@ public final class MergedConfigStore implements ConfigStore {
                         continue;
                     }
                     String canonicalId = canonicalId(type, bucket, name);
+                    if (!PlatformBlobIndex.isSchema(type)) {
+                        indexPlatformBlob(platformBlobPathsByType, type, bucket, name, null);
+                    }
                     JsonNode node;
                     try {
                         // Parse once into JsonNode; reused below for typed deserialization and as the
@@ -1388,6 +1405,9 @@ public final class MergedConfigStore implements ConfigStore {
                                 List.of(new ValidationWarning("body", parseError.getMessage())),
                                 null, REASON_PARSE, "api");
                         continue;
+                    }
+                    if (PlatformBlobIndex.isSchema(type)) {
+                        indexPlatformBlob(platformBlobPathsByType, type, bucket, name, node);
                     }
 
                     ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
@@ -1476,6 +1496,9 @@ public final class MergedConfigStore implements ConfigStore {
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> finalInvalid =
                 pendingInvalid.isEmpty() ? Map.of() : Collections.unmodifiableMap(pendingInvalid);
         warnIfPersonalBudgetMissing(merged);
+        for (ResourceTypes type : PlatformBlobIndex.listIndexedTypes()) {
+            platformBlobIndex.seed(merged, type, platformBlobPathsByType.getOrDefault(type, Map.of()));
+        }
         this.config = merged;
         this.invalidEntities = finalInvalid;
         this.settingsFromApi = overlayFromApi;
@@ -1568,6 +1591,23 @@ public final class MergedConfigStore implements ConfigStore {
     private static String lastSegment(String key) {
         int slash = key.lastIndexOf('/');
         return slash < 0 ? key : key.substring(slash + 1);
+    }
+
+    /**
+     * Notes a platform blob of an indexed type for {@link PlatformBlobIndex}: under the short name for a Deployment type, whether or not its
+     * body is valid, and under its {@code $id} for a schema, which has to parse and carry one.
+     *
+     * @param schemaBody the parsed body of a schema; {@code null} for any other type
+     */
+    private static void indexPlatformBlob(Map<ResourceTypes, Map<String, List<String>>> platformBlobPathsByType, ResourceTypes type, String bucket,
+                                          String blobPath, @Nullable JsonNode schemaBody) {
+        if (!PlatformBlobIndex.isIndexed(type) || !ResourceDescriptor.PLATFORM_BUCKET.equals(bucket)) {
+            return;
+        }
+        String key = schemaBody == null ? lastSegment(blobPath) : extractSchemaId(schemaBody);
+        if (key != null) {
+            platformBlobPathsByType.computeIfAbsent(type, t -> new HashMap<>()).computeIfAbsent(key, k -> new ArrayList<>()).add(blobPath);
+        }
     }
 
     public static String canonicalId(ResourceTypes type, String bucket, String name) {

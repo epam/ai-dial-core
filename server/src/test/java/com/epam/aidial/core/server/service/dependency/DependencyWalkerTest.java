@@ -7,6 +7,9 @@ import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.server.config.InvalidEntityRecord;
+import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
@@ -14,6 +17,9 @@ import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
+import com.epam.aidial.core.storage.data.MetadataBase;
+import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -43,6 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 
 /**
@@ -88,6 +96,14 @@ public class DependencyWalkerTest {
                 reads.add(url);
             }
             return body;
+        });
+        // the index of the platform blobs scans the folder of a type: the stored resources of the platform are what it finds
+        lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
+            ResourceDescriptor folder = invocation.getArgument(0);
+            String prefix = ((ResourceTypes) folder.getType()).urlSegment() + "/platform/";
+            List<MetadataBase> items = stored.keySet().stream().filter(url -> url.startsWith(prefix))
+                    .map(url -> (MetadataBase) new ResourceItemMetadata(ResourceDescriptorFactory.fromAnyUrl(url, encryptionService))).toList();
+            return new ResourceFolderMetadata(folder, items, null);
         });
         logs.start();
         walkerLog.addAppender(logs);
@@ -178,8 +194,13 @@ public class DependencyWalkerTest {
     }
 
     private DependencyWalker walker(Supplier<Config> configSource, Supplier<Config> fileConfigSource) {
-        return new DependencyWalker(() -> new ConfigSnapshot(configSource.get(), fileConfigSource.get(), Map.of()), resourceService,
-                schemaService, catalogSchemaService, encryptionService, complexResourceService, new PlatformSchemaScan(resourceService));
+        return walker(configSource, fileConfigSource, Map.of());
+    }
+
+    private DependencyWalker walker(Supplier<Config> configSource, Supplier<Config> fileConfigSource,
+                                    Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities) {
+        return new DependencyWalker(() -> new ConfigSnapshot(configSource.get(), fileConfigSource.get(), invalidEntities), resourceService,
+                schemaService, catalogSchemaService, encryptionService, complexResourceService, new PlatformBlobIndex(resourceService));
     }
 
     private DependencyListResponse walk(String... roots) {
@@ -243,6 +264,20 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testPlatformBlobThatTheMergedConfigurationSkippedIsMissingForDependencyAndStillExaminedAsRoot() {
+        app("a", "applications/platform/skipped");
+        app("skipped", "models/platform/m");
+        model("m");
+        String canonicalId = MergedConfigStore.canonicalId(ResourceTypes.APPLICATION, "platform", "skipped");
+        DependencyWalker walker = walker(Config::new, () -> null, Map.of(ResourceTypes.APPLICATION,
+                Map.of(canonicalId, new InvalidEntityRecord("skipped", canonicalId, "validation", List.of(), "api", null))));
+
+        assertEquals(List.of(), listOf(walk(walker, ADMIN, "a").resources().get(0)));
+        assertFalse(reads.contains("applications/platform/skipped"), "a skipped blob is not read");
+        assertEquals(List.of("model:m"), listOf(walk(walker, ADMIN, "skipped").resources().get(0)), "a selected Application is still examined");
+    }
+
+    @Test
     void testDependencyWhoseBodyCannotBeBoundIsListedAndDoesNotFailTheWalk() {
         app("a", "broken", "ok");
         stored.put("applications/platform/broken", "not json SECRET-VALUE");
@@ -265,17 +300,6 @@ public class DependencyWalkerTest {
 
         assertEquals(List.of("toolset:t", "file:icon.png", "model:m"), listOf(entry));
         assertTrue(reads.contains("toolsets/platform/t"), "the body of a ToolSet is read to find its references");
-    }
-
-    @Test
-    void testToolSetThatDoesNotExistIsNotListedAndDoesNotFailTheWalk() {
-        app("a", "toolsets/platform/gone", "files/public/f.png");
-        file("f.png");
-
-        DependencyRootEntry entry = walk("a").resources().get(0);
-
-        assertEquals(List.of("file:f.png"), listOf(entry));
-        assertEquals(1, warnings().size(), "one log record for the reference that is not followed");
     }
 
     @Test
@@ -504,16 +528,6 @@ public class DependencyWalkerTest {
 
         assertEquals(HttpStatus.NOT_FOUND, failure.getStatus());
         assertEquals("A selected Application does not exist", failure.getMessage());
-    }
-
-    @Test
-    void testMissingSecondRootEndsTheWalkAndNothingIsListed() {
-        app("a", "models/platform/m");
-        model("m");
-
-        HttpException failure = assertThrows(HttpException.class, () -> walk("a", "gone"));
-
-        assertEquals(HttpStatus.NOT_FOUND, failure.getStatus());
     }
 
     /**

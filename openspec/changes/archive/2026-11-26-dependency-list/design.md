@@ -107,6 +107,11 @@ The walk reads each resource once, however many roots reach it, and keeps for ea
 ### D10. Reference discovery follows fixed rules; the spec requirements state each one
 For an Application, a Model and an Interceptor Core reads `interceptors`, `dependencies`, `catalog_schema_id`, `icon_url` and the marked values of `catalog_properties`, and for an Application also `application_type_schema_id` and the marked values of `application_properties`. The markers are found by validating the properties against their schema with a recorder, so one bad value does not hide the others. A value is classified in a fixed order: blank, external URL (never fetched), unsafe path (never read), resource URL, short name, anything else malformed. A short name is resolved with its origin from three read-only signals (the merged configuration, the file-sourced configuration and the platform blob) and the skipped-entity records, because the merged configuration does not say where an entity came from; a name that no entity holds, that more than one type holds or whose signals disagree is not followed, and a valid platform blob wins over a file entity of the same name. A schema is found by the `$id` in its body, a remote application type schema is requested live with local `$ref` only, and a schema that cannot be read makes its references unreliable without failing the request. A reference that is not followed is one log record with the key of the referring resource, the JSON pointer and a reason, never the value.
 
+### D11. The store keeps the index of the platform blobs; the walk does not scan the storage
+A short name is placed by whether a platform blob of its type holds it, and a schema is placed by the `$id` in its body, which only reading the blob shows. Probing `platform/<name>` finds nothing for an entity in a folder, and scanning every schema blob after each publication makes the first walk pay for it while the others wait. `MergedConfigStore` owns `PlatformBlobIndex` instead, keyed by the `Config` that it published: a full rebuild fills it from the blobs that it has just read, at no extra I/O, and a publication by a write, a delete, a batch or a replica event passes on the indexes of the types that it did not change, so only the first reader after a write of an entity of one type scans that type (a listing of names for a Deployment type; a listing and one body at a time for a schema type). Every publication goes through the store, so none can leave the index behind.
+
+**Cost accepted:** a blob written around the store, with no event, is seen at the next full rebuild and not at the next write of another type. Before, the next publication of any kind rescanned. This is the freshness of the merged configuration itself, which does not see such a blob either.
+
 ## Differences from today
 
 None: `development` has no call that lists dependencies, so no existing behaviour changes. The additions to existing classes are additive and request-time behaviour of those classes is unchanged.
@@ -117,16 +122,16 @@ None: `development` has no call that lists dependencies, so no existing behaviou
 
 | | After | Measured by |
 |---|---|---|
-| Storage round trips | one read per examined resource (the body is bound once and dropped after its references are found), one existence check per leaf, one scan per schema type per request | counting `ResourceService` in `DependencyWalkerTest` and in the API tests |
+| Storage round trips | one read per examined resource (the body is bound once and dropped after its references are found), one existence check per leaf; no scan, because the store keeps the index of the platform blobs (a type is scanned only for the first reader after a write of an entity of that type) | counting `ResourceService` in `DependencyWalkerTest` and in the API tests |
 | Permission lookups | initiator policy: one batched `lookupInitiatorPermissions` per level of the walk, which reads the caller's shared-with-me record once per resource type; admin policy: the read check of `public/` targets | `DependencyWalkerTest` with a counting policy |
-| Remote schema | one HTTP request per application type schema with an endpoint, and a non-admin can cause it by naming such an Application | `DeploymentEdgeDiscoveryTest` (one build per schema id) and the runner tests of `ApplicationSchemaServiceTest` |
+| Remote schema | one HTTP request per endpoint in 30 seconds, however many requests name an Application whose type schema has it; a non-admin can cause it by naming such an Application | `DeploymentEdgeDiscoveryTest` (one build per schema id) and the runner tests of `ApplicationSchemaServiceTest` |
 | Locks | none; the publication lock for two reads | an API test with a concurrent admin write |
 
 ## Risks / Trade-offs
 
 - **The platform wiring is visible to a user (D5)** → only elements the caller may see are listed, the answer holds no references between resources, and the policy is one class that can be tightened.
 - **A short name resolves without roles** (`ShortNameResolver` ignores `user_roles`) → the initiator policy applies the roles after the name resolves; a test lists a Model the caller's roles do not admit.
-- **A user can make Core call a runner** by naming an Application whose type schema has an endpoint → the endpoint comes from a stored type schema and never from the request, a schema is built once per request, and no limit on calls is added here; a rate limit or an outbound allow-list is a platform concern outside this change.
+- **A user can make Core call a runner** by naming an Application whose type schema has an endpoint → the endpoint comes from a stored type schema and never from the request, a schema is built once per request and the document of a Runner is kept for 30 seconds, so the calls to one endpoint are bounded to one in 30 seconds; a rate limit or an outbound allow-list is a platform concern outside this change.
 - **Memory and time grow with the reachable graph (D9)** → the kept references are identities and links, never bodies, and the answer holds each reachable resource once per root, so the answer is the larger of the two; the walk costs one read per examined resource, and no limit on the number of elements is added (out of scope in the proposal).
 - **Not a snapshot** → a write during the walk may or may not be in the list; the answer is an overview, not a transfer set.
 - **User-bucket Applications are not covered by today's bucket binding**, which allows them in `public/` and `platform/` only → the initiator policy has its own rule for them (a user bucket holds an Application, a File, a Prompt and a Skill; the other types are configuration entities), confirmed against the code (see the Code map).
@@ -140,6 +145,7 @@ None: the endpoint is new and `x-preview`, no setting is added, and nothing on `
 Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 
 **New classes**
+- `config/PlatformBlobIndex`: where the platform blobs of the Deployment and schema types are, by short name and by schema `$id`, for the `Config` that the store published.
 - `controller/DependencyListController`: the route handler; chooses the policy, answers `403` for a per-request key, decides every status before the body.
 - `service/dependency/DependencyWalker`: the one exploration, the references of each examined resource, the list of each root.
 - `service/dependency/DependencyRequestParser` (`DependencyRequestBody`, `DependencyRequest`): the body, a list of `ResourceLink`, parsed with the `EncryptionService`.
@@ -149,7 +155,8 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 - Marker capture: `validation/MarkerRecorder`, `MarkerCollection`, `CollectionIssue`, `CollectionIssueKind`.
 
 **Existing classes, changed additively**
-- `service/ApplicationSchemaService.java:buildReferenceSchema`, `collectMarkerReferences` and a `quiet` schema download; `service/CatalogSchemaService.java:collectMarkerReferences`; the hooks in `validation/DialFileKeyword`, `DialResourceKeyKeyword` and `CatalogFileKeyword`.
+- `config/MergedConfigStore.java`: owns `config/PlatformBlobIndex`, fills it in the rebuild (`indexPlatformBlob`) and passes it on at every publication (`carryForward`).
+- `service/ApplicationSchemaService.java:buildReferenceSchema`, a `quiet` schema download and the 30-second cache of the documents of the Runners; `service/CatalogSchemaService.java:collectMarkerReferences`; the hooks in `validation/DialFileKeyword`, `DialResourceKeyKeyword` and `CatalogFileKeyword`.
 - `data/RouteTemplate.java` (the `list-dependencies` operation in `RESOURCE_OPERATIONS`), `controller/ControllerSelector.java` (which hands that operation to `DependencyListController`), and `openapi-generator` `AnnotationEndpointCollector.java:CONTROLLER_CLASSES`: the route and the OpenAPI entry.
 
 **Existing classes, relied on unchanged**

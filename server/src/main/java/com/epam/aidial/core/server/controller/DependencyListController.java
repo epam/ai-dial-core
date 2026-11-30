@@ -64,9 +64,10 @@ public class DependencyListController implements Controller {
     }
 
     private static DependencyWalker newWalker(Proxy proxy) {
-        ConfigSnapshotReader snapshots = new ConfigSnapshotReader(proxy.getApiKeyStore(), (MergedConfigStore) proxy.getConfigStore());
+        MergedConfigStore store = (MergedConfigStore) proxy.getConfigStore();
+        ConfigSnapshotReader snapshots = new ConfigSnapshotReader(proxy.getApiKeyStore(), store);
         return new DependencyWalker(snapshots, proxy.getResourceService(), proxy.getApplicationSchemaService(),
-                proxy.getCatalogSchemaService(), proxy.getEncryptionService(), proxy.getComplexResourceService(), proxy.getPlatformSchemaScan());
+                proxy.getCatalogSchemaService(), proxy.getEncryptionService(), proxy.getComplexResourceService(), store.getPlatformBlobIndex());
     }
 
     @Override

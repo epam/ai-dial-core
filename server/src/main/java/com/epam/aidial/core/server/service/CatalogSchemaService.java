@@ -143,7 +143,7 @@ public class CatalogSchemaService {
 
     /**
      * Collects every {@code dial:file}-tagged value of the catalog properties without failing on an invalid one, as
-     * {@code ApplicationSchemaService.collectMarkerReferences} does; the pointer is relative to {@code catalog_properties}. A missing or
+     * {@code MarkerCollection.collect} does for an application; the pointer is relative to {@code catalog_properties}. A missing or
      * unusable schema is an issue; any other failure propagates. Issues carry no library message and no value.
      */
     public MarkerCollection collectMarkerReferences(Deployment deployment, Config config) {

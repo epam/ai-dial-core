@@ -19,6 +19,7 @@ import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.google.common.base.Ticker;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,7 +42,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -169,9 +172,17 @@ public class ApplicationSchemaServiceTest {
             "files/public/valid-file-path/valid-sub-path/valid%20file%20name2.ext");
     private final Map<String, Object> customProperties = new HashMap<>();
 
+    private final AtomicLong tickerNanos = new AtomicLong();
+    private final Ticker ticker = new Ticker() {
+        @Override
+        public long read() {
+            return tickerNanos.get();
+        }
+    };
+
     @BeforeEach
     void setUp() {
-        service = new ApplicationSchemaService(resourceService, configStore, complexResourceService, encryptionService, httpClient);
+        service = new ApplicationSchemaService(resourceService, configStore, complexResourceService, encryptionService, httpClient, ticker);
         customProperties.putAll(clientProperties);
         customProperties.putAll(serverProperties);
         application = new Application();
@@ -958,7 +969,7 @@ public class ApplicationSchemaServiceTest {
     /** Collects as the dependency list does: builds the schema from the given configuration, then collects the properties against it. */
     private MarkerCollection collect(ApplicationSchemaService under, Config source) {
         ApplicationSchemaService.ReferenceSchema built = under.buildReferenceSchema(application.getApplicationTypeSchemaId(), source);
-        return built.issue() != null ? MarkerCollection.ofIssue(built.issue()) : under.collectMarkerReferences(application, built.schema());
+        return built.issue() != null ? MarkerCollection.ofIssue(built.issue()) : MarkerCollection.collect(built.schema(), application.getApplicationProperties());
     }
 
     private MarkerCollection collect(Config source) {
@@ -977,7 +988,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_returnsPointerAndValueOfEachMarker() {
+    public void collectMarkers_returnsPointerAndValueOfEachMarker() {
         String mergedSchema = """
                 {"type":"object","properties":{
                   "first":{"type":"string","dial:resource":true},
@@ -992,7 +1003,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_keepsOtherReferencesAndRecordsIssueWhenOnePropertyIsInvalid() {
+    public void collectMarkers_keepsOtherReferencesAndRecordsIssueWhenOnePropertyIsInvalid() {
         String mergedSchema = """
                 {"type":"object","required":["absent"],"properties":{
                   "broken":{"type":"integer"},
@@ -1010,7 +1021,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_reportsSchemaNotFoundWithoutThrowing() {
+    public void collectMarkers_reportsSchemaNotFoundWithoutThrowing() {
         application.setApplicationTypeSchemaId(SCHEMA_ID);
         application.setApplicationProperties(properties("first", "toolsets/platform/a"));
         when(configStore.get()).thenReturn(config);
@@ -1024,7 +1035,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_reportsStoredSchemaThatIsNotJsonAsUnavailableWithoutThrowing() {
+    public void collectMarkers_reportsStoredSchemaThatIsNotJsonAsUnavailableWithoutThrowing() {
         MarkerCollection result = collectFrom("{not json", properties("first", "toolsets/platform/a"));
 
         Assertions.assertTrue(result.references().isEmpty());
@@ -1034,7 +1045,7 @@ public class ApplicationSchemaServiceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"remote", "local file"})
-    public void collectMarkerReferences_refusesRefOutsideTheDocumentWithoutFetchingOrReadingIt(String kind) throws IOException {
+    public void collectMarkers_refusesRefOutsideTheDocumentWithoutFetchingOrReadingIt(String kind) throws IOException {
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/ref.json", exchange -> {
@@ -1089,7 +1100,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_doesNotReplaceTheSchemaThatRequestProcessingUses()
+    public void collectMarkers_doesNotReplaceTheSchemaThatRequestProcessingUses()
             throws IOException, InterruptedException {
         URI schemaId = URI.create("schemaId");
         givenSchemaWhoseRunnerIs(schemaId, "http://runner.example/schema");
@@ -1102,6 +1113,7 @@ public class ApplicationSchemaServiceTest {
 
         String cachedByRequestProcessing = service.getSchema(schemaId, false);
         givenRunnerAnswers("{\"type\":\"object\",\"properties\":{\"first\":{\"type\":\"string\"}}}");
+        tickerNanos.addAndGet(TimeUnit.SECONDS.toNanos(31));
 
         MarkerCollection result = collect(configStore.get());
 
@@ -1109,6 +1121,26 @@ public class ApplicationSchemaServiceTest {
         Assertions.assertEquals(cachedByRequestProcessing, service.getSchema(schemaId, false),
                 "request processing still sees what it cached");
         Assertions.assertEquals(1, service.schemaCacheSize());
+    }
+
+    @Test
+    public void collectMarkers_downloadsTheRunnersDocumentOnceWhileItIsKept() throws IOException, InterruptedException {
+        URI schemaId = URI.create("schemaId");
+        givenSchemaWhoseRunnerIs(schemaId, "http://runner.example/schema");
+        givenRunnerAnswers(RUNNER_SCHEMA);
+
+        MarkerCollection first = collect(configStore.get());
+        givenRunnerAnswers("{\"type\":\"object\",\"properties\":{}}");
+        tickerNanos.addAndGet(TimeUnit.SECONDS.toNanos(29));
+        MarkerCollection second = collect(configStore.get());
+
+        Assertions.assertEquals(first.references(), second.references(), "the document that was kept is evaluated again");
+        verify(httpClient, times(1)).send(any(HttpRequest.class), eq(HttpResponse.BodyHandlers.ofString()));
+
+        tickerNanos.addAndGet(TimeUnit.SECONDS.toNanos(2));
+        collect(configStore.get());
+
+        verify(httpClient, times(2)).send(any(HttpRequest.class), eq(HttpResponse.BodyHandlers.ofString()));
     }
 
     @Test
@@ -1126,7 +1158,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_withTheRealClientGetsTheRunnersSchemaAndSendsNoCredentials() throws IOException {
+    public void collectMarkers_withTheRealClientGetsTheRunnersSchemaAndSendsNoCredentials() throws IOException {
         AtomicInteger requests = new AtomicInteger();
         java.util.concurrent.CopyOnWriteArrayList<String> headerNames = new java.util.concurrent.CopyOnWriteArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -1188,7 +1220,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_logsNoEndpointAndNoExceptionWhenTheDownloadFails()
+    public void collectMarkers_logsNoEndpointAndNoExceptionWhenTheDownloadFails()
             throws IOException, InterruptedException {
         givenSchemaWhoseRunnerIs(URI.create("schemaId"), "http://runner.example/SECRET-PATH?token=abc");
         when(httpClient.send(any(HttpRequest.class), eq(HttpResponse.BodyHandlers.ofString())))
@@ -1204,8 +1236,6 @@ public class ApplicationSchemaServiceTest {
         }
     }
 
-    private static final String LOG_MARKERS_URL = "http://user:PASSWORD-MARKER@runner.example/PATH-MARKER?token=TOKEN-MARKER";
-
     private void givenRunnerFailsWith(int status) throws IOException, InterruptedException {
         HttpResponse<String> response = mock(HttpResponse.class);
         when(response.statusCode()).thenReturn(status);
@@ -1213,12 +1243,6 @@ public class ApplicationSchemaServiceTest {
         org.mockito.Mockito.lenient().when(response.headers()).thenReturn(java.net.http.HttpHeaders.of(
                 Map.of("X-Secret", List.of("HEADER-MARKER")), (name, value) -> true));
         when(httpClient.send(any(HttpRequest.class), eq(HttpResponse.BodyHandlers.ofString()))).thenReturn(response);
-    }
-
-    private static void assertNoMarkerIsLogged(String logged) {
-        for (String marker : List.of("PASSWORD-MARKER", "PATH-MARKER", "TOKEN-MARKER", "BODY-MARKER", "HEADER-MARKER", "runner.example")) {
-            Assertions.assertFalse(logged.contains(marker), marker + " is logged: " + logged);
-        }
     }
 
     @Test
@@ -1253,7 +1277,7 @@ public class ApplicationSchemaServiceTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"connection failure", "timeout", "status 418", "body that is a JSON array", "body that is not JSON"})
-    public void collectMarkerReferences_aRunnerFailureOfAnyCauseIsSchemaUnavailable(String cause) throws IOException, InterruptedException {
+    public void collectMarkers_aRunnerFailureOfAnyCauseIsSchemaUnavailable(String cause) throws IOException, InterruptedException {
         switch (cause) {
             case "connection failure" -> when(httpClient.send(any(HttpRequest.class), eq(HttpResponse.BodyHandlers.ofString())))
                     .thenThrow(new java.net.ConnectException("Connection refused"));
@@ -1269,7 +1293,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
-    public void collectMarkerReferences_withGivenConfigLooksTheSchemaUpThereAndNotInTheLiveStore() {
+    public void collectMarkers_withGivenConfigLooksTheSchemaUpThereAndNotInTheLiveStore() {
         URI schemaId = URI.create("schemaId");
         application.setApplicationTypeSchemaId(schemaId);
         application.setApplicationProperties(properties("first", "toolsets/platform/a"));

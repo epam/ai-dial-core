@@ -1,4 +1,4 @@
-package com.epam.aidial.core.server.service.dependency;
+package com.epam.aidial.core.server.config;
 
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -18,6 +18,7 @@ import java.lang.ref.Reference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,7 +35,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
-public class PlatformSchemaScanTest {
+public class PlatformBlobIndexTest {
 
     private static final ResourceTypes SCHEMA = ResourceTypes.APP_TYPE_SCHEMA;
     private static final ResourceTypes CATALOG = ResourceTypes.CATALOG_SCHEMA;
@@ -73,11 +74,11 @@ public class PlatformSchemaScanTest {
 
     @Test
     public void testSameConfigIsScannedOnce() {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config merged = new Config();
 
-        Map<String, List<String>> first = scan.listBlobNamesBySchemaId(SCHEMA, merged);
-        Map<String, List<String>> second = scan.listBlobNamesBySchemaId(SCHEMA, merged);
+        Map<String, List<String>> first = index.listBlobPaths(SCHEMA, merged);
+        Map<String, List<String>> second = index.listBlobPaths(SCHEMA, merged);
 
         assertEquals(Map.of("https://dial.example/app", List.of("blob")), first);
         assertSame(first, second);
@@ -86,24 +87,14 @@ public class PlatformSchemaScanTest {
     }
 
     @Test
-    public void testAnotherConfigIsScannedAgain() {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
-
-        scan.listBlobNamesBySchemaId(SCHEMA, new Config());
-        scan.listBlobNamesBySchemaId(SCHEMA, new Config());
-
-        assertEquals(2, listings.get(), "a publication replaces the Config, so the next walk scans again");
-    }
-
-    @Test
     public void testEachSchemaTypeKeepsItsOwnScan() {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config merged = new Config();
 
-        Map<String, List<String>> application = scan.listBlobNamesBySchemaId(SCHEMA, merged);
-        Map<String, List<String>> catalog = scan.listBlobNamesBySchemaId(CATALOG, merged);
-        scan.listBlobNamesBySchemaId(SCHEMA, merged);
-        scan.listBlobNamesBySchemaId(CATALOG, merged);
+        Map<String, List<String>> application = index.listBlobPaths(SCHEMA, merged);
+        Map<String, List<String>> catalog = index.listBlobPaths(CATALOG, merged);
+        index.listBlobPaths(SCHEMA, merged);
+        index.listBlobPaths(CATALOG, merged);
 
         assertEquals(Map.of("https://dial.example/app", List.of("blob")), application);
         assertEquals(Map.of("https://dial.example/catalog", List.of("blob")), catalog);
@@ -112,7 +103,7 @@ public class PlatformSchemaScanTest {
 
     @Test
     public void testWalksThatNeedTheSameScanWaitForOneOfThem() throws Exception {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config merged = new Config();
         holdListing = new CountDownLatch(1);
         int walks = 8;
@@ -120,7 +111,7 @@ public class PlatformSchemaScanTest {
         try {
             List<Future<Map<String, List<String>>>> results = new ArrayList<>();
             for (int i = 0; i < walks; i++) {
-                results.add(executor.submit(() -> scan.listBlobNamesBySchemaId(SCHEMA, merged)));
+                results.add(executor.submit(() -> index.listBlobPaths(SCHEMA, merged)));
             }
             while (listings.get() == 0) {
                 Thread.sleep(5);
@@ -142,51 +133,133 @@ public class PlatformSchemaScanTest {
 
     @Test
     public void testWalksOfTwoPublicationsKeepTheirOwnScanAndDoNotReplaceEachOther() {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config older = new Config();
         Config newer = new Config();
 
-        scan.listBlobNamesBySchemaId(SCHEMA, newer);
-        scan.listBlobNamesBySchemaId(SCHEMA, older);
-        scan.listBlobNamesBySchemaId(SCHEMA, newer);
-        scan.listBlobNamesBySchemaId(SCHEMA, older);
+        index.listBlobPaths(SCHEMA, newer);
+        index.listBlobPaths(SCHEMA, older);
+        index.listBlobPaths(SCHEMA, newer);
+        index.listBlobPaths(SCHEMA, older);
 
         assertEquals(2, listings.get(), "a walk that holds the older Config does not push out the scan of the newer one");
-        assertEquals(2, scan.countKeptScans());
+        assertEquals(2, index.countKeptIndexes());
         Reference.reachabilityFence(older);
         Reference.reachabilityFence(newer);
     }
 
     @Test
     public void testScanOfConfigThatNothingHoldsIsDropped() throws Exception {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config kept = new Config();
-        scan.listBlobNamesBySchemaId(SCHEMA, kept);
-        scanForConfigOfEndedWalk(scan);
+        index.listBlobPaths(SCHEMA, kept);
+        scanForConfigOfEndedWalk(index);
 
-        for (int i = 0; i < 50 && scan.countKeptScans() > 1; i++) {
+        for (int i = 0; i < 50 && index.countKeptIndexes() > 1; i++) {
             System.gc();
             Thread.sleep(50);
         }
 
-        assertEquals(1, scan.countKeptScans(), "only the scan of the Config that is still held is kept");
+        assertEquals(1, index.countKeptIndexes(), "only the scan of the Config that is still held is kept");
         Reference.reachabilityFence(kept);
     }
 
-    private void scanForConfigOfEndedWalk(PlatformSchemaScan scan) {
-        scan.listBlobNamesBySchemaId(SCHEMA, new Config());
+    private void scanForConfigOfEndedWalk(PlatformBlobIndex index) {
+        index.listBlobPaths(SCHEMA, new Config());
     }
 
     @Test
     public void testFailureOfTheScanIsPassedOnAsItIsAndIsNotKept() {
-        PlatformSchemaScan scan = new PlatformSchemaScan(resourceService);
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
         Config merged = new Config();
         failingListings.set(1);
 
-        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> scan.listBlobNamesBySchemaId(SCHEMA, merged));
+        IllegalStateException failure = assertThrows(IllegalStateException.class, () -> index.listBlobPaths(SCHEMA, merged));
 
         assertEquals("the storage is down", failure.getMessage());
-        assertEquals(Map.of("https://dial.example/app", List.of("blob")), scan.listBlobNamesBySchemaId(SCHEMA, merged), "the next walk scans again");
+        assertEquals(Map.of("https://dial.example/app", List.of("blob")), index.listBlobPaths(SCHEMA, merged), "the next walk scans again");
         assertEquals(2, listings.get());
+    }
+
+    private void listBlobsOf(ResourceTypes type, String... blobPaths) {
+        lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
+            listings.incrementAndGet();
+            ResourceDescriptor folder = invocation.getArgument(0);
+            List<MetadataBase> items = new ArrayList<>();
+            for (String blobPath : blobPaths) {
+                items.add(new ResourceItemMetadata(ResourceDescriptorFactory.fromDecoded(
+                        type, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, blobPath)));
+            }
+            return new ResourceFolderMetadata(folder, items, null);
+        });
+    }
+
+    @Test
+    public void testDeploymentTypeIsIndexedByShortNameWhateverFolderItLiesInAndItsBodyIsNotRead() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+        listBlobsOf(ResourceTypes.MODEL, "top", "team/m", "team/sub/m");
+
+        Map<String, List<String>> blobPaths = index.listBlobPaths(ResourceTypes.MODEL, new Config());
+
+        assertEquals(List.of("top"), blobPaths.get("top"));
+        assertEquals(List.of("team/m", "team/sub/m"), blobPaths.get("m"), "two blobs of one short name are both kept");
+        assertEquals(0, reads.get(), "only a schema is read, for its id");
+    }
+
+    @Test
+    public void testSeededIndexIsAnsweredWithoutScanning() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+        Config merged = new Config();
+
+        index.seed(merged, ResourceTypes.MODEL, Map.of("m", List.of("team/m")));
+
+        assertEquals(Map.of("m", List.of("team/m")), index.listBlobPaths(ResourceTypes.MODEL, merged));
+        assertEquals(0, listings.get());
+        assertEquals(0, reads.get());
+    }
+
+    @Test
+    public void testIndexesOfTypesThatPublicationDidNotChangeAreCarriedForward() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+        Config previous = new Config();
+        Config next = new Config();
+        index.seed(previous, SCHEMA, Map.of("https://dial.example/app", List.of("blob")));
+        index.seed(previous, ResourceTypes.MODEL, Map.of("m", List.of("m")));
+        listBlobsOf(ResourceTypes.MODEL, "m", "n");
+
+        index.carryForward(previous, next, Set.of(ResourceTypes.MODEL));
+
+        assertEquals(Map.of("https://dial.example/app", List.of("blob")), index.listBlobPaths(SCHEMA, next));
+        assertEquals(0, listings.get(), "the index of the schemas is passed on");
+        assertEquals(Set.of("m", "n"), index.listBlobPaths(ResourceTypes.MODEL, next).keySet(), "the changed type is scanned again");
+        assertEquals(1, listings.get());
+        assertEquals(Map.of("m", List.of("m")), index.listBlobPaths(ResourceTypes.MODEL, previous), "the older Config keeps its own index");
+    }
+
+    @Test
+    public void testNothingIsCarriedForwardFromConfigThatWasNeverIndexed() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+        Config next = new Config();
+
+        index.carryForward(new Config(), next, Set.of());
+        index.listBlobPaths(SCHEMA, next);
+
+        assertEquals(1, listings.get(), "there was nothing to pass on, so the reader scans");
+    }
+
+    @Test
+    public void testTypeThatIsNeverStoredInPlatformBucketIsAnEmptyIndexWithoutScanning() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+
+        assertEquals(Map.of(), index.listBlobPaths(ResourceTypes.FILE, new Config()));
+        assertEquals(0, listings.get());
+    }
+
+    @Test
+    public void testFolderThatDoesNotExistIsAnEmptyIndex() {
+        PlatformBlobIndex index = new PlatformBlobIndex(resourceService);
+        lenient().doReturn(null).when(resourceService).getFolderMetadata(any(), any(), anyInt(), eq(true));
+
+        assertEquals(Map.of(), index.listBlobPaths(ResourceTypes.MODEL, new Config()));
     }
 }

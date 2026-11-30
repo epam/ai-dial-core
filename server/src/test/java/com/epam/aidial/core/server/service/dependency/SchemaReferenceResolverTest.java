@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.service.dependency.SchemaReferenceResolver.SchemaResolution;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
@@ -84,7 +85,11 @@ public class SchemaReferenceResolverTest {
     }
 
     private SchemaReferenceResolver resolver() {
-        return new SchemaReferenceResolver(new ConfigSnapshot(merged, file, invalid), new PlatformSchemaScan(resourceService));
+        return new SchemaReferenceResolver(new ConfigSnapshot(merged, file, invalid), new PlatformBlobIndex(resourceService));
+    }
+
+    private SchemaReferenceResolver resolverWithoutFileConfiguration() {
+        return new SchemaReferenceResolver(new ConfigSnapshot(merged, null, invalid), new PlatformBlobIndex(resourceService));
     }
 
     private static String body(String id) {
@@ -119,6 +124,25 @@ public class SchemaReferenceResolverTest {
         assertEquals("folder", resolution.descriptor().getParentPath(), "the blob keeps its path");
         assertEquals(SCHEMA, resolution.descriptor().getType());
         assertEquals("platform/", resolution.descriptor().getBucketLocation());
+    }
+
+    @Test
+    public void testPlatformSchemaIsFoundWhileTheStoreHasNoFileConfiguration() {
+        givenMerged(SCHEMA, ID, body(ID));
+        givenBlob(SCHEMA, "b", body(ID));
+
+        SchemaResolution resolution = resolverWithoutFileConfiguration().resolve(SCHEMA, ID);
+
+        assertEquals(Outcome.FOUND, resolution.outcome());
+        assertEquals(Origin.PLATFORM, resolution.origin(), "a valid blob wins, so no file configuration is needed to say so");
+        assertEquals("b", resolution.descriptor().getName());
+    }
+
+    @Test
+    public void testSchemaWithoutBlobIsOriginUnknownWhileTheStoreHasNoFileConfiguration() {
+        givenMerged(SCHEMA, ID, body(ID));
+
+        assertEquals(Outcome.ORIGIN_UNKNOWN, resolverWithoutFileConfiguration().resolve(SCHEMA, ID).outcome());
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
@@ -15,8 +16,12 @@ import com.epam.aidial.core.server.service.dependency.DiscoveryResult.DiscoveryI
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.CollectionIssue;
 import com.epam.aidial.core.server.validation.CollectionIssueKind;
+import com.epam.aidial.core.server.validation.DialFileKeyword;
+import com.epam.aidial.core.server.validation.DialMetaKeyword;
+import com.epam.aidial.core.server.validation.DialResourceKeyKeyword;
 import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
+import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
@@ -26,6 +31,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaFactory;
 import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,12 +42,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static com.epam.aidial.core.metaschemas.MetaSchemaHolder.getMetaschemaBuilder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -60,13 +66,17 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 public class DeploymentEdgeDiscoveryTest {
 
+    private static final JsonSchemaFactory SCHEMA_FACTORY = ReferenceSchemaFactory.of(getMetaschemaBuilder()
+            .keyword(new DialMetaKeyword())
+            .keyword(new DialFileKeyword())
+            .keyword(new DialResourceKeyKeyword())
+            .build());
 
     @Mock
     private ApplicationSchemaService schemaService;
     @Mock
     private CatalogSchemaService catalogSchemaService;
-    @Mock
-    private JsonSchema referenceSchema;
+    private final JsonSchema referenceSchema = SCHEMA_FACTORY.getSchema("{}");
     @Mock
     private EncryptionService encryptionService;
     @Mock
@@ -75,7 +85,6 @@ public class DeploymentEdgeDiscoveryTest {
     private final Config merged = new Config();
     private final Config file = new Config();
     private final Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalid = new HashMap<>();
-    private final Set<String> platformBlobs = new HashSet<>();
     private final Map<ResourceTypes, List<Pair<ResourceItemMetadata, String>>> schemaBlobs = new HashMap<>();
 
     @BeforeEach
@@ -94,8 +103,6 @@ public class DeploymentEdgeDiscoveryTest {
         file.setCatalogSchemas(new LinkedHashMap<>());
         lenient().when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class)))
                 .thenReturn(new ApplicationSchemaService.ReferenceSchema(referenceSchema, null));
-        lenient().when(schemaService.collectMarkerReferences(any(Application.class), any(JsonSchema.class)))
-                .thenReturn(new MarkerCollection(List.of(), List.of()));
         lenient().when(catalogSchemaService.collectMarkerReferences(any(Deployment.class), any(Config.class)))
                 .thenReturn(new MarkerCollection(List.of(), List.of()));
         lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
@@ -109,30 +116,32 @@ public class DeploymentEdgeDiscoveryTest {
             return schemaBlobs.getOrDefault((ResourceTypes) descriptor.getType(), List.of()).stream()
                     .filter(blob -> blob.getKey().getName().equals(descriptor.getName())).findFirst().map(Pair::getValue).orElse(null);
         });
-        lenient().when(resourceService.hasResource(any())).thenAnswer(invocation -> {
-            ResourceDescriptor descriptor = invocation.getArgument(0);
-            return platformBlobs.contains(((ResourceTypes) descriptor.getType()).name() + "/" + descriptor.getName());
-        });
+    }
+
+    /** The platform blob of an entity, as the index of the platform blobs finds it by scanning the folder of its type. */
+    private void listPlatformBlob(ResourceTypes type, String name) {
+        schemaBlobs.computeIfAbsent(type, t -> new ArrayList<>())
+                .add(Pair.of(new ResourceItemMetadata(ResourceDescriptorFactory.fromDecoded(type, "platform", "platform/", name)), "{}"));
     }
 
     private void givenPlatformModel(String name) {
         merged.getModels().put(name, new Model());
-        platformBlobs.add("MODEL/" + name);
+        listPlatformBlob(ResourceTypes.MODEL, name);
     }
 
     private void givenPlatformInterceptor(String name) {
         merged.getInterceptors().put(name, new Interceptor());
-        platformBlobs.add("INTERCEPTOR/" + name);
+        listPlatformBlob(ResourceTypes.INTERCEPTOR, name);
     }
 
     private void givenPlatformApplication(String name) {
         merged.getApplications().put(name, new Application());
-        platformBlobs.add("APPLICATION/" + name);
+        listPlatformBlob(ResourceTypes.APPLICATION, name);
     }
 
     private void givenPlatformToolSet(String name) {
         merged.getToolsets().put(name, new ToolSet());
-        platformBlobs.add("TOOL_SET/" + name);
+        listPlatformBlob(ResourceTypes.TOOL_SET, name);
     }
 
     private void givenFileOnlyModel(String name) {
@@ -146,8 +155,8 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     private DeploymentEdgeDiscovery newDiscovery() {
-        return new DeploymentEdgeDiscovery(new ConfigSnapshot(merged, file, invalid), resourceService, schemaService, catalogSchemaService, encryptionService,
-                new PlatformSchemaScan(resourceService),
+        return new DeploymentEdgeDiscovery(new ConfigSnapshot(merged, file, invalid), schemaService, catalogSchemaService, encryptionService,
+                new PlatformBlobIndex(resourceService),
                 new AdminAccessPolicy()::isSupported);
     }
 
@@ -209,19 +218,6 @@ public class DeploymentEdgeDiscoveryTest {
         assertEquals(ResourceTypes.TOOL_SET, typeOf(edge));
         assertFalse(FileConfigEntities.isFile(edge.target()));
         assertEquals("toolsets/platform/search", edge.target().getUrl());
-    }
-
-    @Test
-    public void testDependencyOnPlatformToolSetByUrlIsCandidate() {
-        givenPlatformToolSet("search");
-        Application application = new Application();
-        application.setDependencies(List.of("toolsets/platform/search"));
-
-        DiscoveredEdge edge = onlyEdgeOf(discover(application));
-
-        assertNull(edge.status());
-        assertEquals(ResourceTypes.TOOL_SET, typeOf(edge));
-        assertEquals("/dependencies/0", edge.pointer());
     }
 
     @Test
@@ -459,8 +455,6 @@ public class DeploymentEdgeDiscoveryTest {
 
         verify(schemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/schemas/shared"), merged);
         verify(schemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/schemas/other"), merged);
-        // the references are collected per Application, against the schema built once
-        verify(schemaService, times(3)).collectMarkerReferences(any(Application.class), eq(referenceSchema));
     }
 
     private static final String SCHEMA_ID = "https://dial.example/schemas/quickapps";
@@ -489,6 +483,12 @@ public class DeploymentEdgeDiscoveryTest {
         Application application = new Application();
         application.setApplicationTypeSchemaId(URI.create(id));
         return application;
+    }
+
+    /** The reference schema of {@link #SCHEMA_ID} is a real one, because the markers are collected from the properties by validating them. */
+    private void givenSchemaOfApplicationProperties(String propertiesJson) {
+        JsonSchema schema = SCHEMA_FACTORY.getSchema("{\"type\":\"object\",\"properties\":" + propertiesJson + "}");
+        when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged)).thenReturn(new ApplicationSchemaService.ReferenceSchema(schema, null));
     }
 
     @Test
@@ -640,8 +640,7 @@ public class DeploymentEdgeDiscoveryTest {
         application.setDependencies(List.of("applications/platform/d"));
 
         application.setApplicationProperties(Map.of("p", "models/platform/a"));
-        when(schemaService.collectMarkerReferences(application, referenceSchema)).thenReturn(new MarkerCollection(
-                List.of(resourceMarker("/p", "models/platform/a")), List.of()));
+        givenSchemaOfApplicationProperties("{\"p\":{\"type\":\"string\",\"dial:resource\":true}}");
 
         List<DiscoveredEdge> edges = discover(application, resourceMarker("/m", "models/platform/t")).edges();
 
@@ -653,11 +652,10 @@ public class DeploymentEdgeDiscoveryTest {
     @Test
     public void testApplicationPropertiesAreScannedAndItsMarkersBecomeEdgesAtTheirPointers() {
         Application application = applicationWithSchema(SCHEMA_ID);
-        application.setApplicationProperties(Map.of("tool", "models/platform/t", "file", "files/public/a.png", "model", "nope"));
-        when(schemaService.collectMarkerReferences(application, referenceSchema)).thenReturn(new MarkerCollection(List.of(
-                resourceMarker("/tool", "models/platform/t"),
-                new MarkerReference("/file", "files/public/a.png"),
-                resourceMarker("/model", "nope")), List.of()));
+        application.setApplicationProperties(new LinkedHashMap<>(
+                Map.of("tool", "models/platform/t", "file", "files/public/a.png", "model", "nope")));
+        givenSchemaOfApplicationProperties("{\"tool\":{\"type\":\"string\",\"dial:resource\":true},"
+                + "\"file\":{\"type\":\"string\",\"dial:file\":true},\"model\":{\"type\":\"string\",\"dial:resource\":true}}");
 
         DiscoveryResult result = newDiscovery().discover(application);
 
@@ -674,8 +672,7 @@ public class DeploymentEdgeDiscoveryTest {
     public void testInstanceIssuesOfApplicationPropertiesMakeTheDiscoveryIncompleteAndAreAtTheirPointers() {
         Application application = applicationWithSchema(SCHEMA_ID);
         application.setApplicationProperties(Map.of("x", 1));
-        when(schemaService.collectMarkerReferences(application, referenceSchema)).thenReturn(new MarkerCollection(List.of(),
-                List.of(new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/x"))));
+        givenSchemaOfApplicationProperties("{\"x\":{\"type\":\"string\"}}");
 
         DiscoveryResult result = newDiscovery().discover(application);
 

@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -16,7 +17,7 @@ import javax.annotation.Nullable;
 
 /**
  * Resolves an application type schema or a catalog schema by its {@code $id}, with the same three signals as {@link ShortNameResolver}.
- * The blob name of a schema is arbitrary, so the platform-blob signal is {@link PlatformSchemaScan}, which is outside the snapshot.
+ * The blob name of a schema is arbitrary, so the platform-blob signal is {@link PlatformBlobIndex}, asked with the merged configuration of the snapshot.
  */
 final class SchemaReferenceResolver {
 
@@ -32,25 +33,25 @@ final class SchemaReferenceResolver {
     private final Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities;
     @Nullable
     private final Config fileConfig;
-    private final PlatformSchemaScan platformSchemaScan;
+    private final PlatformBlobIndex platformBlobIndex;
 
-    SchemaReferenceResolver(ConfigSnapshot snapshot, PlatformSchemaScan platformSchemaScan) {
+    SchemaReferenceResolver(ConfigSnapshot snapshot, PlatformBlobIndex platformBlobIndex) {
         this.merged = snapshot.merged();
         this.invalidEntities = snapshot.invalidEntities();
         this.fileConfig = snapshot.file();
-        this.platformSchemaScan = platformSchemaScan;
+        this.platformBlobIndex = platformBlobIndex;
     }
 
     /**
      * Exactly one valid platform blob with the {@code $id} wins over a schema of the file configuration with that {@code $id}, whichever
-     * body the merged map holds; the file schema is the origin only when no valid blob carries the {@code $id}. Several valid blobs, or
-     * no file configuration, leave the origin unknown.
+     * body the merged map holds, and it needs no file configuration to say so; the file schema is the origin only when no valid blob carries
+     * the {@code $id}. Several valid blobs, or no file configuration and no valid blob, leave the origin unknown.
      *
      * @param type {@link ResourceTypes#APP_TYPE_SCHEMA} or {@link ResourceTypes#CATALOG_SCHEMA}
      */
     SchemaResolution resolve(ResourceTypes type, String schemaId) {
         String mergedBody = MergedConfigStore.getSchemaMapOf(merged, type).get(schemaId);
-        List<String> blobNames = platformSchemaScan.listBlobNamesBySchemaId(type, merged).getOrDefault(schemaId, List.of());
+        List<String> blobNames = platformBlobIndex.listBlobPaths(type, merged).getOrDefault(schemaId, List.of());
         Map<String, InvalidEntityRecord> invalidOfType = invalidEntities.getOrDefault(type, Map.of());
         boolean hasSkipped = false;
         List<String> validBlobNames = new ArrayList<>();
@@ -69,15 +70,15 @@ final class SchemaReferenceResolver {
             }
             return new SchemaResolution(validBlobNames.isEmpty() ? Outcome.NOT_FOUND : Outcome.ORIGIN_UNKNOWN, null, null);
         }
-        if (fileConfig == null) {
-            return UNKNOWN;
-        }
-        String fileBody = MergedConfigStore.getSchemaMapOf(fileConfig, type).get(schemaId);
         if (validBlobNames.size() == 1) {
             ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(type, ResourceDescriptor.PLATFORM_BUCKET,
                     ResourceDescriptor.PLATFORM_LOCATION, validBlobNames.get(0));
             return new SchemaResolution(Outcome.FOUND, descriptor, Origin.PLATFORM);
         }
+        if (fileConfig == null) {
+            return UNKNOWN;
+        }
+        String fileBody = MergedConfigStore.getSchemaMapOf(fileConfig, type).get(schemaId);
         if (validBlobNames.isEmpty() && fileBody != null && fileBody.equals(mergedBody)) {
             return new SchemaResolution(Outcome.FOUND, null, Origin.FILE);
         }

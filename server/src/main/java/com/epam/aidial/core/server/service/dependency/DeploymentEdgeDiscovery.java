@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
@@ -19,7 +20,6 @@ import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
-import com.epam.aidial.core.storage.service.ResourceService;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -57,12 +57,12 @@ final class DeploymentEdgeDiscovery {
      * @param snapshot       the configuration that all lookups read, so that one walk sees one generation
      * @param supportsTarget whether a reference to a resource in a location is a candidate at all, which the access policy decides
      */
-    DeploymentEdgeDiscovery(ConfigSnapshot snapshot, ResourceService resourceService, ApplicationSchemaService schemaService,
-                            CatalogSchemaService catalogSchemaService, EncryptionService encryptionService, PlatformSchemaScan platformSchemaScan,
+    DeploymentEdgeDiscovery(ConfigSnapshot snapshot, ApplicationSchemaService schemaService,
+                            CatalogSchemaService catalogSchemaService, EncryptionService encryptionService, PlatformBlobIndex platformBlobIndex,
                             Predicate<ResourceDescriptor> supportsTarget) {
         this.snapshotConfig = snapshot.merged();
-        this.resolver = new ShortNameResolver(snapshot, resourceService);
-        this.schemaResolver = new SchemaReferenceResolver(snapshot, platformSchemaScan);
+        this.resolver = new ShortNameResolver(snapshot, platformBlobIndex);
+        this.schemaResolver = new SchemaReferenceResolver(snapshot, platformBlobIndex);
         this.schemaService = schemaService;
         this.catalogSchemaService = catalogSchemaService;
         this.encryptionService = encryptionService;
@@ -117,7 +117,7 @@ final class DeploymentEdgeDiscovery {
         if (built.issue() != null) {
             return MarkerCollection.ofIssue(built.issue());
         }
-        return schemaService.collectMarkerReferences(application, built.schema());
+        return MarkerCollection.collect(built.schema(), properties);
     }
 
     private static void addIssues(List<DiscoveryIssue> issues, MarkerCollection collection, String basePointer) {
