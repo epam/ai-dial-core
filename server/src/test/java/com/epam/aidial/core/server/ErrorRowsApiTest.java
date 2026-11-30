@@ -219,6 +219,8 @@ public class ErrorRowsApiTest extends BaseErrorRowsApiTest {
         AnalyticsLogContext row = rows(1).get(0);
         assertEquals(403, row.getResponseStatusCode());
         assertNull(row.getDeploymentName());
+        // analytics-log "Root deployment in the analytics row", scenario "Forbidden deployment"
+        assertNull(row.getRootDeployment());
     }
 
     @Test

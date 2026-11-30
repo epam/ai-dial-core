@@ -117,7 +117,8 @@ public class ApiKeyData {
     // carried on with that grant; null otherwise
     private String aliasName;
     // the deployment or route the client called in the request that started the chain: set on a root request and copied
-    // into every key minted below it, see rootOf. Left out when null, as a key an older Core minted has none
+    // into every key minted below it, see rootOf. Left out when null: a Core that does not ignore unknown fields refuses
+    // a stored key that has it, so a key without a root keeps the shape such a Core reads
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String rootDeployment;
 

@@ -81,7 +81,8 @@ already makes; the row reads it without a lookup. No extra Redis or blob round t
   run, a call back into Core with such a key (an application's, an interceptor's, a translator's or a router's) fails
   when an old pod serves it. Accepted (D6); the 0.51 release note says so. The backport also makes the 0.51 key ignore
   unknown fields, so later upgrades are not affected.
-- [Keys minted by an older pod during a rollout] → rows of those calls have no `root_deployment` (D4).
+- [Keys minted, or rewritten when a permission is granted, by an older pod during a rollout] → the key loses the root,
+  and rows of those calls have no `root_deployment` (D4).
 - [A route and a deployment with the same name] → routes are outside the deployment namespace, so `root_deployment`
   can name either. The row's `route_name` tells a route apart.
 - [Rows written before the change] → rows of 0.50.x and `0.51.0-rc.0` have no `root_deployment`.

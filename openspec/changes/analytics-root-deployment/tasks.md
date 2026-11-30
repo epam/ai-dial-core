@@ -19,6 +19,7 @@
   - Route: `RootDeploymentAnalyticsLogApiTest.testRoute` (`route-rate` of the base `aidial.config.json`).
   - Refused call: `ErrorRowsApiTest.testRateLimit`.
   - Unknown deployment: `RootDeploymentAnalyticsLogApiTest.testUnknownDeployment`.
+  - Forbidden deployment: `ErrorRowsApiTest.testForbiddenDeployment`.
   - Application calling an unknown deployment: `RootDeploymentAnalyticsLogApiTest.testApplicationCallingAnUnknownDeployment`.
 - [x] 1.2 `GfLogStoreTest`: `root_deployment` is written after `parent_deployment`, after `deployment` when the row has
   no parent, and not at all when the row has none; a row built from a `BackgroundJobRecord` carries the record's
@@ -38,10 +39,10 @@
   Verify: 1.3 passes.
 - [x] 2.2 `BaseInterceptorController.handle`: on a root request, read the helper of 2.1 before
   `context.setDeployment(interceptor)`, and set the value on the interceptor's key after `initFromContext`. Verify:
-  `testGlobalInterceptor`, `testDeploymentWithItsOwnInterceptor`, `testDecidedRequestBehindAnInterceptor` and
-  `testInterceptorCallingAnotherModel` pass.
+  `RouterDecisionApiTest` `rootOfCallBehindGlobalInterceptor`, `rootOfDeploymentWithItsOwnInterceptor`,
+  `chosenDeploymentBehindAnInterceptorRecordsTheDecision` and `rootOfInterceptorsOwnCall` pass.
 - [x] 2.3 `BackgroundJobRecord`: a `rootDeployment` component, set in `from` beside `upstreamId`. Verify:
-  `testDecidedBackgroundJob` passes.
+  `RouterDecisionApiTest.backgroundResponsesJobDecidedAndRecorded` passes.
 - [x] 2.4 `AnalyticsLogContext`: a `rootDeployment` field, set by the pass row from the helper of 2.1 and by the job
   row from the record; the router row keeps the serving row's value. Verify: 1.1 passes.
 - [x] 2.5 `GfLogStore.doSave`: write `root_deployment` after `parent_deployment`, or after `deployment` when there is

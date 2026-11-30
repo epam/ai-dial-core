@@ -4,7 +4,8 @@
 An analytics row SHALL carry `root_deployment`, after `parent_deployment` or, without one, after `deployment`: the
 deployment or route the client called in the request that started the chain. All rows of one request SHALL carry the
 same value, the calls an interceptor makes, the calls below them and a background Responses job's row included. A row
-SHALL have none when the root request names no deployment or route, or when its call's key has no root.
+SHALL have none when Core answers a client's own call before it resolves the deployment or route, or when its call's
+key has no root.
 
 #### Scenario: Direct call
 - **WHEN** a client calls model `m`
@@ -59,6 +60,10 @@ SHALL have none when the root request names no deployment or route, or when its 
 #### Scenario: Unknown deployment
 - **WHEN** a client calls a deployment that does not exist
 - **THEN** the client gets `404` and the row has neither `deployment` nor `root_deployment`
+
+#### Scenario: Forbidden deployment
+- **WHEN** a client calls model `m`, whose `userRoles` do not include the client's role
+- **THEN** the client gets `403` and the row has neither `deployment` nor `root_deployment`
 
 #### Scenario: Application calling an unknown deployment
 - **WHEN** application `app` calls a deployment that does not exist with the key Core sent it

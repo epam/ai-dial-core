@@ -35,6 +35,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static com.google.common.collect.MoreCollectors.onlyElement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1289,9 +1291,10 @@ class RouterDecisionApiTest extends ResourceBaseTest {
             verify(sendChat("strong"), 200);
         }
         awaitRows(rows, 4);
-        assertEquals("r-tier", routerRow(rows).getDeploymentName());
-        assertEquals(List.of("strong", "strong", "strong", "strong"), rows.stream().map(AnalyticsLogContext::getRootDeployment).toList(),
-                () -> rows.stream().map(row -> row.getDeploymentName() + " " + row.getExecutionPath()).toList().toString());
+        // one row per deployment of the chain, the router row included; a second row for one of them fails toMap
+        Map<String, String> roots = rows.stream()
+                .collect(Collectors.toMap(AnalyticsLogContext::getDeploymentName, AnalyticsLogContext::getRootDeployment));
+        assertEquals(Map.of("strong", "strong", "r-tier", "strong", "alias-gpt", "strong", "gpt-4", "strong"), roots);
     }
 
     /**
