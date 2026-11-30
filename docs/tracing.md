@@ -166,6 +166,28 @@ A consumer that counts requests from the rows now counts the failed ones too. Du
 request. Refusals carry no bodies, and `analytics.maxPendingBodyHeapPercent` (10% of the heap by default) bounds the
 bodies waiting to be written.
 
+## Upstream in analytics
+
+The analytics log entry names the model upstream Core chose for the request in its `response` object:
+
+| Field          | Value                                                                                          |
+|----------------|------------------------------------------------------------------------------------------------|
+| `upstream_uri` | The upstream's `endpoint`; omitted when the upstream has none                                  |
+| `upstream_id`  | The upstream's `id`; written only for an entry of a model's `upstreams` with a non-blank `id`  |
+
+A deployment without `upstreams`, a router in `proxy` mode included, writes `upstream_uri` (its serving endpoint) and
+no `upstream_id`. The router's own entry of a decided request and a `rate`, `tokenize`, `truncate_prompt` or
+`configuration` call carry neither field; a Messages `count_tokens` call names its upstream as a generation call does. Give each upstream an `id` when a model's
+upstreams have no `endpoint`, or differ only in `extraData`, so their entries can be told apart.
+
+A request for an interface the model serves in `translator` mode names the upstream Core chose for it, although the
+translator, not that upstream, answers it. The translator calls Core back, and the entry of that call back names the
+upstream that answered: it is the child entry, whose `trace.core_parent_span_id` is the translator pass's
+`trace.core_span_id`. Count that one when counting requests per upstream, and leave out an entry whose
+`trace.core_span_id` is the `trace.core_parent_span_id` of an entry with the same `deployment`.
+
+This field puts the upstream id in the analytics log only; spans do not carry it.
+
 ## Storage and rate-limit spans
 
 Core adds child spans for the storage, Redis, identity and key-management work a request does. They are emitted
