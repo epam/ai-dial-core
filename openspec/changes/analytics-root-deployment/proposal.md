@@ -11,22 +11,20 @@ spend sits on model rows only, so today such a consumer can name only the model.
 ## What Changes
 
 - Every analytics row gets `root_deployment`, after `parent_deployment` (or after `deployment` when the row has no
-  parent): the deployment or route the client called in the request that started the chain. Core takes the first
-  entry of the call chain that is not an interceptor.
-- A call an interceptor makes, when only interceptors stand before it, gets the deployment those interceptors stand in
-  front of. A model a global interceptor calls on every request is therefore named under the deployment the client
-  called.
-- The root row, the rows of an application's calls, an alias's target pass, a decided pass and its router row, error
-  rows and the row of a background Responses job all follow this rule.
+  parent): the deployment or route the client called in the request that started the chain.
+- Every row of one request carries the same value: the root row, an alias's target pass, a decided pass and its router
+  row, the rows of an application's calls, the rows of calls an interceptor makes and of the calls below them, error
+  rows, and the row of a background Responses job.
+- Core decides the value once, on the root request, and carries it down the chain on the per-request key and in the
+  background job record.
 - A row of a root request that names no deployment or route, such as a call to an unknown deployment, has no
   `root_deployment`.
 - `deployment`, `parent_deployment` and `execution_path` are unchanged.
 
 Out of scope:
 - Consumers. The spend breakdown of a budget in the user portal moves to the new field in its own change.
-- Writing the root into the per-request key or the background job record.
-- Calls below an application or toolset that an interceptor called: they keep that application or toolset as their
-  root (see design.md, Risks).
+- Telling a client, an origin or a router the root (a header, `/v1/user/info`, the decide request). The key carries it,
+  so a later change can expose it.
 - Passes that write no row (interceptor passes).
 
 ## Capabilities
@@ -43,9 +41,15 @@ None.
 
 - No issue. A request to show the spend of a spending budget under the deployment the user called, not under the
   model that served the call, motivated this change. It covers the field Core writes; consumers are out of scope.
-- Code: `server` module only (the analytics row and its JSON writer).
-- Records: a new optional field in the analytics row. The per-request key and the background job record are unchanged.
-- Release: a backport to `release-0.51` follows the merge. Budget fields are in the analytics row since 0.50.6; rows
-  that 0.50.x and `0.51.0-rc.0` write have no `root_deployment`.
+- Code: `server` module only (the per-request key, the background job record, the analytics row and its JSON writer).
+- Records:
+  - a new optional field in the analytics row;
+  - a new field in the per-request key and in the background job record, both stored in Redis. Both ignore unknown
+    fields on `development`, so pods of the old and the new version read each other's keys and records.
+- Release: a backport to `release-0.51` follows the merge. There the per-request key does not ignore unknown fields
+  yet, so the backport also adds that. A 0.50 pod cannot read a key with the new field, so during the upgrade from 0.50
+  a call back into Core with a key minted by a 0.51 pod fails when a 0.50 pod serves it. This is accepted, and the 0.51
+  release note says so. Budget fields are in the analytics row since 0.50.6; rows that 0.50.x and `0.51.0-rc.0` write
+  have no `root_deployment`.
 - Dependency: a consumer that maps the row's fields to its own columns shows `root_deployment` only after it maps the
   new field. That work is outside this PR.

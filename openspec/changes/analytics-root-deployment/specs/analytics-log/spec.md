@@ -2,10 +2,9 @@
 
 ### Requirement: Root deployment in the analytics row
 Every analytics row SHALL carry `root_deployment`, after `parent_deployment` or, without one, after `deployment`: the
-first deployment or route of the request's call chain that is not an interceptor. A call an interceptor makes with only
-interceptors before it in the chain SHALL get the deployment those interceptors stand in front of. A background
-Responses job's row SHALL get the value of the request that started it. A root request that names no deployment or
-route SHALL have none.
+deployment or route the client called in the request that started the chain. Every row of one request SHALL carry the
+same value, including the rows of calls an interceptor makes and of the calls below them, and a background Responses
+job's row. A root request that names no deployment or route SHALL have none.
 
 #### Scenario: Direct call
 - **WHEN** a client calls model `m`
@@ -34,8 +33,9 @@ route SHALL have none.
 
 #### Scenario: Interceptor calling another model
 - **WHEN** the config declares `globalInterceptors: ["i1"]`, a client calls model `m`, and `i1` calls model `guard`
-  with the key Core sent it
-- **THEN** `guard`'s row has `execution_path` `["i1", "guard"]`, `parent_deployment` `i1` and `root_deployment` `m`
+  with the key Core sent it, so that `guard`'s call goes through `i1` too
+- **THEN** `guard`'s row has `execution_path` `["i1", "i1", "guard"]`, `parent_deployment` `i1` and
+  `root_deployment` `m`
 
 #### Scenario: Decided background job
 - **WHEN** a client sends `POST /openai/v1/responses` with `{"model": "r3", "background": true, "input": "hi"}`, the
