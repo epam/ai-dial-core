@@ -136,18 +136,13 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testEnforceRefusedRequestWritesNoRow() {
+    void testEnforceRefusedRowSaysSo() {
         budget("projA/a1", 10);
         spend("projA/a1", "claude-spend", "10");
-        try (TestWebServer server = upstreams()) {
-            verify(postMessages(USER_A), 429);
-            // a later call of an API key writes its row after the refused one has been answered
-            verify(send(HttpMethod.POST, MESSAGES_PATH, null, messagesBody(),
-                    "content-type", "application/json", "api-key", "proxyKey1", "anthropic-version", "2023-06-01"), 200);
 
-            assertNull(modelRow("claude-spend").getBudgetCheck());
-            assertEquals(1, List.copyOf(analyticsRows).stream().filter(row -> "claude-spend".equals(row.getDeploymentName())).count());
-        }
+        verify(postMessages(USER_A), 429);
+
+        assertCheck(modelRow("claude-spend"), SpendingLimitMode.ENFORCE, "projA", BudgetCheck.Outcome.EXHAUSTED);
     }
 
     @Test
