@@ -15,26 +15,20 @@ dependencies of an application fill.
 
 ## Decisions
 
-### D1. The right to call a deployment is its url in `grantedDeployment`, next to `READ` on it in `perRequestSharedResources`
-The alias's grant becomes an entry of the record every other grant uses, so the listing and the access checks see it
-as a resource right, and a resource target needs no `attachedDeployments` entry to be read. A resource deployment's url
-is its name. A config deployment's url is `<type>/platform/<name>`, the url the config store keeps a platform entity
-under (`PlatformEntityLocationStrategy`); the type is the config map the name is in. The entry alone is not the right
-to call: the per-request permission API and an application's resource dependencies write `READ` entries too, and
-issue #2285 keeps those from skipping `accessibleByPerRequestKey` and the limits' role match. So the key names the one
-url Core granted the call of, in `grantedDeployment`: one string, as a key serves the pass of one deployment, written
-by Core only, next to the entry.
+### D1. The right to call a deployment is `READ` on its url in `perRequestSharedResources`
+The alias's grant becomes an entry of the record every other grant uses, so the key has one record of granted access,
+and the listing and the access checks see it as a resource right. A resource deployment's url is its name. A config
+deployment's url is `<type>/platform/<name>`, the url the config store keeps a platform entity under
+(`PlatformEntityLocationStrategy`); the type is the config map the name is in. `READ` stands for "may call": reading a
+deployment and calling it are the same right for a resource application today.
 
-**Rejected: `READ` on the url alone as the right to call** - an application could share `READ` on a resource deployment
-it reads with another application, or with itself, and so call a deployment closed to per-request keys.
 **Rejected: a `lent` flag on the entry** - a second meaning in one record that every copy and merge must keep, and the
 listing and the access checks would not know it.
-**Rejected: a lend set in place of the entry** - the listing and the resource access checks would not see the grant,
-and a resource target would keep its `attachedDeployments` entry.
+**Rejected: a lend set of its own on the key** - two records of granted access again, which issue #2285 asks to remove.
 
 ### D2. The grant on a deployment matches its url exactly, not a folder above it
-`DeploymentService.isGranted` compares `grantedDeployment` with the deployment's url, and nothing else. A folder such as
-`models/platform/` would let a key call every model, and no grant of a folder of deployments has a use.
+`DeploymentService.isGranted` reads the entry at the deployment's url only. A folder entry such as `models/platform/`
+would let a key call every model, and no grant of a folder of deployments has a use.
 
 **Rejected: the folder matching of `AccessService`** - one grant would open every deployment of a type.
 
@@ -58,15 +52,13 @@ with a plain one of the same url. Baking the grant after it, with the merge, kee
 **Rejected: baking first, as `lentDeployment` was set first** - a share of the target's url to the alias would drop
 the grant.
 
-### D5. What goes on is the grant of the deployment the pass acts for, with the alias name
+### D5. What goes on is `READ` on the url of the deployment the pass acts for, with the alias name
 An interceptor's hop acts for the deployment its chain is in front of, the initial deployment; any other pass acts for
-its own deployment, the target pass and a call back for the target among them. When the incoming key's
-`grantedDeployment` is that deployment's url, the minted key gets it, `READ` on it and the incoming `aliasName`; a
-router's decision still stops all three. A config deployment is matched by its platform url
-(`DeploymentGrants.urlOf`), a resource deployment by its name, the encoded url, and only for a key that has a
-`grantedDeployment`. The initial deployment is a deployment's name on chat completions and Responses, and the decoded
-id from the path on deployments POST, so an interceptor's hop tries the initial deployment as it is and encoded.
-Nothing is decoded: a decoded id may hold a `%`, which decoding would read as an escape or fail on.
+its own deployment, the target pass and a call back for the target among them. When the incoming key holds `READ` on
+that deployment's url, the minted key gets `READ` on it and the incoming `aliasName`; a router's decision still stops
+both. The url is worked out once (`DeploymentGrants.urlOf`): the platform url of a config name, or else the resource
+url, decoded and encoded again, as the initial deployment is a deployment's encoded name on chat completions and
+Responses, and the decoded id from the path on deployments POST.
 
 **Rejected: trying the receiver's url, the initial deployment's and its encoded form in turn** - the pass's kind
 already says which deployment it acts for, and a pass of another deployment would get the grant of the initial one.
@@ -74,10 +66,9 @@ already says which deployment it acts for, and a pass of another deployment woul
 `perRequestReceivers` already decides.
 
 ### D6. The per-request permission API refuses a platform url
-A global reader holds `READ` on every resource, so its application could pass `READ` on `models/platform/<name>` on to
-another application. That is not the right to call the model (D1), but the platform bucket holds admin config only.
-Core refuses every url in the platform bucket, whatever the caller holds; only Core grants rights on config
-deployments.
+A global reader holds `READ` on every resource, so its application could pass `READ` on `models/platform/<name>`, the
+right to call the model, on to another application. Core refuses every url in the platform bucket, whatever the
+caller holds; only Core grants rights on config deployments.
 
 **Rejected: refusing only the deployment types** - the platform bucket holds admin config only, and no grant of it
 has a use.
@@ -88,7 +79,7 @@ The alias pass writes the alias's name as `aliasName` next to the grant, and D5 
 holds the grant on the deployment: in the config (platform aliases are merged into it) or, for a name under
 `aliases/public/`, in storage through the resource cache. The alias goes on the context, and `RateLimiter` takes the
 limits from the caller's roles in its `userRoles`. `RouterDecisionFlow` answers under `aliasName` and needs no lookup.
-The name grants nothing: the right to call is `grantedDeployment` (D1).
+The name grants nothing, so the key keeps one record of granted access.
 
 **Rejected: the alias's `userRoles` in the key** - a copy of the alias's definition in every key, which may be stale,
 and a second record next to the grant.
@@ -97,28 +88,20 @@ to learn what the alias pass already knew.
 **Rejected: reading the alias in `RateLimiter`** - the limiter runs on the caller's thread, and a stored alias needs a
 storage read.
 
-### D8. The key ignores fields it does not know
-`ApiKeyData` decodes a stored key with unknown fields ignored, so a node reads a key another Core version wrote: a
-0.50 or 0.51 node still writes `lentDeployment`, which this change drops, and a later change may add a field.
-
-**Rejected: strict decoding, as today** - a node refuses every request whose key has a field it does not know, as a
-0.50 or 0.51 node does with `aliasName`.
-
 ## Differences from today
 
 | What | Today | After | Requirement |
 |---|---|---|---|
-| Record of an alias's grant | `lentDeployment`, and `attachedDeployments` `READ` for a resource target | `grantedDeployment` with the target's url, and `READ` on it in `perRequestSharedResources` | deployment-aliases "Grant of the target in the per-request key" |
+| Record of an alias's grant | `lentDeployment`, and `attachedDeployments` `READ` for a resource target | `READ` in `perRequestSharedResources` on the target's url | deployment-aliases "Grant of the target in the per-request key" |
 | Limits of the target pass | all the caller's roles | the caller's roles in the alias's `userRoles`; the target's rule for an alias without them | deployment-aliases "Limits of a call through an alias" |
-| `READ` on a deployment's url from the per-request permission API | a global reader may pass on a platform url; for a resource deployment it lets the receiver read it | a platform url is refused; a resource deployment as today | resource-access-control "Grant per-request permissions" |
-| A stored key with a field Core does not know | the key does not decode, and the request fails | the field is ignored | none: decoding of a stored key is in no spec |
+| `READ` on a deployment's url from the per-request permission API | not possible for a config deployment; for a resource deployment it lets the receiver read it | a platform url is refused; `READ` on a resource deployment also skips its `userRoles` and `accessibleByPerRequestKey` | resource-access-control "Grant per-request permissions" |
 | `list` with `{"with":"ME"}` in the target pass | does not show the alias's grant | shows `READ` on the target's url | resource-access-control "Revoke and list per-request permissions" (unchanged text) |
 
 ## Effect per request
 
 | What | Today | After |
 |---|---|---|
-| Key | one field, `lentDeployment` | one `perRequestSharedResources` entry and two strings, `grantedDeployment` and `aliasName` |
+| Key | one field, `lentDeployment` | one `perRequestSharedResources` entry and one string, `aliasName` |
 | Target pass of a config alias call | nothing looked up | one map lookup in the config |
 | Target pass of a stored alias call | nothing looked up | one read of the alias through the resource cache, which the alias pass's own lookup filled |
 
@@ -126,26 +109,24 @@ No other request changes. The stored alias lookup is exercised by the stored ali
 
 ## Risks / Trade-offs
 
-- A node of this version ignores a key field a later version adds, also one that narrows the holder's rights, and
-  the per-request permission API, which decodes and rewrites the key on `grant` and `revoke`, drops it. A change that
-  adds such a field has to count on nodes of this version.
+- `READ` on a resource deployment granted by the per-request permission API now also skips the deployment's
+  `userRoles` and `accessibleByPerRequestKey`. A resource application has no `userRoles`, and its readers may call it
+  today, so the change is in `accessibleByPerRequestKey` only.
 - The alias's `userRoles` are read when the target pass runs: a change of the alias during the call applies to its
   target pass, and an alias deleted meanwhile gives the target's own rule.
 
 ## Migration Plan
 
-none. A per-request key lives for one request. During a rolling upgrade an alias call fails when one of its hops
-crosses versions. A 0.50 or 0.51 node rejects a key that has `aliasName` or `grantedDeployment`; only the keys of an
-alias call have them, so other calls are not affected. A key written by such a node, with `lentDeployment`, still
-decodes, as `ApiKeyData` ignores unknown fields, but the lending is dropped: an interceptor's or a translator's call
-back for the target answers `403` to a caller without a role on the target.
+none. A per-request key lives for one request; a key written by 0.50, with `lentDeployment`, still decodes, as
+`ApiKeyData` ignores unknown fields.
 
 ## Code map
 
 - Key and grant: `ApiKeyData.java:initFromContext`, `ApiKeyData.java:sharePerRequestPermissions`, new
   `ApiKeyData.java:grant`; the merge it takes from `ResolveResourceDependenciesFn.java:bakeGrant`.
 - Url of a deployment: new `DeploymentGrants.java:urlOf`; config maps as `AliasTargets.java:resolve` reads them;
-  `ResourceDescriptorFactory.java:fromDecoded` with `ResourceDescriptor.PLATFORM_BUCKET`; `UrlUtil.java:encodePath`. The initial deployment: `ChatCompletionsController.java:dispatch`,
+  `ResourceDescriptorFactory.java:fromDecoded` with `ResourceDescriptor.PLATFORM_BUCKET`; `UrlUtil.java:decodePath`,
+  `UrlUtil.java:encodePath`. The initial deployment: `ChatCompletionsController.java:dispatch`,
   `DeploymentPostController.java:handleDeployment`, `BaseInterceptorController.java:handle`.
 - Alias pass: `AliasService.java:toPass`, `AliasPasses.java:build`, `AliasPass.java`, `AliasApplicationPass.java`,
   `AliasToolSetPass.java`; `ResourceDependency.java`.
