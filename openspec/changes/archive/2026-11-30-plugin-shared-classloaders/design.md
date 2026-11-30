@@ -94,9 +94,11 @@ interfaces have plugin-private implementations.
 ### D3. Core-to-plugin calls run under the plugin's loader through decorators made by the registry
 
 The registry creates each directory's providers and reads what they declare (`id()`, `description()`, `targets()`,
-`settingsSchema()`) with the directory's loader as the TCCL. After the startup checks, it wraps each directory
-provider in a decorator holding that loader. The decorator forwards every method of `PluginProvider`, default ones
-included: one it left to the interface's default would hide what the provider declares.
+`settingsSchema()`) with the directory's loader as the TCCL. Core's own checks of what it read, the settings
+schema compile included, run under Core's TCCL: the schema library finds the bundled draft-07 meta-schema through it.
+After the startup checks, it wraps each directory provider in a decorator holding that loader. The decorator forwards
+every method of `PluginProvider` that Core calls, default ones included: one it left to the interface's default would
+hide what the provider declares. The deprecated `type()` is not forwarded; Core reads it only through `id()`.
 Each call sets the TCCL to that loader and restores the previous one in `finally`, nested calls included. Whatever
 the provider hands back is wrapped in turn: the plugin from `create`, the response its `handle` future completes
 with, and that response's body stream. `PluginManager`, `ConfigPostProcessor` and the embedded proxy classes call

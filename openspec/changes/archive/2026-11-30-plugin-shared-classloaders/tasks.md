@@ -45,5 +45,3 @@
 - [x] 3.3 `CLAUDE.md`: the plugin API module row names `SharedPackages`.
 - [x] 3.4 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.plugin.*"`; verify both succeed.
-- [ ] 3.5 The model-provider plugin, repackaged in its own PR, serves a Messages, a Responses and a translated request
-  through Core without the `kotlin-reflect` rule (deferred: needs the provider PR and a review environment).

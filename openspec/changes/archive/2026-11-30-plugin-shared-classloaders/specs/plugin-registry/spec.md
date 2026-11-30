@@ -1,13 +1,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Plugin directories loaded apart
-Each plugin directory SHALL be loaded apart from Core and from the other directories: its code sees the JDK's platform
-modules, the jars directly in its directory and Core's classes of the shared packages listed in `SharedPackages` of
-the plugin API (the plugin API package without its subpackages; Vert.x core, Netty, Jackson core/databind/annotations,
-SLF4J, OpenTelemetry API/context with theirs), and no other class of Core or of another plugin directory. A class of
-a shared package SHALL always be Core's, never a copy in the plugin's jars, and Core SHALL log one warning per plugin
-directory whose jars carry such copies. A lookup of `META-INF/services`
-descriptors through a plugin directory's code SHALL return only that directory's descriptors.
+Each plugin directory SHALL be loaded apart from Core and from the other directories: its code sees the JDK's
+platform modules, the jars directly in its directory and Core's classes of the packages listed in `SharedPackages`,
+and no other class. A shared-package class SHALL always be Core's, and Core SHALL log one warning per directory whose
+jars carry copies. A `META-INF/services` lookup through a directory's code SHALL return only its own descriptors.
 
 #### Scenario: Two plugins with their own copy of a class
 - **WHEN** `<plugins.dir>/custom/a/` and `<plugins.dir>/custom/b/` each hold a provider and a different class of the
