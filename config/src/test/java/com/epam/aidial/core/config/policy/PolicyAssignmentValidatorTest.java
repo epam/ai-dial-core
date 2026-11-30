@@ -70,6 +70,26 @@ class PolicyAssignmentValidatorTest {
     }
 
     @Test
+    void testPerShapes() {
+        for (List<String> per : List.of(List.of("subject"), List.<String>of(), List.of("object"), List.of("subject", "object"))) {
+            Policy policy = validPolicy();
+            policy.setPer(per);
+            assertNull(PolicyAssignmentValidator.validatePolicy(policy), per.toString());
+        }
+    }
+
+    @Test
+    void testUnsupportedPerShapes() {
+        for (List<String> per : List.of(List.of("object", "subject"), List.of("subject", "subject"), List.of("project"), List.of("object", "object"))) {
+            Policy policy = validPolicy();
+            policy.setPer(per);
+            String error = PolicyAssignmentValidator.validatePolicy(policy);
+            assertTrue(error.startsWith("per " + per + " is not supported"), error);
+            assertTrue(error.contains("[\"subject\", \"object\"]"), error);
+        }
+    }
+
+    @Test
     void testBudgetQuantityMustBeCost() {
         Policy policy = validPolicy();
         policy.setQuantity(PolicyQuantity.TOKENS);
@@ -85,16 +105,6 @@ class PolicyAssignmentValidatorTest {
         policy = validPolicy();
         policy.getCost().setDay(BigDecimal.valueOf(-1));
         assertEquals("cost.day must be greater than 0", PolicyAssignmentValidator.validatePolicy(policy));
-    }
-
-    @Test
-    void testPerOtherThanSubjectIsNotSupported() {
-        Policy policy = validPolicy();
-        policy.setPer(List.of("subject", "model"));
-        assertTrue(PolicyAssignmentValidator.validatePolicy(policy).contains("not supported yet"));
-
-        policy.setPer(List.of("project"));
-        assertTrue(PolicyAssignmentValidator.validatePolicy(policy).contains("not supported yet"));
     }
 
     @Test

@@ -99,6 +99,14 @@ public final class PolicyObjectSet {
     }
 
     /**
+     * The names the set lists, sorted, or {@code null} for {@code "*"}. Call it on an expanded set: a package reference
+     * is listed as written.
+     */
+    public List<String> names() {
+        return terms == null ? null : terms.stream().sorted().toList();
+    }
+
+    /**
      * The position of the first name of {@code chain} the set contains, 0 for {@code "*"}, or -1 when it contains none.
      */
     public int indexOfFirstCovered(List<String> chain) {

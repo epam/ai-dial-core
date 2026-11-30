@@ -264,7 +264,7 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
                 .findFirst()
                 .orElseThrow();
         new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .charge(costObject, instance, "user", model, new BigDecimal(dollars),
+                .charge(costObject, instance, "user", null, model, new BigDecimal(dollars),
                         System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
