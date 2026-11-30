@@ -1,10 +1,10 @@
 ## ADDED Requirements
 
 ### Requirement: Root deployment in the analytics row
-Every analytics row SHALL carry `root_deployment`, after `parent_deployment` or, without one, after `deployment`: the
-deployment or route the client called in the request that started the chain. Every row of one request SHALL carry the
-same value, including the rows of calls an interceptor makes and of the calls below them, and a background Responses
-job's row. A root request that names no deployment or route SHALL have none.
+An analytics row SHALL carry `root_deployment`, after `parent_deployment` or, without one, after `deployment`: the
+deployment or route the client called in the request that started the chain. All rows of one request SHALL carry the
+same value, the calls an interceptor makes, the calls below them and a background Responses job's row included. A row
+SHALL have none when the root request names no deployment or route, or when its call's key has no root.
 
 #### Scenario: Direct call
 - **WHEN** a client calls model `m`
@@ -30,6 +30,12 @@ job's row. A root request that names no deployment or route SHALL have none.
 #### Scenario: Deployment with its own interceptor
 - **WHEN** model `m` has `interceptors: ["i2"]` and a client calls `m`
 - **THEN** `m`'s row has `execution_path` `["i2", "m"]` and `root_deployment` `m`
+
+#### Scenario: Decided request behind an interceptor
+- **WHEN** a client calls router `r1` in decision mode and the router chooses model `m-int`, which has
+  `interceptors: ["i2"]`
+- **THEN** `m-int`'s row has `execution_path` `["r1", "i2", "m-int"]`, and it and the router row both have
+  `root_deployment` `r1`
 
 #### Scenario: Interceptor calling another model
 - **WHEN** the config declares `globalInterceptors: ["i1"]`, a client calls model `m`, and `i1` calls model `guard`

@@ -27,8 +27,9 @@ an interceptor called. It also needs a config lookup per row, and the config at 
 
 ### D2. A root request names what its client called: the router of a decided pass, else its deployment or route
 A decided pass serves the chosen deployment, but the client called the router. A root pass that enters an interceptor
-chain names the deployment it held before it switched to the interceptor; that is the name the rows use, URL-encoded
-for a stored application.
+chain applies the same rule before it switches to the interceptor: the router of a decided pass, whose chosen
+deployment has the interceptors, else the deployment the pass held. That is the name the rows use, URL-encoded for a
+stored application.
 
 **Rejected: the interceptor key's chain target (`initialDeployment`)** - it is the id decoded from the request URL, so
 for an application whose name has encoded characters it differs from the name in the application's rows.
@@ -53,6 +54,14 @@ follows `deployment`. The key and the record name it `rootDeployment`.
 leads to, which is not the root of a request that started at an application or a router.
 **Rejected: `called_deployment`** - every row's own `deployment` was called too.
 
+### D6. The field ships in 0.51, and the window of the upgrade to it is accepted
+Prod moves to 0.51, and a budget breakdown reads only rows that carry the field. Shipping it in 0.51 means every prod
+row of 0.51 has it. The price is the upgrade window in Risks (Siarhei, 2026-12-01).
+
+**Rejected: two steps, `ignoreUnknown` on the key in 0.51.0 and the field in a later 0.51 patch** - no window, but
+prod must deploy twice in order, and the rows of 0.51.0 have no root.
+**Rejected: the field from the next minor release only** - no window, but every prod row of 0.51 has no root.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -67,12 +76,12 @@ already makes; the row reads it without a lookup. No extra Redis or blob round t
 
 ## Risks / Trade-offs
 
-- [Rolling upgrade from 0.50 to 0.51] → on 0.50 the key does not ignore unknown fields, and 0.51 so far stores no new
-  key field (`callerKey` and `madeByAliasPass` are never stored). With `rootDeployment` stored, a 0.50 pod cannot read
-  a key that a 0.51 pod minted. While both versions run, a call back into Core with such a key (an application's, an
-  interceptor's, a translator's or a router's) fails when a 0.50 pod serves it. Accepted (Siarhei, 2026-12-01); the
-  0.51 release note says so. The backport also makes the 0.51 key ignore unknown fields, so later upgrades are not
-  affected.
+- [Rolling upgrade from 0.50 or `0.51.0-rc.0` to the 0.51 release with the backport] → in those versions the key does
+  not ignore unknown fields, and 0.51 so far stores no new key field (`callerKey` and `madeByAliasPass` are never
+  stored). With `rootDeployment` stored, such a pod cannot read a key that an upgraded pod minted. While both versions
+  run, a call back into Core with such a key (an application's, an interceptor's, a translator's or a router's) fails
+  when an old pod serves it. Accepted (D6); the 0.51 release note says so. The backport also makes the 0.51 key ignore
+  unknown fields, so later upgrades are not affected.
 - [Keys minted by an older pod during a rollout] → rows of those calls have no `root_deployment` (D4).
 - [A route and a deployment with the same name] → routes are outside the deployment namespace, so `root_deployment`
   can name either. The row's `route_name` tells a route apart.
@@ -81,9 +90,9 @@ already makes; the row reads it without a lookup. No extra Redis or blob round t
 ## Migration Plan
 
 No data migration. Consumers map the new field. The change is backported to `release-0.51` together with the key's
-unknown-field handling, and the 0.51 release note says: "During the upgrade from 0.50, a call back into Core with a
-per-request key minted by an upgraded pod fails when a 0.50 pod serves it, until every pod runs 0.51." Rollback from
-0.51 to 0.50 has the same window in the other direction.
+unknown-field handling, and the 0.51 release note says: "During the upgrade from 0.50 or 0.51.0-rc.0, a call back
+into Core with a per-request key minted by an upgraded pod fails when a pod of the old version serves it, until every
+pod runs the new version." Rollback to 0.50 or `0.51.0-rc.0` has the same window in the other direction.
 
 ## Code map
 
@@ -91,8 +100,9 @@ per-request key minted by an upgraded pod fails when a 0.50 pod serves it, until
   per-request key, and on a root request takes the pass's name; a static helper gives the root of a pass (the
   incoming key's value, or on a root request the router of a decided pass, else the deployment or route).
   `pathOf` already reads the same context.
-- `server/.../controller/BaseInterceptorController.java:handle`: on a root request, keeps the pass's name before
-  `context.setDeployment(interceptor)` and sets it on the interceptor's key after `initFromContext`.
+- `server/.../controller/BaseInterceptorController.java:handle`: on a root request, takes the root from the
+  `ApiKeyData` helper (the router of a decided pass, else the deployment) before `context.setDeployment(interceptor)`,
+  and sets it on the interceptor's key after `initFromContext`.
 - `server/.../data/BackgroundJobRecord.java:from`: stores `rootDeployment` beside `upstreamId`.
 - `server/.../log/AnalyticsLogContext.java:from` (the pass row, and through it `fromError`), `AnalyticsLogContext.java:from`
   for a `BackgroundJobRecord` (the record's value), `AnalyticsLogContext.java:routerRow` (copies the serving row).

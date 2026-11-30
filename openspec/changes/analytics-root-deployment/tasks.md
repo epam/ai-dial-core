@@ -14,6 +14,9 @@
     model `gpt-4`).
   - Deployment with its own interceptor: `testDeploymentWithItsOwnInterceptor` (`m-int` behind `i2`, as in
     `RouterDecisionApiTest.chosenDeploymentBehindAnInterceptorRecordsTheDecision`, called directly).
+  - Decided request behind an interceptor: `testDecidedRequestBehindAnInterceptor` (as
+    `RouterDecisionApiTest.chosenDeploymentBehindAnInterceptorRecordsTheDecision`: `r1` chooses `m-int` behind `i2`;
+    both rows).
   - Interceptor calling another model: `testInterceptorCallingAnotherModel` (`router-decision-interceptors.json` with a
     second model; the `i1` upstream, called for `gpt-4`, calls the second model with the key Core sent it, passes that
     call's own `i1` pass on with `interceptor`, then passes the `gpt-4` request on; the second model's row has
@@ -40,9 +43,10 @@
 - [ ] 2.1 `ApiKeyData`: the `rootDeployment` field; `initFromContext` copies it from an incoming per-request key, and on
   a root request sets the pass's name; a static helper gives the root of a pass (the incoming key's value, or on a root
   request the router of a decided pass, else the deployment or route). Verify: 1.3 passes.
-- [ ] 2.2 `BaseInterceptorController.handle`: on a root request, keep the pass's name before
-  `context.setDeployment(interceptor)` and set it on the interceptor's key after `initFromContext`. Verify:
-  `testGlobalInterceptor`, `testDeploymentWithItsOwnInterceptor` and `testInterceptorCallingAnotherModel` pass.
+- [ ] 2.2 `BaseInterceptorController.handle`: on a root request, take the root from the helper of 2.1 (the router of a
+  decided pass, else the deployment) before `context.setDeployment(interceptor)`, and set it on the interceptor's key
+  after `initFromContext`. Verify: `testGlobalInterceptor`, `testDeploymentWithItsOwnInterceptor`,
+  `testDecidedRequestBehindAnInterceptor` and `testInterceptorCallingAnotherModel` pass.
 - [ ] 2.3 `BackgroundJobRecord`: a `rootDeployment` component, set in `from` beside `upstreamId`. Verify:
   `testDecidedBackgroundJob` passes.
 - [ ] 2.4 `AnalyticsLogContext`: a `rootDeployment` field, set by the pass row from the helper of 2.1 and by the job

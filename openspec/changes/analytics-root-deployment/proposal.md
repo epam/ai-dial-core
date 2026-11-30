@@ -47,9 +47,9 @@ None.
   - a new field in the per-request key and in the background job record, both stored in Redis. Both ignore unknown
     fields on `development`, so pods of the old and the new version read each other's keys and records.
 - Release: a backport to `release-0.51` follows the merge. There the per-request key does not ignore unknown fields
-  yet, so the backport also adds that. A 0.50 pod cannot read a key with the new field, so during the upgrade from 0.50
-  a call back into Core with a key minted by a 0.51 pod fails when a 0.50 pod serves it. This is accepted, and the 0.51
-  release note says so. Budget fields are in the analytics row since 0.50.6; rows that 0.50.x and `0.51.0-rc.0` write
+  yet, so the backport also adds that. A 0.50 or `0.51.0-rc.0` pod cannot read a key with the new field, so during
+  the upgrade from those versions a call back into Core with a key minted by an upgraded pod fails when an old pod
+  serves it. This is accepted, and the 0.51 release note says so. Budget fields are in the analytics row since 0.50.6; rows that 0.50.x and `0.51.0-rc.0` write
   have no `root_deployment`.
 - Dependency: a consumer that maps the row's fields to its own columns shows `root_deployment` only after it maps the
   new field. That work is outside this PR.
