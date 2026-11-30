@@ -50,9 +50,8 @@ come from the roles of the alias it names, as it is when that pass runs.
 ### Requirement: Alias to a router
 A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the
 target pass: the router decides in decision mode, or receives the request in the other modes. The alias SHALL grant
-the caller the right to call the router only; a deployment the router chooses SHALL be served as on a direct call of
-the router: by the router's own grant (router-deployment "Granted candidates"), or else checked against the caller's
-own rights.
+the caller the right to call the router only; a deployment the router chooses SHALL be served by the router's own
+grant (router-deployment "Granted candidates"), or else checked against the caller's own rights.
 
 #### Scenario: Decision through an alias
 - **WHEN** `strong` targets `routers/r1`, `r1` is in decision mode and answers `{"candidates": ["gpt-4"]}`, and a
@@ -75,3 +74,43 @@ own rights.
   `{"candidates": ["claude"]}`
 - **THEN** `claude` receives the request and the client receives its answer
 
+
+### Requirement: Calling an alias
+Core SHALL let a caller who may use the alias call it, whatever the caller's rights on the target, SHALL answer `403`
+to other callers, and SHALL forward a request of the endpoints in "Endpoints of an alias" to the target and relay its
+answer. Calling through an alias SHALL NOT give the caller rights to read the target. The one exception to the `403` is
+a candidate that a router grants (router-deployment "Granted candidates").
+
+#### Scenario: Caller without rights on the target
+- **WHEN** `gpt-4-internal` has `userRoles: ["power-user"]`, `assistant` targets it with `userRoles: ["default-user"]`, and a caller with only `default-user` sends a chat completion to `assistant`
+- **THEN** the answer is `200` with the model's answer, and the same caller gets `403` from `gpt-4-internal` directly
+
+#### Scenario: Resource target
+- **WHEN** an alias targets an application in another user's bucket, and a caller with the alias's role calls it
+- **THEN** the answer is `200`, and the caller gets `403` reading the application
+
+#### Scenario: Target changed
+- **WHEN** the config changes the target of `assistant` to another model
+- **THEN** the next call of `assistant` reaches the new model
+
+#### Scenario: Caller without the alias's role
+- **WHEN** a caller whose roles are not in the alias's `userRoles` calls it
+- **THEN** the answer is `403`
+
+### Requirement: Who may call a stored alias
+Core SHALL let a caller use a stored alias when one of the caller's roles is in the alias's `userRoles`, or, when the
+alias has none, when the caller may use its target, exactly as for an alias of the config file, and SHALL answer
+`403` to other callers. The same SHALL decide whether listings show the alias and whether its single-item endpoints
+answer. The one exception to the `403` is a candidate that a router grants (router-deployment "Granted candidates").
+
+#### Scenario: Caller with a role of the alias
+- **WHEN** `pub-v1` is stored with `userRoles: ["default-user"]` and target `models/gpt-4-internal`
+- **THEN** a caller with `default-user` calls `aliases/public/pub-v1` with `200`, and a caller with only `power-user` gets `403`
+
+#### Scenario: Listings follow userRoles
+- **WHEN** `pub-v1` is stored with `userRoles: ["default-user"]`
+- **THEN** `/openai/models` lists `aliases/public/pub-v1` for a caller with `default-user` and not for one with only `power-user`; for the latter `/openai/models/aliases/public/pub-v1`, `/openai/deployments/aliases/public/pub-v1` and `/v1/deployments/aliases/public/pub-v1` answer `403` and `/v1/deployment-names` does not name it
+
+#### Scenario: No userRoles
+- **WHEN** `open-v1` is stored without `userRoles`, with target `models/gpt-4-internal`, which has `userRoles: ["power-user"]`
+- **THEN** a caller with `power-user` calls `aliases/public/open-v1` with `200` and sees it in `/openai/models`, and a caller with only `default-user` gets `403` and does not see it

@@ -11,11 +11,12 @@
 ## 2. Fixtures
 
 - [ ] 2.1 `dial-config/router-decision.json`: routers `r-grant` (open, `grants`) and `r-hidden` (`userRoles: []`,
-  `grants`), both serving chat completions, Responses and Messages; aliases `front` and `front-both` over `r-hidden`
-  and `plain-front` over `r-grant`; `hidden-model` (the three interfaces), `hidden-b`, `hidden-alias`, `closed-model`,
-  `hidden-translated` and the application `relay-app`; roles `default-user` and `limited-user` with a `day` token
-  limit for `hidden-model`; keys for a caller with `default-user`, with `limited-user` and with both. The names
-  `tier` and `app` are taken there.
+  `grants`), both serving chat completions, Responses and Messages, `r-grant` embeddings too; aliases `front` and
+  `front-both` over `r-hidden` and `plain-front` over `r-grant`; `hidden-model` (the three interfaces), `hidden-b`,
+  `hidden-embed` (an embedding model), `hidden-alias`, `open-as-target` (no `userRoles`, over `hidden-model`),
+  `closed-model`, `hidden-translated` and the application `relay-app`; roles `default-user` and `limited-user` with a
+  `day` token limit for `hidden-model`; keys for a caller with `default-user`, with `limited-user` and with both. The
+  names `tier` and `app` are taken there; `private-model` and `gpt-4` exist.
 - [ ] 2.2 `dial-config/router-decision-interceptors.json`: the interceptor `i2`, `hidden-int` behind it, a hidden
   model for the global interceptor case, and a router that grants both.
 - [ ] 2.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest` with `--tests`: the existing cases
@@ -23,9 +24,12 @@
 
 ## 3. Grant in the deciding pass
 
-- [ ] 3.1 `RouterDecisionApiTest` for "Granted candidates": `grantedHiddenModelServed` ("Hidden model served"),
-  `candidateOutsideGrantsStillForbidden` ("Candidate the router does not grant"), `grantedHiddenAliasServesItsTarget`
-  ("Hidden alias over a hidden model"), `onlyTheFirstNameOfTheChainIsOpen` ("Only the first name of a chain is open"),
+- [ ] 3.1 `RouterDecisionApiTest` for "Granted candidates": `grantedHiddenModelServed` ("Hidden model served", on
+  deployments POST), `grantedHiddenModelServedByTheBodyModel` ("Model named in the body"),
+  `grantedEmbeddingModelServed` ("Embeddings"), `candidateOutsideGrantsStillForbidden` ("Candidate the router does not
+  grant"), `fallbackPastGrantedCandidateStillForbidden` ("Fallback past a granted candidate"),
+  `grantedHiddenAliasServesItsTarget` ("Hidden alias over a hidden model"), `grantedAliasWithoutUserRolesServed`
+  ("Granted alias without userRoles"), `onlyTheFirstNameOfTheChainIsOpen` ("Only the first name of a chain is open"),
   `grantedCandidateClosedToPerRequestKeysServed` ("Candidate closed to per-request keys"),
   `steeredChoiceInsideGrantsServed` ("Choice the caller steered"), `tokenCountThroughTheChain` ("Token count through
   the chain"). For "Entries of grants": `unreadableResourceNamedInGrantsStillForbidden` ("Resource the caller cannot
@@ -34,24 +38,29 @@
   ("Grant in the key of a granted model"), `interceptorOfGrantedCandidateCallsBack` ("Interceptor in front of a
   granted candidate"), `translatorOfGrantedCandidateCallsBack` ("Translator call back of a granted candidate"),
   `keyHandedOnByGrantedCandidateDoesNotCarryTheGrant` ("Key handed on by a granted candidate"),
-  `decideKeysHoldNoGrant` ("Decide request key holds no grant", the first key and a re-decide key).
-  `aliasOverRouterAfterGlobalInterceptor` keeps "No alias name past a router's decision".
+  `fallbackCandidateKeyHoldsNoGrant` ("Fallback to a candidate the router does not grant"),
+  `decideKeysHoldNoCandidateGrant` ("Decide request key holds no candidate's grant", the first key and a re-decide
+  key; behind `front` the key still holds the grant of the router, so the case asserts the `403`, not an empty
+  `grantedDeployment`). `aliasOverRouterAfterGlobalInterceptor` keeps "No alias name past a router's decision".
 - [ ] 3.3 `RouterDecisionApiTest` for "Limits of a granted candidate": `grantedModelTakesTheLimitsOfTheCallingAlias`
   ("Roles of the alias in front of the router" and deployment-aliases "Chosen deployment the router grants"),
   `grantedAliasPassesTheCallingAliasOn` ("Roles passed on by a granted alias" and deployment-aliases "Alias name past
   a granted candidate"), `grantedCandidateOfRouterCalledDirectlyTakesAllRoles` ("Router called directly"),
-  `grantedAliasBehindAliasWithoutUserRolesTakesAllRoles` ("Alias without userRoles in front of the router").
+  `grantedAliasBehindAliasWithoutUserRolesTakesAllRoles` ("Alias without userRoles in front of the router"),
+  `grantedModelBehindAliasWithoutUserRolesTakesAllRoles` ("Model behind an alias without userRoles").
   `chosenDeploymentTheCallerMayNotCallThroughAnAlias` keeps "Chosen deployment the caller may not call".
 - [ ] 3.4 `ApiKeyDataTest`: a key minted for the origin or the interceptors of the deployment the pass was granted
-  gets the grant, a key of another deployment and a decide request key get nothing, and an alias pass that a router
-  granted records the calling alias's name only when that alias has `userRoles`. `DeploymentServiceGrantTest`:
-  `isGranted` by the pass's grant on a root request, which has no per-request key, and not for a resource named in
-  `grants`. `DeploymentServiceTest`: the calling alias of a granted candidate is the decision's, not the incoming
-  key's (an application reached through one alias calls the router). `RateLimiterTest`: a granted deployment with no
-  calling alias takes all the caller's roles.
-- [ ] 3.5 The pass's grant, set for the current candidate when it is a config deployment or a stored alias, and read
-  by `DeploymentService.isGranted` (D2, D3, D7).
-- [ ] 3.6 `AliasService.hasAccess` lets a granted alias through when its target is resolved (D3).
+  gets the grant, a key of another deployment gets nothing, a decide request key gets no candidate's grant, and an
+  alias pass that a router granted records the calling alias's name only when that alias has `userRoles`.
+  `DeploymentServiceGrantTest`: `isGranted` by the pass's grant on a root request, which has no per-request key, and
+  not for a resource named in `grants`. `DeploymentServiceTest`: the calling alias of a granted candidate is the
+  decision's, not the incoming key's (an application reached through one alias calls the router), and none when
+  that alias has no `userRoles`. `RateLimiterTest`: a deployment granted with no alias named takes all the caller's
+  roles; one whose key names an alias that is gone keeps its own `userRoles`.
+- [ ] 3.5 The pass's grant, set for the current candidate when it is a config deployment or a stored alias, in all
+  four deciding controllers, and read by `DeploymentService.isGranted` (D2, D3, D7).
+- [ ] 3.6 `AliasService.hasAccess` lets a granted alias through when its target is resolved, whatever the alias
+  takes from its target (D3).
 - [ ] 3.7 `ApiKeyData.initFromContext`: the grant in the key of the granted deployment's origin and interceptors
   (D4); the alias pass branch and the decide request keys unchanged in what they grant.
 - [ ] 3.8 The calling alias of a granted candidate and the roles of its limits: `DeploymentService.findCallingAlias`,
@@ -65,18 +74,20 @@
 - [ ] 4.1 `RouterDecisionApiTest` for "Stored response of a granted candidate":
   `storedResponseOfGrantedCandidateReadBack` ("Read back"), `storedResponseOfGrantedAliasReadBackThroughTheChain`
   ("Read back through the chain"), `storedResponseOfGrantedCandidateReadBackBehindGlobalInterceptor` ("Read back
-  behind a global interceptor"), `backgroundResponseThroughTheChain` ("Background response through the chain"),
-  `storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed` ("Candidate behind its own interceptors"). A class
-  that reloads a config-file router, as `AliasReloadApiTest` does for an alias: `storedResponseOfCandidateNoLongerGranted`
-  ("Candidate no longer granted").
-- [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D6).
-- [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` and the class
-  of the reload case with `--tests`.
+  behind a global interceptor"), `backgroundResponseThroughTheChain` ("Background response through the chain": the
+  job ends through Core's own poll, shown by the rows it writes),
+  `storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed` ("Candidate behind its own interceptors"),
+  `storedResponseOfCandidateNoLongerGranted` ("Candidate no longer granted": a router stored with
+  `PUT /v1/routers/platform/`, then stored again without the name).
+- [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D6), for
+  the caller's key and for the key of a background job's poll.
+- [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` with
+  `--tests`.
 
 ## 5. Docs
 
 - [ ] 5.1 `docs/dynamic-settings/routers.md`: `decision.grants`, what a granted candidate skips, the trust in the
   router's choice with the note on `defaultHeaders`, applications that call the router, the limits, stored responses,
-  consent, the upgrade order. `docs/open_api_core.yaml`: the field.
+  consent, the upgrade order.
 - [ ] 5.2 `docs/dynamic-settings/aliases.md`: an alias as a granted candidate and the limits behind another alias.
 - [ ] 5.3 Run `./gradlew checkstyleMain checkstyleTest`.

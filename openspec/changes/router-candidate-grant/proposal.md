@@ -18,9 +18,10 @@ and Core grants the chosen one for that request.
 ## What Changes
 
 - A router in decision mode may declare `decision.grants`, a list of names of config deployments and stored aliases.
-  For a candidate named there Core checks neither the candidate's `userRoles` nor its
-  `features.accessibleByPerRequestKey`. A candidate not named there is checked as today, and an entry that names
-  another resource grants nothing.
+  For a candidate named there Core does not check whether the caller may call it: neither the candidate's
+  `userRoles`, nor what an alias without `userRoles` takes from its target, nor its
+  `features.accessibleByPerRequestKey`. A candidate not named there is checked as today, the next one of the same
+  walk included, and an entry that names another resource grants nothing.
 - **Behaviour change for a router that declares `grants`**: Core no longer checks the caller's rights on what the
   router chooses from the list. Whatever lets a caller steer the router's choice, such as a header the router reads,
   now reaches every deployment in the list. Today a steered choice is still refused by the caller's roles.
@@ -64,7 +65,8 @@ None.
   "Limits of a granted candidate" and "Stored response of a granted candidate"; MODIFIED "Chosen deployment served as
   if called directly" and "Decision router settings".
 - `deployment-aliases`: MODIFIED "Alias to a router", "Alias name in the per-request key" and "Limits of a call through
-  an alias".
+  an alias"; "Calling an alias" and "Who may call a stored alias" name the granted candidate as the one exception to
+  their `403`.
 
 ## Impact
 

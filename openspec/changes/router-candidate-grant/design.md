@@ -47,9 +47,11 @@ which check passed.
 The candidate is served in the pass that decided, so the right belongs to that pass: its router names the current
 candidate in `grants`. The pass holds the name it was granted, and `DeploymentService.isGranted` answers true for it
 next to the key's `grantedDeployment`. So the checks that an alias's grant passes are passed the same way: the roles
-when the candidate is found, `accessibleByPerRequestKey`, and the roles of an alias candidate when its target is
-resolved. The name moves with the candidate walk. Nothing is taken from the incoming key: each hop grants by its own
-declaration.
+when the candidate is found, `accessibleByPerRequestKey`, and the check of an alias candidate when its target is
+resolved. That last check is the alias's `userRoles` or, for an alias without them, what it takes from its target:
+the target's roles, or the caller's read access to a resource target. A granted alias passes it whole, as an alias
+whose `userRoles` admit the caller does. The name moves with the candidate walk: the next candidate is granted only
+if `grants` names it too. Nothing is taken from the incoming key: each hop grants by its own declaration.
 
 **Rejected: writing the candidate into the incoming key's `grantedDeployment`** - that key is the caller's, or the
 alias pass's own record shared in process; it holds one url, the router's; a root request has no per-request key.
@@ -63,7 +65,8 @@ or the interceptors of the deployment it was granted (D3) gets that deployment's
 `READ` on it. This holds for the deciding pass and for the pass of a stored response request (D6), which goes
 through the candidate's interceptors too. From there the existing rule applies unchanged: the grant goes on for the
 deployment a pass acts for, and for no other. A granted alias mints the grant of its target, as any alias pass does.
-A decide request key, the first or a later one, gets nothing. One url in `grantedDeployment` stays enough: a key
+A decide request key, the first or a later one, gets no candidate's grant; behind an alias it keeps the grant of the
+router itself and the alias's name, as today. One url in `grantedDeployment` stays enough: a key
 serves the pass of one deployment and candidates are served one at a time, so the set of urls that
 alias-granted-deployment expected a router's grant to need is not needed.
 
@@ -76,9 +79,10 @@ alias with `userRoles`, those are the alias's: the candidate stands where the al
 call. The decision already holds that alias's name for the answer; for a granted candidate it is also the calling
 alias, taken from the decision and not from the incoming key, and it goes into the keys of D4 and into the key a
 granted alias mints for its target. When no such alias admitted the caller (the router was called directly, or
-through an alias without `userRoles`), those keys carry no alias name, and a deployment that is granted with no
-calling alias takes the limits of all the caller's roles, as a deployment without `userRoles` does. The `userRoles`
-of the granted candidate itself are not read (D2), an alias's included.
+through an alias without `userRoles`), the pass has no calling alias and those keys carry no alias name, and a
+deployment that is granted with no alias named takes the limits of all the caller's roles, as a deployment without
+`userRoles` does. An alias the key names that is gone since keeps today's rule, the deployment's own roles. The
+`userRoles` of the granted candidate itself are not read (D2), an alias's included.
 
 **Rejected: all the caller's roles in every case** - a role outside the alias's audience would widen or narrow what
 the alias's callers get, which alias-grant-as-shared-resource removed.
@@ -116,7 +120,8 @@ auto-share step of an interceptor chain), and a resource is named in two forms, 
 |---|---|---|---|
 | A candidate in `grants` that the caller's roles do not admit, a choice the caller steered included | skipped, reason `forbidden` | served | router-deployment "Granted candidates" |
 | A candidate in `grants` closed to per-request keys, the router called with one (behind an alias, or by an application) | skipped, reason `forbidden` | served | router-deployment "Granted candidates" |
-| An alias in `grants` whose `userRoles` do not admit the caller | skipped: `forbidden` when it is found, `unavailable` when its target is resolved | served; it grants its target | router-deployment "Granted candidates" |
+| An alias in `grants` whose `userRoles` do not admit the caller | skipped, reason `forbidden` | served; it grants its target | router-deployment "Granted candidates" |
+| An alias in `grants` without `userRoles` whose target the caller may not use | skipped: `forbidden` for a config target, `unavailable` for a resource target the caller cannot read | served; it grants its target | router-deployment "Granted candidates" |
 | Key minted while a granted candidate is served | no grant, no `aliasName` | `grantedDeployment`, `READ` on the url, and behind an alias with `userRoles` its `aliasName` | router-deployment "Grant of a candidate in the per-request key" |
 | Limits of a candidate in `grants`, router behind an alias with `userRoles` | the candidate's own rule | the caller's roles that the alias admits | router-deployment "Limits of a granted candidate" |
 | Limits of a candidate in `grants`, router called directly or behind an alias without `userRoles` | the candidate's own rule | all the caller's roles | router-deployment "Limits of a granted candidate" |
@@ -126,10 +131,13 @@ auto-share step of an interceptor chain), and a resource is named in two forms, 
 
 ## Effect per request
 
-None: no pass, body copy, Redis call or blob call is added. A candidate costs one lookup in the router's `grants`
-set. The key of a granted candidate holds one more `perRequestSharedResources` entry and up to two strings. A request
-for a stored response created through a router adds one config lookup of that router. Checked by the request counts
-the existing `RouterDecisionApiTest` cases assert.
+None on a routed call: no pass, body copy, Redis call or blob call is added. A candidate costs one lookup in the
+router's `grants` set, and the calling alias of a granted candidate is the one the pass already found for the
+router, so a stored alias is not read again. The key of a granted candidate holds one more
+`perRequestSharedResources` entry and up to two strings. A request for a stored response created through a router
+adds one config lookup of that router and, when it was created through a stored alias, one read of that alias
+through the resource cache. The request counts that the `RouterDecisionApiTest` cases assert show that no pass and
+no call to an origin is added; no test counts Redis or blob calls, so that part rests on the code.
 
 ## Risks / Trade-offs
 
@@ -141,6 +149,9 @@ the existing `RouterDecisionApiTest` cases assert.
   own `grants`.
 - A deployment closed to per-request keys and named in `grants` is served to every application that calls the
   router with a caller's key. To keep applications out, the router itself has to be closed to them.
+- A granted alias without `userRoles` is served whatever its target lets the caller do, a resource the caller cannot
+  read included: the alias then grants `READ` on it for the call. Both `grants` and the alias's `target` are written
+  by an admin.
 - `grants` and the router service's own configuration name the same deployments in two places. A name missing from
   `grants` shows only as a candidate skipped with `forbidden` in the decision record, and the next candidate serves.
 - For a candidate the caller may call anyway, naming it in `grants` changes which of the caller's roles count for
@@ -158,8 +169,12 @@ every node runs this version, and remove it before rolling back.
 
 ## Code map
 
+- The names are those of the branch of alias-granted-deployment, which this change is written on:
+  `ApiKeyData.java:isServedDeploymentGranted` and `DeploymentGrants.java:isGranted` with a config argument are not on
+  `development` yet.
 - Declaration: `Router.java:Decision`; `ConfigPostProcessor.java:validateDecision`; docs
-  `docs/dynamic-settings/routers.md` and `docs/open_api_core.yaml`.
+  `docs/dynamic-settings/routers.md`. `docs/open_api_core.yaml` is generated from `Router.java:Decision` by the
+  `generate_openai_spec` job of the PR.
 - The pass's grant: a field of `ProxyContext.java`, set for the current candidate where the four deciding
   controllers serve it (`ChatCompletionsController.java:serveCandidate`, `ResponsesController.java:serveCandidate`,
   `MessagesBaseController.java:serveCandidate`, `DeploymentPostController.java:handleDeployment`) from
@@ -167,7 +182,10 @@ every node runs this version, and remove it before rolling back.
   by `DeploymentService.java:isGranted`, which `DeploymentService.java:findDeployment`, `findStoredAlias` and the
   `accessibleByPerRequestKey` checks already call (`ChatCompletionsController.java:setupDeployment`,
   `ResponsesController.java`, `MessagesBaseController.java`, `DeploymentPostController.java:handleDeployment`). One check
-  does not call it yet: `AliasService.java:hasAccess` behind `AliasService.java:resolveUsableTarget`. A stored alias is
+  does not call it yet: `AliasService.java:hasAccess` behind `AliasService.java:resolveUsableTarget`; a granted alias
+  passes it whole, the read access to a resource target included (D3). `DeploymentPostController.java:handleDeployment`
+  is the only path of embeddings and re-enters itself per candidate, so the grant is set there per candidate too. A
+  stored alias is
   named encoded in its `name` and decoded in a verdict: compare both forms, as
   `ApiKeyData.java:isServedDeploymentGranted` does.
 - Key: `ApiKeyData.java:initFromContext` (the alias pass branch and the carry branch, which a decision stops today),
@@ -180,13 +198,18 @@ every node runs this version, and remove it before rolling back.
 - Limits: the alias the router was called through is `RouterDecisionFlow.java:aliasCalled`, kept in the field
   `RouterDecision.java:answerName` (`getAnswerName` falls back to the router's name and cannot be used).
   `DeploymentService.java:findCallingAlias` reads the incoming key's `aliasName`, which is right for a key's grant and
-  wrong for the pass's grant: an application reached through one alias may call the router. `findCallableDeployment`,
-  `ProxyContext.java:callingAlias`, `RateLimiter.java:getLimitByUser` (a granted deployment with no calling alias:
-  all the caller's roles, where today the deployment's own `userRoles` are read).
+  wrong for the pass's grant: an application reached through one alias may call the router. Only an alias with
+  `userRoles` becomes the calling alias of a granted candidate, and the `Alias` the pass found when it looked the
+  router up (`ProxyContext.java:callingAlias`) is kept for the candidates, so a stored alias is not read again.
+  `findCallableDeployment`, `RateLimiter.java:getLimitByUser` (a deployment granted with no alias named, by the pass
+  or by the key: all the caller's roles, where today the deployment's own `userRoles` are read; a named alias that
+  is gone since keeps the deployment's own).
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and
   `ResponsesController.java:rewriteResponseId` (`ResponseMapping.router`, written only where the pass has the
   decision), `AliasTargets.java:isRouterPath` and `AliasTargets.java:resolve` to find the router behind an alias,
-  `BackgroundJobService.java` (the poller looks the deployment up in the config without an access check).
+  `BackgroundJobService.java:poll` sends the `GET` with the job's key, so D6 has to hold for that key too: a `403`
+  there ends the job without its rows. `BackgroundJobService.java:processResult` looks the deployment up in the
+  config without an access check.
 - Not touched: `AutoShareDeploymentFn.java:apply` and `DeploymentService.java:toResourceDescriptor`, which check the
   read access to a resource (D7); `ConsentService.java:buildConsent`.
 - Tests: `RouterDecisionApiTest` with `dial-config/router-decision.json` and `router-decision-interceptors.json`

@@ -4,15 +4,35 @@
 
 ### Requirement: Granted candidates
 A router's `decision` object SHALL accept an optional `grants`, a list of deployment names (see Entries of grants).
-For a candidate that `grants` names Core SHALL NOT check the candidate's `userRoles` nor its
+For a config deployment or stored alias that `grants` names Core SHALL NOT check whether the caller may call it:
+neither its `userRoles`, nor what an alias without `userRoles` takes from its target, nor
 `features.accessibleByPerRequestKey`, whoever called the router and whatever made the router choose it. A candidate
 that `grants` does not name SHALL be checked as before.
 
 #### Scenario: Hidden model served
 - **WHEN** `routers.r-grant` declares `mode: decision` and `decision: {"grants": ["hidden-model"]}`, `hidden-model` has
-  `userRoles: []`, the router answers `{"candidates": ["hidden-model"]}`, and a caller who may call `r-grant` sends it
-  a chat completion
+  `userRoles: []`, the router answers `{"candidates": ["hidden-model"]}`, and a caller who may call `r-grant` sends
+  `POST /openai/deployments/r-grant/chat/completions`
 - **THEN** `hidden-model` serves the request, and the same caller gets `403` from `hidden-model` directly
+
+#### Scenario: Model named in the body
+- **WHEN** the same caller sends `POST /openai/v1/chat/completions` with `"model": "r-grant"`
+- **THEN** `hidden-model` serves the request
+
+#### Scenario: Embeddings
+- **WHEN** `r-grant` serves `openaiEmbeddings` and grants `hidden-embed`, an embedding model with `userRoles: []`, the
+  router answers `{"candidates": ["hidden-embed"]}`, and the caller sends `POST /openai/deployments/r-grant/embeddings`
+- **THEN** `hidden-embed` serves the request
+
+#### Scenario: Fallback past a granted candidate
+- **WHEN** `r-grant` answers `{"candidates": ["hidden-model", "private-model"]}`, the upstream of `hidden-model`
+  answers `503`, and the caller's roles do not admit `private-model`, which `grants` does not name
+- **THEN** nothing is sent to `private-model`: it is skipped with reason `forbidden`
+
+#### Scenario: Granted alias without userRoles
+- **WHEN** `grants` names `open-as-target`, an alias without `userRoles` that targets `hidden-model`, and the router
+  answers `{"candidates": ["open-as-target"]}`
+- **THEN** `hidden-model` serves the request, and the same caller gets `403` from `open-as-target` directly
 
 #### Scenario: Candidate the router does not grant
 - **WHEN** `r-grant` answers `{"candidates": ["private-model"]}`, `private-model` is not in its `grants` and the
@@ -49,9 +69,9 @@ that `grants` does not name SHALL be checked as before.
 - **THEN** the answer is `200` with the count of the target's origin
 
 ### Requirement: Entries of grants
-A `grants` entry SHALL name a config deployment or a stored alias, as a verdict names a candidate. An entry that
-names another resource SHALL grant nothing. Core SHALL reject a blank entry with `decision.grants holds deployment
-names`, and SHALL NOT check that a named deployment exists.
+An entry of `grants` SHALL grant the config deployment or the stored alias it names, by the name a verdict gives a
+candidate. An entry that names another resource SHALL grant nothing. Core SHALL reject a blank entry with
+`decision.grants holds deployment names`, and SHALL NOT check that a named deployment exists.
 
 #### Scenario: Blank entry rejected
 - **WHEN** the config declares `routers.r1` with `mode: decision` and `decision: {"grants": ["m1", " "]}`
@@ -75,8 +95,8 @@ names`, and SHALL NOT check that a named deployment exists.
 The per-request key Core sends to a granted candidate's origin, or to its interceptors, SHALL hold the right to call
 the candidate, as deployment-aliases "Grant of the target in the per-request key" states it for an alias's target:
 its url in `grantedDeployment`, with `READ` on it. The grant SHALL go on to calls back for the candidate and to no
-other deployment. The key a granted alias mints for its target pass SHALL hold the target's grant instead. A decide
-request key SHALL hold none.
+other deployment. A granted alias's key for its target pass SHALL hold the target's grant instead. A decide request
+key SHALL hold no candidate's grant.
 
 #### Scenario: Grant in the key of a granted model
 - **WHEN** `r-grant` grants and chooses the config model `hidden-model`
@@ -98,7 +118,12 @@ request key SHALL hold none.
   calls `hidden-model` with its per-request key
 - **THEN** that call answers `403`
 
-#### Scenario: Decide request key holds no grant
+#### Scenario: Fallback to a candidate the router does not grant
+- **WHEN** `r-grant` answers `{"candidates": ["hidden-model", "gpt-4"]}`, the upstream of `hidden-model` answers
+  `503`, and the caller may call `gpt-4`, which `grants` does not name
+- **THEN** `gpt-4` serves the request, and the per-request key it receives has no `grantedDeployment`
+
+#### Scenario: Decide request key holds no candidate's grant
 - **WHEN** the router, on receiving the decide request, or a second one after a granted candidate failed, calls
   `hidden-model`, which its `grants` names, with the decide request's `API-KEY`, and the caller's roles do not admit
   `hidden-model`
@@ -133,6 +158,10 @@ candidate is served SHALL carry that alias's name as `aliasName`, or none.
 - **THEN** the answer is `429`, and the key `hidden-model` receives has `grantedDeployment`
   `models/platform/hidden-model` and no `aliasName`
 
+#### Scenario: Model behind an alias without userRoles
+- **WHEN** the same caller calls `plain-front`, and `r-grant` grants and chooses `hidden-model`
+- **THEN** the answer is `429`
+
 ### Requirement: Stored response of a granted candidate
 Core SHALL serve the requests for a stored response (read, cancel, delete) that a granted candidate created in the
 router's pass to a caller who may call the alias or router the response was created through, as long as that
@@ -157,11 +186,13 @@ by this rule. The response's other rules SHALL apply unchanged.
 #### Scenario: Background response through the chain
 - **WHEN** a client sends `POST /openai/v1/responses` with `"model": "front"` and `"background": true`, `r-hidden`
   grants and chooses `hidden-alias`, and the client then polls `GET /openai/v1/responses/{id}`
-- **THEN** the create answers `200`, and each poll answers `200` with the job's status
+- **THEN** the create answers `200`, each poll answers `200` with the job's status, and when the job ends Core writes
+  the `hidden-model` row and the router row, as "Row of a decided background job" states
 
 #### Scenario: Candidate no longer granted
-- **WHEN** the config is reloaded without `hidden-model` in the `grants` of `r-grant`, and the client sends the `GET`
-  of "Read back" again
+- **WHEN** `r-plt` is stored under `/v1/routers/platform/` with `grants: ["hidden-model"]`, a client creates a
+  response through it with `"store": true`, an admin stores `r-plt` again without `hidden-model` in `grants`, and the
+  client sends `GET /openai/v1/responses/{id}`
 - **THEN** Core answers `403`
 
 #### Scenario: Candidate behind its own interceptors
