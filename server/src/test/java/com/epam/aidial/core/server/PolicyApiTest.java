@@ -569,11 +569,25 @@ public class PolicyApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @SneakyThrows
+    void testEveryPerShapeIsStoredAndReadBack() {
+        String head = "{\"priority\": 1, \"kind\": \"budget\", \"quantity\": \"cost\", \"object\": \"*\", \"cost\": {\"month\": 5}, ";
+        String[] shapes = {"[\"subject\"]", "[]", "[\"object\"]", "[\"subject\", \"object\"]"};
+        for (int i = 0; i < shapes.length; i++) {
+            verify(put(POLICIES + "shape-" + i, head + "\"per\": " + shapes[i] + "}"), 200);
+            Response response = get(POLICIES + "shape-" + i);
+            verify(response, 200);
+            assertEquals(shapes[i].replace(" ", ""), ProxyUtil.MAPPER.readTree(response.body()).get("per").toString());
+        }
+        verifyRejected(put(POLICIES + "shape-bad", head + "\"per\": [\"object\", \"subject\"]}"), 422, "is not supported");
+    }
+
+    @Test
     void testValuesOfLaterReleasesAreRejectedWithMessage() {
         String head = "{\"priority\": 1, \"kind\": \"budget\", \"quantity\": \"cost\", \"object\": \"*\", \"cost\": {\"month\": 5}, ";
 
-        verifyRejected(put(POLICIES + "m2-per", head + "\"per\": [\"subject\", \"model\"]}"), 422, "not supported yet");
-        verifyRejected(put(POLICIES + "m2-per-pool", head + "\"per\": [\"project\"]}"), 422, "not supported yet");
+        verifyRejected(put(POLICIES + "m2-per", head + "\"per\": [\"subject\", \"model\"]}"), 422, "is not supported");
+        verifyRejected(put(POLICIES + "m2-per-pool", head + "\"per\": [\"project\"]}"), 422, "is not supported");
         for (String field : new String[] {"attachedTo", "harness", "broker", "packages"}) {
             verifyRejected(put(POLICIES + "m2-" + field, head + "\"per\": [\"subject\"], \"" + field + "\": [\"x\"]}"), 422,
                     "'" + field + "' is not supported yet");

@@ -18417,6 +18417,12 @@ components:
           type: string
         object:
           $ref: "#/components/schemas/PolicyObjectSet"
+        per:
+          type: array
+          items:
+            type: string
+        slice:
+          type: string
     CacheBreakpoint:
       type: object
       properties:

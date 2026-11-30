@@ -1216,7 +1216,7 @@ public class GfLogStoreTest {
     }
 
     private static BudgetCheck paid(String costObject, String policyPath, String id, PolicyAssignment assignment) {
-        BudgetPayer payer = new BudgetPayer(costObject, new BudgetInstance(id, policyPath, new Policy(), assignment, List.of()), "user");
+        BudgetPayer payer = new BudgetPayer(costObject, new BudgetInstance(id, policyPath, new Policy(), assignment, List.of()), "user", null);
         return new BudgetCheck(SpendingLimitMode.SHADOW, costObject, BudgetCheck.Outcome.PAID, payer);
     }
 

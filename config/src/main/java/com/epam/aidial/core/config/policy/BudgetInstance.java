@@ -23,6 +23,13 @@ public record BudgetInstance(String id, String policyPath, Policy policy, Policy
     }
 
     /**
+     * Whether the budget keeps a counter per matched object: its policy's {@code per} has {@code object}.
+     */
+    public boolean isPerObject() {
+        return policy.getPer() != null && policy.getPer().contains(PolicyAssignmentValidator.OBJECT_PER);
+    }
+
+    /**
      * The path of the assignment that grants the budget, {@code <costObject>/<id>}, or {@code null} for a
      * self-applying policy. The assignment's own {@code id} field is optional, so the path is the instance's.
      */

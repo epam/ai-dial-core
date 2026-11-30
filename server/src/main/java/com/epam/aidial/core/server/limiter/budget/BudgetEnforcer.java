@@ -136,7 +136,7 @@ public class BudgetEnforcer {
                                                   BudgetCheck started, long timestamp, RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         ExtractedClaims claims = context.getExtractedClaims();
-        Future<Outcome> picked = pickPayer(candidates, costObject, claims.userId(), timestamp, schedule);
+        Future<Outcome> picked = pickPayer(candidates, resolveCoverageChain(context), costObject, claims.userId(), timestamp, schedule);
         if (isWithSpendCaps) {
             picked = picked.recover(error -> Future.failedFuture(candidates.stream().anyMatch(BudgetEnforcer::hasLimitedWindow)
                     ? new SpendReadException(error) : error));
@@ -245,11 +245,12 @@ public class BudgetEnforcer {
         String costObject = resolveCostObject(context);
         List<BudgetInstance> budgets = EffectiveBudgets.resolveInCostObject(context.getConfig().getCostObjectIndex(), costObject,
                 claims, Instant.ofEpochMilli(timestamp));
-        if (budgets.size() != 1 || !hasLimitedWindow(budgets.get(0))) {
+        // a budget kept per object has no one slice to report without a call
+        if (budgets.size() != 1 || budgets.get(0).isPerObject() || !hasLimitedWindow(budgets.get(0))) {
             return Future.succeededFuture(SpendCaps.EMPTY);
         }
         BudgetInstance budget = budgets.get(0);
-        return store.load(costObject, budget, claims.userId(), timestamp, schedule).map(usage -> toSpendCaps(budget, usage));
+        return store.load(costObject, budget, claims.userId(), null, timestamp, schedule).map(usage -> toSpendCaps(budget, usage));
     }
 
     private static List<BudgetInstance> resolveCandidates(ProxyContext context, String costObject, List<String> chain, Instant now,
@@ -321,19 +322,36 @@ public class BudgetEnforcer {
         for (BudgetInstance instance : EffectiveBudgets
                 .resolveAll(context.getConfig().getCostObjectIndex(), claims, Instant.ofEpochMilli(timestamp))) {
             String costObject = instance.id().substring(0, instance.id().indexOf('/'));
-            BudgetUsage usage = store.loadBlocking(costObject, instance, claims.userId(), timestamp, schedule);
-            BudgetStats budget = new BudgetStats();
-            budget.setCostObject(costObject);
-            budget.setPolicy(instance.policyPath());
-            String displayName = instance.policy().getDisplayName();
-            budget.setDisplayName(displayName == null || displayName.isBlank() ? instance.policyPath() : displayName);
-            budget.setPriority(instance.policy().getPriority());
-            budget.setObject(instance.policy().getObject());
-            budget.setDay(toStats(instance.policy().getCost().getDay(), usage.day(), usage.dayResetsAt(), schedule));
-            budget.setMonth(toStats(instance.policy().getCost().getMonth(), usage.month(), usage.monthResetsAt(), schedule));
-            stats.add(budget);
+            if (instance.isPerObject()) {
+                store.loadSlicesBlocking(costObject, instance, claims.userId(), instance.covered().names(), timestamp, schedule)
+                        .forEach((object, usage) -> stats.add(toBudgetStats(costObject, instance, object, usage, schedule)));
+            } else {
+                stats.add(toBudgetStats(costObject, instance, null,
+                        store.loadBlocking(costObject, instance, claims.userId(), null, timestamp, schedule), schedule));
+            }
         }
         return new BudgetReport(resolveCostObject(context), stats);
+    }
+
+    /**
+     * @param slice the object of the slice of a budget kept per object, {@code null} for the other shapes
+     */
+    private static BudgetStats toBudgetStats(String costObject, BudgetInstance instance, @Nullable String slice, BudgetUsage usage,
+                                             RateLimitSchedule schedule) {
+        BudgetStats budget = new BudgetStats();
+        budget.setCostObject(costObject);
+        budget.setPolicy(instance.policyPath());
+        String displayName = instance.policy().getDisplayName();
+        budget.setDisplayName(displayName == null || displayName.isBlank() ? instance.policyPath() : displayName);
+        budget.setPriority(instance.policy().getPriority());
+        budget.setObject(instance.policy().getObject());
+        if (slice != null) {
+            budget.setPer(instance.policy().getPer());
+            budget.setSlice(slice);
+        }
+        budget.setDay(toStats(instance.policy().getCost().getDay(), usage.day(), usage.dayResetsAt(), schedule));
+        budget.setMonth(toStats(instance.policy().getCost().getMonth(), usage.month(), usage.monthResetsAt(), schedule));
+        return budget;
     }
 
     /**
@@ -355,20 +373,20 @@ public class BudgetEnforcer {
      * Adds the cost to the payer's row for the model, in full even when it takes the budget over its limit.
      */
     public Future<Void> charge(BudgetPayer payer, String model, BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
-        return store.charge(payer.costObject(), payer.instance(), payer.userId(), model, cost, timestamp, schedule);
+        return store.charge(payer.costObject(), payer.instance(), payer.userId(), payer.object(), model, cost, timestamp, schedule);
     }
 
     /**
      * Loads the candidates in order until one can pay, so a later one is not read once an earlier one pays.
      */
-    private Future<Outcome> pickPayer(List<BudgetInstance> candidates, String costObject, String userId,
+    private Future<Outcome> pickPayer(List<BudgetInstance> candidates, List<String> chain, String costObject, String userId,
                                       long timestamp, RateLimitSchedule schedule) {
         Future<Outcome> result = Future.succeededFuture(new Outcome(null, null, Long.MAX_VALUE, null));
         for (BudgetInstance instance : candidates) {
             result = result.compose(previous -> previous.payer != null
                     ? Future.succeededFuture(previous)
-                    : store.load(costObject, instance, userId, timestamp, schedule)
-                            .map(usage -> next(previous, instance, usage, costObject, userId)));
+                    : store.load(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain), timestamp, schedule)
+                            .map(usage -> next(previous, instance, chain, usage, costObject, userId)));
         }
         return result;
     }
@@ -378,11 +396,12 @@ public class BudgetEnforcer {
      * that pays again first so far; a later candidate takes its place only when it resets strictly earlier, so a
      * tie keeps the earlier one.
      */
-    private static Outcome next(Outcome previous, BudgetInstance instance, BudgetUsage usage, String costObject, String userId) {
+    private static Outcome next(Outcome previous, BudgetInstance instance, List<String> chain, BudgetUsage usage, String costObject,
+                                String userId) {
         boolean dayDry = isDry(usage.day(), instance.policy().getCost().getDay());
         boolean monthDry = isDry(usage.month(), instance.policy().getCost().getMonth());
         if (!dayDry && !monthDry) {
-            return new Outcome(new BudgetPayer(costObject, instance, userId), usage, 0, null);
+            return new Outcome(new BudgetPayer(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain)), usage, 0, null);
         }
         // the budget pays again once every window that is dry has reset, which is the cap SpendCaps reports for it
         long resetAt = Math.max(dayDry ? usage.dayResetsAt() : 0, monthDry ? usage.monthResetsAt() : 0);

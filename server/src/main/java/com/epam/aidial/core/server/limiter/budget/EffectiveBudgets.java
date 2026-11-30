@@ -140,6 +140,14 @@ public class EffectiveBudgets {
     }
 
     /**
+     * The name of the chain that covers the call for the budget, the slice of a budget kept per object: the first name
+     * the budget's object set contains, or the model, the last name, for {@code "*"}. The budget must cover the call.
+     */
+    public String resolveMatchedObject(BudgetInstance instance, List<String> chain) {
+        return instance.covered().isAll() ? chain.get(chain.size() - 1) : chain.get(instance.covered().indexOfFirstCovered(chain));
+    }
+
+    /**
      * Whether the budget covers any name of the call's coverage chain.
      */
     public boolean isCovered(BudgetInstance instance, List<String> chain) {

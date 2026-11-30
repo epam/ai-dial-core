@@ -439,6 +439,36 @@ class EffectiveBudgetsTest {
         assertEquals(3, EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("gpt"), NOW, true).size());
     }
 
+    @Test
+    void testMatchedObjectIsTheAliasForTierPackages() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("weak", "medium", "strong")));
+
+        assertEquals("strong", EffectiveBudgets.resolveMatchedObject(instance, ROUTED));
+    }
+
+    @Test
+    void testMatchedObjectIsTheModelForModelLists() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("m", "m2")));
+
+        assertEquals("m", EffectiveBudgets.resolveMatchedObject(instance, List.of("m")));
+    }
+
+    @Test
+    void testMatchedObjectIsTheModelForEveryDeployment() {
+        assertEquals("m", EffectiveBudgets.resolveMatchedObject(instanceCovering(PolicyObjectSet.all()), ROUTED));
+    }
+
+    @Test
+    void testMatchedObjectIsTheEarliestNameOfTheChain() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("strong", "m")));
+
+        assertEquals("strong", EffectiveBudgets.resolveMatchedObject(instance, ROUTED));
+    }
+
+    private static BudgetInstance instanceCovering(PolicyObjectSet object) {
+        return new BudgetInstance("projA/a", "p", policy(10, object), null, List.of(), object);
+    }
+
     private static PolicyPackage engineering() {
         PolicyPackage engineering = new PolicyPackage();
         engineering.setDeployments(List.of("weak", "medium", "strong"));

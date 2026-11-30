@@ -4,6 +4,8 @@ import com.epam.aidial.core.config.policy.PolicyObjectSet;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
+import java.util.List;
+
 /**
  * The caller's spend against one budget that applies to them in a cost object; a cost object can hold several. A window without a limit
  * carries the unlimited sentinel in its {@code total}.
@@ -20,6 +22,12 @@ public class BudgetStats {
     private Integer priority;
     /** The models the budget's policy covers: {@code "*"} or the sorted deployment names, as the policy API returns them. */
     private PolicyObjectSet object;
+    /** The policy's {@code per}, for an entry that reports one object slice; absent otherwise. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private List<String> per;
+    /** The object the entry's spend is counted for, set with {@code per}; absent otherwise. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String slice;
     private CostItemLimitStats day;
     private CostItemLimitStats month;
 }
