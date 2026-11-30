@@ -298,6 +298,66 @@ class EffectiveBudgetsTest {
         assertTrue(EffectiveBudgets.resolveInCostObject(index, "projZ", user("alice"), NOW).isEmpty());
     }
 
+    @Test
+    void testKeyCallerIsReachedByKeyRules() {
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/edu-app"), false);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.CONTAIN, "imf"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.REGEX, "keys/platform/imf-.*"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.TRUE), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.FALSE), false);
+    }
+
+    @Test
+    void testKeyCallerIsReachedByItsRoles() {
+        assertKeyMatched(rule("roles", PolicySubjectRule.Function.CONTAIN, "imf-apps"), true);
+        assertKeyMatched(rule("roles", PolicySubjectRule.Function.EQUAL, "staff"), false);
+    }
+
+    @Test
+    void testKeyCallerIsNotReachedByClaimRules() {
+        assertKeyMatched(rule("sub", PolicySubjectRule.Function.TRUE), false);
+        assertKeyMatched(rule("email", PolicySubjectRule.Function.TRUE), false);
+        assertKeyMatched(rule("project", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"), false);
+    }
+
+    @Test
+    void testJwtCallerIsNotReachedByKeyRules() {
+        ObjectNode claims = ProxyUtil.MAPPER.createObjectNode().put("sub", "alice").put("key", "keys/platform/imf-app");
+        ExtractedClaims alice = new ExtractedClaims("alice", List.of("staff"), "hash", claims, COST_OBJECT, "alice", null);
+        Map<String, Policy> policies = Map.of("p", policy(1, PolicyObjectSet.all()));
+
+        for (PolicySubjectRule keyRule : List.of(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"),
+                rule("key", PolicySubjectRule.Function.TRUE))) {
+            Map<String, PolicyAssignment> assignments = Map.of("projA/g1", assignment("p", null, List.of(keyRule)));
+            assertTrue(resolve(policies, assignments, alice, "gpt").isEmpty(), keyRule.toString());
+        }
+    }
+
+    @Test
+    void testKeyCallerFindsItsHeldBudget() {
+        Map<String, Policy> policies = Map.of("p", costPolicy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/key:imf-app", assignment("p", null, equal("key", "keys/platform/imf-app")));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertEquals("projA/key:imf-app", EffectiveBudgets.findHeldByCaller(index, COST_OBJECT, "projA/key:imf-app", imfKey(), NOW, true).id());
+        assertNull(EffectiveBudgets.findHeldByCaller(index, COST_OBJECT, "projA/key:imf-app",
+                BudgetCaller.ofKey("keys/platform/edu-app", List.of()), NOW, true));
+    }
+
+    private void assertKeyMatched(PolicySubjectRule rule, boolean expected) {
+        Map<String, Policy> policies = Map.of("p", policy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of("projA/g1", assignment("p", null, List.of(rule)));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertEquals(expected, !EffectiveBudgets.resolveForCaller(index, COST_OBJECT, imfKey(), List.of("gpt"), NOW, true).isEmpty(), rule.toString());
+    }
+
+    private static BudgetCaller imfKey() {
+        return BudgetCaller.ofKey("keys/platform/imf-app", List.of("imf-apps"));
+    }
+
     private void assertMatched(PolicySubjectRule rule, boolean expected) {
         assertMatchedAny(List.of(rule), expected);
     }

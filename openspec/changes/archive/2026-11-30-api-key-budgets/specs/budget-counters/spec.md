@@ -3,18 +3,17 @@
 ## ADDED Requirements
 
 ### Requirement: A key's counter rows
-For a key caller, the per-key folder of the counter rows of `["subject"]` and `["subject", "object"]` budgets SHALL
-be `key:<key id>`, one path element, and the pool and object shapes SHALL use `_` as for users. A JWT user's id SHALL
-NOT share a row with a key, even when it is spelled `key:<key id>`.
+For the key `keys/platform/<name>`, the per-key folder of the counter rows of `["subject"]` and
+`["subject", "object"]` budgets SHALL be `key:<name>`, and the pool and object shapes SHALL use `_` as for users. A
+JWT user's id SHALL NOT share a row with a key, even when it is spelled `key:<name>`.
 
 #### Scenario: Subject-shape row of a bound key
 - **WHEN** key `keys/platform/imf-app`, bound to a `["subject"]` policy in `IMF`, is charged for a call to model `m`
-- **THEN** the row is at `IMF/budgets/key:imf-app/<per-key>/m/costs`, where `<per-key>` is the one path element
-  `key:keys/platform/imf-app`, its `/` percent-encoded
+- **THEN** the row is at `IMF/budgets/key:imf-app/key:imf-app/m/costs`
 
 #### Scenario: User spelled like a key
-- **WHEN** a JWT user whose id is `key:keys/platform/imf-app` and key `keys/platform/imf-app` are charged to the same
-  `["subject"]` budget
+- **WHEN** a JWT user whose id is `key:imf-app` and key `keys/platform/imf-app` are charged to the same `["subject"]`
+  budget
 - **THEN** they do not share a row
 
 ### Requirement: Rows of a key binding are kept
@@ -33,7 +32,7 @@ The sweep SHALL treat a budget instance `<costObject>/key:<name>` as live while 
 
 ### Requirement: Shadow rejections name the user
 In `shadow` mode a call that `enforce` would reject SHALL be logged with its reason, user, cost object and model. For
-a key caller the log SHALL name the key id, or the key's project when it has no id, in place of the user.
+a key caller the log SHALL name the key id in place of the user.
 
 #### Scenario: Would-be rejection
 - **WHEN** a JWT caller has no budget that can pay in `shadow` mode

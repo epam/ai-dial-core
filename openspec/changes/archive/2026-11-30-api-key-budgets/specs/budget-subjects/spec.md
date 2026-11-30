@@ -39,7 +39,8 @@ key's `role` and `roles`. A rule on any other source, `TRUE` included, SHALL NOT
   `[{"source": "roles", "function": "CONTAIN", "targets": ["imf-apps"]}]`, unbound key `keys/platform/imf-app` of
   project `IMF` has `roles` `["imf-apps"]`, and alice, whose token carries `IMF` and the role `imf-apps`, holds no
   other budget
-- **THEN** the key's call to a covered model and alice's are both charged to that budget, each to its own row
+- **THEN** the key's call to a covered model and alice's are both charged to that budget, the key's to its
+  `key:imf-app` row
 
 #### Scenario: Claim rule does not reach a key
 - **WHEN** `spendingLimits.mode` is `shadow`, the only budget of `IMF` has the subject

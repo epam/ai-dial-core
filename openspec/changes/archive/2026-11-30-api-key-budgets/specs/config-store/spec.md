@@ -47,6 +47,38 @@ naming the id.
 
 ## MODIFIED Requirements
 
+### Requirement: Batch dependency order
+Core SHALL process a batch in kind order `Settings`, `Schema`/`CatalogSchema`, `Plugin`, `Translator`,
+`Interceptor`, `Router`, `Role`, `Route`, `Model`, `ToolSet`, `Application`, `Package`, `Policy`, `Key`,
+`PolicyAssignment`
+(input order within a kind), report results in that order, and resolve each entry's references against the merged
+config plus the batch's earlier accepted entries.
+
+#### Scenario: Model before its interceptor in the input
+- **WHEN** a batch lists a `Model` referencing interceptor `i1` before the `Interceptor` `interceptors/platform/i1`
+- **THEN** both entries are accepted
+
+#### Scenario: Plugin reported before the translator
+- **WHEN** a batch lists a `Translator` before a `Plugin`
+- **THEN** the results list the `Plugin` entry first
+
+#### Scenario: Router applied with its in-batch translator
+- **WHEN** an admin applies, in this input order, a `Model`, then a `Router` `routers/platform/r-batch` with
+  `{"baseUrl": "http://localhost:4848", "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {"mode":
+  "translator", "translator": "t-batch"}}}`, then the `Translator` `translators/platform/t-batch` converting
+  `anthropicMessages` to `openaiChatCompletions`
+- **THEN** Core answers `200` with all `APPLIED`, results ordered translator, router, model, and
+  `GET /v1/routers/platform/r-batch` answers `200`
+
+#### Scenario: Policy before its package in the input
+- **WHEN** a batch lists a `Policy` with `object` `"@engineering"` before the `Package` `packages/platform/engineering`
+- **THEN** both entries are accepted and the results list the `Package` entry first
+
+#### Scenario: Key before the policy it is bound to in the input
+- **WHEN** a batch lists a `Key` with `"budget": {"policy": "IMF/apps", "costObject": "IMF"}` before the `Policy`
+  `policies/platform/IMF/apps`
+- **THEN** both entries are `APPLIED`, and the results list the `Policy` entry first
+
 ### Requirement: Key migration naming
 Core SHALL migrate a file key to blob name `<name>` when the key has `"id": "keys/platform/<name>"`, else to
 `<project lowercased>-<first 12 hex of sha256(secret)>`, or the hash alone when the project does not match the

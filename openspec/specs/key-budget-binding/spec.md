@@ -1,11 +1,10 @@
-# key-budget-binding Specification Delta
+# key-budget-binding Specification
 
 ## Purpose
-
 How an API key is bound to the one budget that pays its calls: the key's `budget` field, its checks on every write
 path, the assignment Core derives from it, the mode rules and boot guard, and the counter copy for migration.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Budget field on the key
 A key record SHALL accept `budget`, `{"policy": "<policy path>", "costObject": "<cost object>"}`, on `PUT
@@ -78,6 +77,7 @@ to a withdrawn budget, with a warning naming the key, and SHALL NOT fail the loa
 ### Requirement: Budget required by mode
 When `spendingLimits.mode` is `shadow` or `enforce`, a key write without `budget`, by `PUT` or manifest, SHALL be
 answered `400` and write nothing. In `off`, `budget` SHALL be optional; when present it SHALL be checked and stored.
+A file migration moves a key as it is and SHALL NOT need a `budget`.
 
 #### Scenario: Key without a budget in enforce
 - **WHEN** `spendingLimits.mode` is `enforce` and an admin sends `PUT /v1/keys/platform/new-app` without `budget`
@@ -87,13 +87,18 @@ answered `400` and write nothing. In `off`, `budget` SHALL be optional; when pre
 - **WHEN** `spendingLimits.mode` is `off` and an admin writes a key bound to `IMF/nope`, which does not exist
 - **THEN** Core answers `422`
 
+#### Scenario: Migration of an unbound key in shadow
+- **WHEN** `spendingLimits.mode` is `shadow` and an admin migrates `{"types": ["keys"]}` with a file key without
+  `budget`
+- **THEN** the key's result is `migrated`
+
 #### Scenario: No binding in off
 - **WHEN** `spendingLimits.mode` is `off` and an admin writes a key without `budget`
 - **THEN** Core answers `200`
 
 ### Requirement: Unbound keys at boot and reload
-A key is unbound when it has no `budget` or no id; a file key whose id a blob key holds, as after its migration, is
-not counted. In `shadow`, each rebuild SHALL log a warning listing the unbound keys. In `enforce`, Core SHALL NOT start while a key is unbound; a reload or settings write that would make the mode
+A key is unbound when it has no `budget` or no id; a file key whose secret a blob key also holds, as after its
+migration, is not counted. In `shadow`, each rebuild SHALL log a warning listing the unbound keys. In `enforce`, Core SHALL NOT start while a key is unbound; a reload or settings write that would make the mode
 `enforce` with an unbound key SHALL keep the last good config, a settings `PUT` answering `409` naming a key.
 
 #### Scenario: Shadow lists unbound keys

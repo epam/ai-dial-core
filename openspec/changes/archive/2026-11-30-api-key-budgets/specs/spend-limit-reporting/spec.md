@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Budgets decide the caps in enforce mode
-When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. For an API key caller of those routes, Core SHALL take them from the key's bound budget in the same way. A caller of anything else SHALL get no caps. Other modes keep the role limit.
+When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. An API key gets them from its bound budget. A caller of anything else SHALL get no caps. Other modes keep the role limit.
 
 #### Scenario: Project budget reported on Messages
 - **WHEN** a caller whose token carries project `projA` has one budget in `projA` with a day amount of $10 and $8.20

@@ -79,6 +79,51 @@ public class PolicyApiTest extends ResourceBaseTest {
         assertTrue(response.body().contains(message), () -> "Expected '" + message + "' in: " + response.body());
     }
 
+    private static final String KEY_RULE = """
+            [ { "source": "key", "function": "EQUAL", "targets": ["keys/platform/imf-app"] } ]""";
+
+    @Test
+    void testAssignmentNamingKeyIsRefused() {
+        verify(put(POLICIES + "keyrule-grant", GRANT_POLICY), 200);
+
+        verifyRejected(put(ASSIGNMENTS + "keyrule-a/a1", assignment("keyrule-grant", KEY_RULE, "keyrule-a")), 422, "'budget' field");
+        verify(get(ASSIGNMENTS + "keyrule-a/a1"), 404);
+    }
+
+    @Test
+    @SneakyThrows
+    void testManifestPolicyWithKeyRuleIsRefused() {
+        String body = """
+                { "manifests": [
+                  { "kind": "Policy", "name": "policies/platform/keyrule-apply", "spec": %s }
+                ] }
+                """.formatted(policy(10, "\"*\"", "\"subject\": [ { \"source\": \"key\", \"function\": \"TRUE\" } ], "
+                + "\"costObject\": \"keyrule-b\""));
+
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+
+        verify(response, 422);
+        JsonNode result = json(response).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText());
+        assertTrue(result.get("error").asText().contains("'budget' field"), result.toString());
+        verify(get(POLICIES + "keyrule-apply"), 404);
+    }
+
+    @Test
+    void testReservedAssignmentIdIsRefused() {
+        verify(put(POLICIES + "keyid-grant", GRANT_POLICY), 200);
+
+        verifyRejected(put(ASSIGNMENTS + "keyid-a/key:imf-app", assignment("keyid-grant", ALICE, "keyid-a")), 422, "reserved");
+    }
+
+    @Test
+    void testRoleRuleIsAccepted() {
+        verify(put(POLICIES + "rolerule-grant", GRANT_POLICY), 200);
+
+        verify(put(ASSIGNMENTS + "rolerule-a/a1", assignment("rolerule-grant", """
+                [ { "source": "roles", "function": "CONTAIN", "targets": ["imf-apps"] } ]""", "rolerule-a")), 200);
+    }
+
     @Test
     void testRecordsAreCreatedReadUpdatedAndDeleted() {
         Response created = put(POLICIES + "crud-grant", GRANT_POLICY);

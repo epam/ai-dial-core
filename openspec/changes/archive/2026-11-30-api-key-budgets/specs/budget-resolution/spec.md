@@ -34,8 +34,9 @@ not cover the call, and 429 `budget_exhausted` when it is used up.
 - **THEN** no budget counter is read or charged for the key's calls
 
 ### Requirement: Unbound key walked in shadow
-In `shadow`, an unbound key's calls SHALL be checked against the budgets of the key's `project` whose subject reaches
-the key, with the priority walk, and logged and metered like a JWT caller's. In `off` no key call SHALL be checked.
+In `shadow`, the calls of a key with an id and no `budget` SHALL be checked against the budgets of the key's `project`
+whose subject reaches the key, with the priority walk, and logged and metered like a JWT caller's. A key without an id
+and, in `off`, every key SHALL NOT be checked.
 
 #### Scenario: Unbound key with a role budget
 - **WHEN** `spendingLimits.mode` is `shadow`, key `keys/platform/edu-app` of project `EDU` has no `budget` and holds

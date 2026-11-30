@@ -3,10 +3,10 @@
 ## MODIFIED Requirements
 
 ### Requirement: Spending limits in the analytics row
-When Core checks the limits of a JWT caller's call to a model, or of an API key caller's call to a model that budgets
-check, it SHALL write, in that model's row, right after
+When Core checks the limits of a call to a model by a JWT caller, or by an API key that budgets check, it SHALL
+write, in that model's row, right after
 `project`, a `spending_limits` object with `mode` (`off`, `shadow` or `enforce`). In `shadow` and `enforce` it SHALL
-also carry `cost_object` (the effective cost object the call is charged to) and `outcome`: `paid` when a budget pays,
+also carry `cost_object` (the cost object the call is charged to) and `outcome`: `paid` when a budget pays,
 `no_budget` when the budget check refuses with a 403 code, or `exhausted` when the budget that would pay is used up.
 
 #### Scenario: Enforce mode

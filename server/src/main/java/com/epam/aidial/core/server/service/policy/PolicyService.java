@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.service.policy;
 
+import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KeyBudget;
+import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
@@ -145,6 +148,32 @@ public class PolicyService {
     }
 
     /**
+     * Checks that a key can be bound to the budget: its name can be part of the instance id, and the policy exists
+     * and can pay for a key. Answers 422 otherwise.
+     *
+     * @return the bound policy
+     */
+    public Policy checkBinding(String keyId, KeyBudget budget) {
+        Key probe = new Key();
+        probe.setId(keyId);
+        probe.setBudget(budget);
+        if (CostObjectIndex.resolveKeyInstanceId(probe) == null) {
+            throw unprocessable("Key '" + keyId + "' cannot be bound: its name must be one path element without %");
+        }
+        try {
+            describe(ResourceTypes.POLICY, budget.getPolicy());
+        } catch (HttpException e) {
+            throw unprocessable("budget.policy '" + budget.getPolicy() + "' is not a valid policy path: " + e.getMessage());
+        }
+        Policy policy = findPolicy(budget.getPolicy());
+        if (policy == null) {
+            throw unprocessable("Policy '" + budget.getPolicy() + "' does not exist");
+        }
+        reject(CostObjectIndex.resolveBindingProblem(budget, policy));
+        return policy;
+    }
+
+    /**
      * Checks a policy against the stored records and those staged, without writing it.
      */
     public void validatePolicy(String path, Policy policy) {
@@ -215,6 +244,7 @@ public class PolicyService {
 
     private void checkAssignment(String path, PolicyAssignment assignment, @Nullable PolicyAssignment previous) {
         requireIdMatches(assignment.getId(), path);
+        reject(PolicyAssignmentValidator.validateAssignmentPath(path));
         reject(PolicyAssignmentValidator.validateAssignment(assignment));
         String folder = folderOf(path);
         if (assignment.getCostObject() != null) {

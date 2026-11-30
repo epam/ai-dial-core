@@ -28,7 +28,7 @@ budget, so key calls are paid, capped and reported like user calls, and the role
 - **Mode scoping.** `budget` is required on a key write in `shadow` and `enforce` (400 without it) and optional in
   `off`, where a binding is still checked and stored. In `shadow` each rebuild logs the unbound keys. In `enforce`
   Core does not start, and does not take a config, while a key is unbound.
-- **Counters.** A key's per-key folder is `key:<key id>`. A rebuild counts a bound key as a live assignment, so the
+- **Counters.** A key's per-key folder is `key:<name>`, for the key `keys/platform/<name>`. A rebuild counts a bound key as a live assignment, so the
   sweep keeps its rows. `PUT /v1/keys/...?copyCounters=true` copies the key's current day and month spend from its
   role cost records into the bound budget's rows, so this period's spend stays counted.
 - **Role cost limit.** In `enforce` the role `costLimit` is not read for key callers, and the spend caps of the
@@ -48,12 +48,13 @@ the key's identity for role limits and the unbound walk).
 ### Modified Capabilities
 - `budget-resolution`: the payer of a key caller's call (bound budget, unbound walk in `shadow`), `budget_mismatch`,
   and the key's cost object.
-- `budget-counters`: the `key:<key id>` rows, the sweep for bound keys, shadow rejections naming the key, and the
+- `budget-counters`: the `key:<name>` rows, the sweep for bound keys, shadow rejections naming the key, and the
   role `costLimit` for keys in `enforce`.
 - `spending-refusals`: the 403 and 400 refusals for key callers.
 - `spend-limit-reporting`: spend caps of key callers in `enforce` come from the bound budget.
 - `analytics-log`: `spending_limits` on a key caller's row.
-- `config-store`: the canonical key id, the file key's `id` field, and key migration naming.
+- `config-store`: the canonical key id, the file key's `id` field, key migration naming, and `Key` after `Policy` in a
+  manifest batch.
 
 ## Impact
 

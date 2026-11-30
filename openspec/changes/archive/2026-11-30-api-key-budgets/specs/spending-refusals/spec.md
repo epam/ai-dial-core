@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: No budget refused with 403
-With `spendingLimits.mode` `enforce`, when no budget can pay for a JWT caller's call to a model that is not translated (none of the cost object covers it, the indicated one is not held, or nothing is indicated or defaulted and the walk is off), or for an API key caller's call whose bound budget is withdrawn, on any route but `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, Core SHALL refuse it before contacting the upstream with 403, `error.code` `no_budget` and no `retry-after`.
+With `spendingLimits.mode` `enforce`, when no budget can pay for a JWT caller's call to a model that is not translated (none of the cost object covers it, the indicated one is not held, or nothing is indicated or defaulted and the walk is off), or a key's bound budget is withdrawn, on any route but `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, Core SHALL refuse it before contacting the upstream with 403, `error.code` `no_budget` and no `retry-after`.
 
 #### Scenario: No budget on chat completions
 - **WHEN** a caller whose token carries project `projA` has a budget in `projA` only for another model and sends a

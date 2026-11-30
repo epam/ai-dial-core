@@ -69,10 +69,10 @@ issue's "bound to exactly one budget" requires. A role budget reaches a key only
 used up, so its spend would no longer be bounded by its one budget.
 
 ### D6. Unbound keys: walked in `shadow`, never in `enforce`
-An unbound key (no `budget`, or no `id`) is walked in `shadow` over its `project`, with `key` and `roles` rules, and
-metered like a JWT caller, so an admin sees what budgets would charge before binding. In `off` no key is checked. In
-`enforce` an unbound key cannot exist: key writes need `budget` (400), and the boot guard (D10) refuses a config with
-one.
+An unbound key with an id is walked in `shadow` over its `project`, with `key` and `roles` rules, and metered like a
+JWT caller, so an admin sees what budgets would charge before binding. A key without an id has no counter row to
+charge, so budgets never check it. In `off` no key is checked. In `enforce` an unbound key cannot exist: key writes
+need `budget` (400), and the boot guard (D10) refuses a config with one.
 **Rejected: not checking unbound keys in `shadow`** - the shadow period is meant to show the spend that `enforce`
 would see, and role budgets would reach no one.
 
@@ -85,8 +85,8 @@ even with spending limits off.
 ### D8. A withdrawn binding refuses; a policy delete does not look at keys
 `deletePolicy` keeps refusing while stored assignments reference the policy, and ignores bindings. When the index
 build finds a binding whose policy is missing or no longer bindable (it pins a subject, another cost object, or is
-not a cost budget), it adds the instance marked withdrawn, and `BudgetEnforcer` answers 403 `no_budget` with
-`Budget <id> bound to this key is withdrawn`. The key keeps authenticating.
+not a cost budget), it adds no instance. `BudgetEnforcer` finds the key bound but its instance missing, and answers
+403 `no_budget` with `Budget <id> bound to this key is withdrawn`. The key keeps authenticating.
 **Rejected: refuse the policy delete while keys are bound** - the issue requires that withdrawing a budget refuses
 the key's calls and keeps the key.
 
@@ -98,10 +98,13 @@ so a rebind or withdrawal applies to the next call of a running chain.
 `budgetIndication` note in `ApiKeyData`).
 
 ### D10. The `enforce` boot guard runs where the merged config is accepted
-On each full rebuild `MergedConfigStore` computes the unbound keys (D6, D7; a file key whose id a blob key holds is
-not counted). In `shadow` it logs them. In `enforce` it refuses the candidate config: at startup Core does not start,
-and later the last good config stays, with an error log. A settings `PUT` that sets `enforce` runs the same check
-first and answers 409 naming a key, so the admin is not left with a written blob that no pod accepts.
+On each full rebuild `MergedConfigStore` computes the unbound keys (D6, D7; a file key whose secret a blob key also
+holds, as after its migration, is not counted: `ApiKeyStore` lets the blob key win the secret). In `shadow` it logs
+them. In `enforce` it refuses the candidate config before the keys reach `ApiKeyStore`: the settings overlay now
+runs before the semantic pass, which reads none of its fields, so the mode is known in time. At startup Core does not
+start, and later the last good config stays, with an error log. A settings `PUT`, and a `Settings` manifest, that
+set `enforce` run the same check first and are refused (409, or a failed entry) naming a key, so the admin is not
+left with a written blob that no pod accepts.
 **Rejected: refuse at the first call of an unbound key** - the issue asks for a boot guard, and a refusal at call
 time would surface only in production traffic.
 
@@ -124,9 +127,24 @@ limits at once would refuse a key on whichever is smaller.
 `EffectiveBudgets` matches a `BudgetCaller`, either a JWT caller (claims) or a key caller (key id, merged roles). For
 a JWT caller, `key` rules are dropped before `RuleMatcher`, so a claim named `key` never meets them. For a key
 caller only `key` rules (matched on the id) and `roles` rules are kept, and an empty remainder matches nothing.
-`BudgetCaller.subjectId()` is the counter per-key: the JWT user id, or `key:<id>`. `BudgetCounterStore.resolvePerKey`
-stores a JWT id starting with `key:` with its first character percent-encoded once more, as it does for `_`.
+`BudgetCaller.resolveSubjectId()` is the counter per-key: the JWT user id, or `key:<name>` for `keys/platform/<name>`,
+since a path element cannot hold `/`, even percent-encoded. A JWT id starting with `key:` is stored with that prefix
+percent-encoded once more, colon included (`%6Bey%3A`), as `BudgetCounterStore` stores `_`; an element with a bare
+colon after a `%` does not parse.
 **Rejected: a synthetic claims map for keys** - a JWT could forge a `key` claim.
+
+### D14. `Key` comes after `Policy` in a manifest batch
+A key's binding names a policy, so the batch order moves `Key` after `Policy` (and before `PolicyAssignment`): a bulk
+apply of new policies and the keys bound to them succeeds in one batch. Nothing else references a key.
+**Rejected: keep the order and require two batches** - the bulk script of #2361 writes both, and a batch that fails on
+its own order is a trap.
+
+### D15. A file migration moves a key as it is
+`ConfigApplyService.applyEntries` and `ConfigValidationService` take a flag that the migration clears, so a file key
+without `budget` migrates in `shadow` and `enforce`. The key already exists unbound; migrating it changes where it is
+stored, not whether it is bound, and `shadow` keeps listing it.
+**Rejected: refuse to migrate unbound keys in shadow and enforce** - an operator would have to bind every key in the
+file before moving any of them to the API.
 
 ## Differences from today
 
@@ -143,16 +161,19 @@ stores a JWT id starting with `key:` with its first character percent-encoded on
 | `spending_limits` on a key call's row | never | in `shadow` / `enforce` | analytics-log: Rows without spending limits |
 | File key `id`, `budget` / key `PUT` with `id` | unknown field (load fails) / ignored | checked | config-store: Canonical key id; key-budget-binding: File key binding |
 | Migration of a file key with `id` | hash name | `<name>` of the id, binding copied | config-store: Key migration naming |
+| Manifest batch order | `Key` after `Role` | `Key` after `Policy` | config-store: Batch dependency order |
+| `cost_object` of a key's row, every mode | the key's `project` | the binding's cost object when the key has one | analytics-log: Spending limits in the analytics row |
 
 ## Effect per request
 
 | Call | Today | After | Measured by |
 |---|---|---|---|
 | JWT caller | as is | as is | existing budget suites |
-| Key caller, `off` | role records read and written | same | - |
-| Bound key, `shadow` | role records | role records, plus one counter read and one counter write | `ApiKeyBudgetApiTest` asserts the charge |
-| Bound key, `enforce` | role records incl. the cost record read | token and request records; the cost record is charged, not read; plus one counter read and one write | `ApiKeyBudgetApiTest` |
-| Unbound key, `shadow` | role records | plus one counter read per walked candidate until a payer, one write | `ApiKeyBudgetApiTest` |
+| Key caller, `off` | role records read and written | same: no budget load, no budget row | `RateLimiterTest.testRoundTripsOfKeyCalls` |
+| Bound key, `shadow` | role records | role records, plus one budget load (a listing of the key's slice) before the call and one budget row written after it, as for a JWT caller | `RateLimiterTest.testRoundTripsOfKeyCalls` |
+| Bound key, `enforce` | role records incl. the cost record read | token and request records; the role cost record is charged, not read; plus one budget load and one budget row | `RateLimiterTest.testRoundTripsOfKeyCalls` |
+| Unbound key, `shadow` | role records | plus one budget load per walked candidate until a payer (one in the test), one budget row | `RateLimiterTest.testRoundTripsOfKeyCalls` |
+| Any key caller | - | no read of a default budget record, which a JWT caller's unindicated call makes | `RateLimiterTest.testRoundTripsOfKeyCalls` |
 | Per-request key of a key chain | - | `keyId` on the Redis record (about 40 bytes), no extra round trip | - |
 | Config rebuild | - | one pass over the keys to derive instances and find unbound ones | `CostObjectIndexTest` |
 
@@ -182,8 +203,8 @@ stores a JWT id starting with `key:` with its first character percent-encoded on
 ## Code map
 
 - `config/Key.java` - add `id` (write-only, D1) and `budget` (`KeyBudget`); `getMergedRoles` for `roles` rules.
-- `config/policy/CostObjectIndex.java:build` - take the keys; derive one `BudgetInstance` per bound key (D2), marked
-  withdrawn when the policy is missing or not bindable (D8). `BudgetInstance` gets the withdrawn flag.
+- `config/policy/CostObjectIndex.java:build`, `resolveKeyInstanceId`, `resolveBindingProblem` - take the keys; derive
+  one `BudgetInstance` per bound key whose policy can be bound (D2), none otherwise (D8).
 - `config/policy/PolicyAssignmentValidator.java:validatePolicy`, `validateAssignment`, `validateSubject` - refuse a
   `key` rule and the `key:` id prefix (D3, D4); add `KEY_SOURCE` beside `ROLES_SOURCE`.
 - `server/service/policy/PolicyService.java:checkPolicy`, `checkAssignment`, `deletePolicy` - D4 on `PUT`;
@@ -216,6 +237,11 @@ stores a JWT id starting with `key:` with its first character percent-encoded on
 - `server/limiter/RateLimiter.java:checkLimits`, `getPathToDeploymentCosts`, `loadCostRateLimit` - the key branch;
   the role cost records the copy reads.
 - `server/limiter/budget/BudgetHeaders.java:verifyRootCall` (called by the deployment controllers on a root call) -
-  `budget_mismatch` for bound keys; `server/limiter/SpendingRefusal.java` - add `BUDGET_MISMATCH` (400).
+  `budget_mismatch` for bound keys; `server/limiter/SpendingRefusal.java:BUDGET_MISMATCH` already exists, unused until
+  now.
+- `server/service/config/ConfigManifestSupport.java:DEPENDENCY_ORDER` - `Key` after `Policy` (D14).
+- `server/service/config/ConfigApplyService.java:applyEntries`, `ConfigValidationService.java:validateMigrationOnly` -
+  the migration flag (D15).
+- `server/limiter/budget/BudgetCaller.java` - new: the caller of D13.
 - `server/data/ApiKeyData.java` - `keyId` (D9); `server/ProxyContext.java` - the root key id.
 - `server/log/GfLogStore.java` (the `spending_limits` writer) - unchanged; it writes the context's `BudgetCheck`.
