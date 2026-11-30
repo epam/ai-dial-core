@@ -44,7 +44,9 @@ forward from a client (the key, the trace and hop-by-hop headers) is not forward
 | What | Today | After | Requirement |
 |---|---|---|---|
 | An alias declares `overrideHeaders` | the config file load fails, a `PUT` answers `400` (unknown field) | the alias pass sets them over the client's value | deployment-aliases "Override headers of an alias" |
-| A stored alias with `overrideHeaders` | `400` | kept and returned | deployment-aliases "Alias in public storage" |
+| A stored alias with `overrideHeaders` | `400` | kept and returned; `400` when non-empty on a toolset alias | deployment-aliases "Alias in public storage", "Stored alias validated on write" |
+| A default and an override of the same name | - | the override is set, the default is not | deployment-aliases "Default headers of an alias" |
+| Listing entry of an alias with `overrideHeaders` | - | shows none of them | deployment-aliases "Content of an alias entry" |
 
 ## Effect per request
 
@@ -58,12 +60,19 @@ already holds.
   target has to declare the header: Core does not check either.
 - An interceptor in front of the target receives the request after the override and can change or drop the header:
   a router behind global interceptors decides in the pass that comes back from them.
-- The override is set where `defaultHeaders` are: on chat completions, embeddings, Responses and Messages requests,
-  `count_tokens` included. The deployment feature requests (rate, tokenize, truncate prompt, configuration) and MCP
-  forward the client's headers as they are, today and after.
+- A target that reads the header on a request that takes no override (a feature request, an MCP call) gets the
+  client's value.
 - The headers are set on the incoming request and stay there. When a router chooses an alias with `overrideHeaders`
-  and that candidate fails, the next candidate and the next decide request carry the alias's value in place of the
-  client's. The same holds for `defaultHeaders` today.
+  and that candidate fails, the next candidate, the next decide request and the notice of a broken stream carry that
+  alias's value in place of what the request held: the client's value, or the override of the alias the router was
+  called through. A failed candidate's `defaultHeaders` stay too, today and after, but only under a name the request
+  lacked. So an alias that a router may choose must not override a header the router reads: Core does not check
+  this, and putting the headers back between candidates is out of scope.
+- What Core records from the alias pass's request after this step shows the alias's value, not the client's: the
+  request headers and the conversation id of the pass's analytics row. The trace span keeps the conversation id the
+  client sent, because it is read when the request arrives.
+- An override, like a default, travels to every origin downstream: an interceptor, the decide request, the chosen
+  deployment. It is no place for a credential.
 - An admin can replace a header a client relies on, such as a conversation id. That is what the field is for; the
   documentation says so.
 
@@ -79,11 +88,18 @@ remove it before rolling back.
 - Alias pass: `AliasPasses.java:build` (where `defaultHeaders` go on the pass), `AliasPass.java:getAlias`,
   `AliasApplicationPass.java`.
 - Applying: `ApplyDefaultDeploymentSettingsFn.java:applyDefaultHeaders`, `ApplyDefaultDeploymentSettingsFn.java:applyDefaults`.
+  Every interface's chain builds this step itself (`BaseChatCompletionController.java`, `ResponsesController.java`,
+  `MessagesBaseController.java`, `MessagesController.java`), so the override belongs in the step, not in a chain.
+- On to the target: `BaseDeploymentPostController.java:sendProxyRequest` copies the request's headers and
+  `ProxyClient.java:aliasTarget` hands them to the target pass (unchanged).
 - Stored alias: `StoredAliases.java` (`FIELDS`, `SPELLINGS`, `fromRequest` with its `400` message, `toJson`); the field
-  lists in the OpenAPI annotations of `ConfigResourceController.java`.
+  lists in the OpenAPI annotations of `ConfigResourceController.java`. `MergedConfigStore.java:addBlobEntity` rebuilds a
+  platform alias through `StoredAliases.java:toJson` on reload, so a field `toJson` misses is lost only then.
+- Listing: `AliasPasses.java:view` copies no headers (unchanged).
 - Decide request: `RouterDecisionClient.java:routerHeaders` (copies the request's headers; unchanged).
 - Routes without default headers, unchanged: `DeploymentFeatureController.java`, `McpProxyController.java`.
 - Tests: `AliasApiTest` and `RouterDecisionApiTest` (the default headers cases: "Header reaches the decide request",
   "Client value kept"), `AliasPublicApiTest`, `AliasPlatformApiTest`, `StoredAliasesTest`; fixtures
   `dial-config/aliases.json`, `dial-config/router-decision.json`.
-- Docs: `docs/dynamic-settings/aliases.md`, `docs/open_api_core.yaml`.
+- Docs: `docs/dynamic-settings/aliases.md`. `docs/open_api_core.yaml` is generated from the annotations by the
+  `generate_openai_spec` job of the PR.
