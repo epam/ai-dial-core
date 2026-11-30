@@ -1,0 +1,127 @@
+# Design
+
+## Context
+Today a stored response gets a random `dial_<deployment>_<uuid>` id and a blob that maps it to the origin's id, the
+upstream, the deployment and the owner. Every retrieve, cancel and delete reads that blob, a background job reads it to
+find the deployment and the owner, and a daily housekeeping pass lists it to expire old records. An alias pass
+that serves a response gives the client the id of its target pass, so one record per pass exists for one response.
+The id format hides everything the item operation needs; the record is the only place that holds it.
+
+## Decisions
+
+### D1. The id carries the routing, the record carries the owner
+The id is `dialenc_` plus the unpadded base64url of `{"u","o","d"}`: the upstream id, the origin's response id and the
+deployment name. The metadata holds `deploymentName`, `initiatorBucket` and the nullable `router`. An item operation
+decodes the id for the upstream and the origin id, and reads the metadata for the owner, the deployment and the answer
+name; the deployment name in the id is carried as in PR #2064, and the metadata stays the authority for it. Core decodes
+the id before it builds a storage path, so an id that is not a response id never reaches storage: `fromDecoded` does not
+check path elements, and an id such as `..` must not become part of a blob key. The id is not signed: a client can change
+its payload, but the metadata is keyed by the whole id, so a changed id has no metadata and answers `404`.
+
+**Rejected: keep the mapping record and add metadata beside it** - two records for one response, and the mapping is what
+the issue removes.
+**Rejected: put the owner in the id** - a client could read it, and the access check would rest on a value the client can
+change when it re-encodes the id.
+**Rejected: encrypt the id** - the origin id and the upstream id are not secrets from the caller who created the response,
+and encryption would add a key and a per-request cost the issue does not ask for.
+
+### D2. Metadata is keyed by the whole id, in a folder per id
+The blob is `response_metadata/<response id>/metadata.json`. The id has no `/`, so the key is one folder level deep for
+any deployment, the custom-application name no longer splits the path, and the housekeeping pass can list the bucket
+recursively. The key does not depend on the deployment name, which the id already carries.
+
+**Rejected: `response_metadata/<deployment>/<uuid>`** - the uuid is gone, and a deployment name with `/` made the record
+unreachable by the pass that expires it.
+**Rejected: the bare id as a file name** - the nested folder keeps room for a second file per response and matches the
+reference.
+
+### D3. The id is built from the origin's id, so equal answers give equal ids
+Core builds the id from the origin's response id, so it needs no generator and no read before the write. A random uuid
+could not collide; this id can, when an origin answers two creates with the same response id. The write is "create only",
+as the mapping write is, so the second create fails the request instead of replacing the first owner's record. An origin
+that reuses response ids, a test double that always answers `resp_1` for instance, fails every create after the first
+that stores.
+
+**Rejected: add a random part to the id** - it would make the id longer for no routing gain, and the reference leaves it
+out.
+**Rejected: overwrite an existing record** - the owner of a custom application chooses the origin's response ids, so an
+overwrite would let that owner answer a create with the id of another user's response on the same application and take
+over its owner record.
+
+### D4. A background job keeps the owner itself
+A job record holds `initiatorBucket`, written when the job is saved. The job no longer reads the metadata to learn the
+deployment (its record already holds `deploymentName`) or the owner. A job of a response with `store: false` has no
+metadata, so its poll answers `404`, which is in `pollGiveUpStatusCodes`, and Core gives the job up and finishes it
+without usage, where today the job stays unfinished.
+
+**Rejected: read the metadata in the job** - the job would depend on a record that `store: false` never writes.
+
+### D5. Nothing from before the upgrade is read
+Core does not read `response_mappings`, so a response created before the upgrade cannot be retrieved, cancelled or
+deleted, and a job left from before polls `404` and is given up on its first poll. The type and the bucket are removed,
+`ResourceTypes.of` rejects the old group, and its callers already treat an unknown group as "not a Core resource".
+
+**Rejected: read the old record when the new one is absent** - it keeps the mapping code, the housekeeping for it and a
+second id format, which is what the issue removes. A client can recreate a response; an upgrade window for ids is a
+choice for the operator, who can drain jobs first.
+
+## Differences from today
+
+| What | Today | After | Requirement |
+| --- | --- | --- | --- |
+| Id | `dial_<deployment>_<uuid>` | `dialenc_<base64url payload>` | Response id format |
+| Stored record | `response_mappings/<deployment>/<uuid>`, 5 fields | `response_metadata/<id>/metadata.json`, 2 fields and `router` | Response metadata record |
+| Item operation reads | the mapping | the id, then the metadata for the owner | Item routes; Item request to the origin |
+| Unknown or foreign-format id | `500` for a malformed id | `404` | Item routes |
+| Job of an unstored response | stays, never finished | polled once, `404`, given up | Unstored responses |
+| Custom application job record | in a sub-folder, never scanned | directly in `background_jobs`, scanned | Nested job records (removed) |
+| Metadata of a custom application | never expired | expired like the rest | Metadata expiry |
+| Old responses | readable | `404` | Item routes |
+
+## Effect per request
+
+| Work | Today | After |
+| --- | --- | --- |
+| Create (stored) | 1 blob write | 1 blob write, no generator call |
+| Retrieve, cancel, delete | 1 blob read, then the origin | 1 blob read, then the origin; the id is decoded in memory |
+| Delete, on origin `200` | 1 blob delete | 1 blob delete |
+| Job finish | 1 blob read of the mapping | none: the record holds the owner |
+| Housekeeping | one listing per deployment folder | one recursive listing of the bucket |
+
+Blob round trips are measured with `ResourceService` mock verification, as in the metadata service test.
+
+## Risks / Trade-offs
+- Every response created before the upgrade is lost to the client, and its open job is given up. Mitigation: the proposal
+  names this, and an operator waits for background jobs to end before the upgrade.
+- A client that stored an old id and sends it back gets `404` where it got the response. Mitigation: none beyond the
+  proposal; the client creates the response again.
+- The id is longer than before and grows when an alias pass wraps its target's id. Mitigation: the upstream id and the
+  deployment name are short, and the path limit is checked when the metadata blob is written.
+- An id can be changed by its holder. Mitigation: D1; the owner check keys on the whole id.
+- On the filesystem blob provider a path element is limited to 255 bytes, and an id grows as an alias or a router wraps
+  the id of its target pass, so a deeply nested id can fail to store there. S3, GCS and Azure Blob allow 1024 bytes for
+  the whole key. Mitigation: none in this change; the same limit holds for the reference design.
+- A stored create fails when the origin reuses a response id (D3). Mitigation: tests that stub one origin id for several
+  stored creates give each create its own id or set `store: false`; the failure is loud, not a silent owner mix-up.
+
+## Migration Plan
+None is run. Before the upgrade an operator lets background jobs finish. After it, `response_mappings` blobs stay in
+storage and are not read; the bucket can be deleted by the operator. A rollback to the earlier Core leaves the new
+`response_metadata` blobs unread by it, and responses created by the new Core cannot be read by the earlier one.
+
+## Code map
+- `ResponseIdUtil.java`: the metadata descriptor `response_metadata/<id>/metadata.json` and the background job descriptor.
+- `ResponseIdUtil.java:wrapResponseId`, `unwrapResponseId` and the `dialenc_` prefix: the id codec; the reasoning-item
+  wrapping in `EncryptedContentAffinityUtil.java` already uses the same prefix and base64url payload shape.
+- `ResponseMetadata.java`, `ResponseMetadataService.java:saveMetadata`, `getMetadata`, `deleteMetadata`,
+  `cleanExpiredMetadata`: the two-field record, `NEW_ONLY` write and the recursive expiry scan.
+- `ResponsesController.java:rewriteResponseId`, `ReplaceResponseIdFn.java`: build the id and write the metadata where the
+  mapping was written.
+- `ResponseItemController.java:loadMetadata`, `forwardToUpstream`, `rewriteId`: decode the id, read the owner, pin the
+  upstream, restore the id.
+- `BackgroundJobService.java:saveJobRecord`, `loadJobData`, `processResult`, `tryComplete`: take the owner from the job
+  record.
+- `BackgroundJobRecord.java`: the new `initiatorBucket` component.
+- `ResourceTypes.java`: remove `RESPONSE_MAPPING`, add `RESPONSE_METADATA`.
+- `UpstreamRouteProvider.java:get`: unchanged; it already accepts the upstream id and builds the synthetic upstream whose id
+  is the endpoint.

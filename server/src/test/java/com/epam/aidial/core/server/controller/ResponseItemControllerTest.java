@@ -9,13 +9,14 @@ import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.proxy.ProxyClient;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -38,6 +39,9 @@ import io.vertx.junit5.VertxTestContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -45,10 +49,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
 import static com.epam.aidial.core.server.controller.ResponseItemController.Operation.CANCEL;
 import static com.epam.aidial.core.server.controller.ResponseItemController.Operation.DELETE;
@@ -74,6 +80,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith({MockitoExtension.class, VertxExtension.class})
@@ -132,27 +139,56 @@ public class ResponseItemControllerTest {
         verify(proxy.getApiKeyStore(), timeout(1000)).invalidatePerRequestApiKey(assigned.getValue());
     }
 
+    private static String id(String upstreamId, String originId, String deployment) {
+        return ResponseIdUtil.wrapResponseId(upstreamId, originId, deployment);
+    }
+
     private ResponseItemController controller(String dialId, ResponseItemController.Operation op) {
         return new ResponseItemController(proxy, context, dialId, op);
     }
 
-    @Test
-    public void testAccessDenied(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-forbidden")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+    private static Stream<Arguments> rejectedItemOperations() {
+        return Arrays.stream(ResponseItemController.Operation.values())
+                .flatMap(operation -> Stream.of(Arguments.of(operation, false), Arguments.of(operation, true)));
+    }
+
+    private void stubCallerKey(boolean interceptor) {
+        ApiKeyData key = new ApiKeyData();
+        if (interceptor) {
+            key.setPerRequestKey("interceptor-key");
+            key.setInterceptors(List.of("guard", "next"));
+            key.setInterceptorIndex(0);
+            key.setInitialDeployment("test-deployment");
+            assertTrue(key.isInterceptor());
+        }
+        lenient().when(context.getApiKeyData()).thenReturn(key);
+    }
+
+    private void verifyRejectedBeforeDispatch() {
+        verifyNoInteractions(proxy.getDeploymentService(), proxy.getResponsesApiClient(), proxy.getClient());
+        verify(proxy.getApiKeyStore(), never()).assignPerRequestApiKey(any(ApiKeyData.class));
+        verify(context, never()).getApiKeyData();
+        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
+    }
+
+    @ParameterizedTest
+    @MethodSource("rejectedItemOperations")
+    public void testAccessDenied(ResponseItemController.Operation operation, boolean interceptor,
+                                 Vertx vertx, VertxTestContext testContext) throws Throwable {
+        stubCallerKey(interceptor);
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/other-user/")
                 .build();
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
         when(context.getUserId()).thenReturn("test-user");
         when(context.getResponse()).thenReturn(response);
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller("dial_test-deployment_forbidden", GET).handle();
+        controller(id("endpoint", "upstream-id-forbidden", "test-deployment"), operation).handle();
 
         await(testContext);
 
@@ -161,33 +197,58 @@ public class ResponseItemControllerTest {
                         && ((HttpException) e).getStatus() == HttpStatus.FORBIDDEN
                         && "Access denied".equals(e.getMessage())),
                 anyString());
+        verifyRejectedBeforeDispatch();
     }
 
-    @Test
-    public void testMappingNotFound(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(null);
+    @ParameterizedTest
+    @MethodSource("rejectedItemOperations")
+    public void testMetadataNotFound(ResponseItemController.Operation operation, boolean interceptor,
+                                     Vertx vertx, VertxTestContext testContext) throws Throwable {
+        stubCallerKey(interceptor);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(null);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
         when(context.getResponse()).thenReturn(response);
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller("dial_test-deployment_unknown", GET).handle();
+        controller(id("endpoint", "upstream-id-unknown", "test-deployment"), operation).handle();
 
         await(testContext);
 
         verify(context).respond(
                 argThat((Throwable e) -> e instanceof HttpException
                         && ((HttpException) e).getStatus() == HttpStatus.NOT_FOUND
-                        && e.getMessage().contains("Response with id 'dial_test-deployment_unknown' not found.")),
+                        && e.getMessage().contains("Response with id '" + id("endpoint", "upstream-id-unknown", "test-deployment") + "' not found.")),
                 anyString());
+        verifyRejectedBeforeDispatch();
+    }
+
+    @ParameterizedTest
+    @MethodSource("rejectedItemOperations")
+    public void testUndecodableIdIsNotFound(ResponseItemController.Operation operation, boolean interceptor,
+                                            Vertx vertx, VertxTestContext testContext) throws Throwable {
+        stubCallerKey(interceptor);
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
+        when(context.getResponse()).thenReturn(response);
+        when(response.ended()).thenReturn(false);
+        when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
+
+        controller("dial_test-deployment_0123", operation).handle();
+
+        await(testContext);
+
+        verify(context).respond(
+                argThat((Throwable e) -> e instanceof HttpException
+                        && ((HttpException) e).getStatus() == HttpStatus.NOT_FOUND),
+                anyString());
+        verify(proxy.getResponseMetadataService(), never()).getMetadata(anyString());
+        verifyRejectedBeforeDispatch();
     }
 
     @Test
     public void testGetForwardsToUpstream(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -198,7 +259,7 @@ public class ResponseItemControllerTest {
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-id-123\",\"status\":\"completed\"}");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -217,7 +278,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -231,19 +292,17 @@ public class ResponseItemControllerTest {
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
-        assertEquals("dial_test-deployment_123", sentJson.path("id").asText());
+        assertEquals(id("endpoint", "upstream-id-123", "test-deployment"), sentJson.path("id").asText());
 
         verifyClientResponse("application/json");
 
-        verify(proxy.getResponseMappingService(), never()).deleteMapping(anyString());
+        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
     }
 
     @Test
     public void testGetAllowedWhileBackgroundJobActive(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -253,7 +312,7 @@ public class ResponseItemControllerTest {
         UpstreamRoute upstreamRoute = mock(UpstreamRoute.class, RETURNS_DEEP_STUBS);
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -272,7 +331,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -283,10 +342,8 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testGetForwardsToUpstreamWithInterfaces(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -298,7 +355,7 @@ public class ResponseItemControllerTest {
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-id-123\",\"status\":\"completed\"}");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -317,7 +374,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -331,10 +388,8 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testCancelForwardsToUpstream(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -345,7 +400,7 @@ public class ResponseItemControllerTest {
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-id-123\",\"status\":\"cancelled\"}");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -364,7 +419,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_123", CANCEL).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), CANCEL).handle();
 
         await(testContext);
 
@@ -376,15 +431,13 @@ public class ResponseItemControllerTest {
         verifyPerRequestKeyUsed("http://adapter/responses/upstream-id-123/cancel", HttpMethod.POST);
 
         verifyClientResponse("application/json");
-        assertEquals("dial_test-deployment_123", sentJson().path("id").asText());
+        assertEquals(id("endpoint", "upstream-id-123", "test-deployment"), sentJson().path("id").asText());
     }
 
     @Test
     public void testDeleteDeletesMappingOn200(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-del")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -394,7 +447,7 @@ public class ResponseItemControllerTest {
         UpstreamRoute upstreamRoute = mock(UpstreamRoute.class, RETURNS_DEEP_STUBS);
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getBackgroundJobService().isJobActive(anyString())).thenReturn(false);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
@@ -414,11 +467,11 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_del", DELETE).handle();
+        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
-        verify(proxy.getResponseMappingService()).deleteMapping("dial_test-deployment_del");
+        verify(proxy.getResponseMetadataService()).deleteMetadata(id("endpoint", "upstream-id-del", "test-deployment"));
         verifyPerRequestKeyUsed("http://adapter/responses/upstream-id-del", HttpMethod.DELETE);
         verifyClientResponse(null);
         assertEquals(0, sentBody().length());
@@ -426,10 +479,8 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testDeleteKeepsMappingOnNon200(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-del")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -439,7 +490,7 @@ public class ResponseItemControllerTest {
         UpstreamRoute upstreamRoute = mock(UpstreamRoute.class, RETURNS_DEEP_STUBS);
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getBackgroundJobService().isJobActive(anyString())).thenReturn(false);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
@@ -459,21 +510,19 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_del", DELETE).handle();
+        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
-        verify(proxy.getResponseMappingService(), never()).deleteMapping(anyString());
+        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
         verifyClientResponse("application/json");
         assertEquals("upstream-id-del", sentJson().path("id").asText());
     }
 
     @Test
     public void testDeleteBlockedByActiveBackgroundJob(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-del")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
 
@@ -481,7 +530,7 @@ public class ResponseItemControllerTest {
         deployment.setName("test-deployment");
         deployment.setResponsesEndpoint("http://adapter/responses");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getBackgroundJobService().isJobActive(anyString())).thenReturn(true);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
@@ -490,7 +539,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller("dial_test-deployment_del", DELETE).handle();
+        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
@@ -499,21 +548,19 @@ public class ResponseItemControllerTest {
                         && ((HttpException) e).getStatus() == HttpStatus.CONFLICT
                         && "Cannot delete response while background job is in progress".equals(e.getMessage())),
                 anyString());
-        verify(proxy.getResponseMappingService(), never()).deleteMapping(anyString());
+        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
     }
 
     @Test
     public void testNoResponsesEndpoint(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id")
-                .upstreamKey("endpoint")
-                .deploymentName("no-responses-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("no-responses-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
         deployment.setName("no-responses-deployment");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "no-responses-deployment")).thenReturn(deployment);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
         when(context.getUserId()).thenReturn("test-user");
@@ -521,7 +568,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller("dial_no-responses-deployment_x", GET).handle();
+        controller(id("endpoint", "upstream-id", "no-responses-deployment"), GET).handle();
 
         await(testContext);
 
@@ -535,17 +582,15 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testUpstreamNotFound(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id")
-                .upstreamKey("missing-upstream-key")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
         deployment.setName("test-deployment");
         deployment.setResponsesEndpoint("http://adapter/responses");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("missing-upstream-key")))
                 .thenThrow(new HttpException(HttpStatus.BAD_REQUEST, "Unknown upstream id missing-upstream-key"));
@@ -556,7 +601,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller("dial_test-deployment_y", GET).handle();
+        controller(id("missing-upstream-key", "upstream-id", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -569,10 +614,8 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testEmptyBodySkipsRewrite(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-empty")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -582,7 +625,7 @@ public class ResponseItemControllerTest {
         UpstreamRoute upstreamRoute = mock(UpstreamRoute.class, RETURNS_DEEP_STUBS);
         ProxyResponse proxyResponse = mock(ProxyResponse.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -601,7 +644,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_empty", GET).handle();
+        controller(id("endpoint", "upstream-id-empty", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -609,15 +652,13 @@ public class ResponseItemControllerTest {
         verify(response).end(bodyCaptor.capture());
         assertEquals(0, bodyCaptor.getValue().length());
         verifyClientResponse(null);
-        verify(proxy.getResponseMappingService(), never()).deleteMapping(anyString());
+        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
     }
 
     @Test
     public void testGetStreamingForwardsSseWithRewrittenId(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-stream")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -638,7 +679,7 @@ public class ResponseItemControllerTest {
         List<Buffer> writtenChunks = new ArrayList<>();
         AtomicReference<Buffer> endChunkRef = new AtomicReference<>();
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -684,7 +725,7 @@ public class ResponseItemControllerTest {
         }).when(response).end(any(Buffer.class));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_stream", GET).handle();
+        controller(id("endpoint", "upstream-id-stream", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -695,22 +736,20 @@ public class ResponseItemControllerTest {
         // First event (response.created) forwarded as a regular chunk with rewritten id
         assertEquals(1, writtenChunks.size());
         String firstEvent = writtenChunks.get(0).toString();
-        assertTrue(firstEvent.contains("dial_test-deployment_stream"));
+        assertTrue(firstEvent.contains(id("endpoint", "upstream-id-stream", "test-deployment")));
         assertFalse(firstEvent.contains(upstreamId));
 
         // Last event (response.completed) sent via end() with rewritten id
         assertNotNull(endChunkRef.get());
         String lastEvent = endChunkRef.get().toString();
-        assertTrue(lastEvent.contains("dial_test-deployment_stream"));
+        assertTrue(lastEvent.contains(id("endpoint", "upstream-id-stream", "test-deployment")));
         assertFalse(lastEvent.contains(upstreamId));
     }
 
     @Test
     public void testInterceptorReentryDispatchesToNextInterceptor(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -732,7 +771,7 @@ public class ResponseItemControllerTest {
 
         HttpClient httpClient = mock(HttpClient.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
@@ -755,7 +794,7 @@ public class ResponseItemControllerTest {
         // taken before the request starts: a deep stub called while the controller still runs on another thread races
         ResponsesApiClient responsesApiClient = proxy.getResponsesApiClient();
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -763,16 +802,14 @@ public class ResponseItemControllerTest {
         verify(context).setProxyApiKeyData(argThat(data -> data.getInterceptorIndex() == 1));
         verify(httpClient).request(argThat(opts ->
                 "interceptor2".equals(opts.getHost())
-                && "/responses/dial_test-deployment_123".equals(opts.getURI().toString())));
+                && ("/responses/" + id("endpoint", "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
         verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
     }
 
     @Test
     public void testDeploymentInterceptorForwardsToInterceptor(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -787,7 +824,7 @@ public class ResponseItemControllerTest {
 
         HttpClient httpClient = mock(HttpClient.class, RETURNS_DEEP_STUBS);
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getDeploymentService().getInterceptors(context, deployment)).thenReturn(List.of("interceptor1"));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
@@ -810,7 +847,7 @@ public class ResponseItemControllerTest {
         doCallRealMethod().when(context).setDeployment(any());
         doCallRealMethod().when(context).getDeployment();
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -818,16 +855,14 @@ public class ResponseItemControllerTest {
         verify(context).setProxyApiKeyData(argThat(data -> data.getInterceptorIndex() == 0));
         verify(httpClient).request(argThat(opts ->
                 "interceptor1".equals(opts.getHost())
-                && "/responses/dial_test-deployment_123".equals(opts.getURI().toString())));
+                && ("/responses/" + id("endpoint", "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
         verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
     }
 
     @Test
     public void testInterceptorReentryFromLastInterceptorForwardsToUpstream(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -844,7 +879,7 @@ public class ResponseItemControllerTest {
         apiKeyData.setInitialDeployment("test-deployment");
         apiKeyData.setExecutionPath(List.of());
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
@@ -863,7 +898,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -875,10 +910,8 @@ public class ResponseItemControllerTest {
 
     @Test
     public void testInterceptorReentryDispatchesToNextInterceptorWithoutReadingBody(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-id-123")
-                .upstreamKey("endpoint")
-                .deploymentName("test-deployment")
+        ResponseMetadata mapping = ResponseMetadata.builder()
+.deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
                 .build();
         Model deployment = new Model();
@@ -891,7 +924,7 @@ public class ResponseItemControllerTest {
         apiKeyData.setInterceptorIndex(0);
         apiKeyData.setInitialDeployment("test-deployment");
 
-        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
         when(context.getUserId()).thenReturn("test-user");
@@ -903,7 +936,7 @@ public class ResponseItemControllerTest {
             return Future.succeededFuture();
         });
 
-        controller("dial_test-deployment_123", GET).handle();
+        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 

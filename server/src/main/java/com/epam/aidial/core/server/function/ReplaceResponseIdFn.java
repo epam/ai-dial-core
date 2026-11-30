@@ -3,7 +3,7 @@ package com.epam.aidial.core.server.function;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -43,7 +43,7 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
 
         if (upstreamId == null) {
             upstreamId = currentId;
-            return saveIdMapping(response, tree);
+            return saveIdMetadata(response, tree);
         }
 
         if (upstreamId.equals(currentId)) {
@@ -53,16 +53,14 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
         return Future.succeededFuture(tree);
     }
 
-    private Future<JsonNode> saveIdMapping(ObjectNode response, JsonNode tree) {
+    private Future<JsonNode> saveIdMetadata(ObjectNode response, JsonNode tree) {
+        Upstream upstream = context.getUpstreamRoute().get();
+        dialId = ResponseIdUtil.wrapResponseId(upstream.getId(), upstreamId, context.getDeployment().getName());
+        response.put("id", dialId);
         if (!context.isStoreResponse()) {
-            dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), proxy.getGenerator().get());
-            response.put("id", dialId);
             return Future.succeededFuture(tree);
         }
-        Upstream upstream = context.getUpstreamRoute().get();
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId(upstreamId)
-                .upstreamKey(upstream.getId())
+        ResponseMetadata metadata = ResponseMetadata.builder()
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
@@ -70,16 +68,13 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
         // set before the saves, so that a stream that breaks while they run writes no row next to the job's terminal row
         context.setBackgroundJobRecorded(context.isBackgroundJob());
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
-                .compose(id -> {
-                    dialId = id;
-                    response.put("id", dialId);
-
-                    if (!context.isBackgroundJob()) {
-                        return Future.succeededFuture();
-                    }
-                    return proxy.getBackgroundJobService().saveJob(dialId, context);
+                .submit(() -> {
+                    proxy.getResponseMetadataService().saveMetadata(dialId, metadata);
+                    return null;
                 })
+                .compose(ignored -> context.isBackgroundJob()
+                        ? proxy.getBackgroundJobService().saveJob(dialId, context)
+                        : Future.<Void>succeededFuture())
                 // no job and no poller: a stream that breaks after this writes its own row
                 .onFailure(ignore -> context.setBackgroundJobRecorded(false))
                 .map(tree);

@@ -10,7 +10,6 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -93,8 +92,6 @@ class BackgroundJobServiceTest {
     private static final String PREFIX = "testprefix";
     private static final String JOB_ID = "dial_test-model_abc123";
     private static final String DEPLOYMENT_NAME = "test-model";
-    private static final String UPSTREAM_KEY = "upstream-key";
-    private static final String UPSTREAM_RESPONSE_ID = "upstream-resp-id";
 
     private static RedisServer redisServer;
     private static RedissonClient redissonClient;
@@ -113,9 +110,6 @@ class BackgroundJobServiceTest {
 
     @Mock
     private ApiKeyStore apiKeyStore;
-
-    @Mock
-    private ResponseMappingService responseMappingService;
 
     @Mock
     private LogStore logStore;
@@ -181,12 +175,15 @@ class BackgroundJobServiceTest {
             return supplier.get();
         });
         service = spy(new BackgroundJobService(vertx, redissonClient, PREFIX,
-                responseMappingService, resourceService, taskExecutor,
+                resourceService, taskExecutor,
                 configStore, apiKeyStore, rateLimiter, tokenStatsTracker,
                 httpClient, logStore, encryptionService, settings, backgroundTracer));
         service.init();
 
         lenient().when(proxyContext.getProxyApiKeyData().getPerRequestKey()).thenReturn("test-per-request-key");
+        // the job record keeps the owner and the deployment, so the poller needs no metadata
+        lenient().when(proxyContext.getUserId()).thenReturn("test-user");
+        lenient().when(proxyContext.getDeployment().getName()).thenReturn(DEPLOYMENT_NAME);
         lenient().when(proxyContext.getRequest().version()).thenReturn(HttpVersion.HTTP_1_1);
         lenient().when(proxyContext.getRequest().method()).thenReturn(HttpMethod.POST);
         // a deep stub would answer a mock decision: these jobs are not decided
@@ -196,10 +193,9 @@ class BackgroundJobServiceTest {
         // a real claims node: the deep-stub default is an ObjectNode mock, which serializes the record into broken JSON
         lenient().when(proxyContext.getUserClaims())
                 .thenReturn(ProxyUtil.MAPPER.createObjectNode().put("email", "jane.doe@example.com"));
-        lenient().when(responseMappingService.getMapping(anyString())).thenReturn(buildMapping());
 
         poller = new BackgroundJobService(null, null, null,
-                null, null, null,
+                null, null,
                 configStore, null, null, null,
                 httpClient, null, encryptionService, new BackgroundJobService.Settings(), backgroundTracer);
         poller.setLocalBaseUrl("http://localhost");
@@ -334,7 +330,6 @@ class BackgroundJobServiceTest {
 
     @Test
     void tryCompleteFinalizesJobWhenTerminalResult(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
         when(configStore.get()).thenReturn(mock(Config.class));
         when(apiKeyStore.getApiKeyData(anyString(), any())).thenReturn(Future.failedFuture("not found"));
         when(apiKeyStore.invalidatePerRequestApiKey(any()))
@@ -345,7 +340,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
+                        JOB_ID, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -355,12 +350,11 @@ class BackgroundJobServiceTest {
     /**
      * Mirrors {@code BaseDeploymentPostController}'s ancestor write for the synchronous request path:
      * every {@link TokenStatsTracker.AggregatedCost} the trace update returns gets its own
-     * {@code recordAggregatedCost} write, using the response mapping's initiator bucket since there is
+     * {@code recordAggregatedCost} write, using the job record's initiator bucket since there is
      * no live {@code ProxyContext} on this polled/background path.
      */
     @Test
     void tryCompleteRecordsAggregatedCostPerAncestor(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
         when(configStore.get()).thenReturn(mock(Config.class));
 
         ApiKeyData decryptedKeyData = new ApiKeyData();
@@ -386,12 +380,12 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), usage)))
+                        JOB_ID, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), usage)))
                 .onFailure(ctx::failNow);
 
         await(ctx);
-        verify(rateLimiter).recordAggregatedCost(eq("inner-app"), eq(mapping.getInitiatorBucket()), eq(new BigDecimal("0.40")));
-        verify(rateLimiter).recordAggregatedCost(eq("router-app"), eq(mapping.getInitiatorBucket()), eq(new BigDecimal("0.40")));
+        verify(rateLimiter).recordAggregatedCost(eq("inner-app"), eq("Users/test-user/"), eq(new BigDecimal("0.40")));
+        verify(rateLimiter).recordAggregatedCost(eq("router-app"), eq("Users/test-user/"), eq(new BigDecimal("0.40")));
     }
 
     @Test
@@ -421,7 +415,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -496,7 +490,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -505,9 +499,8 @@ class BackgroundJobServiceTest {
 
     @Test
     void tryCompleteIsNoOpWhenNoRecord(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
 
-        service.tryComplete(JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null))
+        service.tryComplete(JOB_ID, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null))
                 .onSuccess(ignored -> ctx.completeNow())
                 .onFailure(ctx::failNow);
 
@@ -733,15 +726,6 @@ class BackgroundJobServiceTest {
         return mock;
     }
 
-    private static ResponseMapping buildMapping() {
-        return ResponseMapping.builder()
-                .upstreamResponseId(UPSTREAM_RESPONSE_ID)
-                .upstreamKey(UPSTREAM_KEY)
-                .deploymentName(DEPLOYMENT_NAME)
-                .initiatorBucket("Users/test-user/")
-                .build();
-    }
-
     private record ServiceBundle(BackgroundJobService service) {}
 
     private ServiceBundle buildServiceBundle(Vertx vertx, int maxFailures) {
@@ -754,7 +738,7 @@ class BackgroundJobServiceTest {
             return supplier.get();
         });
         BackgroundJobService svc = spy(new BackgroundJobService(vertx, redissonClient, PREFIX,
-                responseMappingService, resourceService, taskExecutor,
+                resourceService, taskExecutor,
                 configStore, apiKeyStore, rateLimiter, tokenStatsTracker,
                 httpClient, logStore, encryptionService, settings, backgroundTracer));
         return new ServiceBundle(svc);
