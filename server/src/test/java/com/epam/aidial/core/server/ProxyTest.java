@@ -7,7 +7,9 @@ import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.controller.HealthCheckController;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ApiKeyValidation;
+import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.RateLimiter;
+import com.epam.aidial.core.server.log.JsonLogCapture;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.security.AccessTokenValidator;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -19,6 +21,7 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.TraceFlags;
@@ -55,6 +58,7 @@ import java.util.regex.Pattern;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_API_KEY;
 import static com.epam.aidial.core.server.Proxy.HEALTH_CHECK_PATH;
+import static com.epam.aidial.core.server.Proxy.OPENAPI_PATH;
 import static com.epam.aidial.core.storage.blobstore.Storage.DEFAULT_MAX_UPLOADED_FILE_SIZE_BYTES;
 import static com.epam.aidial.core.storage.http.HttpStatus.BAD_REQUEST;
 import static com.epam.aidial.core.storage.http.HttpStatus.HTTP_VERSION_NOT_SUPPORTED;
@@ -62,10 +66,13 @@ import static com.epam.aidial.core.storage.http.HttpStatus.METHOD_NOT_ALLOWED;
 import static com.epam.aidial.core.storage.http.HttpStatus.OK;
 import static com.epam.aidial.core.storage.http.HttpStatus.REQUEST_ENTITY_TOO_LARGE;
 import static com.epam.aidial.core.storage.http.HttpStatus.UNAUTHORIZED;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -124,6 +131,8 @@ public class ProxyTest {
         when(request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD)).thenReturn(null);
         when(request.getHeader(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS)).thenReturn(null);
         when(response.setStatusCode(anyInt())).thenReturn(response);
+        // a static route answers only after its rate limit passes
+        when(rateLimiter.limit(any(), any())).thenReturn(Future.succeededFuture(RateLimitResult.SUCCESS));
         HttpConnection httpConnection = mock(HttpConnection.class);
         when(request.connection()).thenReturn(httpConnection);
 
@@ -185,6 +194,57 @@ public class ProxyTest {
     }
 
     @Test
+    public void testHandle_ContentBodyIsTooLarge_AnthropicRoute() {
+        mockTooLargeRequest("/anthropic/v1/messages");
+
+        proxy.handle(request);
+
+        verify(response).setStatusCode(REQUEST_ENTITY_TOO_LARGE.getCode());
+        verify(response).end("prompt is too long: request body 2048 bytes > 1024 maximum");
+    }
+
+    @Test
+    public void testHandle_ContentBodyIsTooLarge_OtherRoute() {
+        mockTooLargeRequest("/openai/v1/responses");
+
+        proxy.handle(request);
+
+        verify(response).setStatusCode(REQUEST_ENTITY_TOO_LARGE.getCode());
+        verify(response).end("Request body is too large");
+    }
+
+    @Test
+    public void testHandle_ContentBodyIsTooLarge_Logged() {
+        mockTooLargeRequest("/openai/v1/responses");
+
+        try (var ignored = mockStatic(Span.class); JsonLogCapture logs = JsonLogCapture.attach()) {
+            Span span = mock(Span.class);
+            SpanContext spanContext = mock(SpanContext.class);
+            when(span.getSpanContext()).thenReturn(spanContext);
+            when(spanContext.isValid()).thenReturn(true);
+            when(spanContext.getTraceId()).thenReturn("11111111111111111111111111111111");
+            when(Span.current()).thenReturn(span);
+
+            proxy.handle(request);
+
+            JsonNode line = logs.await("Request body is too large: POST /openai/v1/responses");
+            assertEquals("WARN", line.path("SeverityText").asText());
+            assertEquals("Request body is too large: POST /openai/v1/responses, Content-Length 2048 > 1024 maximum,"
+                    + " trace id 11111111111111111111111111111111", line.path("Body").asText());
+        }
+    }
+
+    private void mockTooLargeRequest(String path) {
+        when(resourceService.getMaxSize()).thenReturn(1024);
+        when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
+        when(request.method()).thenReturn(HttpMethod.POST);
+        when(request.path()).thenReturn(path);
+        MultiMap headers = mock(MultiMap.class);
+        when(request.headers()).thenReturn(headers);
+        when(headers.get(eq(HttpHeaders.CONTENT_LENGTH))).thenReturn("2048");
+    }
+
+    @Test
     public void testHandle_SystemImportSkipsBodySizeLimit() {
         when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
         when(request.method()).thenReturn(HttpMethod.POST);
@@ -211,6 +271,22 @@ public class ProxyTest {
         proxy.handle(request);
 
         verify(healthCheckController).handle(request);
+    }
+
+    @Test
+    public void testHandle_OpenApiSpecIsServedWithoutCredentials() {
+        when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
+        when(request.method()).thenReturn(HttpMethod.GET);
+        when(request.path()).thenReturn(OPENAPI_PATH);
+        MultiMap headers = mock(MultiMap.class);
+        when(request.headers()).thenReturn(headers);
+
+        proxy.handle(request);
+
+        verify(response).setStatusCode(OK.getCode());
+        verify(response).putHeader(HttpHeaders.CONTENT_TYPE.toString(), "application/yaml; charset=utf-8");
+        verify(response).end(startsWith("openapi:"));
+        verify(request, never()).pause(); // authorization pauses the request, so it was not started
     }
 
     @Test

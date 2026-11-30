@@ -1,9 +1,12 @@
 package com.epam.aidial.core.server.security;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
@@ -36,8 +39,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 @ExtendWith(MockitoExtension.class)
 public class AccessServiceTest {
@@ -66,6 +72,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("source");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, null, List.of(), "bucket", "Users/user/", true);
@@ -81,6 +88,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("source");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("folder"), "bucket", "Users/user/", true);
@@ -96,6 +104,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("source");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user/", false);
@@ -111,6 +120,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("app");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Users/user/", false);
@@ -127,6 +137,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("app");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "app", List.of("appdata"), "bucket", "Users/user/", true);
@@ -143,6 +154,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user");
         when(context.getSourceDeployment()).thenReturn("test app");
         ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "test app"), "bucket", "Users/user/", false);
@@ -156,6 +168,7 @@ public class AccessServiceTest {
     @Test
     public void testCanCreateCodeApps_WhenCreateCodeAppRolesUndefined() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService service = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
@@ -172,6 +185,7 @@ public class AccessServiceTest {
     @Test
     public void testCanCreateCodeApps_WhenCreateCodeAppRolesEmpty() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserRoles()).thenReturn(List.of("role1"));
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService service = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -190,6 +204,7 @@ public class AccessServiceTest {
     @Test
     public void testCanCreateCodeApps_WhenCreateCodeAppRolesNotEmpty_Forbidden() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserRoles()).thenReturn(List.of("role1"));
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService service = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -208,6 +223,7 @@ public class AccessServiceTest {
     @Test
     public void testCanCreateCodeApps_WhenCreateCodeAppRolesNotEmpty_Allowed() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserRoles()).thenReturn(List.of("role1", "admin"));
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService service = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -228,6 +244,7 @@ public class AccessServiceTest {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService service = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
@@ -491,6 +508,7 @@ public class AccessServiceTest {
         chained.setPerRequestKey("prk");
         chained.setSourceDeployment("app1");
         lenient().when(context.getApiKeyData()).thenReturn(chained);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getSourceDeployment()).thenReturn("app1");
         when(context.getUserId()).thenReturn("user-sub");
     }
@@ -513,6 +531,7 @@ public class AccessServiceTest {
                 "Users/alice/publications/7/", false);
         lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
         lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getUserId()).thenReturn("admin");
 
         assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccess(review, context));
@@ -525,6 +544,7 @@ public class AccessServiceTest {
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getUserRoles()).thenReturn(List.of("admin"));
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -548,6 +568,7 @@ public class AccessServiceTest {
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getUserRoles()).thenReturn(List.of("admin"));
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -572,6 +593,7 @@ public class AccessServiceTest {
                 ProxyUtil.MAPPER.createObjectNode(), null, "userName", null);
         when(context.getExtractedClaims()).thenReturn(extractedClaims);
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -593,6 +615,7 @@ public class AccessServiceTest {
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getUserRoles()).thenReturn(List.of("admin"));
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -626,6 +649,7 @@ public class AccessServiceTest {
     @Test
     public void testHasExplicitAdminAccess_ConfiguredAndMatching() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserRoles()).thenReturn(List.of("admin"));
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -642,6 +666,7 @@ public class AccessServiceTest {
     @Test
     public void testHasExplicitAdminAccess_ConfiguredAndNonMatching() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserRoles()).thenReturn(List.of("user"));
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -673,6 +698,7 @@ public class AccessServiceTest {
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getUserRoles()).thenReturn(List.of("global-reader"));
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -698,6 +724,7 @@ public class AccessServiceTest {
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getUserRoles()).thenReturn(List.of("regular-user"));
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -717,12 +744,14 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testGetGlobalReaderAccess_ApplicationContextExcluded() {
+    public void testGetGlobalReaderAccess_ApplicationContextExcludedFromAdminAndGlobalReader() {
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("per-request-key");
         when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
+        when(context.getUserRoles()).thenReturn(List.of("admin", "global-reader"));
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 applicationSchemaService,
                 new JsonObject("""
@@ -739,6 +768,12 @@ public class AccessServiceTest {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.getGlobalReaderAccess(Set.of(resource), context);
 
         assertTrue(result.isEmpty());
+        assertFalse(accessService.hasAdminAccess(context));
+        assertFalse(accessService.hasGlobalReaderAccess(context));
+
+        apiKeyData.setPerRequestKey(null);
+        assertTrue(accessService.hasAdminAccess(context), "the same roles without a per-request key");
+        assertTrue(accessService.hasGlobalReaderAccess(context));
     }
 
     @Test
@@ -804,6 +839,7 @@ public class AccessServiceTest {
         apiKeyData.getAttachedFiles().put(attachedFile.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
         apiKeyData.getAttachedFolders().put("files/bucket/shared-folder/", new AutoSharedData(ResourceAccessType.READ_ONLY));
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user-sub");
         AccessService accessService = accessService(applicationSchemaService);
 
@@ -861,6 +897,7 @@ public class AccessServiceTest {
         apiKeyData.getPerRequestSharedResources().put("files/bucket/docs/out/", new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.WRITE))));
         apiKeyData.getPerRequestSharedResources().put(exactAndFolder.getUrl(), new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.WRITE))));
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getSourceDeployment()).thenReturn("app1");
         when(context.getUserId()).thenReturn("user-sub");
         AccessService accessService = accessService(applicationSchemaService);
@@ -872,11 +909,54 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testLookupPermissions_AliasTargetPassReadsTheResourceTarget() {
+        // the grant is on the path-encoded url, which must match the descriptor's url
+        ResourceDescriptor target = new ResourceDescriptor(ResourceTypes.APPLICATION, "my app", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor sibling = new ResourceDescriptor(ResourceTypes.APPLICATION, "other", List.of(), "bucket", "Users/other-user/", false);
+        targetPass("res-alias", "applications/bucket/my%20app");
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.lookupPermissions(Set.of(target, sibling), context);
+
+        assertEquals(ResourceAccessType.READ_ONLY, result.get(target));
+        assertTrue(result.get(sibling).isEmpty(), "the grant covers the target only");
+    }
+
+    /**
+     * Makes {@link #context} the target pass of an alias call: its key is the one the alias pass {@code aliasName}
+     * mints for a target at {@code targetUrl}.
+     */
+    private void targetPass(String aliasName, String targetUrl) {
+        Deployment pass = mock(Deployment.class, withSettings().extraInterfaces(AliasPass.class));
+        when(pass.getName()).thenReturn(aliasName);
+        when(((AliasPass) pass).getTargetDependencies()).thenReturn(List.of(new ResourceDependency()
+                .setTarget(new ResourceDependency.Target().setUrl(targetUrl)).setAccess(ResourceAccessType.READ_ONLY)));
+        Alias alias = new Alias();
+        alias.setName(aliasName);
+        when(((AliasPass) pass).getAlias()).thenReturn(alias);
+        ApiKeyData caller = new ApiKeyData();
+        caller.setPerRequestKey("prk");
+        caller.setExecutionPath(List.of("caller"));
+        caller.setHttpHeaders(Map.of("X-CONVERSATION-ID", "conversation"));
+        ProxyContext aliasContext = mock(ProxyContext.class);
+        when(aliasContext.getApiKeyData()).thenReturn(caller);
+        when(aliasContext.getDeployment()).thenReturn(pass);
+        ApiKeyData targetKey = new ApiKeyData();
+        ApiKeyData.initFromContext(targetKey, aliasContext);
+        targetKey.setPerRequestKey("target-prk");
+
+        lenient().when(context.getApiKeyData()).thenReturn(targetKey);
+        lenient().when(context.getSourceDeployment()).thenReturn(aliasName);
+        when(context.getUserId()).thenReturn("user-sub");
+    }
+
+    @Test
     public void testLookupPermissions_UnaffectedByTheNewRuleList() {
         // the general chain still grants own-bucket access via buildUserBucket
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user-sub/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         when(context.getUserId()).thenReturn("user-sub");
         AccessService accessService = accessService(applicationSchemaService);
 
@@ -892,6 +972,7 @@ public class AccessServiceTest {
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of("policies"), "public", "public/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getUserId()).thenReturn("admin-sub");
         lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
         lenient().when(ruleService.getAllowedPublicResources(eq(context), any())).thenReturn(Set.of(resource));
@@ -933,6 +1014,7 @@ public class AccessServiceTest {
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "report.json", List.of(), "bucket", "Users/alice/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getUserId()).thenReturn("reader-sub");
         lenient().when(context.getUserRoles()).thenReturn(List.of("global-reader"));
         AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
@@ -950,5 +1032,71 @@ public class AccessServiceTest {
 
         assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(resource), context).get(resource));
         assertTrue(accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource).isEmpty());
+    }
+
+    @Test
+    public void testLookupPermissions_ReadsTheKeyOnMasterBeforeRefusing() {
+        // the request is authenticated with a copy of the key from a replica, which is behind an attachment; the grant
+        // only in the master's copy cannot happen (a key's grants are fixed when it is built) and checks that both maps count
+        ResourceDescriptor granted = new ResourceDescriptor(ResourceTypes.FILE, "granted.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor attached = new ResourceDescriptor(ResourceTypes.FILE, "attached.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "other.json", List.of(), "bucket", "Users/other-user/", false);
+        chainedHop();
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getPerRequestSharedResources().put(granted.getUrl(), new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        onMaster.getAttachedFiles().put(attached.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertTrue(accessService.hasReadAccess(granted, context));
+        assertFalse(accessService.hasWriteAccess(granted, context));
+        assertTrue(accessService.hasReadAccess(attached, context));
+        assertFalse(accessService.hasReadAccess(other, context));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(granted, context, Set.of(ResourceAccessType.READ)));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(attached), context).get(attached));
+        // the initiator's reach never counts the calling key's grants, the master's copy included
+        assertTrue(accessService.lookupInitiatorPermissions(Set.of(granted), context).get(granted).isEmpty());
+    }
+
+    @Test
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
+        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
+
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getAttachedFolders().put(folder.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+
+        assertTrue(accessService.hasReadAccessToEverythingUnder(folder, context));
+    }
+
+    @Test
+    public void testLookupPermissions_StaysOffMasterWhenTheNeededAccessIsGranted() {
+        ResourceDescriptor attached = new ResourceDescriptor(ResourceTypes.FILE, "attached.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor granted = new ResourceDescriptor(ResourceTypes.FILE, "granted.json", List.of(), "bucket", "Users/other-user/", false);
+        chainedHop();
+        context.getApiKeyData().getAttachedFiles().put(attached.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        context.getApiKeyData().getPerRequestSharedResources().put(granted.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        // read only is short of all the permissions the lookups ask the rules for, but it is what the caller needs
+        assertTrue(accessService.hasReadAccess(attached, context));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(attached, context, Set.of(ResourceAccessType.READ)));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(attached), context).get(attached));
+        // the grant gives more than the read the caller asks for
+        assertTrue(accessService.hasReadAccess(granted, context));
+        verify(context, never()).loadMasterApiKeyData();
+
+        // the needed access is missing
+        assertFalse(accessService.hasWriteAccess(attached, context));
+        verify(context).loadMasterApiKeyData();
     }
 }

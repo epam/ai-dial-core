@@ -22,6 +22,10 @@ import java.util.regex.PatternSyntaxException;
 public class PolicyAssignmentValidator {
 
     public static final String SUBJECT_PER = "subject";
+    public static final String OBJECT_PER = "object";
+
+    private static final List<List<String>> PER_SHAPES = List.of(
+            List.of(SUBJECT_PER), List.of(), List.of(OBJECT_PER), List.of(SUBJECT_PER, OBJECT_PER));
 
     /**
      * The subject source of the caller's roles, which unlike most claims holds several values at once.
@@ -72,17 +76,43 @@ public class PolicyAssignmentValidator {
         if (policy.getObject() == null) {
             return "object is required";
         }
-        if (policy.getPer() == null || policy.getPer().isEmpty()) {
+        if (policy.getPer() == null) {
             return "per is required";
         }
-        if (!policy.getPer().equals(List.of(SUBJECT_PER))) {
-            return "per " + policy.getPer() + " is not supported yet, use [\"" + SUBJECT_PER + "\"]";
+        if (!PER_SHAPES.contains(policy.getPer())) {
+            return "per " + policy.getPer() + " is not supported, use [\"subject\"], [], [\"object\"] or [\"subject\", \"object\"]";
         }
         String error = validateAmounts(policy.getCost());
         if (error != null) {
             return error;
         }
         return policy.getSubject() == null ? null : validateSubject(policy.getSubject());
+    }
+
+    public static String validatePackageName(String name) {
+        if (name == null || name.isBlank() || name.contains("/") || name.contains(PolicyObjectSet.PACKAGE_PREFIX) || name.contains("%")) {
+            return "package name must be a single segment without '/', '@' or '%'";
+        }
+        return null;
+    }
+
+    public static String validatePackage(PolicyPackage policyPackage) {
+        List<String> deployments = policyPackage.getDeployments();
+        if (deployments == null || deployments.isEmpty()) {
+            return "deployments must be a non-empty list of deployment names";
+        }
+        for (String deployment : deployments) {
+            if (deployment == null || deployment.isBlank()) {
+                return "deployments must not hold a blank name";
+            }
+            if (PolicyObjectSet.ALL.equals(deployment)) {
+                return "deployments must not hold \"*\": a policy covers every deployment with the object \"*\"";
+            }
+            if (deployment.startsWith(PolicyObjectSet.PACKAGE_PREFIX)) {
+                return "deployments must not hold '" + deployment + "': a package cannot include another package";
+            }
+        }
+        return null;
     }
 
     public static String validateAssignment(PolicyAssignment assignment) {

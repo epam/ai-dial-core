@@ -30,6 +30,7 @@ import com.epam.aidial.core.config.UpstreamInterface;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsChangeMode;
 import com.epam.aidial.core.credentials.validation.AuthSettingsValidator;
 import com.epam.aidial.core.credentials.validation.AuthSettingsValidatorFactory;
@@ -37,10 +38,14 @@ import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.alias.AliasTargets;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.service.ExternalServiceValidation;
 import com.epam.aidial.core.server.service.OrgUnitRoles;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.PathTemplateUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import com.networknt.schema.JsonNodePath;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.ValidationMessage;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -155,7 +160,7 @@ public final class ConfigPostProcessor {
 
     /**
      * Checks every {@code plugins} entry with {@link #validatePlugin}. Runs before {@link #processSemantic}, so the
-     * entities that reference a plugin see only the valid ones. An unknown type is checked only when {@code onSkip} is
+     * entities that reference a plugin see only the valid ones. An unknown plugin id is checked only when {@code onSkip} is
      * set, as a model's interceptors are in {@link #processModels}: a jar not yet on a pod during a rollout must not
      * fail that pod's rebuild.
      */
@@ -188,32 +193,47 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Checks a {@code plugins} entry against the provider of its type. Settings the provider rejects are a defect of
-     * the entry itself, reported under {@code settings.<path>} whatever {@code checkType}. A type no loaded provider
-     * declares is a dangling reference, reported under {@code type} only when {@code checkType}; without a provider the
-     * settings cannot be checked. A provider that fails while checking rejects the settings, so one provider's defect
+     * Checks a {@code plugins} entry against the provider its {@code pluginId} names. Settings the provider rejects are
+     * a defect of the entry itself, reported under {@code settings.<path>} whatever {@code checkPluginId}. An id no loaded
+     * provider declares is a dangling reference, reported under {@code pluginId} only when {@code checkPluginId}; without a
+     * provider the settings cannot be checked. A provider that fails while checking rejects the settings, so one provider's defect
      * drops or fails only its own entries. Shared by every write surface (full load, partial update, Configuration API,
      * admin apply and validate).
      */
     public static void validatePlugin(@Nullable String name, Plugin plugin, PluginRegistry pluginRegistry,
-                                      boolean checkType, List<ValidationWarning> warnings) {
-        PluginProvider provider = pluginRegistry.get(plugin.getType());
+                                      boolean checkPluginId, List<ValidationWarning> warnings) {
+        PluginProvider provider = pluginRegistry.get(plugin.getPluginId());
         if (provider == null) {
-            if (checkType) {
-                warnings.add(new ValidationWarning("type", messageWithEntityPrefix("Plugin", name,
-                        "No plugin provider of type '" + plugin.getType() + "' is loaded")));
+            if (checkPluginId) {
+                warnings.add(new ValidationWarning("pluginId", messageWithEntityPrefix("Plugin", name,
+                        "No plugin provider of id '" + plugin.getPluginId() + "' is loaded")));
             }
             return;
         }
+        JsonSchema schema = pluginRegistry.settingsSchema(plugin.getPluginId());
         List<PluginProvider.Problem> problems;
         try {
+            Set<ValidationMessage> violations = schema == null ? Set.of() : schema.validate(plugin.getSettings());
+            if (!violations.isEmpty()) {
+                // validate() is not called: it would see settings of the wrong shape
+                for (ValidationMessage violation : violations) {
+                    warnings.add(new ValidationWarning(schemaViolationField(violation), messageWithEntityPrefix("Plugin", name, schemaViolationMessage(violation))));
+                }
+                return;
+            }
             // a copy: a provider that changed the settings would change the config being validated
             problems = List.copyOf(provider.validate(plugin.getSettings().deepCopy()));
-        } catch (RuntimeException | LinkageError e) {
-            // plugin code: a jar missing a class throws NoClassDefFoundError on first use
-            log.warn("Plugin provider of type '{}' failed to check plugin '{}'", plugin.getType(), name, e);
+        } catch (RuntimeException | LinkageError | StackOverflowError e) {
+            // plugin code: a jar missing a class throws NoClassDefFoundError on first use. A schema that refers to
+            // itself without reading the settings passes the start and overflows the stack on every check
+            if (e instanceof StackOverflowError) {
+                // the same overflow on every check: a trace of a thousand frames each time would flood the log
+                log.warn("Plugin provider of id '{}' overflowed the stack checking plugin '{}'", plugin.getPluginId(), name);
+            } else {
+                log.warn("Plugin provider of id '{}' failed to check plugin '{}'", plugin.getPluginId(), name, e);
+            }
             warnings.add(new ValidationWarning("settings", messageWithEntityPrefix("Plugin", name,
-                    "The plugin provider of type '" + plugin.getType() + "' failed to check the settings")));
+                    "The plugin provider of id '" + plugin.getPluginId() + "' failed to check the settings")));
             return;
         }
         for (PluginProvider.Problem problem : problems) {
@@ -221,6 +241,32 @@ public final class ConfigPostProcessor {
             String field = path == null || path.isEmpty() ? "settings" : "settings." + path;
             warnings.add(new ValidationWarning(field, messageWithEntityPrefix("Plugin", name, problem.message())));
         }
+    }
+
+    // not getError(): it cuts the message at its first ':', which can sit inside a settings key such as a url
+    private static String schemaViolationMessage(ValidationMessage violation) {
+        String message = violation.getMessage();
+        String location = violation.getInstanceLocation() + ": ";
+        return message.startsWith(location) ? message.substring(location.length()) : message;
+    }
+
+    /**
+     * {@code settings} plus where in the settings the schema found the violation, {@code settings.items[0].name}.
+     * {@code required} and {@code additionalProperties} are reported on the object, so the property is added;
+     * {@code dependencies} names the property that is present, not the missing one, so it stays on the object.
+     */
+    private static String schemaViolationField(ValidationMessage violation) {
+        StringBuilder field = new StringBuilder("settings");
+        JsonNodePath location = violation.getInstanceLocation();
+        for (int i = 0; i < location.getNameCount(); i++) {
+            Object element = location.getElement(i);
+            field.append(element instanceof Integer index ? "[" + index + "]" : "." + element);
+        }
+        String keyword = violation.getType();
+        if (("required".equals(keyword) || "additionalProperties".equals(keyword)) && violation.getProperty() != null) {
+            field.append('.').append(violation.getProperty());
+        }
+        return field.toString();
     }
 
     /**
@@ -298,10 +344,13 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Validates every policy and assignment of the rebuilt {@link Config}: policies first, so that an
-     * assignment of a policy dropped here is dropped as dangling.
+     * Validates every package, policy and assignment of the rebuilt {@link Config}, in that order, so that a policy
+     * naming a package dropped here, and an assignment of a policy dropped here, are dropped as dangling.
      */
     static void processPolicies(Config config, @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+        for (String name : List.copyOf(config.getPackages().keySet())) {
+            validateSinglePackage(config, name, onSkip);
+        }
         for (String path : List.copyOf(config.getPolicies().keySet())) {
             validateSinglePolicy(config, path, onSkip);
         }
@@ -320,9 +369,58 @@ public final class ConfigPostProcessor {
         if (error == null && policy.isSelfApplying() && mapKey.indexOf('/') < 0) {
             error = "A policy that pins both subject and costObject applies by itself and must live in the folder of its cost object";
         }
+        if (error == null) {
+            error = findMissingPackage(config, policy);
+        }
         if (error != null) {
             rejectPolicyRecord(ResourceTypes.POLICY, config.getPolicies(), mapKey, error, onSkip);
         }
+    }
+
+    /**
+     * Besides the record's own checks, logs each member that names no deployment: deployments come and go, and a
+     * package must not break when a model is retired.
+     */
+    static void validateSinglePackage(Config config, String mapKey,
+                                      @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+        PolicyPackage policyPackage = config.getPackages().get(mapKey);
+        if (policyPackage == null) {
+            return;
+        }
+        policyPackage.setName(mapKey);
+        String error = PolicyAssignmentValidator.validatePackage(policyPackage);
+        if (error != null) {
+            rejectPolicyRecord(ResourceTypes.PACKAGE, config.getPackages(), mapKey, error, onSkip);
+            return;
+        }
+        for (String member : policyPackage.getDeployments()) {
+            if (!isDeploymentName(config, member)) {
+                log.warn("Package '{}' names '{}', which is not a deployment", mapKey, member);
+            }
+        }
+    }
+
+    static boolean hasPolicyNamingMissingPackage(Config config) {
+        return config.getPolicies().values().stream().anyMatch(policy -> findMissingPackage(config, policy) != null);
+    }
+
+    @Nullable
+    private static String findMissingPackage(Config config, Policy policy) {
+        if (policy.getObject() == null) {
+            return null;
+        }
+        return policy.getObject().packageNames().stream()
+                .filter(name -> !config.getPackages().containsKey(name))
+                .sorted()
+                .findFirst()
+                .map(name -> "Package '" + name + "' does not exist")
+                .orElse(null);
+    }
+
+    private static boolean isDeploymentName(Config config, String name) {
+        return config.getModels().containsKey(name) || config.getApplications().containsKey(name)
+                || config.getToolsets().containsKey(name) || config.getRouters().containsKey(name)
+                || config.getAliases().containsKey(name) || config.getInterceptors().containsKey(name);
     }
 
     /**
@@ -1007,7 +1105,9 @@ public final class ConfigPostProcessor {
                 continue;
             }
             try {
-                validator.validate(authSettings, ResourceAuthSettingsChangeMode.NO_CLIENT_CHANGES);
+                ExternalServiceValidation.validate(serviceId, service);
+                // The PKCE verifier is state Core generated on write, not input, and the validators forbid it.
+                validator.validate(authSettings.toBuilder().codeVerifier(null).build(), ResourceAuthSettingsChangeMode.NO_CLIENT_CHANGES);
             } catch (RuntimeException e) {
                 log.error("Dropping external service '{}' on application '{}': invalid auth_settings: {}",
                         serviceId, application.getName(), e.getMessage());

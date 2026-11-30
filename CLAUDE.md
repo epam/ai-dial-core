@@ -46,7 +46,7 @@ AI DIAL Core is an **HTTP reverse proxy / API gateway** for LLMs built on **Java
 | `config`                 | `com.epam.aidial.core.config`              | POJOs for the dynamic config (`Config`, `Model`, `Application`, `Key`, `Role`, `Route`, `Interceptor`, `ToolSet`, `Upstream`, `Limit`, …) + JSON validation                                                                                                                                                                                                                                                    |
 | `storage`                | `com.epam.aidial.core.storage`             | Blob storage abstraction via Apache JClouds (S3, GCS, Azure Blob, filesystem), Redis-backed resource service, resource descriptors, locking                                                                                                                                                                                                                                                                    |
 | `credentials`            | `com.epam.aidial.core.credentials`         | OAuth2 token management, AES credential encryption, KMS integration (AWS/Azure/GCP)                                                                                                                                                                                                                                                                                                                            |
-| `aidial-core-plugin-api` | `com.epam.aidial.core.plugin`              | The contract a plugin jar compiles against: `PluginProvider` (the code behind a `plugins` config entry's `type`, which creates its plugins) and `Plugin` (answering an interface in place of an HTTP origin, calling other deployments through `HostDelegate`); Jackson and Vert.x types. Published to GitHub Packages by the release workflow as `com.epam.aidial:aidial-core-plugin-api` with Core's version |
+| `aidial-core-plugin-api` | `com.epam.aidial.core.plugin`              | The contract a plugin jar compiles against: `PluginProvider` (its `id()` is what a `plugins` entry names in `pluginId`; it creates plugins) and `Plugin` (answering an interface in place of an HTTP origin, calling other deployments through `HostDelegate`); Jackson and Vert.x types. Published to GitHub Packages by the release workflow as `com.epam.aidial:aidial-core-plugin-api` with Core's version |
 | `plugin-samples`         | `com.epam.aidial.core.plugin.samples`      | Sample plugin jar, not in the default image: the `forward` origin plugin, which sends each request on to one deployment through an in-process call (Docker `--build-arg SAMPLE_PLUGINS=true` puts it in the plugin directory `plugins/samples/forward`)                                                                                                                                                        |
 | `server`                 | `com.epam.aidial.core.server`              | Entry point (`AiDial.java`), HTTP proxy engine (`Proxy.java`), all controllers, services, security, rate limiting, upstream load balancing, telemetry                                                                                                                                                                                                                                                          |
 | `openapi-annotations`    | `com.epam.aidial.core.openapi.annotations` | Custom annotations for describing OpenAPI operations, schemas, parameters, responses, headers, extensions, and reusable response profiles.                                                                                                                                                                                                                                                                     |
@@ -96,6 +96,17 @@ cross-cutting changes, tests, and documentation.
 `openspec/specs/` is the behaviour reference for the parts of Core it covers; read the relevant capability before
 changing that code. The CLI is not installed globally. Where an OpenSpec skill or doc says `openspec`, run
 `npx -y @fission-ai/openspec@1.14.3`. `openspec/config.yaml` holds the project rules the skills and workflows follow.
+
+**When a change is needed.** A PR needs an OpenSpec change when it changes behaviour at a boundary the specs describe:
+the HTTP API, the request Core sends to an origin, or the records Core writes. A plain PR is enough for a fix that
+restores what the spec already says (add the test), a refactor, a dependency update, CI or tooling, docs, and tests for
+existing behaviour.
+
+**Size.** `openspec/config.yaml` defines a small change, and its artifacts are short. For any other change, open a
+draft PR with `proposal.md` and the spec deltas before applying, so the approach is reviewed before the code exists.
+
+**Review.** A reviewer reads the spec delta, then the code, and the Decisions in `design.md` when it has them.
+`tasks.md` and `review.md` are records and need no review.
 
 1. **Propose**: `openspec/changes/<id>/` with `proposal.md`, spec deltas, `design.md` and `tasks.md`, created by
    `/opsx:propose` (the `openspec-propose` skill) or the `sdd-propose` workflow. Then

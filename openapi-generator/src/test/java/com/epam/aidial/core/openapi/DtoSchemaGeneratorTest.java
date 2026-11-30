@@ -3,10 +3,14 @@ package com.epam.aidial.core.openapi;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
+import com.epam.aidial.core.config.Pricing;
+import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
 import com.epam.aidial.core.openapi.annotations.ApiSchemaType;
 import com.epam.aidial.core.openapi.annotations.ApiSubType;
 import com.epam.aidial.core.openapi.annotations.ApiSubTypes;
+import com.epam.aidial.core.server.data.PricingData;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -109,6 +113,29 @@ class DtoSchemaGeneratorTest {
     }
 
     @Test
+    void translatorRefSchemaIsOneOfStringAndTranslator() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(TranslatorRef.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        ObjectNode schema = schemas.get("TranslatorRef");
+        assertNotNull(schema, "TranslatorRef schema should be generated");
+        assertFalse(schema.has("type"), "A name is not an object");
+        assertFalse(schema.has("properties"), "Should not expose reflected fields");
+
+        ArrayNode oneOf = (ArrayNode) schema.get("oneOf");
+        assertEquals(2, oneOf.size());
+        assertEquals("string", oneOf.get(0).get("type").asText());
+        assertEquals("#/components/schemas/Translator", oneOf.get(1).get("$ref").asText());
+
+        // Core refuses an inline translator without out, so the schema has to as well; baseUrl stays optional in the
+        // schema because Core also reads it as base_url
+        List<String> required = new ArrayList<>();
+        schemas.get("Translator").get("required").forEach(name -> required.add(name.asText()));
+        assertEquals(List.of("out"), required);
+    }
+
+    @Test
     void fieldAnnotatedJsonValueEnumUsesItsSerializedValuesNotConstantNames() {
         // Operator's @JsonValue sits on its backing field (a Lombok @Getter enum), not a method — unlike
         // a hand-written @JsonValue method, which jsonschema-module-jackson already handles on its own
@@ -126,6 +153,51 @@ class DtoSchemaGeneratorTest {
         enumValues.forEach(node -> actual.add(node.asText()));
         List<String> expected = Arrays.stream(Operator.values()).map(Operator::getSymbol).collect(Collectors.toList());
         assertEquals(expected, actual, "Enum values should be the @JsonValue symbols, not the constant names");
+    }
+
+    @Test
+    void pricingRatesAreFlatStringOrPricingRateTree() {
+        for (Class<?> type : List.of(Pricing.class, PricingData.class)) {
+            DtoSchemaGenerator generator = new DtoSchemaGenerator();
+            generator.processType(type);
+
+            ObjectNode schema = generator.getSchemas().get(generator.resolveTypeName(type));
+            assertNotNull(schema, type.getSimpleName() + " schema should be generated");
+
+            ObjectNode properties = (ObjectNode) schema.get("properties");
+            int rates = 0;
+            for (Map.Entry<String, JsonNode> property : properties.properties()) {
+                if (property.getKey().equals("unit")) {
+                    continue;
+                }
+                rates++;
+                ArrayNode oneOf = (ArrayNode) property.getValue().get("oneOf");
+                assertNotNull(oneOf, type.getSimpleName() + "." + property.getKey() + " should be a oneOf");
+                assertEquals(2, oneOf.size());
+                assertEquals("string", oneOf.get(0).get("type").asText());
+                assertEquals("#/components/schemas/PricingRate", oneOf.get(1).get("$ref").asText());
+            }
+            assertEquals(4, rates, "prompt, completion, cacheRead and cacheWrite should all be unions");
+        }
+    }
+
+    @Test
+    void regexPatternIsStringNotObject() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(Route.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        ObjectNode route = schemas.get(generator.resolveTypeName(Route.class));
+        assertNotNull(route, "Route schema should be generated");
+
+        ObjectNode items = (ObjectNode) route.get("properties").get("paths").get("items");
+        ObjectNode pattern = items.has("$ref")
+                ? schemas.get(items.get("$ref").asText().substring("#/components/schemas/".length()))
+                : items;
+        assertNotNull(pattern, "the paths item schema should be resolvable");
+        assertEquals("string", pattern.get("type").asText());
+        assertEquals("regex", pattern.get("format").asText());
+        assertFalse(pattern.has("properties"), "a Pattern must not expose its bean shape");
     }
 
     @ApiSchema(
@@ -226,6 +298,12 @@ class DtoSchemaGeneratorTest {
         assertNotNull(required);
         assertEquals("kind", required.get(0).asText());
 
+        assertEquals("Model", schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText(),
+                "each subtype must accept only its own discriminator value, or oneOf is ambiguous");
+        assertEquals("Schema", schemas.get(generator.resolveTypeName(SampleSchemaTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+
         ObjectNode modelManifest = schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class));
         assertNotNull(modelManifest, "model manifest schema should be generated");
         assertEquals("#/components/schemas/Model",
@@ -236,6 +314,21 @@ class DtoSchemaGeneratorTest {
         assertNotNull(schemaManifest, "schema manifest schema should be generated");
         assertEquals("#/components/schemas/ApplicationTypeSchema",
                 schemaManifest.get("properties").get("spec").get("$ref").asText());
+    }
+
+    @Test
+    void discriminatorIsPinnedWhenPolymorphicTypeIsReachedOnlyThroughField() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(SampleApplyRequest.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        assertEquals("Model", schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+        assertEquals("Settings", schemas.get(generator.resolveTypeName(SampleSettingsTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+    }
+
+    private record SampleApplyRequest(List<SampleAdminManifest> manifests) {
     }
 
     @Test

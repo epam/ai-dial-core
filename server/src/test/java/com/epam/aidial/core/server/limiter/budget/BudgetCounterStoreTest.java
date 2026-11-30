@@ -5,9 +5,12 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.server.FileUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.blobstore.Storage;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.service.TimerService;
@@ -27,10 +30,14 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -49,6 +56,7 @@ class BudgetCounterStoreTest {
     private BlobStorage blobStorage;
     private Path testDir;
     private BudgetCounterStore store;
+    private ResourceService resourceService;
 
     @BeforeAll
     static void beforeAll() throws IOException {
@@ -104,7 +112,7 @@ class BudgetCounterStoreTest {
         blobStorage = new BlobStorage(ProxyUtil.MAPPER.readValue(storageConfig, Storage.class));
 
         ResourceService.Settings settings = new ResourceService.Settings(64 * 1048576, 1048576, 60000, 120000, 4096, 300000, 256);
-        ResourceService resourceService = new ResourceService(mock(TimerService.class), redissonClient, blobStorage,
+        resourceService = new ResourceService(mock(TimerService.class), redissonClient, blobStorage,
                 new LockService(redissonClient, null), settings, null);
         AsyncTaskExecutor taskExecutor = mock(AsyncTaskExecutor.class);
         when(taskExecutor.submit(any(Callable.class))).thenAnswer(invocation -> {
@@ -213,7 +221,7 @@ class BudgetCounterStoreTest {
 
         charge(instance, "alice", "gpt", "0", DAY1);
         charge(instance, "alice", "gpt", "-5", DAY1);
-        store.charge(COST_OBJECT, instance, "alice", "gpt", null, DAY1, SCHEDULE);
+        store.charge(COST_OBJECT, instance, "alice", null, "gpt", null, DAY1, SCHEDULE);
 
         assertEquals(0, BigDecimal.ZERO.compareTo(load(instance, "alice", DAY1).day()));
     }
@@ -256,12 +264,125 @@ class BudgetCounterStoreTest {
         assertThrows(IllegalArgumentException.class, () -> charge(instance, userId, "gpt", "1", DAY1));
     }
 
+    @Test
+    void testPoolIsSharedByEverySubject() {
+        BudgetInstance pool = instance("projA/g1", List.of());
+
+        charge(pool, "alice", null, "gpt", "1", DAY1);
+        charge(pool, "bob", null, "claude", "2", DAY1);
+
+        assertEquals(0, new BigDecimal("3").compareTo(load(pool, "carol", null, DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/_/gpt/costs"));
+        assertTrue(hasRow("projA/budgets/g1/_/claude/costs"));
+    }
+
+    @Test
+    void testSubjectCalledUnderscoreDoesNotShareThePool() {
+        BudgetInstance perSubject = instance("projA/g1", List.of("subject"));
+        BudgetInstance pool = instance("projA/g2", List.of());
+
+        charge(perSubject, "_", null, "gpt", "1", DAY1);
+        charge(pool, "alice", null, "gpt", "5", DAY1);
+
+        assertEquals(0, BigDecimal.ONE.compareTo(load(perSubject, "_", null, DAY1).day()));
+        assertEquals(0, new BigDecimal("5").compareTo(load(pool, "alice", null, DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/%5F/gpt/costs"));
+        assertFalse(hasRow("projA/budgets/g1/_/gpt/costs"));
+    }
+
+    @Test
+    void testObjectSliceIgnoresTheModel() {
+        BudgetInstance perObject = instance("projA/g1", List.of("object"));
+
+        charge(perObject, "alice", "strong", "gpt", "1", DAY1);
+        charge(perObject, "bob", "strong", "claude", "2", DAY1);
+        charge(perObject, "bob", "medium", "claude", "10", DAY1);
+
+        assertEquals(0, new BigDecimal("3").compareTo(load(perObject, "carol", "strong", DAY1).day()));
+        assertEquals(0, BigDecimal.TEN.compareTo(load(perObject, "carol", "medium", DAY1).day()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(load(perObject, "carol", "weak", DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/_/strong/gpt/costs"));
+    }
+
+    @Test
+    void testSubjectAndObjectSlicesAreKeptApart() {
+        BudgetInstance both = instance("projA/g1", List.of("subject", "object"));
+
+        charge(both, "alice", "strong", "gpt", "1", DAY1);
+        charge(both, "alice", "medium", "gpt", "2", DAY1);
+        charge(both, "bob", "strong", "gpt", "4", DAY1);
+
+        assertEquals(0, BigDecimal.ONE.compareTo(load(both, "alice", "strong", DAY1).day()));
+        assertEquals(0, new BigDecimal("2").compareTo(load(both, "alice", "medium", DAY1).day()));
+        assertEquals(0, new BigDecimal("4").compareTo(load(both, "bob", "strong", DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/alice/strong/gpt/costs"));
+    }
+
+    @Test
+    void testObjectIsIgnoredWhenPerHasNone() {
+        BudgetInstance perSubject = instance("projA/g1", List.of("subject"));
+
+        charge(perSubject, "alice", "strong", "gpt", "1", DAY1);
+        charge(perSubject, "alice", "medium", "gpt", "2", DAY1);
+
+        assertEquals(0, new BigDecimal("3").compareTo(load(perSubject, "alice", "weak", DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/alice/gpt/costs"));
+    }
+
+    @Test
+    void testRowsOfAnEarlierPerAreNotCounted() {
+        charge(instance("projA/g1", List.of("object")), "alice", "strong", "gpt", "7", DAY1);
+        BudgetInstance pool = instance("projA/g1", List.of());
+
+        assertEquals(0, BigDecimal.ZERO.compareTo(load(pool, "alice", null, DAY1).day()));
+
+        charge(pool, "alice", null, "gpt", "1", DAY1);
+        assertEquals(0, BigDecimal.ONE.compareTo(load(pool, "alice", null, DAY1).day()));
+    }
+
+    @Test
+    void testSlicesListEveryObjectThatSpentOrIsNamed() {
+        BudgetInstance both = instance("projA/g1", List.of("subject", "object"));
+        charge(both, "alice", "strong", "gpt", "1", DAY1);
+        charge(both, "alice", "strong", "claude", "2", DAY1);
+        charge(both, "alice", "stale", "gpt", "9", DAY1);
+        charge(both, "bob", "strong", "gpt", "4", DAY1);
+
+        Map<String, BudgetUsage> named = store.loadSlicesBlocking(COST_OBJECT, both, "alice", List.of("strong", "medium"), DAY1, SCHEDULE);
+        Map<String, BudgetUsage> all = store.loadSlicesBlocking(COST_OBJECT, both, "alice", null, DAY1, SCHEDULE);
+
+        assertEquals(List.of("medium", "strong"), List.copyOf(named.keySet()));
+        assertEquals(0, new BigDecimal("3").compareTo(named.get("strong").day()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(named.get("medium").day()));
+        assertEquals(List.of("stale", "strong"), List.copyOf(all.keySet()));
+        assertEquals(0, new BigDecimal("9").compareTo(all.get("stale").day()));
+    }
+
+    private boolean hasRow(String path) {
+        return resourceService.hasResource(ResourceDescriptorFactory.fromDecoded(ResourceTypes.LIMIT, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, path));
+    }
+
     private BudgetUsage load(BudgetInstance instance, String userId, long timestamp) {
-        return store.load(COST_OBJECT, instance, userId, timestamp, SCHEDULE).result();
+        return load(instance, userId, null, timestamp);
+    }
+
+    private BudgetUsage load(BudgetInstance instance, String userId, String object, long timestamp) {
+        return store.load(COST_OBJECT, instance, userId, object, timestamp, SCHEDULE).result();
     }
 
     private void charge(BudgetInstance instance, String userId, String model, String cost, long timestamp) {
-        store.charge(COST_OBJECT, instance, userId, model, new BigDecimal(cost), timestamp, SCHEDULE);
+        charge(instance, userId, null, model, cost, timestamp);
+    }
+
+    private void charge(BudgetInstance instance, String userId, String object, String model, String cost, long timestamp) {
+        store.charge(COST_OBJECT, instance, userId, object, model, new BigDecimal(cost), timestamp, SCHEDULE);
+    }
+
+    private static BudgetInstance instance(String id, List<String> per) {
+        Policy policy = new Policy();
+        policy.setPer(per);
+        return new BudgetInstance(id, "p", policy, null, null);
     }
 
     private static BudgetInstance instance(String id) {

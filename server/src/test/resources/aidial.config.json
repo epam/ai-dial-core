@@ -12,9 +12,10 @@
     }
   },
   "plugins": {
-    "file-plugin": {"type": "test-echo", "settings": {"greeting": "hi"}},
-    "valid-plugin": {"type": "test-echo", "settings": {"greeting": "hi"}},
-    "bad/plugin": {"type": "test-echo", "settings": {"greeting": "hi"}}
+    "file-plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}},
+    "valid-plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}},
+    "legacy-plugin": {"type": "test-echo", "settings": {"greeting": "hi"}},
+    "bad/plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}}
   },
   "routes" : {
     "route-rate" : {
@@ -324,6 +325,15 @@
       "upstreams": [
         {"endpoint": "http://upstream-a/v1/messages", "key": "keyA", "id": "up-a"},
         {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b"}
+      ]
+    },
+    "claude-cache-tiers": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "features": { "autoCachingSupported": true },
+      "upstreams": [
+        {"endpoint": "http://upstream-a/v1/messages", "key": "keyA", "id": "up-a", "tier": 0},
+        {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b", "tier": 1}
       ]
     },
     "claude-override": {
