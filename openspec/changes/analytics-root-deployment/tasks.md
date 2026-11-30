@@ -31,8 +31,8 @@
   no parent, and not at all when the row has none; a row built from a `BackgroundJobRecord` carries the record's
   `rootDeployment`.
 - [ ] 1.3 `ApiKeyDataTest`: a key minted from an incoming per-request key copies its `rootDeployment`; a key minted on a
-  root request takes the router of a decided pass, else the deployment or route; the field survives a JSON round trip;
-  a stored key without it decodes with none.
+  root request takes the first entry of its call path; the field survives a JSON round trip; a stored key without it
+  decodes with none.
 - [ ] 1.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.RootDeploymentAnalyticsLogApiTest" --tests
   "com.epam.aidial.core.server.log.GfLogStoreTest" --tests "com.epam.aidial.core.server.data.ApiKeyDataTest"` compile,
@@ -40,13 +40,13 @@
 
 ## 2. Root on the key and in the row
 
-- [ ] 2.1 `ApiKeyData`: the `rootDeployment` field; `initFromContext` copies it from an incoming per-request key, and on
-  a root request sets the pass's name; a static helper gives the root of a pass (the incoming key's value, or on a root
-  request the router of a decided pass, else the deployment or route). Verify: 1.3 passes.
-- [ ] 2.2 `BaseInterceptorController.handle`: on a root request, take the root from the helper of 2.1 (the router of a
-  decided pass, else the deployment) before `context.setDeployment(interceptor)`, and set it on the interceptor's key
-  after `initFromContext`. Verify: `testGlobalInterceptor`, `testDeploymentWithItsOwnInterceptor`,
-  `testDecidedRequestBehindAnInterceptor` and `testInterceptorCallingAnotherModel` pass.
+- [ ] 2.1 `ApiKeyData`: the `rootDeployment` field; a static helper gives the root of a pass (the incoming per-request
+  key's value, or on a root request the first entry of `pathOf(context)`); `initFromContext` sets the field from it.
+  Verify: 1.3 passes.
+- [ ] 2.2 `BaseInterceptorController.handle`: on a root request, read the helper of 2.1 before
+  `context.setDeployment(interceptor)`, and set the value on the interceptor's key after `initFromContext`. Verify:
+  `testGlobalInterceptor`, `testDeploymentWithItsOwnInterceptor`, `testDecidedRequestBehindAnInterceptor` and
+  `testInterceptorCallingAnotherModel` pass.
 - [ ] 2.3 `BackgroundJobRecord`: a `rootDeployment` component, set in `from` beside `upstreamId`. Verify:
   `testDecidedBackgroundJob` passes.
 - [ ] 2.4 `AnalyticsLogContext`: a `rootDeployment` field, set by the pass row from the helper of 2.1 and by the job

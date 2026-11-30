@@ -25,11 +25,10 @@ nested chain in Context, where the nearest interceptor key leads to `guard`, and
 an interceptor called. It also needs a config lookup per row, and the config at job end.
 **Rejected: the first entry of `execution_path` as it is** - it is an interceptor when the called deployment has one.
 
-### D2. A root request names what its client called: the router of a decided pass, else its deployment or route
-A decided pass serves the chosen deployment, but the client called the router. A root pass that enters an interceptor
-chain applies the same rule before it switches to the interceptor: the router of a decided pass, whose chosen
-deployment has the interceptors, else the deployment the pass held. That is the name the rows use, URL-encoded for a
-stored application.
+### D2. A root request takes the first entry of its own call path
+That is the path `execution_path` holds: on a root request it starts with what the client called, under the name the
+rows use (URL-encoded for a stored application). A pass that enters an interceptor chain reads it before it switches
+to the interceptor, whose name would then come first.
 
 **Rejected: the interceptor key's chain target (`initialDeployment`)** - it is the id decoded from the request URL, so
 for an application whose name has encoded characters it differs from the name in the application's rows.
@@ -96,13 +95,11 @@ pod runs the new version." Rollback to 0.50 or `0.51.0-rc.0` has the same window
 
 ## Code map
 
-- `server/.../data/ApiKeyData.java`: the `rootDeployment` field; `initFromContext` copies it from an incoming
-  per-request key, and on a root request takes the pass's name; a static helper gives the root of a pass (the
-  incoming key's value, or on a root request the router of a decided pass, else the deployment or route).
-  `pathOf` already reads the same context.
-- `server/.../controller/BaseInterceptorController.java:handle`: on a root request, takes the root from the
-  `ApiKeyData` helper (the router of a decided pass, else the deployment) before `context.setDeployment(interceptor)`,
-  and sets it on the interceptor's key after `initFromContext`.
+- `server/.../data/ApiKeyData.java`: the `rootDeployment` field; a static helper gives the root of a pass (the
+  incoming per-request key's value, or on a root request the first entry of `pathOf(context)`); `initFromContext`
+  sets the field from it.
+- `server/.../controller/BaseInterceptorController.java:handle`: on a root request, reads the helper before
+  `context.setDeployment(interceptor)` and sets the value on the interceptor's key after `initFromContext`.
 - `server/.../data/BackgroundJobRecord.java:from`: stores `rootDeployment` beside `upstreamId`.
 - `server/.../log/AnalyticsLogContext.java:from` (the pass row, and through it `fromError`), `AnalyticsLogContext.java:from`
   for a `BackgroundJobRecord` (the record's value), `AnalyticsLogContext.java:routerRow` (copies the serving row).
