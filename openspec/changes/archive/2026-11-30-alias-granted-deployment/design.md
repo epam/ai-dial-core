@@ -26,9 +26,15 @@ with another application, or with itself, and so call a deployment closed to per
 permission API, which rewrites the entries of a key, would have to refuse it.
 **Rejected: `grantedDeployment` without the entry** - a resource target would need its `attachedDeployments` entry
 back to be read, and the listing would not show the grant.
+**Rejected: an `EXECUTE` access type on the entry, written by Core only** - it is the form this right should take,
+and alias-grant-as-shared-resource left it out of scope. The access types are `READ`, `WRITE` and `SHARE`, and the
+set of all of them is used wherever Core means every right: what an owner or an admin holds, what a move needs,
+what a revoke removes. A new type changes what that set means in each of those places, and the per-request
+permission API would have to refuse it. The field stands in for that type until it exists.
 
 ### D2. `aliasName` and `grantedDeployment` are stored only when set
-Both fields are left out of the stored key when null, so only the keys of an alias call carry them.
+Both fields are left out of the stored key when null, as the key's budget fields are, so only the keys of an alias
+call carry them.
 
 **Rejected: storing them as other fields are, nulls included** - a 0.50 or 0.51 node refuses every per-request key a
 new node writes during a rolling upgrade, with or without an alias, as it does today with `"aliasName": null`.
@@ -65,6 +71,9 @@ None: the key of an alias call holds one string more, and the grant check compar
 
 - `grantedDeployment` holds one url. A later grant of several deployments in one key, such as a router's grant of its
   candidates, needs a set or another field.
+- `grantedDeployment` stands in for an `execute` access type (D1). When Core gets that type, `EXECUTE` on the url in
+  `perRequestSharedResources` is the record of this right, and this field is removed: one more change of the stored
+  key, with the same cost for nodes of mixed versions as this one.
 - A node of this version ignores a key field a later version adds, also one that narrows the holder's rights, and the
   per-request permission API, which decodes and rewrites the key on `grant` and `revoke`, drops it. A change that adds
   such a field has to count on nodes of this version.

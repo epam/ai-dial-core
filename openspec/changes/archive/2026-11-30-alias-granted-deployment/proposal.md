@@ -9,9 +9,8 @@ dependencies write such entries too: an application that reads a resource deploy
 another application, or with itself, and that application can then call the deployment although it is closed to
 per-request keys. Issue #2285 says such grants must not skip `accessibleByPerRequestKey` or the limits' role match.
 
-Two smaller faults of the same key: every per-request key is stored with `"aliasName": null`, which a 0.50 or 0.51 node
-rejects, so during a rolling upgrade any call that crosses versions fails, with or without an alias. And an
-interceptor's hop on deployments POST loses the grant when the target's decoded name holds a `%`.
+A smaller fault of the same key: an interceptor's hop on deployments POST loses the grant when the target's decoded
+name holds a `%`.
 
 ## What Changes
 
@@ -21,14 +20,15 @@ interceptor's hop on deployments POST loses the grant when the target's decoded 
   permission API or a resource dependency no longer skips its `userRoles` and `accessibleByPerRequestKey`.
 - The field goes on with the grant, to the target's interceptors and to calls back for the target, and stops at a
   router's decision, as the grant does today.
-- `aliasName` and `grantedDeployment` are stored only when set, so only the keys of an alias call carry them.
+- `aliasName` and `grantedDeployment` are stored only when set, as the key's budget fields are, so only the keys of
+  an alias call carry them. Today every stored key has `"aliasName": null`.
 - A resource deployment is matched by its name as it is; an interceptor's hop also tries the initial deployment
   encoded. Nothing is decoded.
 - Unchanged: the url of a target, the `READ` entry, `aliasName`, the limits, the platform url refusal of the
   per-request permission API.
 
 Out of scope: a fallback for a key written with `lentDeployment` (design.md D4); a grant of more than one deployment
-in a key.
+in a key; `execute` as an access type of its own, which `grantedDeployment` stands in for (design.md D1).
 
 ## Capabilities
 
