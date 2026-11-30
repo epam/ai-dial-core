@@ -32,8 +32,7 @@
   future completes, nulls kept).
 - [x] 2.2 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.plugin.*"`; verify both succeed.
-- [ ] 2.3 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged (deferred: needs
-  embedded Redis, which does not start on this machine; runs in CI).
+- [x] 2.3 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged.
 
 ## 3. Kotlin workaround and docs
 
