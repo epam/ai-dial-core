@@ -3,15 +3,14 @@
 ## ADDED Requirements
 
 ### Requirement: Override headers of an alias
-An alias of type `model`, `application` or `router`, of the config file or stored through `/v1/aliases/`, MAY declare
-`overrideHeaders`. The alias pass SHALL set each on the request it forwards to the target, in place of the client's
-value and of a `defaultHeaders` value of the same name. The target pass SHALL treat them as headers the client sent.
-An alias of type `toolset` SHALL have none, as for `defaultHeaders`: the config file ignores them, and a `PUT` with
-them answers `400`.
+An alias of type `model`, `application` or `router`, of the config file or stored, MAY declare `overrideHeaders`. Wherever the alias pass sets `defaultHeaders`, it SHALL set each override too, in place of the
+client's value and of a default of the same name. The target pass SHALL treat them as headers the client sent, with
+the same exclusions. An alias of type `toolset` SHALL have none, as for `defaultHeaders`: the config file ignores
+them, and a `PUT` with them answers `400`.
 
 #### Scenario: Client value replaced
-- **WHEN** `strong` targets `routers/r1` and has `overrideHeaders: {"X-DIAL-ROUTER-TIER": "strong"}`, and a client
-  calls `strong` with `X-DIAL-ROUTER-TIER: hi-end`
+- **WHEN** `pinned` targets `routers/r1` and has `overrideHeaders: {"X-DIAL-ROUTER-TIER": "strong"}`, and a client
+  calls `pinned` with `X-DIAL-ROUTER-TIER: hi-end`
 - **THEN** the decide request `r1` receives has `X-DIAL-ROUTER-TIER: strong` and no other value of that header
 
 #### Scenario: Header set when the client sent none
@@ -19,18 +18,31 @@ them answers `400`.
 - **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
 
 #### Scenario: Override wins over a default of the same name
-- **WHEN** `assistant` targets `models/gpt-4-internal` and has `defaultHeaders: {"X-Team": "a"}` and
-  `overrideHeaders: {"X-Team": "b"}`, and a client calls `assistant` with and without `X-Team: c`
+- **WHEN** `team-alias` targets `models/gpt-4-internal` and has `defaultHeaders: {"X-Team": "a"}` and
+  `overrideHeaders: {"X-Team": "b"}`, and a client calls `team-alias` with and without `X-Team: c`
 - **THEN** the upstream of `gpt-4-internal` receives `X-Team: b` both times
 
 #### Scenario: Application calling the alias
-- **WHEN** an application calls `strong` with its per-request key and `X-DIAL-ROUTER-TIER: hi-end`
+- **WHEN** an application calls `pinned` with its per-request key and `X-DIAL-ROUTER-TIER: hi-end`
 - **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
 
 #### Scenario: Token count request
-- **WHEN** a client sends `POST /anthropic/v1/messages/count_tokens` with `"model": "strong"` and
+- **WHEN** a client sends `POST /anthropic/v1/messages/count_tokens` with `"model": "pinned"` and
   `X-DIAL-ROUTER-TIER: hi-end`
 - **THEN** the decide request has `X-DIAL-ROUTER-TIER: strong`
+
+#### Scenario: Requests that take no default headers
+- **WHEN** a client posts to `/v1/deployments/team-alias/tokenize` with `X-Team: c`
+- **THEN** the target's tokenize endpoint receives `X-Team: c`, as it receives no `defaultHeaders` of the alias
+
+#### Scenario: Toolset alias of the config file
+- **WHEN** the config file has an alias with target `toolsets/search` and `overrideHeaders: {"X-Team": "a"}`
+- **THEN** the config loads, and an MCP call through the alias does not carry `X-Team: a`
+
+#### Scenario: Header of a platform alias
+- **WHEN** an admin stores `plt-pinned` under `/v1/aliases/platform/` with target `models/gpt-4-internal` and
+  `overrideHeaders: {"X-Team": "b"}`, the config is reloaded, and a client calls `plt-pinned` with `X-Team: c`
+- **THEN** the upstream of `gpt-4-internal` receives `X-Team: b`
 
 #### Scenario: Direct call unaffected
 - **WHEN** a client who may call `r1` calls it directly with `X-DIAL-ROUTER-TIER: hi-end`

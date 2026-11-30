@@ -20,6 +20,9 @@ declares them, and a "default" that is not one on this entity only.
 **Rejected: Core drops the client's value of some headers (a reserved prefix)** - Core would have to know which
 headers a router reads; a router called directly, and a client that steers it on purpose, would stop working.
 **Rejected: a flag that turns all `defaultHeaders` of an alias into overrides** - one alias may need both kinds.
+**Rejected: Core puts the name of the called alias on a router's decide request** - no config field, and nothing a
+client or an interceptor can change; but it serves a router target only, and the router would have to know the
+names of the aliases in front of it.
 
 ### D2. The override is applied where the default is, after it
 The same step sets both on the incoming request: first `defaultHeaders` under the names the request lacks, then
@@ -31,7 +34,8 @@ for a default.
 
 ### D3. Core checks no header name
 As for `defaultHeaders`. The alias is written by an admin, and the headers are applied after the request is
-authenticated: the target pass takes the caller from the per-request key, not from a header.
+authenticated: the target pass takes the caller from the per-request key, not from a header. A header Core does not
+forward from a client (the key, the trace and hop-by-hop headers) is not forwarded as an override either.
 
 **Rejected: a list of names an alias may not set** - no name is known to need it, and `defaultHeaders` has none.
 
@@ -52,7 +56,14 @@ already holds.
 - The override holds only for calls through the alias. A caller who may call the target directly still sends any
   value, so the target has to be closed to those callers for the header to be trusted, and every alias over that
   target has to declare the header: Core does not check either.
-- An interceptor in front of the target receives the request after the override and can change the header again.
+- An interceptor in front of the target receives the request after the override and can change or drop the header:
+  a router behind global interceptors decides in the pass that comes back from them.
+- The override is set where `defaultHeaders` are: on chat completions, embeddings, Responses and Messages requests,
+  `count_tokens` included. The deployment feature requests (rate, tokenize, truncate prompt, configuration) and MCP
+  forward the client's headers as they are, today and after.
+- The headers are set on the incoming request and stay there. When a router chooses an alias with `overrideHeaders`
+  and that candidate fails, the next candidate and the next decide request carry the alias's value in place of the
+  client's. The same holds for `defaultHeaders` today.
 - An admin can replace a header a client relies on, such as a conversation id. That is what the field is for; the
   documentation says so.
 
@@ -68,8 +79,10 @@ remove it before rolling back.
 - Alias pass: `AliasPasses.java:build` (where `defaultHeaders` go on the pass), `AliasPass.java:getAlias`,
   `AliasApplicationPass.java`.
 - Applying: `ApplyDefaultDeploymentSettingsFn.java:applyDefaultHeaders`, `ApplyDefaultDeploymentSettingsFn.java:applyDefaults`.
-- Stored alias: `StoredAliases.java` (`FIELDS`, `SPELLINGS`, `fromRequest`, `toJson`).
-- Decide request: `RouterDecisionClient.java:request` (reads the request's headers; unchanged).
+- Stored alias: `StoredAliases.java` (`FIELDS`, `SPELLINGS`, `fromRequest` with its `400` message, `toJson`); the field
+  lists in the OpenAPI annotations of `ConfigResourceController.java`.
+- Decide request: `RouterDecisionClient.java:routerHeaders` (copies the request's headers; unchanged).
+- Routes without default headers, unchanged: `DeploymentFeatureController.java`, `McpProxyController.java`.
 - Tests: `AliasApiTest` and `RouterDecisionApiTest` (the default headers cases: "Header reaches the decide request",
   "Client value kept"), `AliasPublicApiTest`, `AliasPlatformApiTest`, `StoredAliasesTest`; fixtures
   `dial-config/aliases.json`, `dial-config/router-decision.json`.

@@ -15,7 +15,8 @@ So an admin needs a way to say "this header is the alias's, not the client's".
 
 - An alias of type `model`, `application` or `router` may declare `overrideHeaders`: headers the alias pass sets on
   the request it forwards to the target, in place of a value the client sent and of a `defaultHeaders` value of the
-  same name. The target pass reads them as headers the client sent, as it does `defaultHeaders`.
+  same name. The target pass reads them as headers the client sent, as it does `defaultHeaders`. They are set on the
+  requests on which `defaultHeaders` are set: chat completions, embeddings, Responses and Messages.
 - A stored alias (`/v1/aliases/public/`, `/v1/aliases/platform/`) keeps `overrideHeaders`. An alias of type `toolset`
   has none, as for `defaultHeaders`: the config file ignores them, and a `PUT` with them answers `400`.
 - Unchanged: `defaultHeaders` of an alias and of every deployment (a client's value wins), a direct call of the
@@ -47,4 +48,5 @@ None.
   client's value wins, and left the other behaviour for when it is needed. Packages matched along the call chain
   (issue #2366) make it needed: the alias in the chain decides which budget covers the call, while the header the
   client may replace decides what the router chooses.
-- Dependencies: none.
+- Dependencies: none. Related: router-candidate-grant, a separate change, lets a router grant the deployments it
+  chooses; with it, a header that bounds the router's choice also bounds what a caller can reach.
