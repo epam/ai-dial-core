@@ -13,6 +13,7 @@ import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
@@ -339,10 +340,12 @@ public class RouterDecisionFlow {
         } else {
             return error;
         }
-        if (!context.getResponse().closed()) {
+        if (!context.getResponse().closed() && (decision.hasNext() || canRedecide(decision))) {
             // as after a failed call; for an in-process call, the client's tree as it was before the first candidate,
             // not the call's tree the refused candidate may have changed. Its budget check is not the next candidate's,
-            // which may be no model at all
+            // which may be no model at all. With no candidate left the pass answers the error, and its row keeps the
+            // refused candidate's check, so a spending-limit refusal is logged as one
+            BudgetCheck refused = context.getBudgetCheck();
             resetCandidateOutcome();
             if (decision.hasNext()) {
                 log.warn("Candidate {} of router {} skipped: {}", decision.current(), decision.getRouterName(), error.getMessage());
@@ -350,12 +353,14 @@ public class RouterDecisionFlow {
                 decision.getReenter().run();
                 return null;
             }
-            if (canRedecide(decision)) {
-                log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
-                decision.fail(status, reason, false);
-                redecide(() -> answer.accept(error));
-                return null;
-            }
+            log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
+            decision.fail(status, reason, false);
+            redecide(() -> {
+                // no new verdict: the refusal is answered after all
+                context.setBudgetCheck(refused);
+                answer.accept(error);
+            });
+            return null;
         }
         return error instanceof ResourceNotFoundException
                 ? new HttpException(HttpStatus.BAD_GATEWAY, "Router %s chose an unknown deployment".formatted(decision.getRouterName()))

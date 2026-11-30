@@ -11,6 +11,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
+import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import io.vertx.core.MultiMap;
 import org.junit.jupiter.api.Test;
@@ -96,30 +97,6 @@ class ApiKeyDataTest {
         assertNull(withoutReceiver.getCallerKey());
         assertNull(inChildPass.getCallerKey());
         assertEquals(List.of(), withoutReceiver.getCallerReceivers());
-    }
-
-    private static ProxyContext context(ApiKeyData apiKeyData) {
-        ProxyContext context = mock(ProxyContext.class, Mockito.RETURNS_DEEP_STUBS);
-        when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(context.getDecision()).thenReturn(null);
-        when(context.getKey()).thenReturn(null);
-        when(context.getExtractedClaims()).thenReturn(null);
-        when(context.getInitialDeployment()).thenReturn(null);
-        when(context.isChildPass()).thenReturn(false);
-        return context;
-    }
-
-    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
-        Config config = new Config();
-        Model model = new Model();
-        model.setName("gpt-4");
-        config.setModels(Map.of("gpt-4", model));
-        ProxyContext context = mock(ProxyContext.class);
-        when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(context.getDeployment()).thenReturn(deployment);
-        when(context.getInitialDeployment()).thenReturn(initialDeployment);
-        when(context.getConfig()).thenReturn(config);
-        return context;
     }
 
     @Test
@@ -318,5 +295,106 @@ class ApiKeyDataTest {
 
         assertEquals(MODEL_URL, key.getGrantedDeployment());
         assertFalse(key.isMadeByAliasPass());
+    }
+
+    @Test
+    void claimPathFlagIsNotStoredWithTheKey() {
+        // a Core without the component refuses a stored key that has it, and only the root request reads it
+        ApiKeyData key = new ApiKeyData();
+        key.setExtractedClaims(new ExtractedClaims("alice", List.of("user"), "hash", ProxyUtil.MAPPER.createObjectNode(), "IMF",
+                "Alice", null, true));
+
+        String json = ProxyUtil.convertToString(key);
+        ApiKeyData read = ProxyUtil.convertToObject(json, ApiKeyData.class);
+
+        assertFalse(json.contains("costObjectPathSet"), json);
+        assertEquals("IMF", read.getExtractedClaims().project());
+        assertFalse(read.getExtractedClaims().costObjectPathSet());
+    }
+
+    @Test
+    void keyStoredWithoutTheClaimPathFlagReads() {
+        String json = "{\"extractedClaims\":{\"userId\":\"alice\",\"userRoles\":[\"user\"],\"userHash\":\"hash\","
+                + "\"userClaims\":{},\"project\":\"IMF\",\"userDisplayName\":\"Alice\",\"userEmail\":null}}";
+
+        ApiKeyData read = ProxyUtil.convertToObject(json, ApiKeyData.class);
+
+        assertEquals("alice", read.getExtractedClaims().userId());
+        assertFalse(read.getExtractedClaims().costObjectPathSet());
+    }
+
+    @Test
+    void rootKeyTakesTheBudgetHeadersOfTheContext() {
+        Deployment app = mock(Deployment.class);
+        when(app.getName()).thenReturn("app");
+        ProxyContext context = context(new ApiKeyData(), app);
+        when(context.getBudgetIndication()).thenReturn("IMF/TKT-1");
+        when(context.getHeaderCostObject()).thenReturn("IMF");
+
+        ApiKeyData key = new ApiKeyData();
+        ApiKeyData.initFromContext(key, context);
+
+        assertEquals("IMF/TKT-1", key.getBudgetIndication());
+        assertEquals("IMF", key.getHeaderCostObject());
+    }
+
+    @Test
+    void childKeyKeepsTheRootsBudgetHeaders() {
+        ApiKeyData caller = new ApiKeyData();
+        caller.setPerRequestKey("caller-key");
+        caller.setExecutionPath(List.of("app"));
+        caller.setBudgetIndication("IMF/TKT-1");
+        caller.setHeaderCostObject("IMF");
+        Deployment model = mock(Deployment.class);
+        when(model.getName()).thenReturn("m");
+        ProxyContext context = context(caller, model);
+        // what the application's own call carries is not read
+        when(context.getBudgetIndication()).thenReturn("IMF/other");
+
+        ApiKeyData key = new ApiKeyData();
+        ApiKeyData.initFromContext(key, context);
+
+        assertEquals("IMF/TKT-1", key.getBudgetIndication());
+        assertEquals("IMF", key.getHeaderCostObject());
+    }
+
+    @Test
+    void budgetHeadersAreLeftOutWhenAbsent() {
+        // a Core without these fields refuses a stored key that has them
+        String json = ProxyUtil.convertToString(new ApiKeyData());
+
+        assertFalse(json.contains("budgetIndication"), json);
+        assertFalse(json.contains("headerCostObject"), json);
+
+        ApiKeyData key = new ApiKeyData();
+        key.setBudgetIndication("IMF/TKT-1");
+        assertEquals("IMF/TKT-1", ProxyUtil.convertToObject(ProxyUtil.convertToString(key), ApiKeyData.class).getBudgetIndication());
+    }
+
+    private static ProxyContext context(ApiKeyData apiKeyData) {
+        return context(apiKeyData, mock(Deployment.class));
+    }
+
+    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment) {
+        return context(apiKeyData, deployment, null);
+    }
+
+    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
+        Config config = new Config();
+        Model model = new Model();
+        model.setName("gpt-4");
+        config.setModels(Map.of("gpt-4", model));
+
+        ProxyContext context = mock(ProxyContext.class, Mockito.RETURNS_DEEP_STUBS);
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.getRequest().headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(context.getDeployment()).thenReturn(deployment);
+        when(context.getInitialDeployment()).thenReturn(initialDeployment);
+        when(context.getConfig()).thenReturn(config);
+        when(context.getDecision()).thenReturn(null);
+        when(context.getKey()).thenReturn(null);
+        when(context.getExtractedClaims()).thenReturn(null);
+        when(context.isChildPass()).thenReturn(false);
+        return context;
     }
 }
