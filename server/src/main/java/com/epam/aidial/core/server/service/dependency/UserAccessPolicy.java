@@ -64,9 +64,6 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         Set<ResourceDescriptor> byRight = new LinkedHashSet<>();
         Set<ResourceDescriptor> byConfiguration = new LinkedHashSet<>();
         for (ResourceDescriptor target : targets) {
-            if (!isSupported(target)) {
-                continue;
-            }
             (isConfiguration(target) ? byConfiguration : byRight).add(target);
         }
         Set<ResourceDescriptor> allowed = new LinkedHashSet<>();

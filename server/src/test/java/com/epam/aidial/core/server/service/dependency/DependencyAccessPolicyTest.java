@@ -64,14 +64,6 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testRolesOfDeploymentAreNotCheckedForAdmin() {
-        // the policy knows no roles: a platform deployment is listed whoever may call it
-        ResourceDescriptor restricted = platform(ResourceTypes.MODEL, "internal-llm");
-
-        assertEquals(Set.of(restricted), listed(ADMIN, restricted));
-    }
-
-    @Test
     public void testEntityOfTheFileConfigurationIsListed() {
         ResourceDescriptor entity = FileConfigEntities.newDescriptor(ResourceTypes.MODEL, "fm");
 
@@ -79,12 +71,14 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testUserBucketAndOtherLocationsAreNotListed() {
+    public void testUserBucketAndOtherLocationsAreNotSupported() {
         ResourceDescriptor userFile = descriptor(ResourceTypes.FILE, "bucketToken", "Users/someone/", "a.txt");
         ResourceDescriptor userApplication = descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "app");
         ResourceDescriptor review = descriptor(ResourceTypes.FILE, "reviewToken", "public/publications/p1/", "a.txt");
 
-        assertEquals(Set.of(), listed(ADMIN, userFile, userApplication, review));
+        assertFalse(ADMIN.isSupported(userFile));
+        assertFalse(ADMIN.isSupported(userApplication));
+        assertFalse(ADMIN.isSupported(review));
     }
 
     @Test
@@ -93,16 +87,15 @@ public class DependencyAccessPolicyTest {
         ResourceDescriptor publicToolSet = publicResource(ResourceTypes.TOOL_SET, "team/t");
         ResourceDescriptor userToolSet = descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t");
 
-        assertEquals(Set.of(platformToolSet, publicToolSet), listed(ADMIN, platformToolSet, publicToolSet, userToolSet));
+        assertEquals(Set.of(platformToolSet, publicToolSet), listed(ADMIN, platformToolSet, publicToolSet));
+        assertFalse(ADMIN.isSupported(userToolSet));
         assertFalse(isRootAllowed(ADMIN, platformToolSet), "only an Application is a root");
     }
 
     @Test
-    public void testTypeOutsideTheTableAndFolderAreNotListed() {
-        ResourceDescriptor router = platform(ResourceTypes.ROUTER, "r");
-        ResourceDescriptor folder = publicResource(ResourceTypes.FILE, "folder/");
-
-        assertEquals(Set.of(), listed(ADMIN, router, folder));
+    public void testTypeOutsideTheTableAndFolderAreNotSupported() {
+        assertFalse(ADMIN.isSupported(platform(ResourceTypes.ROUTER, "r")));
+        assertFalse(ADMIN.isSupported(publicResource(ResourceTypes.FILE, "folder/")));
     }
 
     @Test

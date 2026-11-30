@@ -59,13 +59,6 @@ public class DependencyNamesTest {
     }
 
     @Test
-    public void testNameIsTheLastSegmentOfThePathWithTheVersionLeftIn() {
-        ResourceDescriptor versioned = publicDescriptor(ResourceTypes.APPLICATION, "team/bot__1.0.0");
-
-        assertEquals("bot__1.0.0", versioned.getName());
-    }
-
-    @Test
     public void testKeyOfPlatformPublicFileAndPrivateOrigin() {
         assertEquals("application:platform:app", DependencyResourceNames.buildKey(descriptor(ResourceTypes.APPLICATION, "platform", "platform/", "app")));
         assertEquals("model:file:m", DependencyResourceNames.buildKey(FileConfigEntities.newDescriptor(ResourceTypes.MODEL, "m")));

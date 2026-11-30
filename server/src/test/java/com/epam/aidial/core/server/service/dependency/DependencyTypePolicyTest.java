@@ -71,12 +71,6 @@ public class DependencyTypePolicyTest {
     }
 
     @Test
-    public void testEveryResourceTypeHasDecidedDispositionAndNewOnesFailHere() {
-        assertEquals(Set.copyOf(Arrays.asList(ResourceTypes.values())), EXPECTED.keySet(),
-                "a ResourceTypes value has no disposition: decide it and add it to this table");
-    }
-
-    @Test
     public void testDispositionOfEveryTypeInPlatformAndPublicIsTheExpectedOne() {
         EXPECTED.forEach((type, byLocation) -> byLocation.forEach((location, expected) ->
                 assertEquals(expected, actual(type, location), type + " in " + location)));

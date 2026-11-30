@@ -30,13 +30,7 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
 
     @Override
     public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration) {
-        Set<ResourceDescriptor> allowed = new LinkedHashSet<>();
-        for (ResourceDescriptor target : targets) {
-            if (isSupported(target)) {
-                allowed.add(target);
-            }
-        }
-        return allowed;
+        return targets;
     }
 }
 

@@ -57,9 +57,6 @@ final class ReferenceClassifier {
      * folder, is allowed. A value that cannot be decoded is left to the parser, which refuses it.
      */
     private static boolean hasUnsafeSegment(String value) {
-        if (value.indexOf('/') < 0) {
-            return false;
-        }
         String[] segments = value.split("/", -1);
         for (int i = 0; i < segments.length; i++) {
             boolean isTrailing = i == segments.length - 1 && i > 0;
