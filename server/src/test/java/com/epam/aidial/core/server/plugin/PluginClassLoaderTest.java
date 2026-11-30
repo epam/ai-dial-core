@@ -13,12 +13,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 import javax.tools.ToolProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -148,17 +153,59 @@ class PluginClassLoaderTest {
 
     @Test
     void testExactSharedBoundaryAndVersionedEntryDetection() {
-        assertEquals(9, SharedPackages.PREFIXES.size());
-        for (String prefix : SharedPackages.PREFIXES) {
-            assertTrue(prefix.endsWith("."));
-            assertTrue(SharedPackages.isSharedClass(prefix + "Example"));
-            assertTrue(SharedPackages.isSharedResource(prefix.replace('.', '/') + "Example.class"));
-            assertEquals(prefix, PluginRegistry.resolveSharedPackage("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
+        assertEquals(List.of("com.epam.aidial.core.plugin."), SharedPackages.PACKAGES);
+        assertEquals(8, SharedPackages.PREFIXES.size());
+        for (String entry : sharedEntries()) {
+            assertTrue(entry.endsWith("."));
+            assertTrue(SharedPackages.isSharedClass(entry + "Example"));
+            assertTrue(SharedPackages.isSharedClass(entry + "Example$Inner"));
+            assertTrue(SharedPackages.isSharedResource(entry.replace('.', '/') + "Example.class"));
+            assertEquals(entry, PluginRegistry.resolveSharedPackage("META-INF/versions/25/" + entry.replace('.', '/') + "Example.class"));
         }
+        // a package tree takes its subpackages, a package does not
+        assertTrue(SharedPackages.isSharedClass("io.vertx.core.json.JsonObject"));
+        assertFalse(SharedPackages.isSharedClass("com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider"));
+        assertFalse(SharedPackages.isSharedResource("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
+        assertNull(PluginRegistry.resolveSharedPackage("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
+        assertNull(PluginRegistry.resolveSharedPackage("com/epam/aidial/core/pluginx/Example.class"));
         assertNull(PluginRegistry.resolveSharedPackage("io/vertx/ext/Example.class"));
         assertNull(PluginRegistry.resolveSharedPackage("io/vertx/corex/Example.class"));
         assertNull(PluginRegistry.resolveSharedPackage("io/vertx/core/example.txt"));
         assertNull(PluginRegistry.resolveSharedPackage("META-INF/versions/Example.class"));
+    }
+
+    @Test
+    void testPluginApiSubpackageComesFromThePluginJar() throws Exception {
+        String name = "com.epam.aidial.core.plugin.samples.Own";
+        String resource = name.replace('.', '/') + ".class";
+        byte[] bytes = compile("Own.java", "package com.epam.aidial.core.plugin.samples; public class Own {}", resource);
+        try (PluginClassLoader loader = loader(writeJar("api-subpackage", "private", Map.of(resource, bytes)))) {
+            assertSame(loader, loader.loadClass(name).getClassLoader());
+            assertNotNull(loader.getResource(resource));
+        }
+    }
+
+    @Test
+    void testManifestClassPathDoesNotHideListedJar() throws Exception {
+        URL outside = writeJar("outside", "outside", Map.of());
+        URL listed = writeJar("listed", "listed", Map.of());
+        Path first = dir.resolve("first.jar");
+        var manifest = new java.util.jar.Manifest();
+        manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+        manifest.getMainAttributes().putValue("Class-Path", outside.toExternalForm());
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(first), manifest)) {
+            out.putNextEntry(new JarEntry("first.txt"));
+            out.closeEntry();
+        }
+        try (PluginClassLoader loader = new PluginClassLoader(new URL[]{first.toUri().toURL(), listed}, getClass().getClassLoader())) {
+            Class<?> loaded = loader.loadClass("com.example.Private");
+            assertEquals("listed", loaded.getMethod("value").invoke(null));
+            assertSame(loader, loaded.getClassLoader());
+            assertEquals(listed, loaded.getProtectionDomain().getCodeSource().getLocation());
+            assertNotNull(loaded.getPackage());
+            assertTrue(loader.getResource("com/example/Private.class").toString().startsWith("jar:" + listed.toExternalForm() + "!/"));
+            assertEquals(1, Collections.list(loader.getResources("com/example/Private.class")).size());
+        }
     }
 
     @Test
@@ -175,7 +222,7 @@ class PluginClassLoaderTest {
                 "org.slf4j.", "org.slf4j.Logger",
                 "io.opentelemetry.api.", "io.opentelemetry.api.OpenTelemetry",
                 "io.opentelemetry.context.", "io.opentelemetry.context.Context");
-        assertEquals(java.util.Set.copyOf(SharedPackages.PREFIXES), probes.keySet());
+        assertEquals(Set.copyOf(sharedEntries()), probes.keySet());
         ClassLoader core = PluginRegistry.class.getClassLoader();
         ClassLoader filter = new SharedClassLoader(core);
         for (var probe : probes.entrySet()) {
@@ -187,6 +234,10 @@ class PluginClassLoaderTest {
         }
     }
 
+    private static List<String> sharedEntries() {
+        return Stream.concat(SharedPackages.PACKAGES.stream(), SharedPackages.PREFIXES.stream()).toList();
+    }
+
     private static void assertSameResource(Class<?> shared, ClassLoader loader) {
         String resource = shared.getName().replace('.', '/') + ".class";
         assertEquals(shared.getClassLoader().getResource(resource), loader.getResource(resource));
@@ -194,6 +245,13 @@ class PluginClassLoaderTest {
 
     private PluginClassLoader loader(URL jar) {
         return new PluginClassLoader(new URL[]{jar}, getClass().getClassLoader());
+    }
+
+    private byte[] compile(String fileName, String code, String resource) throws IOException {
+        Path sources = Files.createTempDirectory(dir, "compile-");
+        Path source = Files.writeString(sources.resolve(fileName), code);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, "-d", sources.resolve("classes").toString(), source.toString()));
+        return Files.readAllBytes(sources.resolve("classes").resolve(resource));
     }
 
     private URL writeJar(String id, String value, Map<String, byte[]> resources) throws IOException {

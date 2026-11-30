@@ -4,6 +4,7 @@ import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.config.JarEchoPluginProvider;
 import com.epam.aidial.core.server.config.TestEchoPluginProvider;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
@@ -14,7 +15,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -159,6 +162,39 @@ class PluginRegistryTest {
         assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("type-a")).loader());
         assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("type-b")).loader());
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.TYPE));
+    }
+
+    @Test
+    void testCorePrivateClassesAreHiddenFromPluginDirectories() throws IOException {
+        // type() names every Core class its own loader can see: a Core class, Guava and Kotlin, all on Core's classpath
+        writeCompiledPlugin("custom/probe", "com.example.ProbeProvider", Map.of("ProbeProvider.java",
+                "package com.example; public class ProbeProvider extends " + JarEchoPluginProvider.class.getName() + " {"
+                        + " @Override public String type() { StringBuilder seen = new StringBuilder(\"probe\");"
+                        + " for (String name : new String[]{\"" + PluginRegistry.class.getName() + "\", \"com.google.common.collect.ImmutableList\","
+                        + " \"kotlin.Unit\"}) { try { Class.forName(name, false, ProbeProvider.class.getClassLoader()); seen.append(':').append(name); }"
+                        + " catch (ClassNotFoundException e) { } } return seen.toString(); } }"));
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        assertNotNull(registry.get("probe"));
+    }
+
+    @Test
+    void testSamplePluginJarIsLoaded() throws IOException {
+        // The jar :plugin-samples builds: its provider lives in a subpackage of the plugin API's package
+        Path sample = Path.of(System.getProperty("aidial.test.samplePluginJar"));
+        Path pluginDir = Files.createDirectories(dir.resolve("samples/forward"));
+        Files.copy(sample, pluginDir.resolve(sample.getFileName()));
+
+        PluginRegistry registry = PluginRegistry.load(settings());
+
+        PluginProvider provider = registry.get("forward");
+        assertNotNull(provider);
+        assertEquals("com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider", unwrap(provider).getClass().getName());
+        assertInstanceOf(PluginClassLoader.class, unwrap(provider).getClass().getClassLoader());
+        var settings = JsonNodeFactory.instance.objectNode();
+        assertEquals(1, provider.validate(settings).size());
+        assertTrue(provider.validate(settings.put("deployment", "chat-gpt-35-turbo")).isEmpty());
     }
 
     @Test
@@ -338,19 +374,27 @@ class PluginRegistryTest {
      * class is on the test classpath, so the plugin's own class loader defines them.
      */
     private void writeIsolatedPlugin(String pluginDir, String type) throws IOException {
-        Path sources = Files.createTempDirectory("plugin-sources");
-        Path shared = Files.writeString(sources.resolve("Shared.java"),
-                "package com.example; public class Shared { public static String type() { return \"%s\"; } }".formatted(type));
-        Path provider = Files.writeString(sources.resolve("IsolatedProvider.java"),
-                "package com.example; public class IsolatedProvider extends " + JarEchoPluginProvider.class.getName()
+        writeCompiledPlugin(pluginDir, "com.example.IsolatedProvider", Map.of(
+                "Shared.java", "package com.example; public class Shared { public static String type() { return \"%s\"; } }".formatted(type),
+                "IsolatedProvider.java", "package com.example; public class IsolatedProvider extends " + JarEchoPluginProvider.class.getName()
                         + " { static { checkLoader(); } public IsolatedProvider() { checkLoader(); }"
                         + " private static void checkLoader() { if (Thread.currentThread().getContextClassLoader() != IsolatedProvider.class.getClassLoader())"
                         + " throw new IllegalStateException(\"wrong context loader\"); }"
-                        + " @Override public String type() { checkLoader(); return Shared.type(); } }");
-        Path classes = sources.resolve("classes");
-        int exitCode = ToolProvider.getSystemJavaCompiler().run(null, null, null,
-                "-d", classes.toString(), "-cp", System.getProperty("java.class.path"), shared.toString(), provider.toString());
-        assertEquals(0, exitCode);
+                        + " @Override public String type() { checkLoader(); return Shared.type(); } }"));
+    }
+
+    /**
+     * Compiles {@code sources} (file name to source) against the test classpath into {@code <pluginDir>/plugin.jar},
+     * with {@link JarEchoPluginProvider} and a registration of {@code providerClass}.
+     */
+    private void writeCompiledPlugin(String pluginDir, String providerClass, Map<String, String> sources) throws IOException {
+        Path sourceDir = Files.createTempDirectory("plugin-sources");
+        List<String> args = new ArrayList<>(List.of("-d", sourceDir.resolve("classes").toString(), "-cp", System.getProperty("java.class.path")));
+        for (var source : sources.entrySet()) {
+            args.add(Files.writeString(sourceDir.resolve(source.getKey()), source.getValue()).toString());
+        }
+        Path classes = sourceDir.resolve("classes");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null, args.toArray(String[]::new)));
 
         Path jar = dir.resolve(pluginDir).resolve("plugin.jar");
         Files.createDirectories(jar.getParent());
@@ -363,7 +407,7 @@ class PluginRegistryTest {
             }
             writeClass(out, JarEchoPluginProvider.class.getName());
             out.putNextEntry(new JarEntry("META-INF/services/" + PluginProvider.class.getName()));
-            out.write("com.example.IsolatedProvider".getBytes(StandardCharsets.UTF_8));
+            out.write(providerClass.getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
         }
     }

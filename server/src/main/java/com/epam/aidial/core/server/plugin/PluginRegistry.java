@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Pattern;
@@ -98,10 +99,7 @@ public final class PluginRegistry {
             log.info("Loaded plugin directory {}: types {}", id, types);
         }
         // Wrapped last, so the checks above name the providers' own classes
-        directoryLoaderByType.forEach(
-            (type, loader) -> providers.compute(
-                type, (ignored, provider) -> new ScopedPlugins.ScopedProvider(provider, loader)
-            ));
+        directoryLoaderByType.forEach((type, loader) -> providers.compute(type, (ignored, provider) -> new ScopedPlugins.ScopedProvider(provider, loader)));
         return new PluginRegistry(Map.copyOf(providers));
     }
 
@@ -204,7 +202,7 @@ public final class PluginRegistry {
         // ServiceLoader loads a provider class registered by two jars once, from the first jar: an old jar left beside
         // its new version would win without a word
         Map<String, Path> registeredBy = new HashMap<>();
-        Map<String, Integer> sharedCountsByPackage = new java.util.TreeMap<>();
+        Map<String, Integer> sharedCountsByPackage = new TreeMap<>();
         List<String> sharedJars = new ArrayList<>();
         int sharedJarCount = 0;
         for (Path jar : listSorted(pluginDir).stream().filter(PluginRegistry::isJar).toList()) {
@@ -256,13 +254,7 @@ public final class PluginRegistry {
             }
             entry = entry.substring(versionEnd + 1);
         }
-        String className = entry.substring(0, entry.length() - ".class".length()).replace('/', '.');
-        for (String prefix : SharedPackages.PREFIXES) {
-            if (className.startsWith(prefix)) {
-                return prefix;
-            }
-        }
-        return null;
+        return SharedPackages.sharedEntry(entry.substring(0, entry.length() - ".class".length()).replace('/', '.'));
     }
 
     private static List<Path> listSorted(Path dir) {
