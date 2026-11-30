@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.limiter.budget;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
@@ -9,7 +10,9 @@ import com.epam.aidial.core.config.SpendingLimits;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.PolicyAmounts;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.BudgetStats;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
@@ -17,8 +20,11 @@ import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.SpendCap;
 import com.epam.aidial.core.server.limiter.SpendCaps;
 import com.epam.aidial.core.server.limiter.SpendReadException;
+import com.epam.aidial.core.server.limiter.SpendingRefusal;
 import com.epam.aidial.core.server.security.ExtractedClaims;
+import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import io.micrometer.core.instrument.Metrics;
 import io.vertx.core.Future;
 import lombok.RequiredArgsConstructor;
@@ -39,34 +45,37 @@ import javax.annotation.Nullable;
 @RequiredArgsConstructor
 public class BudgetEnforcer {
 
-    private static final String NO_BUDGET = "no_budget";
-    private static final String BUDGET_EXHAUSTED = "budget_exhausted";
-
     private final BudgetCounterStore store;
+    private final DefaultBudgetService defaultBudgets;
+    private final AsyncTaskExecutor taskExecutor;
 
     /**
-     * The project of the root caller, or the configured default when the call carries none.
+     * The effective cost object of the root caller: the one its budget headers named, its claim, or the configured
+     * default when the call carries none.
      */
-    public static String resolveCostObject(ProxyContext context, SpendingLimits settings) {
-        if (context.getUserProject() != null) {
-            return context.getUserProject();
-        }
-        if (context.getKey() != null && context.getKey().getProject() != null) {
-            return context.getKey().getProject();
-        }
-        return settings.getDefaultCostObject();
+    public static String resolveCostObject(ProxyContext context) {
+        return CostObject.resolve(context.getHeaderCostObject(), context.getUserProject(), context.getKey(),
+                () -> context.getConfig().getSpendingLimits()).id();
     }
 
     /**
-     * Whether budgets cover the call when they are on: a JWT caller's call to a model. API key callers and calls to
-     * anything but a model stay on the legacy cost limit whatever the mode.
+     * Whether budgets check the call when they are on: a JWT caller's call to a model. A JWT caller's call to anything
+     * else is not checked against budgets: the models it calls are.
      */
     public static boolean isApplicable(ProxyContext context, RoleBasedEntity entity) {
         return context.getExtractedClaims() != null && entity instanceof Model;
     }
 
     public static boolean isEnforced(ProxyContext context, RoleBasedEntity entity) {
-        return context.getConfig().getSpendingLimits().getMode() == SpendingLimitMode.ENFORCE && isApplicable(context, entity);
+        return isRoleCostLimitSkipped(context) && isApplicable(context, entity);
+    }
+
+    /**
+     * Whether the legacy role cost limit is off for the call: in {@code enforce} mode, for a JWT caller, whatever the
+     * deployment. API key callers keep it in every mode, as no budget reaches them.
+     */
+    public static boolean isRoleCostLimitSkipped(ProxyContext context) {
+        return context.getConfig().getSpendingLimits().getMode() == SpendingLimitMode.ENFORCE && context.getExtractedClaims() != null;
     }
 
     /**
@@ -76,7 +85,7 @@ public class BudgetEnforcer {
     public static BudgetCheck startCheck(ProxyContext context) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         return settings.getMode() == SpendingLimitMode.OFF
-                ? BudgetCheck.OFF : BudgetCheck.started(settings.getMode(), resolveCostObject(context, settings));
+                ? BudgetCheck.OFF : BudgetCheck.started(settings.getMode(), resolveCostObject(context));
     }
 
     /**
@@ -89,31 +98,45 @@ public class BudgetEnforcer {
 
     /**
      * The {@code enforce} check of a route that reports spend caps to its client. It picks and stores the payer as
-     * {@link #check} does. The result carries the caps to report: the caller's one budget in their cost object, or
-     * none when they have several. When every candidate is used up, it carries the cap of the one that can pay
-     * again first. A failed load fails with {@link SpendReadException} only when a candidate caps the caller.
+     * {@link #check} does. The result carries the caps of the payer, whichever budget the ladder resolved. When the
+     * payer, or every budget of the walk, is used up, it carries the cap of the one that can pay again first. A failed
+     * load fails with {@link SpendReadException} only when a candidate caps the caller.
      */
     public Future<RateLimitResult> checkWithSpendCaps(ProxyContext context, Model model, long timestamp, RateLimitSchedule schedule) {
         return checkBudgets(context, model, timestamp, schedule, true);
     }
 
+    /**
+     * The resolution ladder: the indicated budget, else the caller's default budget when it is on the effective cost
+     * object, else the priority walk when {@code autoBudgetSelection} allows it. A declared payer is the only candidate.
+     */
     private Future<RateLimitResult> checkBudgets(ProxyContext context, Model model, long timestamp, RateLimitSchedule schedule,
                                                  boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         ExtractedClaims claims = context.getExtractedClaims();
-        String costObject = resolveCostObject(context, settings);
+        String costObject = resolveCostObject(context);
         // without an outcome until the counters are read, so a failed read leaves the row without one
         BudgetCheck started = BudgetCheck.started(settings.getMode(), costObject);
         context.setBudgetCheck(started);
-        List<BudgetInstance> candidates = resolveCandidates(context, costObject, model, timestamp);
-        if (candidates.isEmpty()) {
-            context.setBudgetCheck(started.noBudget());
-            return Future.succeededFuture(rejectNoBudget(settings, claims, costObject, model));
-        }
-        // the candidates are a subset of the cost object's budgets, so with several the caller has several
-        boolean isReported = isWithSpendCaps && candidates.size() == 1 && EffectiveBudgets.resolveInCostObject(
-                context.getConfig().getCostObjectIndex(), costObject, claims, Instant.ofEpochMilli(timestamp)).size() == 1;
-        Future<Outcome> picked = pickPayer(candidates, costObject, claims.userId(), timestamp, schedule);
+        Future<Candidates> resolved = context.getBudgetIndication() != null
+                ? Future.succeededFuture(resolveIndicated(context, costObject, timestamp))
+                : taskExecutor.submit(() -> defaultBudgets.findDefault(context))
+                        .map(defaultBudget -> resolveUnindicated(context, model, costObject, defaultBudget, timestamp));
+        return resolved.compose(candidates -> {
+            if (candidates.refusal() != null) {
+                context.setBudgetCheck(started.noBudget());
+                return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), claims, costObject, model,
+                        isWithSpendCaps));
+            }
+            return pickAndReport(context, model, candidates.budgets(), costObject, started, timestamp, schedule, isWithSpendCaps);
+        });
+    }
+
+    private Future<RateLimitResult> pickAndReport(ProxyContext context, Model model, List<BudgetInstance> candidates, String costObject,
+                                                  BudgetCheck started, long timestamp, RateLimitSchedule schedule, boolean isWithSpendCaps) {
+        SpendingLimits settings = context.getConfig().getSpendingLimits();
+        ExtractedClaims claims = context.getExtractedClaims();
+        Future<Outcome> picked = pickPayer(candidates, resolveCoverageChain(context), costObject, claims.userId(), timestamp, schedule);
         if (isWithSpendCaps) {
             picked = picked.recover(error -> Future.failedFuture(candidates.stream().anyMatch(BudgetEnforcer::hasLimitedWindow)
                     ? new SpendReadException(error) : error));
@@ -124,8 +147,7 @@ public class BudgetEnforcer {
                 if (!isWithSpendCaps) {
                     return RateLimitResult.SUCCESS;
                 }
-                return RateLimitResult.SUCCESS.withSpendCaps(
-                        isReported ? toSpendCaps(outcome.payer.instance(), outcome.payerUsage) : SpendCaps.EMPTY);
+                return RateLimitResult.SUCCESS.withSpendCaps(toSpendCaps(outcome.payer.instance(), outcome.payerUsage));
             }
             context.setBudgetCheck(started.exhausted());
             // with spend caps there is no display message: a client builds it from the cap's period
@@ -135,8 +157,71 @@ public class BudgetEnforcer {
                 exhausted = exhausted.withSpendCaps(outcome.earliestCap == null
                         ? SpendCaps.EMPTY : new SpendCaps(List.of(outcome.earliestCap), outcome.earliestCap));
             }
-            return reject(settings, BUDGET_EXHAUSTED, claims.userId(), costObject, model, exhausted);
+            return reject(settings, SpendingRefusal.BUDGET_EXHAUSTED, claims.userId(), costObject, model, exhausted);
         });
+    }
+
+    /**
+     * The indicated budget is the payer, exclusively: one the caller does not hold, or one that does not cover the call,
+     * refuses it. Its cost object is the effective one: the root request refused any other with 400.
+     */
+    private static Candidates resolveIndicated(ProxyContext context, String costObject, long timestamp) {
+        String indication = context.getBudgetIndication();
+        BudgetInstance held = EffectiveBudgets.findHeld(context.getConfig().getCostObjectIndex(), costObject, indication,
+                context.getExtractedClaims(), Instant.ofEpochMilli(timestamp), context.getHeaderCostObject() == null);
+        if (held == null) {
+            // the same whether it does not exist, is someone else's or has expired, so it tells nothing about other budgets
+            return Candidates.refused(SpendingRefusal.NO_BUDGET, "Budget " + indication + " is not available to you");
+        }
+        List<String> chain = resolveCoverageChain(context);
+        if (!EffectiveBudgets.isCovered(held, chain)) {
+            return Candidates.refused(SpendingRefusal.BUDGET_NOT_APPLICABLE, "Budget " + indication + " does not cover " + chain.get(0));
+        }
+        return new Candidates(List.of(held), null, null);
+    }
+
+    /**
+     * @param defaultBudget the caller's default budget while they hold it in any cost object, null when none is set
+     */
+    private static Candidates resolveUnindicated(ProxyContext context, Model model, String costObject, @Nullable BudgetInstance defaultBudget,
+                                                 long timestamp) {
+        boolean isAttested = context.getHeaderCostObject() == null;
+        Instant now = Instant.ofEpochMilli(timestamp);
+        List<String> chain = resolveCoverageChain(context);
+        // a default on another cost object is not in effect: a standing preference, not a declaration of this call
+        if (defaultBudget != null && defaultBudget.id().startsWith(costObject + "/")) {
+            BudgetInstance held = EffectiveBudgets.findHeld(context.getConfig().getCostObjectIndex(), costObject, defaultBudget.id(),
+                    context.getExtractedClaims(), now, isAttested);
+            if (held != null) {
+                if (!EffectiveBudgets.isCovered(held, chain)) {
+                    return Candidates.refused(SpendingRefusal.DEFAULT_BUDGET_NOT_APPLICABLE, "Your default budget " + held.id()
+                            + " does not cover " + chain.get(0) + ". Indicate a budget with the " + Proxy.HEADER_DIAL_BUDGET + " header.");
+                }
+                return new Candidates(List.of(held), null, null);
+            }
+        }
+        if (!context.getConfig().getSpendingLimits().isAutoBudgetSelection()) {
+            return Candidates.refused(SpendingRefusal.NO_BUDGET, "No budget is indicated for " + model.getName() + ". Indicate a budget with the "
+                    + Proxy.HEADER_DIAL_BUDGET + " header or set a default budget.");
+        }
+        List<BudgetInstance> candidates = resolveCandidates(context, costObject, chain, now, isAttested);
+        if (candidates.isEmpty()) {
+            // a user reads the message as it is, in Codex CLI and Claude Code; it keeps the model and the cost object for the admin
+            return Candidates.refused(SpendingRefusal.NO_BUDGET, "No DIAL spend limit is assigned for " + model.getName() + " in project "
+                    + costObject + ". Ask your DIAL admin to assign one.");
+        }
+        return new Candidates(candidates, null, null);
+    }
+
+    /**
+     * The budgets that can pay, or why none can.
+     *
+     * @param refusal null when {@code budgets} has the candidates
+     */
+    private record Candidates(List<BudgetInstance> budgets, @Nullable SpendingRefusal refusal, @Nullable String message) {
+        static Candidates refused(SpendingRefusal refusal, String message) {
+            return new Candidates(List.of(), refusal, message);
+        }
     }
 
     /**
@@ -157,36 +242,70 @@ public class BudgetEnforcer {
      */
     public Future<SpendCaps> readSpendCaps(ProxyContext context, long timestamp, RateLimitSchedule schedule) {
         ExtractedClaims claims = context.getExtractedClaims();
-        String costObject = resolveCostObject(context, context.getConfig().getSpendingLimits());
+        String costObject = resolveCostObject(context);
         List<BudgetInstance> budgets = EffectiveBudgets.resolveInCostObject(context.getConfig().getCostObjectIndex(), costObject,
                 claims, Instant.ofEpochMilli(timestamp));
-        if (budgets.size() != 1 || !hasLimitedWindow(budgets.get(0))) {
+        // a budget kept per object has no one slice to report without a call
+        if (budgets.size() != 1 || budgets.get(0).isPerObject() || !hasLimitedWindow(budgets.get(0))) {
             return Future.succeededFuture(SpendCaps.EMPTY);
         }
         BudgetInstance budget = budgets.get(0);
-        return store.load(costObject, budget, claims.userId(), timestamp, schedule).map(usage -> toSpendCaps(budget, usage));
+        return store.load(costObject, budget, claims.userId(), null, timestamp, schedule).map(usage -> toSpendCaps(budget, usage));
     }
 
-    private static List<BudgetInstance> resolveCandidates(ProxyContext context, String costObject, Model model, long timestamp) {
+    private static List<BudgetInstance> resolveCandidates(ProxyContext context, String costObject, List<String> chain, Instant now,
+                                                          boolean isAttested) {
         return EffectiveBudgets
-                .resolve(context.getConfig().getCostObjectIndex(), costObject, context.getExtractedClaims(), model.getName(),
-                        Instant.ofEpochMilli(timestamp))
+                .resolve(context.getConfig().getCostObjectIndex(), costObject, context.getExtractedClaims(), chain, now, isAttested)
                 .stream()
                 .filter(instance -> instance.policy().getQuantity() == PolicyQuantity.COST)
                 .toList();
     }
 
-    private static RateLimitResult rejectNoBudget(SpendingLimits settings, ExtractedClaims claims, String costObject, Model model) {
-        return reject(settings, NO_BUDGET, claims.userId(), costObject, model, new RateLimitResult(
-                HttpStatus.TOO_MANY_REQUESTS, "No budget covers " + model.getName() + " for cost object " + costObject,
-                "You have no budget for this model", -1));
+    /**
+     * The names a budget can cover the call by: the model and, read back from the execution path, the names before it
+     * up to the first application, interceptor or toolset, each of which starts a call of its own.
+     */
+    static List<String> resolveCoverageChain(ProxyContext context) {
+        List<String> path = ApiKeyData.pathOf(context);
+        Config config = context.getConfig();
+        int head = path.size() - 1;
+        while (head > 0 && !isChainBreak(config, path.get(head - 1))) {
+            head--;
+        }
+        return List.copyOf(path.subList(head, path.size()));
+    }
+
+    private static boolean isChainBreak(Config config, String name) {
+        return config.getApplications().containsKey(name) || config.getInterceptors().containsKey(name)
+                || config.getToolsets().containsKey(name)
+                || name.startsWith(ResourceTypes.APPLICATION.group() + "/") || name.startsWith(ResourceTypes.TOOL_SET.group() + "/");
+    }
+
+    /**
+     * A 403 refusal: no budget can pay, or the declared payer does not cover the call. The message names only the
+     * caller's own model, budget and cost object, so it tells nothing about other people's budgets.
+     *
+     * @param isWithSpendCaps the routes that report spend caps tell their client not to retry: only an admin adding
+     *                        a budget, or the client indicating another, can make the call pass. They also answer the
+     *                        refusal in their own way
+     */
+    private static RateLimitResult rejectForbidden(SpendingLimits settings, SpendingRefusal refusal, String message, ExtractedClaims claims,
+                                                   String costObject, Model model, boolean isWithSpendCaps) {
+        // the Messages and Responses routes answer their client in their own way and keep a 429 inside Core, which
+        // an alias pass and a router fall back on; every other route answers the refusal's own status
+        HttpStatus status = isWithSpendCaps ? HttpStatus.TOO_MANY_REQUESTS : refusal.status();
+        String displayMessage = refusal == SpendingRefusal.NO_BUDGET ? "You have no budget for this model" : message;
+        return reject(settings, refusal, claims.userId(), costObject, model, new RateLimitResult(
+                status, message, displayMessage, -1, null, null, isWithSpendCaps, refusal));
     }
 
     private static RateLimitResult buildExhaustedResult(String costObject, @Nullable String displayMessage, Outcome outcome, long timestamp) {
         // whole seconds rounded up, so a client never retries before the window has reset
         long retryAfter = Math.max(1, Math.ceilDiv(outcome.earliestResetAt - timestamp, 1000L));
-        return new RateLimitResult(HttpStatus.TOO_MANY_REQUESTS, "Budget exhausted for cost object " + costObject,
-                displayMessage, retryAfter);
+        SpendingRefusal refusal = SpendingRefusal.BUDGET_EXHAUSTED;
+        return new RateLimitResult(refusal.status(), "Budget exhausted for cost object " + costObject,
+                displayMessage, retryAfter, null, null, false, refusal);
     }
 
     /**
@@ -203,19 +322,36 @@ public class BudgetEnforcer {
         for (BudgetInstance instance : EffectiveBudgets
                 .resolveAll(context.getConfig().getCostObjectIndex(), claims, Instant.ofEpochMilli(timestamp))) {
             String costObject = instance.id().substring(0, instance.id().indexOf('/'));
-            BudgetUsage usage = store.loadBlocking(costObject, instance, claims.userId(), timestamp, schedule);
-            BudgetStats budget = new BudgetStats();
-            budget.setCostObject(costObject);
-            budget.setPolicy(instance.policyPath());
-            String displayName = instance.policy().getDisplayName();
-            budget.setDisplayName(displayName == null || displayName.isBlank() ? instance.policyPath() : displayName);
-            budget.setPriority(instance.policy().getPriority());
-            budget.setObject(instance.policy().getObject());
-            budget.setDay(toStats(instance.policy().getCost().getDay(), usage.day(), usage.dayResetsAt(), schedule));
-            budget.setMonth(toStats(instance.policy().getCost().getMonth(), usage.month(), usage.monthResetsAt(), schedule));
-            stats.add(budget);
+            if (instance.isPerObject()) {
+                store.loadSlicesBlocking(costObject, instance, claims.userId(), instance.covered().names(), timestamp, schedule)
+                        .forEach((object, usage) -> stats.add(toBudgetStats(costObject, instance, object, usage, schedule)));
+            } else {
+                stats.add(toBudgetStats(costObject, instance, null,
+                        store.loadBlocking(costObject, instance, claims.userId(), null, timestamp, schedule), schedule));
+            }
         }
-        return new BudgetReport(resolveCostObject(context, settings), stats);
+        return new BudgetReport(resolveCostObject(context), stats);
+    }
+
+    /**
+     * @param slice the object of the slice of a budget kept per object, {@code null} for the other shapes
+     */
+    private static BudgetStats toBudgetStats(String costObject, BudgetInstance instance, @Nullable String slice, BudgetUsage usage,
+                                             RateLimitSchedule schedule) {
+        BudgetStats budget = new BudgetStats();
+        budget.setCostObject(costObject);
+        budget.setPolicy(instance.policyPath());
+        String displayName = instance.policy().getDisplayName();
+        budget.setDisplayName(displayName == null || displayName.isBlank() ? instance.policyPath() : displayName);
+        budget.setPriority(instance.policy().getPriority());
+        budget.setObject(instance.policy().getObject());
+        if (slice != null) {
+            budget.setPer(instance.policy().getPer());
+            budget.setSlice(slice);
+        }
+        budget.setDay(toStats(instance.policy().getCost().getDay(), usage.day(), usage.dayResetsAt(), schedule));
+        budget.setMonth(toStats(instance.policy().getCost().getMonth(), usage.month(), usage.monthResetsAt(), schedule));
+        return budget;
     }
 
     /**
@@ -237,20 +373,20 @@ public class BudgetEnforcer {
      * Adds the cost to the payer's row for the model, in full even when it takes the budget over its limit.
      */
     public Future<Void> charge(BudgetPayer payer, String model, BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
-        return store.charge(payer.costObject(), payer.instance(), payer.userId(), model, cost, timestamp, schedule);
+        return store.charge(payer.costObject(), payer.instance(), payer.userId(), payer.object(), model, cost, timestamp, schedule);
     }
 
     /**
      * Loads the candidates in order until one can pay, so a later one is not read once an earlier one pays.
      */
-    private Future<Outcome> pickPayer(List<BudgetInstance> candidates, String costObject, String userId,
+    private Future<Outcome> pickPayer(List<BudgetInstance> candidates, List<String> chain, String costObject, String userId,
                                       long timestamp, RateLimitSchedule schedule) {
         Future<Outcome> result = Future.succeededFuture(new Outcome(null, null, Long.MAX_VALUE, null));
         for (BudgetInstance instance : candidates) {
             result = result.compose(previous -> previous.payer != null
                     ? Future.succeededFuture(previous)
-                    : store.load(costObject, instance, userId, timestamp, schedule)
-                            .map(usage -> next(previous, instance, usage, costObject, userId)));
+                    : store.load(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain), timestamp, schedule)
+                            .map(usage -> next(previous, instance, chain, usage, costObject, userId)));
         }
         return result;
     }
@@ -260,11 +396,12 @@ public class BudgetEnforcer {
      * that pays again first so far; a later candidate takes its place only when it resets strictly earlier, so a
      * tie keeps the earlier one.
      */
-    private static Outcome next(Outcome previous, BudgetInstance instance, BudgetUsage usage, String costObject, String userId) {
+    private static Outcome next(Outcome previous, BudgetInstance instance, List<String> chain, BudgetUsage usage, String costObject,
+                                String userId) {
         boolean dayDry = isDry(usage.day(), instance.policy().getCost().getDay());
         boolean monthDry = isDry(usage.month(), instance.policy().getCost().getMonth());
         if (!dayDry && !monthDry) {
-            return new Outcome(new BudgetPayer(costObject, instance, userId), usage, 0, null);
+            return new Outcome(new BudgetPayer(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain)), usage, 0, null);
         }
         // the budget pays again once every window that is dry has reset, which is the cap SpendCaps reports for it
         long resetAt = Math.max(dayDry ? usage.dayResetsAt() : 0, monthDry ? usage.monthResetsAt() : 0);
@@ -302,14 +439,14 @@ public class BudgetEnforcer {
         return limit != null && spent.compareTo(limit) >= 0;
     }
 
-    private static RateLimitResult reject(SpendingLimits settings, String reason, String userId, String costObject, Model model,
-                                      RateLimitResult rejection) {
-        Metrics.counter("dial_budget_rejections_total", "reason", reason, "mode", settings.getMode().toValue()).increment();
+    private static RateLimitResult reject(SpendingLimits settings, SpendingRefusal refusal, String userId, String costObject, Model model,
+                                          RateLimitResult rejection) {
+        Metrics.counter("dial_budget_rejections_total", "reason", refusal.code(), "mode", settings.getMode().toValue()).increment();
         if (settings.getMode() == SpendingLimitMode.ENFORCE) {
             return rejection;
         }
         log.info("Shadow budget check would reject: reason={}, user={}, costObject={}, model={}",
-                reason, userId, costObject, model.getName());
+                refusal.code(), userId, costObject, model.getName());
         return RateLimitResult.SUCCESS;
     }
 

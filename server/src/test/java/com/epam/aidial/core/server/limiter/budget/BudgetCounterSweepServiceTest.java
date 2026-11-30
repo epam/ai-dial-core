@@ -40,6 +40,7 @@ import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
@@ -223,7 +224,34 @@ class BudgetCounterSweepServiceTest {
         sweeper.tick(NEXT_MONTH);
 
         assertEquals(1, countRows());
-        assertEquals(0, BigDecimal.ZERO.compareTo(store.loadBlocking(COST_OBJECT, instance("g1"), "alice", DAY1, SCHEDULE).month()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(store.loadBlocking(COST_OBJECT, instance("g1"), "alice", null, DAY1, SCHEDULE).month()));
+    }
+
+    @Test
+    void testClosedObjectRowsOfWithdrawnBudgetAreDeleted() {
+        Policy perObject = new Policy();
+        perObject.setPer(List.of("subject", "object"));
+        BudgetInstance instance = new BudgetInstance(COST_OBJECT + "/g1", "p", perObject, null, null);
+        store.charge(COST_OBJECT, instance, "alice", "strong", "gpt", BigDecimal.ONE, DAY1, SCHEDULE).result();
+        store.charge(COST_OBJECT, new BudgetInstance(COST_OBJECT + "/g2", "p", perObject, null, null), "alice", "strong", "gpt",
+                BigDecimal.ONE, DAY1, SCHEDULE).result();
+        putAssignment("g2", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testOpenObjectRowIsKept() {
+        Policy perObject = new Policy();
+        perObject.setPer(List.of("object"));
+        store.charge(COST_OBJECT, new BudgetInstance(COST_OBJECT + "/g1", "p", perObject, null, null), "alice", "strong", "gpt",
+                BigDecimal.ONE, DAY1, SCHEDULE).result();
+
+        sweeper.tick(DAY1);
+
+        assertEquals(1, countRows());
     }
 
     @Test
@@ -293,7 +321,7 @@ class BudgetCounterSweepServiceTest {
     }
 
     private void charge(String assignmentId, String userId) {
-        store.charge(COST_OBJECT, instance(assignmentId), userId, "gpt", BigDecimal.ONE, DAY1, SCHEDULE).result();
+        store.charge(COST_OBJECT, instance(assignmentId), userId, null, "gpt", BigDecimal.ONE, DAY1, SCHEDULE).result();
     }
 
     private void putAssignment(String assignmentId, String expiresAt) {

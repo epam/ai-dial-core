@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
@@ -18,6 +19,7 @@ import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
@@ -39,6 +41,7 @@ import com.epam.aidial.core.server.util.UsagePerModelInjector;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -55,9 +58,12 @@ import org.apache.commons.lang3.Strings;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -66,6 +72,7 @@ import static com.epam.aidial.core.server.Proxy.HEADER_APPLICATION_PROPERTIES;
 
 @Slf4j
 public class BaseDeploymentPostController {
+    private static final String NO_BUDGET_REFUSAL = "no_budget";
     private static final Set<Integer> DEFAULT_RETRIABLE_HTTP_CODES = Set.of(HttpStatus.TOO_MANY_REQUESTS.getCode(),
             HttpStatus.BAD_GATEWAY.getCode(), HttpStatus.GATEWAY_TIMEOUT.getCode(),
             HttpStatus.SERVICE_UNAVAILABLE.getCode());
@@ -109,22 +116,99 @@ public class BaseDeploymentPostController {
 
     protected Future<?> respond(HttpStatus status, String errorMessage) {
         finalizeRequest();
-        return context.respond(status, errorMessage);
+        Future<?> answered = context.respond(status, errorMessage);
+        saveErrorResponse();
+        return answered;
     }
 
     protected void respond(HttpException exception) {
         finalizeRequest();
         context.respond(exception);
+        saveErrorResponse();
     }
 
     protected void respond(HttpStatus status) {
         finalizeRequest();
         context.respond(status);
+        saveErrorResponse();
     }
 
     protected void respond(HttpStatus status, Object result) {
         finalizeRequest();
         context.respond(status, result);
+        saveErrorResponse();
+    }
+
+    /** Saves the error row of an answer Core gave itself; call it right after {@code context.respond(...)}. */
+    protected void saveErrorResponse() {
+        // the setting first: with it off, an error answer reads one boolean
+        if (proxy.getLogStore().isErrorRowsEnabled() && isErrorRowAllowed()) {
+            proxy.getLogStore().saveErrorResponse(context);
+        }
+    }
+
+    /**
+     * False for an interceptor call, an undecided decision-mode router, and a decided pass whose current candidate was not
+     * resolved (router-deployment "Decision failures"): their specs say they write no error row.
+     */
+    protected boolean isErrorRowAllowed() {
+        Deployment deployment = context.getDeployment();
+        if (deployment instanceof Interceptor) {
+            return false;
+        }
+        RouterDecision decision = context.getDecision();
+        if (decision == null) {
+            return !(deployment instanceof Router router && router.getMode() == Router.Mode.DECISION);
+        }
+        if (deployment == null) {
+            return false;
+        }
+        // a candidate names a resource deployment by its decoded url, and the deployment's name is the encoded one
+        String candidate = decision.current();
+        return candidate.equals(deployment.getName()) || candidate.equals(UrlUtil.tryDecodePath(deployment.getName()));
+    }
+
+    /**
+     * Answers the no-budget refusal once no decision is left. Inside Core it stays a 429, which an alias pass and a router
+     * fall back on, and only the client's own request gets the route's answer. An alias's target pass marks its 429, so
+     * that its alias pass answers its client as this pass would.
+     *
+     * @param clientAnswer answers the client's own request, the route's way
+     */
+    protected void respondNoBudget(NoBudgetException rejection, Consumer<NoBudgetException> clientAnswer) {
+        if (context.isOriginalRequest()) {
+            clientAnswer.accept(rejection);
+        } else if (context.getApiKeyData().isMadeByAliasPass()) {
+            Map<String, String> headers = new HashMap<>(rejection.getHeaders());
+            headers.put(Proxy.HEADER_DIAL_REFUSAL, NO_BUDGET_REFUSAL);
+            respond(new HttpException(rejection.getStatus(), rejection.getMessage(), headers));
+        } else {
+            respond(rejection);
+        }
+    }
+
+    /**
+     * An alias pass answering its client with the no-budget refusal its target pass marked.
+     */
+    protected boolean isNoBudgetOfTarget(ProxyResponse proxyResponse) {
+        return context.getDeployment() instanceof AliasPass && context.isOriginalRequest()
+                && proxyResponse.statusCode() == HttpStatus.TOO_MANY_REQUESTS.getCode()
+                && NO_BUDGET_REFUSAL.equals(proxyResponse.headers().get(Proxy.HEADER_DIAL_REFUSAL));
+    }
+
+    /** Only Core's own refusal is marked, and it always has the DIAL error body. */
+    protected static String readNoBudgetMessage(Buffer markedBody) {
+        return JsonUtil.tryParse(markedBody.getBytes()).path("error").path("message").asText();
+    }
+
+    /**
+     * The refusal mark goes only from an alias's target pass to its alias pass, so every other answer loses it, whoever
+     * sent it.
+     */
+    protected void removeRefusalMark(MultiMap headers) {
+        if (!(context.getDeployment() instanceof AliasPass) || !context.getApiKeyData().isMadeByAliasPass()) {
+            headers.remove(Proxy.HEADER_DIAL_REFUSAL);
+        }
     }
 
     /**
@@ -231,7 +315,10 @@ public class BaseDeploymentPostController {
         if (deployment instanceof Model) {
             // make sure we collect token usage in case if client accidentally closed the connection
             responseStream.endStreamFuture()
-                    .onFailure(ignore -> context.getProxyRequest().reset()) // drop connection to stop origin response
+                    .onFailure(ignore -> {
+                        context.getProxyRequest().reset(); // drop connection to stop origin response
+                        saveBrokenStreamRow();
+                    })
                     .compose(ignore -> {
                         Buffer responseBody = responseStream.getContent();
                         context.setResponseBody(responseBody);
@@ -243,8 +330,16 @@ public class BaseDeploymentPostController {
         } else {
             // drop connection to stop application responding
             context.getProxyRequest().reset();
+            saveBrokenStreamRow();
             // the pass keeps its key and span to their TTLs, but the router row is written
             decisions.writeRouterRow().onFailure(e -> log.warn("Router row is not written", e));
+        }
+    }
+
+    // a recorded background job's terminal row is written by BackgroundJobService, once the job ends
+    private void saveBrokenStreamRow() {
+        if (proxy.getLogStore().isErrorRowsEnabled() && isErrorRowAllowed() && !context.isBackgroundJobRecorded()) {
+            proxy.getLogStore().saveErrorRow(context);
         }
     }
 
@@ -491,14 +586,14 @@ public class BaseDeploymentPostController {
     /**
      * Whether the alias pass's request to its target is served in process; otherwise it goes over HTTP to Core's own
      * address. In process when the deployment is an alias pass, the pass is not a background job, and the request's
-     * path is one an in-process call serves (Messages {@code count_tokens} is not). The request's path classifies as the
-     * target's does: an override path keeps the action, and {@code count_tokens} stays {@code count_tokens}. The send and
-     * the body follow this one check: an HTTP send of bytes the alias pass did not serialize from the tree would name
-     * the alias in {@code model} and reach the alias again.
+     * path is a create operation's, whose pass takes the body as a tree (Messages {@code count_tokens} is not). The
+     * request's path classifies as the target's does: an override path keeps the action, and {@code count_tokens} stays
+     * {@code count_tokens}. The send and the body follow this one check: an HTTP send of bytes the alias pass did not
+     * serialize from the tree would name the alias in {@code model} and reach the alias again.
      */
     private boolean isInProcessAliasHop() {
         return context.getDeployment() instanceof AliasPass && !context.isBackgroundJob()
-                && VertxHostDelegate.servesCall(context.getRequest().path());
+                && VertxHostDelegate.takesBodyTree(context.getRequest().path());
     }
 
     protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, InterfaceType type) {

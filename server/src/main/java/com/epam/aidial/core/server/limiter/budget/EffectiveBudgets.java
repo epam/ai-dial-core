@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Answers which budgets can pay for a call. Pure and in memory: the order is a total order, so every pod
@@ -39,18 +40,46 @@ public class EffectiveBudgets {
             .register(Metrics.globalRegistry);
 
     /**
+     * Only the budgets covering the earliest position of the chain that any budget covers are candidates, so a budget
+     * of a tier alias takes a call before a budget of the model behind it.
+     *
      * @param claims claims of the root initiator, {@code null} for an API key caller, which no budget reaches
+     * @param chain  the names the call was reached through, from the head of the coverage chain to the model
      * @return the budgets that can pay, by policy priority (lower first) and then by id
      */
-    public List<BudgetInstance> resolve(CostObjectIndex index, String costObject, ExtractedClaims claims, String model, Instant now) {
+    public List<BudgetInstance> resolve(CostObjectIndex index, String costObject, ExtractedClaims claims, List<String> chain, Instant now) {
+        return resolve(index, costObject, claims, chain, now, true);
+    }
+
+    /**
+     * @param isCostObjectAttested whether the cost object came from the claim, the key or the configured default; when it
+     *                             came from a request header, a budget is reached only through a subject rule that
+     *                             names the caller, never through a {@code TRUE} one
+     */
+    public List<BudgetInstance> resolve(CostObjectIndex index, String costObject, ExtractedClaims claims, List<String> chain, Instant now,
+                                        boolean isCostObjectAttested) {
         if (claims == null) {
             return List.of();
         }
-        List<BudgetInstance> candidates = index.getInstances(costObject).stream()
-                .filter(instance -> instance.policy().getKind() == PolicyKind.BUDGET)
-                .filter(instance -> !isExpired(instance, now))
-                .filter(instance -> instance.policy().getObject().contains(model))
-                .filter(instance -> isSubjectMatched(instance, claims))
+        Map<BudgetInstance, Integer> positions = new HashMap<>();
+        int earliest = Integer.MAX_VALUE;
+        for (BudgetInstance instance : index.getInstances(costObject)) {
+            if (instance.policy().getKind() != PolicyKind.BUDGET || isExpired(instance, now)
+                    || !isSubjectMatched(instance, claims, isCostObjectAttested)) {
+                continue;
+            }
+            // "*" covers the call at the model, the last name of the chain, like a budget naming the model: it ties with
+            // such budgets by priority and yields to a budget naming an earlier name
+            int position = instance.covered().isAll() ? chain.size() - 1 : instance.covered().indexOfFirstCovered(chain);
+            if (position >= 0) {
+                positions.put(instance, position);
+                earliest = Math.min(earliest, position);
+            }
+        }
+        int first = earliest;
+        List<BudgetInstance> candidates = positions.entrySet().stream()
+                .filter(entry -> entry.getValue() == first)
+                .map(Map.Entry::getKey)
                 .sorted(ORDER)
                 .toList();
         meterAmbiguousPriority(candidates, costObject);
@@ -85,9 +114,44 @@ public class EffectiveBudgets {
                 .filter(instance -> instance.policy().getKind() == PolicyKind.BUDGET)
                 .filter(instance -> instance.policy().getQuantity() == PolicyQuantity.COST)
                 .filter(instance -> !isExpired(instance, now))
-                .filter(instance -> isSubjectMatched(instance, claims))
+                .filter(instance -> isSubjectMatched(instance, claims, true))
                 .sorted(ORDER)
                 .toList();
+    }
+
+    /**
+     * The cost budget of the cost object with that id when the caller holds it: unexpired, and its subject matches the
+     * caller, under the attestation rule of {@link #resolve}. Whatever the call, so a held budget that does not cover it
+     * is told apart from one the caller does not hold.
+     *
+     * @return null when there is no such budget, it has expired, or its subject does not match the caller
+     */
+    @Nullable
+    public BudgetInstance findHeld(CostObjectIndex index, String costObject, String instanceId, ExtractedClaims claims, Instant now,
+                                   boolean isCostObjectAttested) {
+        return index.getInstances(costObject).stream()
+                .filter(instance -> instance.id().equals(instanceId))
+                .filter(instance -> instance.policy().getKind() == PolicyKind.BUDGET)
+                .filter(instance -> instance.policy().getQuantity() == PolicyQuantity.COST)
+                .filter(instance -> !isExpired(instance, now))
+                .filter(instance -> isSubjectMatched(instance, claims, isCostObjectAttested))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * The name of the chain that covers the call for the budget, the slice of a budget kept per object: the first name
+     * the budget's object set contains, or the model, the last name, for {@code "*"}. The budget must cover the call.
+     */
+    public String resolveMatchedObject(BudgetInstance instance, List<String> chain) {
+        return instance.covered().isAll() ? chain.get(chain.size() - 1) : chain.get(instance.covered().indexOfFirstCovered(chain));
+    }
+
+    /**
+     * Whether the budget covers any name of the call's coverage chain.
+     */
+    public boolean isCovered(BudgetInstance instance, List<String> chain) {
+        return instance.covered().isAll() || instance.covered().indexOfFirstCovered(chain) >= 0;
     }
 
     public boolean isExpired(BudgetInstance instance, Instant now) {
@@ -97,12 +161,20 @@ public class EffectiveBudgets {
         return !OffsetDateTime.parse(instance.assignment().getExpiresAt()).toInstant().isAfter(now);
     }
 
-    private boolean isSubjectMatched(BudgetInstance instance, ExtractedClaims claims) {
+    private boolean isSubjectMatched(BudgetInstance instance, ExtractedClaims claims, boolean isCostObjectAttested) {
         List<PolicySubjectRule> subject = instance.subject();
         if (subject == null) {
             return false;
         }
-        List<Rule> rules = subject.stream().map(EffectiveBudgets::toRule).toList();
+        List<Rule> rules = subject.stream()
+                // a TRUE rule says "everyone on this cost object", which only an attested cost object proves
+                .filter(rule -> isCostObjectAttested || rule.getFunction() != PolicySubjectRule.Function.TRUE)
+                .map(EffectiveBudgets::toRule)
+                .toList();
+        if (!isCostObjectAttested && rules.isEmpty()) {
+            // RuleMatcher matches everybody on no rules, and nothing here names the caller
+            return false;
+        }
         return RuleMatcher.match(claims.userRoles(), claims.userEmail(), claims.userClaims(), rules);
     }
 

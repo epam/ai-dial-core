@@ -85,3 +85,121 @@ When `spendingLimits.mode` is `shadow` or `enforce`, a JWT caller's call to a mo
 #### Scenario: Translated deployment
 - **WHEN** a caller sends a Responses request to a translated deployment
 - **THEN** the outer request charges no budget counter
+
+### Requirement: Role cost limit is off for user callers in enforce mode
+When `spendingLimits.mode` is `enforce`, Core SHALL NOT check the role `costLimit` on a call that carries a user's
+claims (a JWT, or a per-request key of a chain a JWT user started), whatever the deployment. Token and request limits
+SHALL still apply. Callers without user claims, and every caller in `off` and `shadow`, SHALL keep the role
+`costLimit`. The role cost record SHALL still be charged.
+
+#### Scenario: Application called with the role cost limit reached
+- **WHEN** `spendingLimits.mode` is `enforce`, a JWT user has spent their whole role day cost limit and has a budget
+  with room, and calls an application through `POST /openai/v1/chat/completions`, which calls a model with its
+  per-request key
+- **THEN** Core answers both the application's call to the model and the user's call to the application with 200
+
+#### Scenario: API key caller of an application
+- **WHEN** `spendingLimits.mode` is `enforce` and an API key that has spent its whole role day cost limit calls an
+  application
+- **THEN** Core answers 429
+
+### Requirement: Policy per shapes
+A budget policy's `per` SHALL be one of `["subject"]`, `[]`, `["object"]` or `["subject", "object"]`, given in that
+order. Core SHALL refuse any other value, a repeated element and an unknown element with `422`, and SHALL write
+nothing. A policy without `per` SHALL still be refused as before.
+
+#### Scenario: Pool accepted
+- **WHEN** an admin writes a budget policy with `"per": []`
+- **THEN** Core answers `200` and `GET` of the policy returns `"per": []`
+
+#### Scenario: Object shapes accepted
+- **WHEN** an admin writes a budget policy with `"per": ["object"]`, and another with `"per": ["subject", "object"]`
+- **THEN** Core answers `200` for both
+
+#### Scenario: Unsupported shape
+- **WHEN** an admin writes a budget policy with `"per": ["object", "subject"]`, `["subject", "subject"]` or
+  `["project"]`
+- **THEN** Core answers `422` with a message naming the four allowed shapes
+
+#### Scenario: Missing per
+- **WHEN** an admin writes a budget policy without `per`
+- **THEN** Core answers `422` with `per is required`
+
+### Requirement: Counter rows follow the per shape
+Core SHALL keep the spend of a budget instance in rows `<costObject>/budgets/<instance>/<per-key>[/<object>]/<model>/costs`.
+The per-key is the subject for `["subject"]` and `["subject", "object"]`, and `_` otherwise. The matched object folder is
+present for `["object"]` and `["subject", "object"]` only. A subject id equal to `_` SHALL NOT share a row with the
+pool, and the rows of `["subject"]` SHALL keep the path they have today.
+
+#### Scenario: Subject shape unchanged
+- **WHEN** a caller with a `["subject"]` budget is charged for a call to model `m`
+- **THEN** the row is at `<costObject>/budgets/<instance>/<subject>/m/costs`, as before this change
+
+#### Scenario: Pool row
+- **WHEN** a caller with a `[]` budget is charged for a call to model `m`
+- **THEN** the row is at `<costObject>/budgets/<instance>/_/m/costs`
+
+#### Scenario: Object row
+- **WHEN** a caller with a `["object"]` budget calls `strong`, which reaches model `m`, and the budget's object is
+  `@tiers`, a package holding `strong`
+- **THEN** the row is at `<costObject>/budgets/<instance>/_/strong/m/costs`
+
+#### Scenario: Subject and object row
+- **WHEN** the same caller has a `["subject", "object"]` budget
+- **THEN** the row is at `<costObject>/budgets/<instance>/<subject>/strong/m/costs`
+
+#### Scenario: Subject called underscore
+- **WHEN** a caller whose subject id is `_` is charged to a `["subject"]` budget, and another caller is charged to
+  a `[]` budget of the same cost object
+- **THEN** they do not share a row
+
+### Requirement: The check counts the slice the caller draws on
+Before a call Core SHALL compare the budget's `cost` with the spend of one slice: every row under the per-key
+folder for `["subject"]` and `[]`, whatever the model, and only the matched object's rows under it for the object
+shapes. A window that sets an amount and has reached it uses the slice up. A charge SHALL be added in full to the
+payer's slice, even when it takes the slice over its amount.
+
+#### Scenario: Pool shared by two callers
+- **WHEN** two callers match a `[]` budget of $1 per day, and the first caller's calls have spent the $1
+- **THEN** the second caller's next call is refused as `budget_exhausted`, and both callers' stats show the same
+  `used`
+
+#### Scenario: Pool drawn by everyone who indicates it
+- **WHEN** two callers each send `X-DIAL-BUDGET` naming the same `[]` budget and each call costs $0.40
+- **THEN** both charge the one row of the model, and the pool's `day.used` is $0.80
+
+#### Scenario: Amount per object
+- **WHEN** a `["object"]` budget of `@tiers` = `["strong", "medium"]` has $300 per month, $300 are spent through
+  `strong`, and the router picks different models over the month
+- **THEN** a call through `strong` is refused as `budget_exhausted` and a call through `medium` is paid
+
+#### Scenario: Object slices ignore the model
+- **WHEN** `strong` has reached `m` on one call and `m2` on another
+- **THEN** both calls count in the `strong` slice
+
+#### Scenario: Per user and per object
+- **WHEN** a `["subject", "object"]` budget is shared by Alice and Bob, and Alice has used up her `strong` slice
+- **THEN** Alice's call through `strong` is refused, and Bob's call through `strong` and Alice's through `medium`
+  are paid
+
+#### Scenario: Overshoot
+- **WHEN** a call takes a slice from $299 to $301 of $300
+- **THEN** the charge is added in full and the next call through that object is refused
+
+#### Scenario: Subject shape
+- **WHEN** a `["subject"]` budget covers two models and a caller spends on both
+- **THEN** both models' rows count toward the caller's one amount, as before this change
+
+### Requirement: Sweep of object-shape rows
+The sweep SHALL treat a row of the object shapes, which has six folders above the row, as it treats a row of the
+other shapes: delete it only when both windows have closed and no assignment and no self-applying policy is stored
+for its budget instance.
+
+#### Scenario: Closed object row of a withdrawn budget
+- **WHEN** no assignment exists for a budget instance and both windows of its `<subject>/<object>/<model>` row have
+  closed
+- **THEN** the row is removed by the next sweep that reaches it
+
+#### Scenario: Open object row
+- **WHEN** the month window of an object-shape row has not closed
+- **THEN** the row is kept

@@ -1,9 +1,12 @@
 package com.epam.aidial.core.server.security;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
@@ -36,8 +39,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 @ExtendWith(MockitoExtension.class)
 public class AccessServiceTest {
@@ -903,6 +909,48 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testLookupPermissions_AliasTargetPassReadsTheResourceTarget() {
+        // the grant is on the path-encoded url, which must match the descriptor's url
+        ResourceDescriptor target = new ResourceDescriptor(ResourceTypes.APPLICATION, "my app", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor sibling = new ResourceDescriptor(ResourceTypes.APPLICATION, "other", List.of(), "bucket", "Users/other-user/", false);
+        targetPass("res-alias", "applications/bucket/my%20app");
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.lookupPermissions(Set.of(target, sibling), context);
+
+        assertEquals(ResourceAccessType.READ_ONLY, result.get(target));
+        assertTrue(result.get(sibling).isEmpty(), "the grant covers the target only");
+    }
+
+    /**
+     * Makes {@link #context} the target pass of an alias call: its key is the one the alias pass {@code aliasName}
+     * mints for a target at {@code targetUrl}.
+     */
+    private void targetPass(String aliasName, String targetUrl) {
+        Deployment pass = mock(Deployment.class, withSettings().extraInterfaces(AliasPass.class));
+        when(pass.getName()).thenReturn(aliasName);
+        when(((AliasPass) pass).getTargetDependencies()).thenReturn(List.of(new ResourceDependency()
+                .setTarget(new ResourceDependency.Target().setUrl(targetUrl)).setAccess(ResourceAccessType.READ_ONLY)));
+        Alias alias = new Alias();
+        alias.setName(aliasName);
+        when(((AliasPass) pass).getAlias()).thenReturn(alias);
+        ApiKeyData caller = new ApiKeyData();
+        caller.setPerRequestKey("prk");
+        caller.setExecutionPath(List.of("caller"));
+        caller.setHttpHeaders(Map.of("X-CONVERSATION-ID", "conversation"));
+        ProxyContext aliasContext = mock(ProxyContext.class);
+        when(aliasContext.getApiKeyData()).thenReturn(caller);
+        when(aliasContext.getDeployment()).thenReturn(pass);
+        ApiKeyData targetKey = new ApiKeyData();
+        ApiKeyData.initFromContext(targetKey, aliasContext);
+        targetKey.setPerRequestKey("target-prk");
+
+        lenient().when(context.getApiKeyData()).thenReturn(targetKey);
+        lenient().when(context.getSourceDeployment()).thenReturn(aliasName);
+        when(context.getUserId()).thenReturn("user-sub");
+    }
+
+    @Test
     public void testLookupPermissions_UnaffectedByTheNewRuleList() {
         // the general chain still grants own-bucket access via buildUserBucket
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user-sub/", false);
@@ -984,5 +1032,71 @@ public class AccessServiceTest {
 
         assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(resource), context).get(resource));
         assertTrue(accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource).isEmpty());
+    }
+
+    @Test
+    public void testLookupPermissions_ReadsTheKeyOnMasterBeforeRefusing() {
+        // the request is authenticated with a copy of the key from a replica, which is behind an attachment; the grant
+        // only in the master's copy cannot happen (a key's grants are fixed when it is built) and checks that both maps count
+        ResourceDescriptor granted = new ResourceDescriptor(ResourceTypes.FILE, "granted.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor attached = new ResourceDescriptor(ResourceTypes.FILE, "attached.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "other.json", List.of(), "bucket", "Users/other-user/", false);
+        chainedHop();
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getPerRequestSharedResources().put(granted.getUrl(), new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        onMaster.getAttachedFiles().put(attached.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertTrue(accessService.hasReadAccess(granted, context));
+        assertFalse(accessService.hasWriteAccess(granted, context));
+        assertTrue(accessService.hasReadAccess(attached, context));
+        assertFalse(accessService.hasReadAccess(other, context));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(granted, context, Set.of(ResourceAccessType.READ)));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(attached), context).get(attached));
+        // the initiator's reach never counts the calling key's grants, the master's copy included
+        assertTrue(accessService.lookupInitiatorPermissions(Set.of(granted), context).get(granted).isEmpty());
+    }
+
+    @Test
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
+        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
+
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getAttachedFolders().put(folder.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+
+        assertTrue(accessService.hasReadAccessToEverythingUnder(folder, context));
+    }
+
+    @Test
+    public void testLookupPermissions_StaysOffMasterWhenTheNeededAccessIsGranted() {
+        ResourceDescriptor attached = new ResourceDescriptor(ResourceTypes.FILE, "attached.json", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor granted = new ResourceDescriptor(ResourceTypes.FILE, "granted.json", List.of(), "bucket", "Users/other-user/", false);
+        chainedHop();
+        context.getApiKeyData().getAttachedFiles().put(attached.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        context.getApiKeyData().getPerRequestSharedResources().put(granted.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        // read only is short of all the permissions the lookups ask the rules for, but it is what the caller needs
+        assertTrue(accessService.hasReadAccess(attached, context));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(attached, context, Set.of(ResourceAccessType.READ)));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(attached), context).get(attached));
+        // the grant gives more than the read the caller asks for
+        assertTrue(accessService.hasReadAccess(granted, context));
+        verify(context, never()).loadMasterApiKeyData();
+
+        // the needed access is missing
+        assertFalse(accessService.hasWriteAccess(attached, context));
+        verify(context).loadMasterApiKeyData();
     }
 }

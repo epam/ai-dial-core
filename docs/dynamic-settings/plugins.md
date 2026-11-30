@@ -14,17 +14,17 @@ A map of plugin instances.
 
 ### plugins.<plugin_name>
 
-* `type`: **Required.** The type of the plugin code that serves this instance, as its provider declares it. Which types exist depends on the jars loaded at start (see [Plugin code](#plugin-code)).
+* `pluginId`: **Required.** The id of the plugin code that serves this instance, as its provider declares it. Which ids exist depends on the jars loaded at start (see [Plugin code](#plugin-code)).
 * `settings`: An object with the settings of this instance. Only the plugin code reads it; DIAL Core asks that code to check it. Optional, `{}` when absent.
 
-No other field is accepted.
+No other field is accepted, except `type`, the deprecated name of `pluginId`. DIAL Core still reads `type` everywhere it reads an entry (the Configuration API, `/v1/admin/validate` and `/v1/admin/apply` manifests, the config files and the entries already in the bucket), but it stores and returns `pluginId` only, so an entry in the bucket moves to `pluginId` on its next write. An entry with both names is refused (`400` on a write). DIAL Core reads each config file on its own before it merges the files, so a later file that gives `pluginId` replaces the `type` of an earlier one, whichever plugin it names. Warnings name `pluginId` whichever name the entry used.
 
 **Example**
 
 ```json
 "plugins": {
     "my-plugin": {
-        "type": "example",
+        "pluginId": "example",
         "settings": {
             "greeting": "hello"
         }
@@ -32,16 +32,16 @@ No other field is accepted.
 }
 ```
 
-Here `example` stands for the type of a jar you deploy; DIAL Core ships no plugin code of its own.
+Here `example` stands for the id of a jar you deploy; DIAL Core ships no plugin code of its own.
 
 `settings` hold no secrets: DIAL Core stores them as written, in the config files and in the `platform` bucket, and returns them as written. A plugin that needs credentials gets them from the environment of the DIAL Core pod.
 
 ## How an entry is checked
 
-DIAL Core checks each entry against the plugin code of its `type`, on every write and on every config reload. Two things can be wrong, and they are treated differently:
+DIAL Core checks each entry against the plugin code its `pluginId` names, on every write and on every config reload. Two things can be wrong, and they are treated differently:
 
-* **The settings are rejected by the plugin code.** The entry itself is wrong. Plugin code that fails while checking the settings counts as rejecting them. A write through the Configuration API is refused with `422` and a warning whose `field` is `settings` or `settings.<path>`, whatever the mode; in `/v1/admin/validate` and `/v1/admin/apply` the entry's result is `FAILED` with that warning. On a reload, the default `config.onInvalidEntity: abort` keeps the previous config live; with `skip`, the entry alone is dropped and recorded as invalid, visible in `GET /v1/admin/health/config` and, for an entry in the bucket, in the entry's `GET` (`status: "invalid"`).
-* **No loaded plugin code declares the type.** This is treated like a model that names an interceptor which does not exist. A write is refused with `422` and a warning on `type`, unless `config.write.softValidation` is `true`; in that mode `/v1/admin/apply` reports the entry `APPLIED_INVALID`. On a reload the type is checked only with `config.onInvalidEntity: skip`, where the entry is dropped and recorded as invalid; with the default `abort` the entry stays. This lets you write a declaration before every DIAL Core pod runs the version that carries its jar.
+* **The settings are rejected by the plugin code.** The entry itself is wrong. When the plugin code declares a [settings schema](#settings-schema), DIAL Core checks the settings against it first, and asks the plugin code only when the schema accepts them. Plugin code that fails while checking the settings counts as rejecting them, and so does a schema check that fails. A write through the Configuration API is refused with `422` and a warning whose `field` is `settings` or `settings.<path>`, whatever the mode; in `/v1/admin/validate` and `/v1/admin/apply` the entry's result is `FAILED` with that warning. On a reload, the default `config.onInvalidEntity: abort` keeps the previous config live; with `skip`, the entry alone is dropped and recorded as invalid, visible in `GET /v1/admin/health/config` and, for an entry in the bucket, in the entry's `GET` (`status: "invalid"`).
+* **No loaded plugin code declares the id.** This is treated like a model that names an interceptor which does not exist. A write is refused with `422` and a warning on `pluginId`, unless `config.write.softValidation` is `true`; in that mode `/v1/admin/apply` reports the entry `APPLIED_INVALID`. On a reload the id is checked only with `config.onInvalidEntity: skip`, where the entry is dropped and recorded as invalid; with the default `abort` the entry stays. This lets you write a declaration before every DIAL Core pod runs the version that carries its jar.
 
 ## Origin plugins
 
@@ -58,7 +58,7 @@ or in the deployment-level `baseUrl`, which serves every interface entry that de
 Any interface type can be served by a plugin: chat completions, embeddings, the Responses API with its item operations, and Anthropic Messages. An entry served by a plugin URL is a pass-through entry: `mode` stays absent or `passthrough`. Refer to [models](models.md) and [applications](applications.md) for the interface fields.
 
 * **What the plugin receives.** The request DIAL Core would send to an HTTP origin at the plugin URL: the method, the path and query it would append to the base URL (after any path that follows the plugin's name), the same headers and the body. The headers carry the per-request key in `API-KEY`, `X-DIAL-DEPLOYMENT-FEATURES`, and for a model with upstreams the `X-UPSTREAM-*` headers of the chosen upstream. DIAL Core forwards the client's headers too, as it does to an HTTP origin, so trust `X-UPSTREAM-*` only for a model with upstreams: elsewhere the client may have set them. There is no `traceparent` header.
-* **More than an HTTP origin gets.** The body as a parsed JSON object as well (`bodyTree`), so the plugin needs no parse of its own; it is read-only unless the plugin passes it to a call. And the caller (`caller`): the user id of a caller with a JWT, the caller's roles, and its project. A routing plugin needs no `/v1/user/info` call.
+* **More than an HTTP origin gets.** The body as a parsed JSON object as well (`bodyTree`), so the plugin needs no parse of its own; it is read-only unless the plugin passes it to a call. And the caller (`caller`): the user id of a caller with a JWT, the caller's roles, and its project: the API key's, or the one the JWT's identity provider resolves from `costObjectPath`. A routing plugin needs no `/v1/user/info` call.
 * **What DIAL Core does with the answer.** The same as with an HTTP origin's: a retriable status moves to the next upstream, the body is relayed as it arrives, usage is parsed and charged, and one analytics row is written. The row's `response.upstream_uri` is the plugin URL, `dial-plugin://<name>` with any path after the name, for a deployment without upstreams.
 * **When the plugin cannot serve.** DIAL Core answers `502` `Failed to connect to upstream server`, without trying another upstream, when no `plugins` entry has the name, its plugin code is not loaded, or the plugin cannot be created from its settings. A Responses item operation answers `500` `Failed to process response operation` in these cases, as it does when its HTTP origin cannot be reached. A plugin that fails a call counts as an origin that failed to send its response headers.
 * **When the client goes away first.** DIAL Core watches the client while the plugin works, and tells the plugin through `HostDelegate.cancelled()` when the client leaves before the answer, so the plugin can stop its upstream work. A plugin that then fails its answer ends the request quietly: no other upstream is tried, and no analytics row is written. An answer it still gives is handled as an HTTP origin's answer after its client went away: a model's answer is read to the end and charged.
@@ -71,14 +71,14 @@ Plugin code runs on DIAL Core's event loop. It must not block, and must answer a
 
 ### Calling another deployment
 
-While it answers a request, an origin plugin can call another deployment through DIAL Core, in process, with the `HostDelegate` its `handle` receives. DIAL Core serves the call as a request sent with the per-request key of the plugin's request, with no HTTP request into DIAL Core, no key lookup and no second parse of the body.
+While it answers a request, an origin plugin can call DIAL Core in process with the `HostDelegate` its `handle` receives: another deployment, its caller's user info, or any other route of DIAL Core's API. DIAL Core serves the call as that request sent with the per-request key of the plugin's request, with no HTTP request into DIAL Core, no key lookup and, for a create operation, no second parse of the body.
 
-In process the host serves the create operations listed below. A plugin calls any other DIAL Core API (files, `GET /v1/user/info`, the resource and sharing APIs) over HTTP, with the per-request key its request carries in `API-KEY`, as an HTTP origin does; DIAL Core checks that key as for any client.
+A file upload or a WebSocket cannot be a call: a call with a multipart `Content-Type` or a WebSocket `Upgrade` header fails. A plugin sends those over HTTP, with the per-request key its request carries in `API-KEY`, as an HTTP origin does; DIAL Core checks that key as for any client.
 
-* **What a call reaches.** A `POST` to a create operation: a deployments action (`/openai/deployments/<name>/chat/completions`, `completions` or `embeddings`), `/openai/v1/chat/completions`, `/openai/v1/responses` (or `/openai/responses`) or `/anthropic/v1/messages`; the last four name the deployment in the body's `model`. Any other path, and a Responses call with `"background": true`, is refused: the call fails, and the plugin decides what to answer.
-* **What the plugin passes.** The body as a parsed JSON object, which DIAL Core takes: the target's processing changes it in place, so a plugin that calls twice with one body passes a copy. The headers are copied. DIAL Core drops the ones it sets for an origin itself (`X-UPSTREAM-ENDPOINT`, `X-UPSTREAM-KEY`, `X-UPSTREAM-EXTRA-DATA`, `X-DIAL-CACHE-BREAKPOINT-PATH`, `X-DIAL-CACHE-EXTRA-METADATA`, `X-DIAL-OVERRIDE-NAME`, `X-DIAL-DEPLOYMENT-ID`, `X-DIAL-APPLICATION-ID`, `X-DIAL-APPLICATION-PROPERTIES` and `X-DIAL-DEPLOYMENT-FEATURES`), so a plugin may pass its own request's headers on.
+* **What a call reaches.** A create operation: a `POST` to a deployments action (`/openai/deployments/<name>/chat/completions`, `completions` or `embeddings`), `/openai/v1/chat/completions`, `/openai/v1/responses` (or `/openai/responses`) or `/anthropic/v1/messages`; the last four name the deployment in the body's `model`. Or any other route of DIAL Core's API with its method, such as `new Call(HttpMethod.GET, "/v1/user/info", headers, null)`, whose answer is the one that request gets over HTTP with the key the plugin's calls carry. A call reaches the routes DIAL Core serves once it has authenticated a request, so not `OPTIONS`, `/health`, `/version`, `/openapi.yaml` or the MCP resource metadata. A Responses call with `"background": true` is refused: the call fails, and the plugin decides what to answer.
+* **What the plugin passes.** The body, if any, as a parsed JSON object, which DIAL Core takes: a create operation's target changes it in place, so a plugin that calls twice with one body passes a copy; a create operation's call without a body fails. Any other route reads the body as JSON, and a body longer than the `resources.maxSize` setting is answered `413`, as over HTTP. The headers are copied. DIAL Core drops the ones it sets for an origin itself (`X-UPSTREAM-ENDPOINT`, `X-UPSTREAM-KEY`, `X-UPSTREAM-EXTRA-DATA`, `X-DIAL-CACHE-BREAKPOINT-PATH`, `X-DIAL-CACHE-EXTRA-METADATA`, `X-DIAL-OVERRIDE-NAME`, `X-DIAL-DEPLOYMENT-ID`, `X-DIAL-APPLICATION-ID`, `X-DIAL-APPLICATION-PROPERTIES` and `X-DIAL-DEPLOYMENT-FEATURES`) and `Content-Length`, so a plugin may pass its own request's headers on.
 * **What the plugin gets back.** The answer as a plugin's own answer looks: the status and headers, then the body as it arrives. Any status is an answer: an unknown deployment gives `404`, one the caller may not use `403`, a limit reached `429`.
-* **How the call is checked, charged and logged.** As a request the plugin's deployment sends DIAL Core with its per-request key: the target's role, consent and access checks, its limits against the caller's, a token-stats span under the plugin's request, a per-request key for the target's origin, and an analytics row with `parent_deployment` the plugin's deployment. The row carries its bodies as a row of a request over HTTP does, so a plugin's call logs them twice: in the plugin's row and in the target's row, which holds the body the plugin passed.
+* **How the call is checked, charged and logged.** A create operation's call as a request the plugin's deployment sends DIAL Core with its per-request key: the target's role, consent and access checks, its limits against the caller's, a token-stats span under the plugin's request, a per-request key for the target's origin, and an analytics row with `parent_deployment` the plugin's deployment. The row carries its bodies as a row of a request over HTTP does, so a plugin's call logs them twice: in the plugin's row and in the target's row, which holds the body the plugin passed. A call to any other route is answered as that request is over HTTP with that key: no deployment's checks or limits, no per-request key and no row.
 * **When a call ends.** When DIAL Core cancels the plugin's answer (the client went away, or a retry moved past it), or the plugin cancels the call's answer, the target's request stops as one whose client went away does: a model target still reads its origin to the end and charges it. When the plugin's request ends, or a router in decision mode falls back from the plugin's deployment to another candidate, DIAL Core cancels the answers of its calls that are still open, and answers a later call `401` `Unknown api key`.
 
 A plugin that calls its own deployment calls itself again and again. DIAL Core stops such a chain at 32 deployments: the call past that gets the answer `400` `Call depth limit reached: 32`.
@@ -89,28 +89,28 @@ A [translator](translators.md#translators-served-by-a-plugin) may name a plugin 
 
 * **Call `out`, never your own interface.** DIAL Core checks that the deployment serves `out` pass-through; it cannot check what the plugin calls. A plugin that calls the interface it translates is called again and again.
 * **Limits.** The client's request is neither limit-checked nor charged; the plugin's call is. A plugin that answers by itself, without the call, is charged nothing.
-* **Responses.** A plugin translating `openaiResponses` receives the item operations of the responses it created (`GET`, `DELETE`, `cancel`) and answers them itself: a call through the host reaches create operations only, and refuses `"background": true`.
+* **Responses.** A plugin translating `openaiResponses` receives the item operations of the responses it created (`GET`, `DELETE`, `cancel`) and answers them itself. A call through the host refuses `"background": true`.
 * **Not for interceptors.** An interceptor is always called over HTTP: one with a plugin URL in its `baseUrl`, an interface's `base_url` or an inline translator's `baseUrl` is rejected on write, and the requests of one whose named translator has a plugin URL fail as an unreachable interceptor.
 
 ### Deciding for a router
 
 A [router in decision mode](routers.md#decision-mode) may name a plugin by a plugin URL in an interface's `base_url` or in its `baseUrl`. That plugin then receives the router's decide request in process, `POST /decide` (after any path that follows the plugin's name) with the headers and body DIAL Core would send to a router service, and answers it with the verdict, `{"candidates": [...]}`, as a router service does. DIAL Core serves the deployment the verdict names in the same pass; the plugin's answer is no deployment's answer.
 
-* **The key.** The decide request's `API-KEY` is the decide request's key, and the plugin's calls through its host carry it, as a router service's calls with that header do. In process the host serves the create operations only: `GET /v1/user/info` and file reads go to DIAL Core over HTTP with that `API-KEY`. The caller is in the request, so a plugin rarely needs them.
+* **The key.** The decide request's `API-KEY` is the decide request's key, and the plugin's calls through its host carry it, as a router service's calls with that header do. Its other calls, such as the caller's user info or a file read, carry that key too. The caller is in the request, so a plugin rarely needs the user info.
 * **When its calls end.** When the decide call ends, once DIAL Core has read the plugin's answer, DIAL Core cancels the plugin's calls still open and answers later ones `401`. A notice request (`X-DIAL-ROUTER-NOTICE: true`) carries no key: every call made while answering it is answered `401`.
 * **Cancellation.** DIAL Core does not watch the client of a decide request. `HostDelegate.cancelled()` completes only when the plugin has not finished its answer, the status and the whole body, within the router's `decision.timeoutMs`; a plugin that finished its answer is never told.
 
 ### The forward sample
 
-The module `plugin-samples` holds an origin plugin of type `forward`, with the settings `{"deployment": "<name>"}`. It sends each request on to that deployment through a call, and answers with the call's answer: a deployments action goes to the same action of that deployment, the other interfaces keep their path with `model` set to it. It forwards the create operations only: a Responses item operation or a Messages `count_tokens` request fails, as a call reaches nothing else. It is a worked example of a call and the vehicle for measuring one. The default Docker image does not carry it; build an image with `--build-arg SAMPLE_PLUGINS=true` to put its jar in the plugin directory `samples/forward`, that is `/app/plugins/samples/forward`.
+The module `plugin-samples` holds an origin plugin of id `forward`, with the settings `{"deployment": "<name>"}`. It sends each request on to that deployment through a call, and answers with the call's answer: a deployments action goes to the same action of that deployment, the other interfaces keep their path with `model` set to it. It forwards the create operations only: a Responses item operation or a Messages `count_tokens` request fails. It is a worked example of a call and the vehicle for measuring one. The default Docker image does not carry it; build an image with `--build-arg SAMPLE_PLUGINS=true` to put its jar in the plugin directory `samples/forward`, that is `/app/plugins/samples/forward`.
 
 ## Plugin code
 
-DIAL Core loads plugin code once, at start, from its own classpath and from the plugin directories under the directory named by the static setting `plugins.dir` (default `plugins`, relative to the working directory; `/app/plugins` in the Docker image). A missing directory loads nothing. A jar registers its code in `META-INF/services/com.epam.aidial.core.plugin.PluginProvider`, and compiles against the `aidial-core-plugin-api` module of DIAL Core (`com.epam.aidial:aidial-core-plugin-api`). See [Building a plugin](#building-a-plugin).
+DIAL Core loads plugin code once, at start, from its own classpath and from the plugin directories under the directory named by the static setting `plugins.dir` (default `plugins`, relative to the working directory; `/app/plugins` in the Docker image). A missing directory loads nothing. A jar registers its code, a `PluginProvider` whose `id()` is the id entries name, in `META-INF/services/com.epam.aidial.core.plugin.PluginProvider`, and compiles against the `aidial-core-plugin-api` module of DIAL Core (`com.epam.aidial:aidial-core-plugin-api`). See [Building a plugin](#building-a-plugin).
 
 ### Layout
 
-Each plugin has a directory of its own, two levels below `plugins.dir`: `<plugins.dir>/<group>/<plugin>/`, which holds the plugin's jars, its libraries included. `<group>/<plugin>` is the plugin directory's id, which the logs and the settings below use.
+Each plugin has a directory of its own, two levels below `plugins.dir`: `<plugins.dir>/<group>/<plugin>/`, which holds the plugin's jars, its libraries included. `<group>/<plugin>` is the plugin directory's path, which the logs and the settings below use; it is not the plugin id that entries name.
 
 ```
 /app/plugins/
@@ -127,21 +127,35 @@ DIAL Core treats every group alike. By convention the DIAL Core image fills `bui
 
 Each plugin directory gets its own class loader. A plugin sees its own jars and DIAL Core's classes, not the jars of another plugin, so two plugins may bundle different versions of one library. DIAL Core's classes win: when a plugin bundles a library DIAL Core carries (the plugin API, Vert.x, Jackson and the rest of DIAL Core's classpath), the plugin gets DIAL Core's copy. Do not bundle those.
 
+What a plugin shares with DIAL Core is decided by one rule: its class loader asks DIAL Core's class loader first, for every class. A class is DIAL Core's if it is anywhere on DIAL Core's class path (the jars in `/app/lib` of the image), and the plugin's jars are consulted only for the rest. That set is not part of the plugin API and is not stable: it changes with the libraries DIAL Core itself depends on. Two consequences follow.
+
+* A library the plugin bundles and DIAL Core also carries is not loaded from the plugin, whatever version the plugin was built and tested against.
+* A library DIAL Core carries only in part must not be completed by the plugin. The code of the library that DIAL Core's loader loaded looks up its other parts by name from DIAL Core's loader, which cannot see into a plugin's jar.
+
+Kotlin is the known case of the second. DIAL Core carries `kotlin-stdlib`, and Kotlin finds its reflection implementation by a class name lookup from the class loader of the stdlib. A plugin that brings its own `kotlin-reflect` (a plugin written in Kotlin, or one that uses a library that is: an SDK, Jackson's Kotlin module) fails at its first use of Kotlin reflection with `ClassCastException: kotlin.jvm.internal.ClassReference cannot be cast to kotlin.reflect.jvm.internal.KClassImpl`. So DIAL Core carries `kotlin-reflect` too, at the version of its `kotlin-stdlib` (its build adds `kotlin-reflect` wherever `kotlin-stdlib` is on a class path), and a plugin must not bundle either. To see what a given DIAL Core shares, list `/app/lib` in its image.
+
 DIAL Core does not start when:
 
 * a jar lies directly in `plugins.dir` or directly in a group directory (the flat layout of earlier versions; the message names the jar);
 * a jar of a loaded plugin directory cannot be opened, or its plugin code cannot be created;
 * two jars of one plugin directory register the same plugin class (an old jar left beside its new version);
 * a loaded plugin directory registers no plugin code (often a volume mounted one level off);
-* two plugin classes declare the same type, in one plugin directory or in two.
+* two plugin classes declare the same id, in one plugin directory or in two, or one declares no id;
+* a plugin class declares a settings schema DIAL Core refuses (see [Settings schema](#settings-schema)), declares no targets, or fails while DIAL Core reads what it declares; the message names the class and the plugin directory.
 
-At start DIAL Core logs each plugin directory, `Loaded plugin directory custom/translator: types [...]` or `Excluded plugin directory builtin/echo`. New plugin code needs a restart of DIAL Core; the `plugins` entries and their settings reload with the rest of the config.
+At start DIAL Core logs each plugin directory, `Loaded plugin directory custom/translator: ids [...]` or `Excluded plugin directory builtin/echo`. New plugin code needs a restart of DIAL Core; the `plugins` entries and their settings reload with the rest of the config.
 
 Moving from an earlier version: move each plugin's jars into `<plugins.dir>/<group>/<plugin>/` in the rollout that brings this version. The earlier version reads only the flat directory, so a rollback takes the old layout back with it.
 
+### Settings schema
+
+Plugin code may declare a JSON Schema (draft-07) for its settings, the same draft as the schemas of application types and catalog properties. DIAL Core reads it once, at start, and checks the `settings` of every entry against it on every write and reload, before the plugin code's own check, which it skips when the schema rejects the settings. The outcomes are those of settings the plugin code rejects (see [How an entry is checked](#how-an-entry-is-checked)). Each violation is one warning: its `field` is `settings` plus where the violation is, `settings.greeting` or `settings.items[0].name`; a required property that is missing or a property the schema does not allow names that property, while a violation of the whole object, such as `dependencies`, is on the object itself. A schema check that fails, such as a schema that refers to itself without reading the settings, gives one warning on `settings`. The admin console reads the schema from [`GET /v1/admin/plugin-providers`](#plugin-providers).
+
+A settings schema must be self-contained. DIAL Core does not start when one names another draft in `$schema` (it may be absent, or `http://` or `https://json-schema.org/draft-07/schema`, with or without `#`), when a `$ref` anywhere in it points outside the schema, other than to the draft-07 meta-schema, or when the schema is not valid draft-07. A `$ref` or `$schema` inside a `default`, `const`, `enum` or `examples` value is data and is not checked. DIAL Core loads nothing a schema refers to: put shared definitions under `definitions` and refer to them with `#/definitions/<name>`.
+
 ### Including and excluding plugins
 
-The static settings `plugins.include` (default `["*"]`) and `plugins.exclude` (default `[]`) pick the plugin directories DIAL Core loads: one is loaded when its id matches a pattern of `include` and no pattern of `exclude`. A pattern is `*` or `<group>/<plugin>`, where either part may be `*`: `builtin/*` names a group, `*/echo` a plugin in any group. Any other pattern stops the start, and so does an empty `include`; to load no plugin directory, set `exclude` to `*`. A pattern that matches no directory is fine, so one setting can serve environments with different mounts.
+The static settings `plugins.include` (default `["*"]`) and `plugins.exclude` (default `[]`) pick the plugin directories DIAL Core loads: one is loaded when its path matches a pattern of `include` and no pattern of `exclude`. A pattern is `*` or `<group>/<plugin>`, where either part may be `*`: `builtin/*` names a group, `*/echo` a plugin in any group. Any other pattern stops the start, and so does an empty `include`; to load no plugin directory, set `exclude` to `*`. A pattern that matches no directory is fine, so one setting can serve environments with different mounts.
 
 Each setting is a JSON array or one string of comma-separated patterns, the form an environment variable takes:
 
@@ -149,7 +163,7 @@ Each setting is a JSON array or one string of comma-separated patterns, the form
 aidial.plugins.exclude=builtin/echo,custom/old
 ```
 
-DIAL Core does not open a plugin directory it does not load, so excluding a broken plugin gets DIAL Core started while the plugin is fixed. To replace a built-in plugin with another build of it, mount the build under `custom` and exclude the built-in one, for example `aidial.plugins.exclude=builtin/echo` with the new build in `custom/echo`; loading both stops the start, as both declare the same type.
+DIAL Core does not open a plugin directory it does not load, so excluding a broken plugin gets DIAL Core started while the plugin is fixed. To replace a built-in plugin with another build of it, mount the build under `custom` and exclude the built-in one, for example `aidial.plugins.exclude=builtin/echo` with the new build in `custom/echo`; loading both stops the start, as both declare the same id.
 
 ### Building a plugin
 
@@ -171,6 +185,15 @@ dependencies {
 }
 ```
 
+A provider declares its id by overriding `id()`. A jar built against an earlier version overrides `type()` instead, which is now deprecated: `id()` falls back to it, so such a jar loads unchanged.
+
+A provider may also describe itself, for the admin console. DIAL Core reads all of it once, at start, and lists it at [`GET /v1/admin/plugin-providers`](#plugin-providers):
+
+* `description()`: what the plugin does, in a sentence. None by default.
+* `targets()`: the places a plugin URL may name its entries, from `PluginTarget`: `MODEL`, `APPLICATION`, `ROUTER` and `TRANSLATOR`, all four by default. A hint for the admin console, which offers the plugin's entries there: DIAL Core does not check a plugin URL against it. An empty set stops the start.
+* `settingsSchema()`: the [settings schema](#settings-schema). None by default; `validate()` accepts everything by default, so a plugin whose rules the schema says needs no check of its own.
+* The version is the `Implementation-Version` in the manifest of the jar that registers the provider. Gradle writes it with `jar { manifest { attributes("Implementation-Version": project.version) } }`.
+
 ## Configuration API
 
 Plugins live in the `platform` bucket and need the admin role, like the other config entities:
@@ -180,3 +203,26 @@ Plugins live in the `platform` bucket and need the admin role, like the other co
 * `GET /v1/admin/config/file/plugins[/{name}]` shows the entries of the config files, and `POST /v1/admin/config/file/migrate` with type `plugins` copies them to the bucket.
 
 An entry in the bucket replaces, as a whole, the file entry with the same name.
+
+### Plugin providers
+
+`GET /v1/admin/plugin-providers` (admin role, `x-preview`; `403` for any other caller) lists the plugin code DIAL Core loaded at start, ordered by `id`, whatever the config holds. Each item has the `id` that entries name in `pluginId` and the `targets`, and when the plugin code has them its plugin directory (`directory`), the jar's `version`, a `description` and the `settingsSchema`. Plugin code on DIAL Core's own classpath has no `directory` and no `version`; a plugin directory that `plugins.exclude` names is not listed.
+
+```json
+[
+    {
+        "id": "example",
+        "targets": ["model", "application"],
+        "directory": "custom/example",
+        "version": "1.2.0",
+        "description": "Answers with a greeting",
+        "settingsSchema": {
+            "type": "object",
+            "required": ["greeting"],
+            "properties": {"greeting": {"type": "string"}}
+        }
+    }
+]
+```
+
+The list is of the pod that answered: during a rollout, pods of two versions may answer differently.

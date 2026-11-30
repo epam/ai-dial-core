@@ -465,6 +465,20 @@ public class PolicyApiTest extends ResourceBaseTest {
     // V11
 
     @Test
+    void testBudgetNamingPackageTiesWithOneNamingItsMember() {
+        verify(put("/v1/packages/platform/v11p-engineering", "{ \"deployments\": [\"weak\", \"strong\"] }"), 200);
+        verify(put(POLICIES + "v11p-package", policy(5, "\"@v11p-engineering\"", "")), 200);
+        verify(put(POLICIES + "v11p-member", policy(5, "[\"strong\"]", "")), 200);
+        verify(put(POLICIES + "v11p-other", policy(5, "[\"hi-end\"]", "")), 200);
+        verify(put(ASSIGNMENTS + "v11p-a/one", assignment("v11p-package", ALICE, "v11p-a")), 200);
+
+        verifyRejected(put(ASSIGNMENTS + "v11p-a/two", assignment("v11p-member", ALICE, "v11p-a")), 409,
+                "has the same priority 5");
+        // a model outside the package is not a tie
+        verify(put(ASSIGNMENTS + "v11p-a/three", assignment("v11p-other", ALICE, "v11p-a")), 200);
+    }
+
+    @Test
     void testBudgetsOfOneCostObjectMustNotTieInPriority() {
         verify(put(POLICIES + "v11-first", policy(5, "[\"opus\"]", "")), 200);
         verify(put(POLICIES + "v11-second", policy(5, "[\"opus\", \"sonnet\"]", "")), 200);
@@ -555,11 +569,25 @@ public class PolicyApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @SneakyThrows
+    void testEveryPerShapeIsStoredAndReadBack() {
+        String head = "{\"priority\": 1, \"kind\": \"budget\", \"quantity\": \"cost\", \"object\": \"*\", \"cost\": {\"month\": 5}, ";
+        String[] shapes = {"[\"subject\"]", "[]", "[\"object\"]", "[\"subject\", \"object\"]"};
+        for (int i = 0; i < shapes.length; i++) {
+            verify(put(POLICIES + "shape-" + i, head + "\"per\": " + shapes[i] + "}"), 200);
+            Response response = get(POLICIES + "shape-" + i);
+            verify(response, 200);
+            assertEquals(shapes[i].replace(" ", ""), ProxyUtil.MAPPER.readTree(response.body()).get("per").toString());
+        }
+        verifyRejected(put(POLICIES + "shape-bad", head + "\"per\": [\"object\", \"subject\"]}"), 422, "is not supported");
+    }
+
+    @Test
     void testValuesOfLaterReleasesAreRejectedWithMessage() {
         String head = "{\"priority\": 1, \"kind\": \"budget\", \"quantity\": \"cost\", \"object\": \"*\", \"cost\": {\"month\": 5}, ";
 
-        verifyRejected(put(POLICIES + "m2-per", head + "\"per\": [\"subject\", \"model\"]}"), 422, "not supported yet");
-        verifyRejected(put(POLICIES + "m2-per-pool", head + "\"per\": [\"project\"]}"), 422, "not supported yet");
+        verifyRejected(put(POLICIES + "m2-per", head + "\"per\": [\"subject\", \"model\"]}"), 422, "is not supported");
+        verifyRejected(put(POLICIES + "m2-per-pool", head + "\"per\": [\"project\"]}"), 422, "is not supported");
         for (String field : new String[] {"attachedTo", "harness", "broker", "packages"}) {
             verifyRejected(put(POLICIES + "m2-" + field, head + "\"per\": [\"subject\"], \"" + field + "\": [\"x\"]}"), 422,
                     "'" + field + "' is not supported yet");

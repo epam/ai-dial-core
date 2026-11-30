@@ -2,59 +2,124 @@ package com.epam.aidial.core.server.limiter.budget;
 
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.Future;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.tuple.Pair;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import javax.annotation.Nullable;
 
 /**
- * Spend per budget instance, user and model, kept as one row at
- * {@code platform/limits/<costObject>/budgets/<instance>/<user>/<model>/costs}. The rows are not part of the
+ * Spend per budget instance, slice and model, kept as one row at
+ * {@code platform/limits/<costObject>/budgets/<instance>/<per-key>[/<object>]/<model>/costs}. The policy's {@code per}
+ * sets the folders between the instance and the model: the per-key is the user, or {@code _} when the budget is shared
+ * by everyone, and the matched object follows it when {@code per} has {@code object}. The rows are not part of the
  * config and have no route.
  *
- * <p>A user id or model that cannot form a valid path (it holds a slash, a control character, a brace or a
+ * <p>A user id, object or model that cannot form a valid path (it holds a slash, a control character, a brace or a
  * double quote, or the whole path exceeds the size limit) is rejected with {@link IllegalArgumentException}
  * before any storage call.
  */
 @RequiredArgsConstructor
 public class BudgetCounterStore {
 
+    /**
+     * The per-key folder of a subject whose id is {@code _}, which the pool owns. Percent encoded once more than
+     * the path, so that it is stored as this text.
+     */
+    private static final String UNDERSCORE_SUBJECT_KEY = "%5F";
+    private static final String SHARED_KEY = "_";
+
     private final AsyncTaskExecutor taskExecutor;
     private final ResourceService resourceService;
 
     /**
-     * Spent so far by a user in all models in the current windows, and when the windows reset.
-     * A row of an earlier window counts as zero.
+     * Spent so far in the slice the user draws on in the current windows, and when the windows reset: every model of
+     * the user, of the pool, or of the matched object, as the policy's {@code per} says. A row of an earlier window
+     * counts as zero.
+     *
+     * @param object the matched object of the call; used when {@code per} has {@code object}, ignored otherwise
      */
-    public Future<BudgetUsage> load(String costObject, BudgetInstance instance, String userId, long timestamp, RateLimitSchedule schedule) {
-        ResourceDescriptor userFolder = describe(costObject, instance, userId, null);
-        return taskExecutor.submit(() -> read(userFolder, timestamp, schedule));
+    public Future<BudgetUsage> load(String costObject, BudgetInstance instance, String userId, @Nullable String object, long timestamp,
+                                    RateLimitSchedule schedule) {
+        List<String> slice = describeSlice(costObject, instance, userId, object);
+        return taskExecutor.submit(() -> read(slice, timestamp, schedule));
     }
 
     /**
      * The same as {@link #load}, on the calling thread, for a caller that is already on the task executor and
      * must not queue behind it.
      */
-    public BudgetUsage loadBlocking(String costObject, BudgetInstance instance, String userId, long timestamp, RateLimitSchedule schedule) {
-        return read(describe(costObject, instance, userId, null), timestamp, schedule);
+    public BudgetUsage loadBlocking(String costObject, BudgetInstance instance, String userId, @Nullable String object, long timestamp,
+                                    RateLimitSchedule schedule) {
+        return read(describeSlice(costObject, instance, userId, object), timestamp, schedule);
     }
 
-    private BudgetUsage read(ResourceDescriptor userFolder, long timestamp, RateLimitSchedule schedule) {
+    /**
+     * The spend of each object slice of a budget whose {@code per} has {@code object}, for the caller or for the pool,
+     * by object name. A slice without a row in the windows has zero spend and is listed when {@code namedObjects} holds
+     * it; a slice with a row is listed only when {@code namedObjects} is {@code null} or holds it.
+     *
+     * @param namedObjects the objects the policy names, or {@code null} for every object
+     */
+    public Map<String, BudgetUsage> loadSlicesBlocking(String costObject, BudgetInstance instance, String userId,
+                                                                 @Nullable Collection<String> namedObjects, long timestamp,
+                                                                 RateLimitSchedule schedule) {
+        List<String> perKeyFolder = describeSlice(costObject, instance, userId, null);
+        // the object is the last folder of a slice, so the per-key folder is the one before it
+        List<String> folder = perKeyFolder.subList(0, perKeyFolder.size() - 1);
+        Map<String, List<BudgetCounter>> countersByObject = new TreeMap<>();
+        if (namedObjects != null) {
+            namedObjects.forEach(object -> countersByObject.put(object, new ArrayList<>()));
+        }
+        for (var row : listRows(folder, folder.size() + 2)) {
+            List<String> folders = row.getKey().getDescriptor().getParentFolders();
+            String object = folders.get(folder.size());
+            if (namedObjects == null || namedObjects.contains(object)) {
+                countersByObject.computeIfAbsent(object, key -> new ArrayList<>()).add(ProxyUtil.convertToObject(row.getValue(), BudgetCounter.class));
+            }
+        }
+        Map<String, BudgetUsage> usageByObject = new TreeMap<>();
+        countersByObject.forEach((object, counters) -> usageByObject.put(object, sum(counters, timestamp, schedule)));
+        return usageByObject;
+    }
+
+    private BudgetUsage read(List<String> slice, long timestamp, RateLimitSchedule schedule) {
+        // a row of the slice has the model as its last folder; a deeper or shallower one is left by an earlier per
+        List<BudgetCounter> counters = listRows(slice, slice.size() + 1).stream()
+                .map(row -> ProxyUtil.convertToObject(row.getValue(), BudgetCounter.class))
+                .toList();
+        return sum(counters, timestamp, schedule);
+    }
+
+    private List<Pair<ResourceItemMetadata, String>> listRows(List<String> folder, int rowFolders) {
+        ResourceDescriptor descriptor = toDescriptor(folder, true);
+        return resourceService.listResources(descriptor, page -> { }).stream()
+                .filter(row -> row.getKey().getDescriptor().getParentFolders().size() == rowFolders)
+                .toList();
+    }
+
+    private static BudgetUsage sum(List<BudgetCounter> counters, long timestamp, RateLimitSchedule schedule) {
         BigDecimal day = BigDecimal.ZERO;
         BigDecimal month = BigDecimal.ZERO;
-        for (var row : resourceService.listResources(userFolder, page -> { })) {
-            BudgetCounter counter = ProxyUtil.convertToObject(row.getValue(), BudgetCounter.class);
+        for (BudgetCounter counter : counters) {
             day = day.add(counter.getDay().reconcile(timestamp, CalendarPeriod.DAY, schedule));
             month = month.add(counter.getMonth().reconcile(timestamp, CalendarPeriod.MONTH, schedule));
         }
@@ -66,9 +131,9 @@ public class BudgetCounterStore {
     /**
      * Adds a cost in full to the current windows, even when it takes the budget over its limit.
      */
-    public Future<Void> charge(String costObject, BudgetInstance instance, String userId, String model,
+    public Future<Void> charge(String costObject, BudgetInstance instance, String userId, @Nullable String object, String model,
                                BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
-        ResourceDescriptor descriptor = describe(costObject, instance, userId, model);
+        ResourceDescriptor descriptor = describe(costObject, instance, userId, object, model);
         if (cost == null || cost.compareTo(BigDecimal.ZERO) <= 0) {
             return Future.succeededFuture();
         }
@@ -84,20 +149,41 @@ public class BudgetCounterStore {
     }
 
     /**
-     * @param model {@code null} for the folder holding every model of the user
+     * The folders down to the slice, as unencoded path elements: the cost object, {@code budgets}, the instance, the
+     * per-key and, when {@code per} has {@code object}, the matched object.
      */
-    private static ResourceDescriptor describe(String costObject, BudgetInstance instance, String userId, String model) {
+    private static List<String> describeSlice(String costObject, BudgetInstance instance, String userId, @Nullable String object) {
         // the instance id starts with the cost object, which is already the first element of the path
         String instanceKey = instance.id().substring(instance.id().indexOf('/') + 1);
-        Stream<String> elements = Stream.concat(
-                Stream.of(costObject, "budgets"),
-                Stream.concat(Stream.of(instanceKey.split("/")), Stream.of(userId)));
-        if (model != null) {
-            elements = Stream.concat(elements, Stream.of(model, "costs"));
+        // a policy without per is read as a per-user budget
+        List<String> per = instance.policy().getPer() == null ? List.of(PolicyAssignmentValidator.SUBJECT_PER) : instance.policy().getPer();
+        List<String> slice = new ArrayList<>(List.of(costObject, "budgets"));
+        slice.addAll(List.of(instanceKey.split("/")));
+        slice.add(resolvePerKey(per, userId));
+        if (per.contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            slice.add(object);
         }
+        return slice;
+    }
+
+    private static ResourceDescriptor describe(String costObject, BudgetInstance instance, String userId, @Nullable String object, String model) {
+        List<String> row = new ArrayList<>(describeSlice(costObject, instance, userId, object));
+        row.add(model);
+        row.add("costs");
+        return toDescriptor(row, false);
+    }
+
+    private static ResourceDescriptor toDescriptor(List<String> elements, boolean isFolder) {
         // every element is encoded exactly once, the factory decodes it back to the stored key
-        String path = elements.map(UrlUtil::encodePathSegment).collect(Collectors.joining("/"));
+        String path = elements.stream().map(UrlUtil::encodePathSegment).collect(Collectors.joining("/"));
         return ResourceDescriptorFactory.fromEncoded(ResourceTypes.LIMIT, ResourceDescriptor.PLATFORM_BUCKET,
-                ResourceDescriptor.PLATFORM_LOCATION, model == null ? path + "/" : path);
+                ResourceDescriptor.PLATFORM_LOCATION, isFolder ? path + "/" : path);
+    }
+
+    private static String resolvePerKey(List<String> per, String userId) {
+        if (!per.contains(PolicyAssignmentValidator.SUBJECT_PER)) {
+            return SHARED_KEY;
+        }
+        return SHARED_KEY.equals(userId) ? UNDERSCORE_SUBJECT_KEY : userId;
     }
 }

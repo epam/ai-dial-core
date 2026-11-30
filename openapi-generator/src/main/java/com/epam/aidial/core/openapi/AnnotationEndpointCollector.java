@@ -6,6 +6,7 @@ import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.server.controller.AdminApplyController;
 import com.epam.aidial.core.server.controller.AdminHealthConfigController;
+import com.epam.aidial.core.server.controller.AdminPluginProvidersController;
 import com.epam.aidial.core.server.controller.AdminSystemExportController;
 import com.epam.aidial.core.server.controller.AdminSystemImportController;
 import com.epam.aidial.core.server.controller.AdminValidateController;
@@ -24,6 +25,7 @@ import com.epam.aidial.core.server.controller.ConfigFileMigrateController;
 import com.epam.aidial.core.server.controller.ConfigResourceController;
 import com.epam.aidial.core.server.controller.ConfigResourceMetadataController;
 import com.epam.aidial.core.server.controller.ConsentController;
+import com.epam.aidial.core.server.controller.DefaultBudgetController;
 import com.epam.aidial.core.server.controller.DeploymentController;
 import com.epam.aidial.core.server.controller.DeploymentFeatureController;
 import com.epam.aidial.core.server.controller.DeploymentPostController;
@@ -76,6 +78,7 @@ public final class AnnotationEndpointCollector {
             AdminSystemExportController.class,
             AdminSystemImportController.class,
             AdminHealthConfigController.class,
+            AdminPluginProvidersController.class,
             AdminValidateController.class,
             AnthropicModelController.class,
             AnthropicUsageController.class,
@@ -93,6 +96,7 @@ public final class AnnotationEndpointCollector {
             ConfigResourceController.class,
             ConfigResourceMetadataController.class,
             ConsentController.class,
+            DefaultBudgetController.class,
             DeploymentController.class,
             DeploymentFeatureController.class,
             DeploymentPostController.class,
