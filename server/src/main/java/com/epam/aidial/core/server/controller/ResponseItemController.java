@@ -29,6 +29,7 @@ import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -54,6 +55,8 @@ public class ResponseItemController implements Controller {
     private final ProxyContext context;
     private final String dialResponseId;
     private final Operation operation;
+    // what the id carries: the upstream, the origin's response id and the deployment
+    private ResponseIdUtil.ResponseIdParts idParts;
 
     @Override
     @ApiOperations({
@@ -145,6 +148,11 @@ public class ResponseItemController implements Controller {
     }
 
     private ResponseMetadata loadMetadata() {
+        // the id is decoded before anything is read: an id that is not a response id of Core never reaches storage
+        idParts = ResponseIdUtil.unwrapResponseId(dialResponseId);
+        if (idParts == null) {
+            throw notFoundException(dialResponseId);
+        }
         ResponseMetadata metadata = proxy.getResponseMetadataService().getMetadata(dialResponseId);
         if (metadata == null) {
             throw notFoundException(dialResponseId);
@@ -198,7 +206,7 @@ public class ResponseItemController implements Controller {
                             null,
                             dep -> DeploymentEndpointUtil.resolveServingEndpoint(dep, InterfaceType.OPENAI_RESPONSES,
                                     context.getConfig().getTranslators()),
-                            metadata.getUpstreamKey());
+                            idParts.upstreamId());
             upstreamRoute.next(); // Verify the route is available
             context.setUpstreamRoute(upstreamRoute);
 
@@ -211,7 +219,7 @@ public class ResponseItemController implements Controller {
         })
         .compose(ignored -> {
             String targetUrl = DeploymentEndpointUtil.resolveResponseItemUri(deployment,
-                    context.getConfig().getTranslators(), operation.pathMapping, metadata.getUpstreamResponseId(),
+                    context.getConfig().getTranslators(), operation.pathMapping, idParts.originResponseId(),
                     context.getRequest().query());
             return sendRequest(metadata, targetUrl, context.getUpstreamRoute().get(), context.getProxyApiKeyData().getPerRequestKey());
         })
@@ -250,7 +258,7 @@ public class ResponseItemController implements Controller {
                                     ResponsesApiClient.TerminalResult terminalResult = tryParseTerminalResult(rewritten);
                                     if (terminalResult != null) {
                                         proxy.getBackgroundJobService()
-                                                .tryComplete(dialResponseId, metadata, terminalResult)
+                                                .tryComplete(dialResponseId, terminalResult)
                                                 .onFailure(e -> log.warn("Failed to complete background job on GET {}", dialResponseId, e));
                                     }
                                 }
@@ -283,10 +291,10 @@ public class ResponseItemController implements Controller {
             return body;
         }
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
-            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), metadata.getUpstreamKey(), metadata.getDeploymentName());
+            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), idParts.upstreamId(), metadata.getDeploymentName());
         }
         JsonNode idNode = object.path("id");
-        if (idNode.isTextual() && metadata.getUpstreamResponseId().equals(idNode.asText())) {
+        if (idNode.isTextual() && idParts.originResponseId().equals(idNode.asText())) {
             object.put("id", dialResponseId);
         }
         if (metadata.getRouter() != null) {
@@ -306,8 +314,8 @@ public class ResponseItemController implements Controller {
 
     private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMetadata metadata) {
         CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
-        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, metadata.getUpstreamResponseId());
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, metadata.getUpstreamKey());
+        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, idParts.originResponseId());
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, idParts.upstreamId());
         BufferingReadStream responseStream = new BufferingReadStream(
                 proxyResponse,
                 ProxyUtil.contentLength(proxyResponse, 1024),

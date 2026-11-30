@@ -365,10 +365,9 @@ public class ResponsesApiTest extends ResourceBaseTest {
     })
     public void testMetadataAccessCheckedBeforeInterceptors(String operation, boolean interceptorKey) throws IOException {
         configureResponseInterceptors();
-        String responseId = ResponseIdUtil.createResponseId("metadata-intercepted", "forbidden");
-        ResponseMetadata metadata = new ResponseMetadata("resp_forbidden", "metadata-upstream", "metadata-intercepted",
-                "Users/other-user/", null);
-        writeResponseMetadata(responseId, metadata, false);
+        String responseId = ResponseIdUtil.wrapResponseId("metadata-upstream", "resp_forbidden", "metadata-intercepted");
+        ResponseMetadata metadata = new ResponseMetadata("metadata-intercepted", "Users/other-user/", null);
+        writeResponseMetadata(responseId, metadata);
         String header = interceptorKey ? "api-key" : "authorization";
         String credentials = interceptorKey ? createResponseInterceptorKey().getPerRequestKey() : "user";
         AtomicInteger requests = new AtomicInteger();
@@ -390,10 +389,9 @@ public class ResponsesApiTest extends ResourceBaseTest {
         configureResponseInterceptors();
         ApiKeyData interceptorKey = createResponseInterceptorKey();
         assertTrue(interceptorKey.isInterceptor());
-        String responseId = ResponseIdUtil.createResponseId("metadata-intercepted", "missing");
+        String responseId = ResponseIdUtil.wrapResponseId("metadata-upstream", "resp_missing", "metadata-intercepted");
         ResourceService resourceService = dial.getProxy().getResourceService();
         assertNull(resourceService.getResource(ResponseIdUtil.getResponseMetadataDescriptor(responseId)));
-        assertNull(resourceService.getResource(ResponseIdUtil.getResponseMappingDescriptor(responseId)));
         AtomicInteger requests = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848, request -> {
             requests.incrementAndGet();
@@ -428,17 +426,15 @@ public class ResponsesApiTest extends ResourceBaseTest {
                     header, credentials, "Content-Type", "application/json");
             verify(created, 200);
             String responseId = ProxyUtil.MAPPER.readTree(created.body()).path("id").asText();
-            assertTrue(responseId.matches("dial_gpt-3-turbo_0[0-9]+"), "The test generator must retain the existing dial id format");
+            assertEquals(ResponseIdUtil.wrapResponseId("responses-upstream", "resp_metadata", "gpt-3-turbo"), responseId);
             ResourceDescriptor descriptor = ResponseIdUtil.getResponseMetadataDescriptor(responseId);
             assertEquals("response_metadata", descriptor.getBucketName());
-            assertEquals("gpt-3-turbo", descriptor.getParent().getName());
-            assertEquals(responseId.substring("dial_gpt-3-turbo_".length()), descriptor.getName());
+            assertEquals(responseId, descriptor.getParent().getName());
+            assertEquals("metadata.json", descriptor.getName());
             JsonNode stored = ProxyUtil.MAPPER.readTree(resourceService.getResource(descriptor));
             assertEquals(ProxyUtil.MAPPER.readTree("""
-                    {"upstreamResponseId":"resp_metadata","upstreamKey":"responses-upstream",
-                     "deploymentName":"gpt-3-turbo","initiatorBucket":"%s"}
+                    {"deploymentName":"gpt-3-turbo","initiatorBucket":"%s"}
                     """.formatted(initiatorBucket)), stored);
-            assertNull(resourceService.getResource(ResponseIdUtil.getResponseMappingDescriptor(responseId)), "New creates must not dual-write");
             Response retrieved = send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, header, credentials);
             verifyJson(retrieved, 200, originBody.replace("resp_metadata", responseId));
             assertEquals(2, requests.get());
@@ -446,64 +442,26 @@ public class ResponsesApiTest extends ResourceBaseTest {
     }
 
     @Test
-    public void testLegacyStoredResponseReadBack() throws IOException {
-        String responseId = ResponseIdUtil.createResponseId("responses-cache", "legacy");
-        ResponseMetadata metadata = new ResponseMetadata("resp_legacy", "up-b", "responses-cache", "Users/user/", "legacy-answer");
-        writeResponseMetadata(responseId, metadata, true);
-        ResourceService resourceService = dial.getProxy().getResourceService();
-        ResourceDescriptor legacyDescriptor = ResponseIdUtil.getResponseMappingDescriptor(responseId);
-        String legacyBody = resourceService.getResource(legacyDescriptor);
-        AtomicInteger requests = new AtomicInteger();
-        String originBody = "{\"id\":\"resp_legacy\",\"model\":\"origin-model\",\"status\":\"completed\",\"output\":[]}";
+    public void testStoredResponseReadBackCarriesRouterName() throws IOException {
+        String responseId = ResponseIdUtil.wrapResponseId("up-b", "resp_router", "responses-cache");
+        writeResponseMetadata(responseId, new ResponseMetadata("responses-cache", "Users/user/", "router-answer"));
+        String originBody = "{\"id\":\"resp_router\",\"model\":\"origin-model\",\"status\":\"completed\",\"output\":[]}";
         try (TestWebServer server = new TestWebServer(4848)) {
-            server.map(HttpMethod.GET, "/openai/v1/responses/resp_legacy", request -> {
-                requests.incrementAndGet();
+            server.map(HttpMethod.GET, "/openai/v1/responses/resp_router", request -> {
                 assertEquals("keyB", request.getHeader("X-UPSTREAM-KEY"));
                 assertEquals("responses-cache", request.getHeader("X-DIAL-DEPLOYMENT-ID"));
                 return TestWebServer.createResponse(200, originBody, "Content-Type", "application/json");
             });
-            for (int i = 0; i < 2; i++) {
-                Response retrieved = send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, "authorization", "user");
-                verifyJson(retrieved, 200, originBody.replace("resp_legacy", responseId).replace("origin-model", "legacy-answer"));
-                assertNull(resourceService.getResource(ResponseIdUtil.getResponseMetadataDescriptor(responseId)), "Legacy reads must not migrate");
-                assertEquals(legacyBody, resourceService.getResource(legacyDescriptor));
-            }
-            assertEquals(2, requests.get());
-        }
-    }
-
-    @Test
-    public void testNewMetadataTakesPrecedence() throws IOException {
-        String responseId = ResponseIdUtil.createResponseId("responses-cache", "precedence");
-        ResponseMetadata metadata = new ResponseMetadata("resp_new", "up-a", "responses-cache", "Users/user/", "new-answer");
-        ResponseMetadata legacyMetadata = new ResponseMetadata("resp_old", "up-b", "responses-cache", "Users/admin/", "old-answer");
-        writeResponseMetadata(responseId, metadata, false);
-        writeResponseMetadata(responseId, legacyMetadata, true);
-        ResourceService resourceService = dial.getProxy().getResourceService();
-        String legacyBody = resourceService.getResource(ResponseIdUtil.getResponseMappingDescriptor(responseId));
-        AtomicInteger requests = new AtomicInteger();
-        try (TestWebServer server = new TestWebServer(4848, request -> {
-            requests.incrementAndGet();
-            assertEquals("/openai/v1/responses/resp_new", request.getPath());
-            assertEquals("keyA", request.getHeader("X-UPSTREAM-KEY"));
-            return TestWebServer.createResponse(200, "{\"id\":\"resp_new\",\"model\":\"origin-model\",\"status\":\"completed\"}",
-                    "Content-Type", "application/json");
-        })) {
-            Response retrieved = send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, "authorization", "user");
-            verifyJson(retrieved, 200, "{\"id\":\"" + responseId + "\",\"model\":\"new-answer\",\"status\":\"completed\"}");
+            verifyJson(send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, "authorization", "user"),
+                    200, originBody.replace("resp_router", responseId).replace("origin-model", "router-answer"));
             verify(send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, "authorization", "admin"), 403, "Access denied");
-            assertEquals(1, requests.get(), "An owner mismatch in new metadata must not fall back to the legacy owner");
         }
-        assertEquals(legacyBody, resourceService.getResource(ResponseIdUtil.getResponseMappingDescriptor(responseId)));
-        assertEquals(metadata, dial.getProxy().getResponseMetadataService().getMetadata(responseId));
     }
 
     @Test
-    public void testDeleteRemovesMetadataInBothNamespaces() {
-        String responseId = ResponseIdUtil.createResponseId("gpt-3-turbo", "delete");
-        ResponseMetadata metadata = new ResponseMetadata("resp_delete", "responses-upstream", "gpt-3-turbo", "Users/user/", null);
-        writeResponseMetadata(responseId, metadata, false);
-        writeResponseMetadata(responseId, metadata, true);
+    public void testDeleteRemovesMetadata() {
+        String responseId = ResponseIdUtil.wrapResponseId("responses-upstream", "resp_delete", "gpt-3-turbo");
+        writeResponseMetadata(responseId, new ResponseMetadata("gpt-3-turbo", "Users/user/", null));
         ResourceService resourceService = dial.getProxy().getResourceService();
         AtomicInteger requests = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848, request -> {
@@ -516,15 +474,14 @@ public class ResponsesApiTest extends ResourceBaseTest {
             Response deleted = send(HttpMethod.DELETE, "/openai/v1/responses/" + responseId, null, null, "authorization", "user");
             verifyJson(deleted, 200, "{\"id\":\"" + responseId + "\",\"deleted\":true}");
             assertNull(resourceService.getResource(ResponseIdUtil.getResponseMetadataDescriptor(responseId)));
-            assertNull(resourceService.getResource(ResponseIdUtil.getResponseMappingDescriptor(responseId)));
             verifyJson(send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null, "authorization", "user"),
                     404, missingResponseBody(responseId));
-            assertEquals(1, requests.get(), "A deleted response must not be resurrected by legacy fallback");
+            assertEquals(1, requests.get(), "A deleted response must not reach the origin again");
         }
     }
 
     @Test
-    public void testLegacyBackgroundJobCompletes() throws IOException, InterruptedException {
+    public void testBackgroundJobCompletesFromItsOwnRecord() throws IOException, InterruptedException {
         ResourceService resourceService = dial.getProxy().getResourceService();
         AtomicReference<String> jobKey = new AtomicReference<>();
         AtomicInteger gets = new AtomicInteger();
@@ -546,15 +503,11 @@ public class ResponsesApiTest extends ResourceBaseTest {
             verify(created, 200);
             String responseId = ProxyUtil.MAPPER.readTree(created.body()).path("id").asText();
             ResourceDescriptor metadataDescriptor = ResponseIdUtil.getResponseMetadataDescriptor(responseId);
-            ResourceDescriptor legacyDescriptor = ResponseIdUtil.getResponseMappingDescriptor(responseId);
             String metadataBody = resourceService.getResource(metadataDescriptor);
             assertNotNull(metadataBody);
             assertTrue(dial.getProxy().getBackgroundJobService().isJobActive(responseId));
             assertNotNull(jobKey.get());
             assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(jobKey.get()));
-            resourceService.putResource(legacyDescriptor, metadataBody, EtagHeader.NEW_ONLY);
-            assertTrue(resourceService.deleteResource(metadataDescriptor, EtagHeader.ANY));
-            assertNull(resourceService.getResource(metadataDescriptor));
 
             Response completed = send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null);
             verifyJson(completed, 200, terminalBody.replace("resp_background", responseId));
@@ -572,11 +525,10 @@ public class ResponsesApiTest extends ResourceBaseTest {
             assertEquals(15, stats.getDayTokenStats().getUsed());
             assertEquals(15, stats.getWeekTokenStats().getUsed());
             assertEquals(15, stats.getMonthTokenStats().getUsed());
-            assertEquals(1, analyticsRows.size(), "Terminal GETs must account for a legacy background job once");
+            assertEquals(1, analyticsRows.size(), "Terminal GETs must account for a background job once");
             assertEquals(2, gets.get());
             assertFalse(dial.getProxy().getBackgroundJobService().isJobActive(responseId));
-            assertNull(resourceService.getResource(metadataDescriptor), "Completing a legacy job must not migrate its metadata");
-            assertEquals(metadataBody, resourceService.getResource(legacyDescriptor));
+            assertEquals(metadataBody, resourceService.getResource(metadataDescriptor));
         }
     }
 
@@ -584,18 +536,15 @@ public class ResponsesApiTest extends ResourceBaseTest {
     @ValueSource(booleans = {false, true})
     public void testStreamingRequestWithoutSseWritesNoMetadata(boolean background) {
         String originBody = "{\"id\":\"resp_up\"}";
-        long nextId = id;
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/v1/responses", 200, originBody, "Content-Type", "application/json");
             Response response = send(HttpMethod.POST, "/openai/v1/responses", null,
                     "{\"model\":\"gpt-3-turbo\",\"stream\":true,\"store\":true,\"background\":" + background + ",\"input\":\"hi\"}",
                     "Content-Type", "application/json");
             verify(response, 200, originBody);
-            assertEquals(nextId, id, "A non-SSE streaming answer must not generate a metadata id");
-            for (ResourceTypes type : List.of(ResourceTypes.RESPONSE_METADATA, ResourceTypes.RESPONSE_MAPPING, ResourceTypes.BACKGROUND_JOB)) {
+            for (ResourceTypes type : List.of(ResourceTypes.RESPONSE_METADATA, ResourceTypes.BACKGROUND_JOB)) {
                 String namespace = switch (type) {
                     case RESPONSE_METADATA -> "response_metadata";
-                    case RESPONSE_MAPPING -> "response_mappings";
                     case BACKGROUND_JOB -> "background_jobs";
                     default -> throw new AssertionError("Unexpected resource type " + type);
                 };
@@ -608,7 +557,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
     @ParameterizedTest
     @ValueSource(strings = {"GET", "CANCEL", "DELETE"})
     public void testUnknownResponseId(String operation) {
-        String responseId = "dial_test-deployment_unknown";
+        String responseId = ResponseIdUtil.wrapResponseId("responses-upstream", "resp_unknown", "gpt-3-turbo");
         AtomicInteger requests = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848, request -> {
             requests.incrementAndGet();
@@ -620,15 +569,20 @@ public class ResponsesApiTest extends ResourceBaseTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"resp_123", "dial_invalid"})
-    public void testInvalidResponseId(String responseId) {
+    @CsvSource({
+            "GET, resp_123", "CANCEL, resp_123", "DELETE, resp_123",
+            "GET, dial_gpt-3-turbo_0123", "CANCEL, dial_gpt-3-turbo_0123", "DELETE, dial_gpt-3-turbo_0123",
+            "GET, dialenc_invalid", "GET, dial_x_y"
+    })
+    public void testIdThatIsNotAResponseIdOfCore(String operation, String responseId) {
+        configureResponseInterceptors();
         AtomicInteger requests = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848, request -> {
             requests.incrementAndGet();
-            return TestWebServer.createResponse(500, "Unexpected origin request");
+            return TestWebServer.createResponse(500, "Unexpected interceptor or origin request");
         })) {
-            verify(send(HttpMethod.GET, "/openai/v1/responses/" + responseId, null, null), 500, "Failed to process response operation");
-            assertEquals(0, requests.get());
+            verifyJson(sendResponseOperation(operation, responseId, "authorization", "user"), 404, missingResponseBody(responseId));
+            assertEquals(0, requests.get(), "An id from before the upgrade must reach no interceptor and no origin");
         }
     }
 
@@ -663,9 +617,8 @@ public class ResponsesApiTest extends ResourceBaseTest {
         return key;
     }
 
-    private void writeResponseMetadata(String responseId, ResponseMetadata metadata, boolean legacy) {
-        ResourceDescriptor descriptor = legacy ? ResponseIdUtil.getResponseMappingDescriptor(responseId)
-                : ResponseIdUtil.getResponseMetadataDescriptor(responseId);
+    private void writeResponseMetadata(String responseId, ResponseMetadata metadata) {
+        ResourceDescriptor descriptor = ResponseIdUtil.getResponseMetadataDescriptor(responseId);
         dial.getProxy().getResourceService().putResource(descriptor, ProxyUtil.convertToString(metadata), EtagHeader.NEW_ONLY);
     }
 

@@ -3,9 +3,9 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider.Closed;
-import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.util.EtagHeader;
@@ -594,9 +594,8 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
     void testStoredResponseReadBackFromPlugin() {
         String dialId = createdResponse();
 
-        ResponseMetadata mapping = dial.getProxy().getResponseMetadataService().getMetadata(dialId);
-        assertEquals("plugin-resp-1", mapping.getUpstreamResponseId());
-        assertEquals("dial-plugin://p1", mapping.getUpstreamKey());
+        assertEquals(ResponseIdUtil.wrapResponseId("dial-plugin://p1", "plugin-resp-1", "app"), dialId);
+        assertNotNull(dial.getProxy().getResponseMetadataService().getMetadata(dialId));
 
         verify(send(HttpMethod.GET, "/openai/v1/responses/" + dialId, null, ""), 200);
         assertEquals(HttpMethod.GET, lastRequest().method());

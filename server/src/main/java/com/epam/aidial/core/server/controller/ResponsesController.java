@@ -613,22 +613,19 @@ public class ResponsesController extends BaseDeploymentPostController {
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
             EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), upstream.getId(), context.getDeployment().getName());
         }
+        String dialId = ResponseIdUtil.wrapResponseId(upstream.getId(), upstreamId, context.getDeployment().getName());
+        object.put("id", dialId);
         if (!context.isStoreResponse()) {
-            String dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), proxy.getGenerator().get());
-            object.put("id", dialId);
             return Future.succeededFuture(Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object))));
         }
         ResponseMetadata metadata = ResponseMetadata.builder()
-                .upstreamResponseId(upstreamId)
-                .upstreamKey(upstream.getId())
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
                 .build();
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getResponseMetadataService().saveMetadata(context, metadata))
-                .map(dialId -> {
-                    object.put("id", dialId);
+                .submit(() -> {
+                    proxy.getResponseMetadataService().saveMetadata(dialId, metadata);
                     return Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object)));
                 });
     }

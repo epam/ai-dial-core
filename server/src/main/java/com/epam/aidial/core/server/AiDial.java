@@ -425,7 +425,7 @@ public class AiDial {
             ClientChannelService clientChannelService = new ClientChannelService(lockService, redis, taskExecutor, clock,
                     storage.getPrefix(), clientChannelTtl, timerService, clientChannelWatchdogPeriod);
 
-            ResponseMetadataService responseMetadataService = new ResponseMetadataService(vertx, generator, resourceService);
+            ResponseMetadataService responseMetadataService = new ResponseMetadataService(vertx, resourceService);
             responseMetadataService.init(taskExecutor);
 
             ComplexResourceSweepService.Settings complexResourceSweepSettings = Json.decodeValue(
@@ -443,7 +443,7 @@ public class AiDial {
             ResponsesApiClient responsesApiClient = new ResponsesApiClient(proxyClient, clientOptions);
             BackgroundJobService backgroundJobService = new BackgroundJobService(
                     vertx, redis, storage.getPrefix(),
-                    responseMetadataService, resourceService, taskExecutor, mergedConfigStore, apiKeyStore, rateLimiter, tokenStatsTracker,
+                    resourceService, taskExecutor, mergedConfigStore, apiKeyStore, rateLimiter, tokenStatsTracker,
                     client, logStore, credentialEncryptionService, backgroundJobSettings, backgroundTracer);
 
             AdminSystemExportService adminSystemExportService = new AdminSystemExportService(storage, lockService, clock, version(), kmsSettings.isEnabled(),

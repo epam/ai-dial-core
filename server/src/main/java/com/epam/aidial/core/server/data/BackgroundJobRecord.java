@@ -7,6 +7,7 @@ import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
+import com.epam.aidial.core.server.util.BucketBuilder;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Builder;
@@ -52,7 +53,9 @@ public record BackgroundJobRecord(
         String requestBody,
         String upstreamEndpoint,
         // absent from a record an older Core wrote
-        String upstreamId) {
+        String upstreamId,
+        // the bucket of the user that started the job, charged when the job ends
+        String initiatorBucket) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -92,6 +95,7 @@ public record BackgroundJobRecord(
                         .map(Upstream::getEndpoint)
                         .orElse(null))
                 .upstreamId(AnalyticsLogContext.resolveUpstreamId(context))
+                .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .build();
     }
 }
