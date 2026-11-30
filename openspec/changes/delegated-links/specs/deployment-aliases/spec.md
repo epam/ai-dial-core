@@ -5,8 +5,8 @@
 ### Requirement: Limits of a call through an alias
 The limits of the target pass of an alias call SHALL be those of the caller's roles that are in the alias's
 `userRoles`. For an alias without `userRoles` they SHALL be those a direct call of the target has: the caller's roles
-in the target's `userRoles`, or all the caller's roles when the target has none. For an alias that a router granted
-they SHALL instead be those of router-deployment "Limits of a granted candidate".
+in the target's `userRoles`, or all the caller's roles when the target has none. For an alias reached through a
+delegated link they SHALL instead be those of router-deployment "Limits of a granted candidate".
 
 #### Scenario: Limit of a role the alias does not admit
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
@@ -21,11 +21,11 @@ they SHALL instead be those of router-deployment "Limits of a granted candidate"
   `200`
 
 ### Requirement: Alias name in the per-request key
-The per-request key of the target pass SHALL record the name of the alias as `aliasName`, except for an alias a
-router granted. A key that the grant of the target goes on to, for an interceptor in front of the target or a call
-back for it, SHALL carry the same `aliasName`; a key that does not get the grant SHALL have none. The name SHALL
-grant nothing itself: the limits of the target pass SHALL come from the roles of the alias that name stands for, as
-it is when the target pass runs.
+The per-request key of the target pass SHALL record the name of the alias as `aliasName`, except for an alias
+behind a delegated link. A key that the grant of the target goes on to, for an interceptor in front of the target or
+a call back for it, SHALL carry the same `aliasName`; a key that does not get the grant SHALL have none. The name
+SHALL grant nothing itself: the limits of the target pass SHALL come from the roles of the alias that name stands
+for, as it is when the target pass runs.
 
 #### Scenario: Alias name in the key
 - **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
@@ -80,7 +80,7 @@ caller's own rights.
 Core SHALL let a caller who may use the alias call it, whatever the caller's rights on the target, SHALL answer `403`
 to other callers, and SHALL forward a request of the endpoints in "Endpoints of an alias" to the target and relay its
 answer. Calling through an alias SHALL NOT give the caller rights to read the target. The one exception to the `403` is
-a candidate that a router grants (router-deployment "Granted candidates").
+an alias reached through a delegated link (see router-deployment and resource-dependencies).
 
 #### Scenario: Caller without rights on the target
 - **WHEN** `gpt-4-internal` has `userRoles: ["power-user"]`, `assistant` targets it with `userRoles: ["default-user"]`, and a caller with only `default-user` sends a chat completion to `assistant`
@@ -102,7 +102,8 @@ a candidate that a router grants (router-deployment "Granted candidates").
 Core SHALL let a caller use a stored alias when one of the caller's roles is in the alias's `userRoles`, or, when the
 alias has none, when the caller may use its target, exactly as for an alias of the config file, and SHALL answer
 `403` to other callers. The same SHALL decide whether listings show the alias and whether its single-item endpoints
-answer. The one exception to the `403` is a candidate that a router grants (router-deployment "Granted candidates").
+answer. The one exception to the `403` is an alias reached through a delegated link (see router-deployment and
+resource-dependencies).
 
 #### Scenario: Caller with a role of the alias
 - **WHEN** `pub-v1` is stored with `userRoles: ["default-user"]` and target `models/gpt-4-internal`

@@ -70,11 +70,10 @@ checked as before.
 - **THEN** the answer is `200` with the count of the target's origin
 
 ### Requirement: Delegated links of a router
-A router in decision mode MAY declare `resourceDependencies` (`resource_dependencies`): entries of the
-resource-dependencies shape with `delegate: true`, `read` as the only access and a `target.url` of a config model,
-application or alias (`<models|applications|aliases>/platform/<name>`) or a stored alias (`aliases/public/<name>`).
-Core SHALL reject, with `Invalid resource dependencies`, a router with another entry or with the section in another
-mode, and SHALL NOT check that a target exists.
+A router MAY declare `resourceDependencies` (`resource_dependencies`): entries of the resource-dependencies shape
+with `delegate: true`, `read` as the only access and a `target.url` of a config model, application or alias
+(`<models|applications|aliases>/platform/<name>`) or a stored alias (`aliases/public/<name>`). Core SHALL reject,
+with `Invalid resource dependencies`, a router with another entry, and SHALL NOT check that a target exists.
 
 #### Scenario: Entry that is not a delegated link
 - **WHEN** the config declares `routers.r1` with `mode: decision` and an entry of `resourceDependencies` without
@@ -91,15 +90,31 @@ mode, and SHALL NOT check that a target exists.
 - **WHEN** an entry targets `models/platform/no-such-model`
 - **THEN** the config loads
 
-#### Scenario: Links without decision mode rejected
+#### Scenario: Links of a proxy router
 - **WHEN** the config declares `routers.r1` with `baseUrl: http://router`, a delegated link and no `mode`
-- **THEN** the config is rejected with a message containing `Invalid resource dependencies`
+- **THEN** the config loads
 
 #### Scenario: Platform router
 - **WHEN** an admin sends `PUT /v1/routers/platform/r-plt` with `mode: decision` and `resource_dependencies` that hold
   a delegated link to `models/platform/hidden-model`
 - **THEN** Core answers `200`, `GET /v1/routers/platform/r-plt` returns the entry, and `r-plt` grants `hidden-model`
   on the next call
+
+### Requirement: Delegated links of a proxy router
+The delegated links of a router in proxy mode SHALL grant the calls the router makes back to Core with the
+per-request key it received, as resource-dependencies "Call through a delegated link" states. The links of a router
+in decision mode SHALL grant its candidates only: a decide request key SHALL get nothing from them.
+
+#### Scenario: Proxy router calls a hidden model
+- **WHEN** `r-proxy` is a router in proxy mode with a delegated link to `models/platform/hidden-model`, a caller who
+  may call `r-proxy` sends it a chat completion, and `r-proxy` sends
+  `POST /openai/deployments/hidden-model/chat/completions` with the key it received
+- **THEN** that call answers `200`, and the same caller gets `403` from `hidden-model` directly
+
+#### Scenario: Proxy router calls a deployment it has no link to
+- **WHEN** `r-proxy` calls `private-model`, which it has no link to and the caller's roles do not admit, with the key
+  it received
+- **THEN** that call answers `403`, as today
 
 ### Requirement: Grant of a candidate in the per-request key
 The per-request key Core sends to a granted candidate's origin, or to its interceptors, SHALL hold the right to call
