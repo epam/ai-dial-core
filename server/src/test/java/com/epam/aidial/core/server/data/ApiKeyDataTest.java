@@ -99,17 +99,6 @@ class ApiKeyDataTest {
         assertEquals(List.of(), withoutReceiver.getCallerReceivers());
     }
 
-    private static ProxyContext context(ApiKeyData apiKeyData) {
-        ProxyContext context = mock(ProxyContext.class, Mockito.RETURNS_DEEP_STUBS);
-        when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(context.getDecision()).thenReturn(null);
-        when(context.getKey()).thenReturn(null);
-        when(context.getExtractedClaims()).thenReturn(null);
-        when(context.getInitialDeployment()).thenReturn(null);
-        when(context.isChildPass()).thenReturn(false);
-        return context;
-    }
-
     @Test
     void aliasPassGrantsReadOnTheResourceTarget() {
         ApiKeyData outgoing = new ApiKeyData();
@@ -240,19 +229,6 @@ class ApiKeyDataTest {
         return pass;
     }
 
-    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
-        Config config = new Config();
-        Model model = new Model();
-        model.setName("gpt-4");
-        config.setModels(Map.of("gpt-4", model));
-        ProxyContext context = mock(ProxyContext.class);
-        when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(context.getDeployment()).thenReturn(deployment);
-        when(context.getInitialDeployment()).thenReturn(initialDeployment);
-        when(context.getConfig()).thenReturn(config);
-        return context;
-    }
-
     @Test
     void flagIsNeverStored() {
         // a Core without the field rejects a stored key that has it, during a rollout and after a rollback, so a flagged
@@ -308,7 +284,7 @@ class ApiKeyDataTest {
     void rootKeyTakesTheBudgetHeadersOfTheContext() {
         Deployment app = mock(Deployment.class);
         when(app.getName()).thenReturn("app");
-        ProxyContext context = contextOf(app, new ApiKeyData());
+        ProxyContext context = context(new ApiKeyData(), app);
         when(context.getBudgetIndication()).thenReturn("IMF/TKT-1");
         when(context.getHeaderCostObject()).thenReturn("IMF");
 
@@ -328,7 +304,7 @@ class ApiKeyDataTest {
         caller.setHeaderCostObject("IMF");
         Deployment model = mock(Deployment.class);
         when(model.getName()).thenReturn("m");
-        ProxyContext context = contextOf(model, caller);
+        ProxyContext context = context(caller, model);
         // what the application's own call carries is not read
         when(context.getBudgetIndication()).thenReturn("IMF/other");
 
@@ -352,13 +328,30 @@ class ApiKeyDataTest {
         assertEquals("IMF/TKT-1", ProxyUtil.convertToObject(ProxyUtil.convertToString(key), ApiKeyData.class).getBudgetIndication());
     }
 
-    private static ProxyContext contextOf(Deployment deployment, ApiKeyData apiKeyData) {
+    private static ProxyContext context(ApiKeyData apiKeyData) {
+        return context(apiKeyData, mock(Deployment.class));
+    }
+
+    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment) {
+        return context(apiKeyData, deployment, null);
+    }
+
+    private static ProxyContext context(ApiKeyData apiKeyData, Deployment deployment, String initialDeployment) {
+        Config config = new Config();
+        Model model = new Model();
+        model.setName("gpt-4");
+        config.setModels(Map.of("gpt-4", model));
+
         ProxyContext context = mock(ProxyContext.class, Mockito.RETURNS_DEEP_STUBS);
         when(context.getApiKeyData()).thenReturn(apiKeyData);
         when(context.getRequest().headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
         when(context.getDeployment()).thenReturn(deployment);
+        when(context.getInitialDeployment()).thenReturn(initialDeployment);
+        when(context.getConfig()).thenReturn(config);
         when(context.getDecision()).thenReturn(null);
-        when(context.getInitialDeployment()).thenReturn(null);
+        when(context.getKey()).thenReturn(null);
+        when(context.getExtractedClaims()).thenReturn(null);
+        when(context.isChildPass()).thenReturn(false);
         return context;
     }
 }
