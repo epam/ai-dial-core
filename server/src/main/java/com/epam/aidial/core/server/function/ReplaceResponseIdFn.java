@@ -3,7 +3,7 @@ package com.epam.aidial.core.server.function;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -43,7 +43,7 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
 
         if (upstreamId == null) {
             upstreamId = currentId;
-            return saveIdMapping(response, tree);
+            return saveIdMetadata(response, tree);
         }
 
         if (upstreamId.equals(currentId)) {
@@ -53,14 +53,14 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
         return Future.succeededFuture(tree);
     }
 
-    private Future<JsonNode> saveIdMapping(ObjectNode response, JsonNode tree) {
+    private Future<JsonNode> saveIdMetadata(ObjectNode response, JsonNode tree) {
         if (!context.isStoreResponse()) {
             dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), proxy.getGenerator().get());
             response.put("id", dialId);
             return Future.succeededFuture(tree);
         }
         Upstream upstream = context.getUpstreamRoute().get();
-        ResponseMapping mapping = ResponseMapping.builder()
+        ResponseMetadata metadata = ResponseMetadata.builder()
                 .upstreamResponseId(upstreamId)
                 .upstreamKey(upstream.getId())
                 .deploymentName(context.getDeployment().getName())
@@ -70,7 +70,7 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
         // set before the saves, so that a stream that breaks while they run writes no row next to the job's terminal row
         context.setBackgroundJobRecorded(context.isBackgroundJob());
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
+                .submit(() -> proxy.getResponseMetadataService().saveMetadata(context, metadata))
                 .compose(id -> {
                     dialId = id;
                     response.put("id", dialId);

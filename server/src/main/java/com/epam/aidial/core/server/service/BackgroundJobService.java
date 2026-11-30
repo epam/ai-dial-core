@@ -11,7 +11,7 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.BackgroundJobRecord;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
@@ -53,7 +53,7 @@ public class BackgroundJobService {
     private final Vertx vertx;
     private final RedissonClient redis;
     private final String prefix;
-    private final ResponseMappingService responseMappingService;
+    private final ResponseMetadataService responseMetadataService;
     private final ResourceService resourceService;
     private final AsyncTaskExecutor taskExecutor;
     private final ConfigStore configStore;
@@ -73,7 +73,7 @@ public class BackgroundJobService {
             Vertx vertx,
             RedissonClient redis,
             String prefix,
-            ResponseMappingService responseMappingService,
+            ResponseMetadataService responseMetadataService,
             ResourceService resourceService,
             AsyncTaskExecutor taskExecutor,
             ConfigStore configStore,
@@ -88,7 +88,7 @@ public class BackgroundJobService {
         this.vertx = vertx;
         this.redis = redis;
         this.prefix = prefix;
-        this.responseMappingService = responseMappingService;
+        this.responseMetadataService = responseMetadataService;
         this.resourceService = resourceService;
         this.taskExecutor = taskExecutor;
         this.configStore = configStore;
@@ -133,7 +133,7 @@ public class BackgroundJobService {
                 });
     }
 
-    public Future<Void> tryComplete(String dialId, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+    public Future<Void> tryComplete(String dialId, ResponseMetadata metadata, ResponsesApiClient.TerminalResult result) {
         return taskExecutor.submit(() -> {
             BackgroundJobRecord record = loadJobRecord(dialId);
             if (record == null) {
@@ -146,7 +146,7 @@ public class BackgroundJobService {
                     if (record == null) {
                         return Future.succeededFuture();
                     }
-                    return processResult(dialId, record, mapping, result)
+                    return processResult(dialId, record, metadata, result)
                             .eventually(() -> scheduler.cancel(dialId));
                 });
     }
@@ -180,24 +180,24 @@ public class BackgroundJobService {
     }
 
     private Poller jobPoller(String dialId) {
-        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
+        Map.Entry<BackgroundJobRecord, ResponseMetadata> pair = loadJobData(dialId);
         if (pair == null) {
             return null;
         }
         return new Poller(dialId, pair.getKey(), pair.getValue());
     }
 
-    private Map.Entry<BackgroundJobRecord, ResponseMapping> loadJobData(String dialId) {
+    private Map.Entry<BackgroundJobRecord, ResponseMetadata> loadJobData(String dialId) {
         BackgroundJobRecord record = loadJobRecord(dialId);
         if (record == null) {
             return null;
         }
-        ResponseMapping mapping = responseMappingService.getMapping(dialId);
-        if (mapping == null) {
-            log.warn("Missing response mapping for background job {}", dialId);
+        ResponseMetadata metadata = responseMetadataService.getMetadata(dialId);
+        if (metadata == null) {
+            log.warn("Missing response metadata for background job {}", dialId);
             return null;
         }
-        return Map.entry(record, mapping);
+        return Map.entry(record, metadata);
     }
 
     @VisibleForTesting
@@ -219,9 +219,9 @@ public class BackgroundJobService {
     }
 
     private Future<Void> processResult(
-            String responseId, BackgroundJobRecord jobRecord, ResponseMapping responseMapping, ResponsesApiClient.TerminalResult result) {
+            String responseId, BackgroundJobRecord jobRecord, ResponseMetadata responseMetadata, ResponsesApiClient.TerminalResult result) {
         Config config = configStore.get();
-        Deployment deployment = config.selectDeployment(responseMapping.getDeploymentName());
+        Deployment deployment = config.selectDeployment(responseMetadata.getDeploymentName());
         ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(responseId);
         String perRequestKey = decryptKey(descriptor, jobRecord.perRequestKey());
         TokenUsage usage = result == null ? null : result.usage();
@@ -241,7 +241,7 @@ public class BackgroundJobService {
                         // null liveUsageNode: this poller never streams, result.body() is a single
                         // buffered document, so ModelCostCalculator parses it directly.
                         limitFuture = rateLimiter.increase(
-                                deployment, responseMapping.getInitiatorBucket(), usage, requestBody, result.body(),
+                                deployment, responseMetadata.getInitiatorBucket(), usage, requestBody, result.body(),
                                 InterfaceType.OPENAI_RESPONSES, null)
                                 .transform(limitResult -> {
                                     if (limitResult.failed()) {
@@ -263,8 +263,8 @@ public class BackgroundJobService {
                         }
                         // a job started by a child usually ends after its root, whose endSpan deletes the record
                         boolean rootMayHaveEnded = !Boolean.TRUE.equals(jobRecord.isRootSpan());
-                        return tokenStatsTracker.updateDeploymentStats(traceId, spanId, responseMapping.getDeploymentName(), usage, rootMayHaveEnded)
-                                .compose(stats -> recordAggregatedCosts(stats.aggregatedCosts(), responseMapping.getInitiatorBucket())
+                        return tokenStatsTracker.updateDeploymentStats(traceId, spanId, responseMetadata.getDeploymentName(), usage, rootMayHaveEnded)
+                                .compose(stats -> recordAggregatedCosts(stats.aggregatedCosts(), responseMetadata.getInitiatorBucket())
                                         .map(ignored2 -> stats));
                     });
 
@@ -327,12 +327,12 @@ public class BackgroundJobService {
     }
 
     private Future<Void> completeAndProcess(
-            String dialId, BackgroundJobRecord record, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+            String dialId, BackgroundJobRecord record, ResponseMetadata metadata, ResponsesApiClient.TerminalResult result) {
         return taskExecutor.submit(() ->
                         resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY))
                 .compose(deleted -> {
                     if (deleted) {
-                        return processResult(dialId, record, mapping, result);
+                        return processResult(dialId, record, metadata, result);
                     }
                     log.info("Background job {} already completed by another handler, skipping processing", dialId);
                     return Future.succeededFuture();
@@ -340,7 +340,7 @@ public class BackgroundJobService {
     }
 
     private void expireJob(String dialId) {
-        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
+        Map.Entry<BackgroundJobRecord, ResponseMetadata> pair = loadJobData(dialId);
         if (pair == null) {
             return;
         }
@@ -378,14 +378,14 @@ public class BackgroundJobService {
     public class Poller {
         private final String dialId;
         private final BackgroundJobRecord record;
-        private final ResponseMapping mapping;
+        private final ResponseMetadata metadata;
 
         public Future<Boolean> poll() {
             String apiKey = decryptKey(ResponseIdUtil.getBackgroundJobDescriptor(dialId), record.perRequestKey());
             return BackgroundJobService.this.poll(dialId, apiKey)
                     .compose(result -> {
                                 if (result != null) {
-                                    return completeAndProcess(dialId, record, mapping, result)
+                                    return completeAndProcess(dialId, record, metadata, result)
                                             .map(true);
                                 }
 
@@ -395,7 +395,7 @@ public class BackgroundJobService {
         }
 
         public Future<Void> fail() {
-            return completeAndProcess(dialId, record, mapping, null);
+            return completeAndProcess(dialId, record, metadata, null);
         }
     }
 }

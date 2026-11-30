@@ -44,6 +44,7 @@ public enum ResourceTypes implements ResourceType {
     ROUTE("routes", true, TimeUnit.DAYS.toMillis(30)),
     GLOBAL_SETTINGS("settings", true, TimeUnit.DAYS.toMillis(30)),
     RESPONSE_MAPPING("response_mappings", true, TimeUnit.MINUTES.toMillis(5)),
+    RESPONSE_METADATA("response_metadata", true, TimeUnit.MINUTES.toMillis(5)),
     SKILL("skills", false, TimeUnit.MINUTES.toMillis(5)),
     BACKGROUND_JOB("background_jobs", true, TimeUnit.MINUTES.toMillis(5)),
     PROJECT("projects", false, TimeUnit.MINUTES.toMillis(5)),
@@ -104,6 +105,7 @@ public enum ResourceTypes implements ResourceType {
             case "routes" -> ROUTE;
             case "settings" -> GLOBAL_SETTINGS;
             case "response_mappings" -> RESPONSE_MAPPING;
+            case "response_metadata" -> RESPONSE_METADATA;
             case "skills" -> SKILL;
             case "projects" -> PROJECT;
             case "aliases" -> ALIAS;

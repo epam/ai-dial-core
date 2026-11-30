@@ -381,7 +381,7 @@ public class RouterDecisionFlow {
         }
         ProxyResponse answered = context.getProxyResponse();
         // an answer counts as broken only when its 200 body never fully arrived; a background job's accepted job,
-        // or a response mapping already saved, would keep running beside the next candidate's
+        // or response metadata already saved, would keep running beside the next candidate's
         if (answered != null && (answered.statusCode() != HttpStatus.OK.getCode()
                 || context.isUpstreamBodyReceived() || context.isBackgroundJob())) {
             return false;

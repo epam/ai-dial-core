@@ -6,6 +6,8 @@ import lombok.experimental.UtilityClass;
 
 @UtilityClass
 public class ResponseIdUtil {
+    public static final String RESPONSE_METADATA_BUCKET = "response_metadata";
+    public static final String RESPONSE_METADATA_BUCKET_LOCATION = RESPONSE_METADATA_BUCKET + "/";
     public static final String RESPONSE_MAPPINGS_BUCKET = "response_mappings";
     public static final String RESPONSE_MAPPINGS_BUCKET_LOCATION = RESPONSE_MAPPINGS_BUCKET + "/";
     public static final String BACKGROUND_JOB_BUCKET = "background_jobs";
@@ -16,7 +18,17 @@ public class ResponseIdUtil {
         return RESPONSE_ID_PREFIX + deploymentName + "_" + uuid;
     }
 
+    public ResourceDescriptor getResponseMetadataDescriptor(String dialResponseId) {
+        return ResourceDescriptorFactory.fromDecoded(
+                ResourceTypes.RESPONSE_METADATA, RESPONSE_METADATA_BUCKET, RESPONSE_METADATA_BUCKET_LOCATION, getResponseRelativePath(dialResponseId));
+    }
+
     public ResourceDescriptor getResponseMappingDescriptor(String dialResponseId) {
+        return ResourceDescriptorFactory.fromDecoded(
+                ResourceTypes.RESPONSE_MAPPING, RESPONSE_MAPPINGS_BUCKET, RESPONSE_MAPPINGS_BUCKET_LOCATION, getResponseRelativePath(dialResponseId));
+    }
+
+    private String getResponseRelativePath(String dialResponseId) {
         if (!dialResponseId.startsWith(RESPONSE_ID_PREFIX)) {
             throw new IllegalArgumentException("Invalid response id: " + dialResponseId);
         }
@@ -26,9 +38,7 @@ public class ResponseIdUtil {
         }
         String deploymentName = dialResponseId.substring(RESPONSE_ID_PREFIX.length(), underscore);
         String uuid = dialResponseId.substring(underscore + 1);
-        String relativePath = deploymentName + "/" + uuid;
-        return ResourceDescriptorFactory.fromDecoded(
-                ResourceTypes.RESPONSE_MAPPING, RESPONSE_MAPPINGS_BUCKET, RESPONSE_MAPPINGS_BUCKET_LOCATION, relativePath);
+        return deploymentName + "/" + uuid;
     }
 
     public ResourceDescriptor getBackgroundJobDescriptor(String jobId) {

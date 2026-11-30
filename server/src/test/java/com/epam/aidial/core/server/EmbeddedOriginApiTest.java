@@ -3,7 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider.Closed;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -594,7 +594,7 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
     void testStoredResponseReadBackFromPlugin() {
         String dialId = createdResponse();
 
-        ResponseMapping mapping = dial.getProxy().getResponseMappingService().getMapping(dialId);
+        ResponseMetadata mapping = dial.getProxy().getResponseMetadataService().getMetadata(dialId);
         assertEquals("plugin-resp-1", mapping.getUpstreamResponseId());
         assertEquals("dial-plugin://p1", mapping.getUpstreamKey());
 

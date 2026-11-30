@@ -18,7 +18,7 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.BuildUpstreamCacheFn;
 import com.epam.aidial.core.server.function.CollectDeploymentsFn;
@@ -618,7 +618,7 @@ public class ResponsesController extends BaseDeploymentPostController {
             object.put("id", dialId);
             return Future.succeededFuture(Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object))));
         }
-        ResponseMapping mapping = ResponseMapping.builder()
+        ResponseMetadata metadata = ResponseMetadata.builder()
                 .upstreamResponseId(upstreamId)
                 .upstreamKey(upstream.getId())
                 .deploymentName(context.getDeployment().getName())
@@ -626,7 +626,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
                 .build();
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
+                .submit(() -> proxy.getResponseMetadataService().saveMetadata(context, metadata))
                 .map(dialId -> {
                     object.put("id", dialId);
                     return Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object)));

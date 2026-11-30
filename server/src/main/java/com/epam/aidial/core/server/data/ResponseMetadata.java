@@ -10,7 +10,7 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ResponseMapping {
+public class ResponseMetadata {
     String upstreamResponseId;
     String upstreamKey;
     String deploymentName;

@@ -40,7 +40,7 @@ public class RouterModelFn extends BaseResponseFunction {
     }
 
     /**
-     * The same for a stored answer, whose router its response mapping recorded; {@code router} null leaves the list.
+     * The same for a stored answer, whose router its response metadata recorded; {@code router} null leaves the list.
      */
     public static List<BaseResponseFunction> withRouterModel(Proxy proxy, ProxyContext context, String router,
                                                              List<BaseResponseFunction> functions) {

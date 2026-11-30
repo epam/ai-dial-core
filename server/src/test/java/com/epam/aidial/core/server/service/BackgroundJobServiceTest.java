@@ -10,7 +10,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -115,7 +115,7 @@ class BackgroundJobServiceTest {
     private ApiKeyStore apiKeyStore;
 
     @Mock
-    private ResponseMappingService responseMappingService;
+    private ResponseMetadataService responseMetadataService;
 
     @Mock
     private LogStore logStore;
@@ -181,7 +181,7 @@ class BackgroundJobServiceTest {
             return supplier.get();
         });
         service = spy(new BackgroundJobService(vertx, redissonClient, PREFIX,
-                responseMappingService, resourceService, taskExecutor,
+                responseMetadataService, resourceService, taskExecutor,
                 configStore, apiKeyStore, rateLimiter, tokenStatsTracker,
                 httpClient, logStore, encryptionService, settings, backgroundTracer));
         service.init();
@@ -196,7 +196,7 @@ class BackgroundJobServiceTest {
         // a real claims node: the deep-stub default is an ObjectNode mock, which serializes the record into broken JSON
         lenient().when(proxyContext.getUserClaims())
                 .thenReturn(ProxyUtil.MAPPER.createObjectNode().put("email", "jane.doe@example.com"));
-        lenient().when(responseMappingService.getMapping(anyString())).thenReturn(buildMapping());
+        lenient().when(responseMetadataService.getMetadata(anyString())).thenReturn(buildMetadata());
 
         poller = new BackgroundJobService(null, null, null,
                 null, null, null,
@@ -334,7 +334,7 @@ class BackgroundJobServiceTest {
 
     @Test
     void tryCompleteFinalizesJobWhenTerminalResult(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
+        ResponseMetadata mapping = buildMetadata();
         when(configStore.get()).thenReturn(mock(Config.class));
         when(apiKeyStore.getApiKeyData(anyString(), any())).thenReturn(Future.failedFuture("not found"));
         when(apiKeyStore.invalidatePerRequestApiKey(any()))
@@ -360,7 +360,7 @@ class BackgroundJobServiceTest {
      */
     @Test
     void tryCompleteRecordsAggregatedCostPerAncestor(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
+        ResponseMetadata mapping = buildMetadata();
         when(configStore.get()).thenReturn(mock(Config.class));
 
         ApiKeyData decryptedKeyData = new ApiKeyData();
@@ -421,7 +421,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, buildMetadata(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -496,7 +496,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, buildMetadata(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -505,7 +505,7 @@ class BackgroundJobServiceTest {
 
     @Test
     void tryCompleteIsNoOpWhenNoRecord(VertxTestContext ctx) throws Throwable {
-        ResponseMapping mapping = buildMapping();
+        ResponseMetadata mapping = buildMetadata();
 
         service.tryComplete(JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null))
                 .onSuccess(ignored -> ctx.completeNow())
@@ -733,8 +733,8 @@ class BackgroundJobServiceTest {
         return mock;
     }
 
-    private static ResponseMapping buildMapping() {
-        return ResponseMapping.builder()
+    private static ResponseMetadata buildMetadata() {
+        return ResponseMetadata.builder()
                 .upstreamResponseId(UPSTREAM_RESPONSE_ID)
                 .upstreamKey(UPSTREAM_KEY)
                 .deploymentName(DEPLOYMENT_NAME)
@@ -754,7 +754,7 @@ class BackgroundJobServiceTest {
             return supplier.get();
         });
         BackgroundJobService svc = spy(new BackgroundJobService(vertx, redissonClient, PREFIX,
-                responseMappingService, resourceService, taskExecutor,
+                responseMetadataService, resourceService, taskExecutor,
                 configStore, apiKeyStore, rateLimiter, tokenStatsTracker,
                 httpClient, logStore, encryptionService, settings, backgroundTracer));
         return new ServiceBundle(svc);

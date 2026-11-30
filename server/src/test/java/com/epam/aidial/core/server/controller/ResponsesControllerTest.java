@@ -13,14 +13,14 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.proxy.ProxyClient;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
-import com.epam.aidial.core.server.service.ResponseMappingService;
+import com.epam.aidial.core.server.service.ResponseMetadataService;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
@@ -573,7 +573,7 @@ public class ResponsesControllerTest {
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
         String expectedDialId = "dial_test_fixed-uuid-1234";
-        ResponseMapping expectedMapping = ResponseMapping.builder()
+        ResponseMetadata expectedMapping = ResponseMetadata.builder()
                 .upstreamResponseId("upstream-resp-id")
                 .upstreamKey("endpoint")
                 .deploymentName("test")
@@ -613,8 +613,8 @@ public class ResponsesControllerTest {
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
         when(proxy.getTokenStatsTracker().getUsageStats(context))
                 .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
-        ResponseMappingService responseMappingService = proxy.getResponseMappingService();
-        when(responseMappingService.saveMapping(any(), any())).thenReturn(expectedDialId);
+        ResponseMetadataService responseMetadataService = proxy.getResponseMetadataService();
+        when(responseMetadataService.saveMetadata(any(), any())).thenReturn(expectedDialId);
 
         when(context.getUserId()).thenReturn("test-user");
         doAnswer(invocation -> {
@@ -640,7 +640,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(responseMappingService).saveMapping(eq(context), eq(expectedMapping));
+        verify(responseMetadataService).saveMetadata(eq(context), eq(expectedMapping));
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
@@ -724,7 +724,7 @@ public class ResponsesControllerTest {
                 .thenReturn(deployment);
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
         when(context.getUserId()).thenReturn("test-user");
-        when(proxy.getResponseMappingService().saveMapping(any(), any())).thenReturn(expectedDialId);
+        when(proxy.getResponseMetadataService().saveMetadata(any(), any())).thenReturn(expectedDialId);
         when(proxy.getBackgroundJobService().deleteJob(anyString())).thenReturn(Future.succeededFuture(Boolean.TRUE));
 
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
@@ -753,6 +753,13 @@ public class ResponsesControllerTest {
         controller.handle();
 
         await(textContext);
+
+        verify(proxy.getResponseMetadataService()).saveMetadata(eq(context), eq(ResponseMetadata.builder()
+                .upstreamResponseId(upstreamId)
+                .upstreamKey("endpoint")
+                .deploymentName("test")
+                .initiatorBucket("Users/test-user/")
+                .build()));
 
         // Non-last SSE event (response.created) written with rewritten dial id
         assertEquals(1, writtenChunks.size());
@@ -895,7 +902,7 @@ public class ResponsesControllerTest {
         when(proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(deployment))
                 .thenReturn(deployment);
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
-        when(proxy.getResponseMappingService().saveMapping(any(), any())).thenReturn(expectedDialId);
+        when(proxy.getResponseMetadataService().saveMetadata(any(), any())).thenReturn(expectedDialId);
         when(context.getUserId()).thenReturn("test-user");
         doCallRealMethod().when(context).setDeployment(any());
         doCallRealMethod().when(context).getDeployment();

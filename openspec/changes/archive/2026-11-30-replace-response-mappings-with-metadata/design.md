@@ -61,7 +61,7 @@ Deploy all request-serving replicas together. Existing IDs and records remain va
 
 ## Code map
 
-The code map was inspected at branch baseline `4a2aecb0`. Fetching development found 33 newer commits through `26e831c3`, including budget refusals and background-save finalization in `ResponsesController`, reasoning-affinity spec additions, and unrelated resource types. They do not change the planned metadata authorization/storage flow. Reconcile the branch with development before applying, preserving those changes and the requester's local config edits.
+The branch was reconciled with development through `26e831c3` before implementation. The merge preserved the requester's local config edits. Budget refusals and background-save finalization in `ResponsesController`, reasoning-affinity spec additions, and unrelated resource types remain unchanged; the metadata authorization/storage flow matches the inspected design.
 
 - `ResponseMapping.java`: five-field JSON shape, renamed without changing fields.
 - `ResponseMappingService.java:saveMapping/getMapping/deleteMapping/init/cleanDeploymentSubfolders/cleanItemsInDeploymentFolder`: persistence, fallback and per-namespace housekeeping.
