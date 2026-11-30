@@ -131,6 +131,41 @@ A request served by a global route or by an application route records which rout
 The route is published regardless of `genAiSpanAttributes`. Metric labels, `http.route` and trace/span ids
 are unchanged.
 
+## Error rows in the analytics log
+
+Core writes an analytics row when it relays an answer. With `analytics.collectFailedRequests` (env `aidial.analytics.collectFailedRequests`,
+default `true`) it also writes one row for each failure it logs at WARN:
+
+- **An error answer Core gives itself** (`Responding with error`): no upstream left, an origin it cannot reach, its own
+  rate limit, a refusal such as `403`, `404` or `415`, or a body it cannot parse (`400` on `/openai/deployments/...`,
+  `422` on the other surfaces). This covers the LLM interfaces, applications, a deployment's feature calls (tokenize,
+  truncate, rate), the MCP proxy and routes.
+- **A stream that breaks after its headers** (`Can't send response to client`) on the LLM interfaces: the origin closes
+  the connection, or an application's relay breaks or its client leaves.
+
+With `false`, Core writes no error rows.
+
+An error row has the usual fields and no new ones:
+
+| Field                          | In an error row                                                                                     |
+|--------------------------------|-----------------------------------------------------------------------------------------------------|
+| `response.status`              | What the client got. With no upstream left, Core answers `503` if every upstream of the model is at `429`, and `502` otherwise. A broken stream keeps the `200` Core had set. |
+| `token_usage`                  | Absent. A broken Messages stream keeps the usage of the events already relayed; it is not priced or charged. |
+| `request.body`                 | Kept only for a `400`, `422` or `500`, the answers the body may have caused, and never for a spending-limit refusal. A broken stream keeps it. |
+| `response.body`                | Empty or absent: the text of Core's answer is in the WARN line.                                     |
+| `deployment`, `execution_path` | Absent when Core answered before it resolved the deployment or created the per-request key, as for an unknown deployment. |
+
+So a broken stream looks like a delivered answer except that it has no tokens.
+
+These still write no row: `401` and `413` (not logged at WARN), the call to an interceptor, a router in decision mode
+that fails before it decides or picks a deployment that does not exist, a stream that breaks on a feature call, MCP or
+a route, WebSocket, a background Responses job once it is recorded (the job writes its row when it ends), and a request
+that is not a POST. An origin's error that Core relays keeps the one row it always had.
+
+A consumer that counts requests from the rows now counts the failed ones too. During an outage that is one row per
+request. Refusals carry no bodies, and `analytics.maxPendingBodyHeapPercent` (10% of the heap by default) bounds the
+bodies waiting to be written.
+
 ## Storage and rate-limit spans
 
 Core adds child spans for the storage, Redis, identity and key-management work a request does. They are emitted
@@ -169,7 +204,7 @@ These metrics show where Core waits rather than works. The timers have buckets f
 Locks and async tasks each have queue-size gauges and timers for the wait and the work; the event loops have a
 queue-size gauge only. The event-loop gauges are only registered when a Prometheus or OTLP registry is enabled. The
 analytics log writer has a gauge of the bodies its queue holds and a counter of rows written without them; the counter
-stays at 0 unless `analytics.maxPendingBodyHeapPercent` is set.
+stays at 0 while `analytics.maxPendingBodyHeapPercent` is 0 or below.
 
 | Metric                                | Type  | Measures                                                                                                       |
 |---------------------------------------|-------|----------------------------------------------------------------------------------------------------------------|
