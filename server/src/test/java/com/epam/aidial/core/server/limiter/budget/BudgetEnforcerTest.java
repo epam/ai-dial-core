@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Router;
@@ -755,6 +756,131 @@ class BudgetEnforcerTest {
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, result.status());
         assertEquals(SpendingRefusal.BUDGET_NOT_APPLICABLE, result.refusal());
         assertTrue(result.isClientRetryDisabled());
+    }
+
+    @Test
+    void testBoundKeyIsPaidOnlyByItsBinding() {
+        Key key = keyCaller("IMF/apps");
+        bindingIndex(key, Map.of("ORG/a", assignment("p")));
+        BudgetInstance bound = config.getCostObjectIndex().getInstances("IMF").get(0);
+        when(store.load(eq("IMF"), eq(bound), eq("key:imf-app"), any(), eq(NOW), any()))
+                .thenReturn(Future.succeededFuture(new BudgetUsage(BigDecimal.ZERO, BigDecimal.ZERO, DAY_RESET, MONTH_RESET)));
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.OK, result.status());
+        ArgumentCaptorHolder.verifyPayer(context, "IMF/key:imf-app", "IMF", "key:imf-app");
+    }
+
+    @Test
+    void testBoundKeyWithBudgetUsedUpDoesNotFallThrough() {
+        Key key = keyCaller("IMF/apps");
+        bindingIndex(key, Map.of());
+        BudgetInstance bound = config.getCostObjectIndex().getInstances("IMF").get(0);
+        when(store.load(eq("IMF"), eq(bound), any(), any(), eq(NOW), any()))
+                .thenReturn(Future.succeededFuture(new BudgetUsage(new BigDecimal("5"), new BigDecimal("5"), DAY_RESET, MONTH_RESET)));
+
+        assertEquals(SpendingRefusal.BUDGET_EXHAUSTED, enforcer.check(context, model, NOW, SCHEDULE).result().refusal());
+    }
+
+    @Test
+    void testWithdrawnBindingHasNoBudget() {
+        Key key = keyCaller("IMF/gone");
+        bindingIndex(key, Map.of());
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.FORBIDDEN, result.status());
+        assertEquals(SpendingRefusal.NO_BUDGET, result.refusal());
+        assertEquals("Budget IMF/key:imf-app bound to this key is withdrawn", result.errorMessage());
+    }
+
+    @Test
+    void testBoundBudgetNotCoveringTheModel() {
+        Key key = keyCaller("IMF/apps");
+        Policy apps = policy(1, "1", null);
+        apps.setObject(PolicyObjectSet.of(List.of("claude")));
+        config.setKeys(Map.of(key.getId(), key));
+        config.setCostObjectIndex(CostObjectIndex.build(Map.of("IMF/apps", apps), Map.of(), Map.of(), List.of(key)));
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(SpendingRefusal.BUDGET_NOT_APPLICABLE, result.refusal());
+        assertEquals("Budget IMF/key:imf-app does not cover gpt", result.errorMessage());
+    }
+
+    @Test
+    void testUnboundKeyIsWalkedOverItsProjectInShadow() {
+        config.getSpendingLimits().setMode(SpendingLimitMode.SHADOW);
+        Key key = keyCaller(null);
+        key.setProject("ORG");
+        PolicySubjectRule roles = new PolicySubjectRule();
+        roles.setSource("roles");
+        roles.setFunction(PolicySubjectRule.Function.CONTAIN);
+        roles.setTargets(List.of("apps"));
+        PolicyAssignment byRole = assignment("p");
+        byRole.setSubject(List.of(roles));
+        index(Map.of("p", policy(1, "5", null)), Map.of("ORG/a", byRole, "ORG/b", assignment("p")));
+        BudgetInstance roleBudget = instance("ORG/a");
+        when(store.load(eq("ORG"), eq(roleBudget), eq("key:imf-app"), any(), eq(NOW), any()))
+                .thenReturn(Future.succeededFuture(new BudgetUsage(BigDecimal.ZERO, BigDecimal.ZERO, DAY_RESET, MONTH_RESET)));
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+        ArgumentCaptorHolder.verifyPayer(context, "ORG/a", "ORG", "key:imf-app");
+    }
+
+    @Test
+    void testKeyApplicabilityByMode() {
+        keyCaller("IMF/apps");
+
+        assertTrue(BudgetEnforcer.isApplicable(context, model));
+        assertTrue(BudgetEnforcer.isRoleCostLimitSkipped(context));
+        assertTrue(BudgetEnforcer.isEnforced(context, model));
+
+        config.getSpendingLimits().setMode(SpendingLimitMode.SHADOW);
+        assertTrue(BudgetEnforcer.isApplicable(context, model));
+        assertFalse(BudgetEnforcer.isRoleCostLimitSkipped(context));
+
+        config.getSpendingLimits().setMode(SpendingLimitMode.OFF);
+        assertFalse(BudgetEnforcer.isApplicable(context, model));
+
+        config.getSpendingLimits().setMode(SpendingLimitMode.ENFORCE);
+        when(context.getKeyId()).thenReturn(null);
+        assertFalse(BudgetEnforcer.isApplicable(context, model));
+        assertFalse(BudgetEnforcer.isRoleCostLimitSkipped(context));
+    }
+
+    /**
+     * Makes the context a call of key {@code keys/platform/imf-app} with role {@code apps}, bound to the policy in
+     * {@code IMF} when one is given.
+     */
+    private Key keyCaller(String boundPolicy) {
+        Key key = new Key();
+        key.setKey("imf-secret");
+        key.setId("keys/platform/imf-app");
+        key.setProject("platform-team");
+        key.setRole("apps");
+        if (boundPolicy != null) {
+            KeyBudget budget = new KeyBudget();
+            budget.setPolicy(boundPolicy);
+            budget.setCostObject("IMF");
+            key.setBudget(budget);
+        }
+        config.setKeys(Map.of(key.getId(), key));
+        when(context.getExtractedClaims()).thenReturn(null);
+        when(context.getKey()).thenReturn(key);
+        when(context.getKeyId()).thenReturn(key.getId());
+        when(context.getUserRoles()).thenReturn(List.of("apps"));
+        return key;
+    }
+
+    /**
+     * An index with the policy {@code IMF/apps}, the key's binding, and other assignments of a budget that would pay
+     * anyone.
+     */
+    private void bindingIndex(Key key, Map<String, PolicyAssignment> others) {
+        config.setCostObjectIndex(CostObjectIndex.build(Map.of("IMF/apps", policy(1, "5", null), "p", policy(0, "5", null)), others,
+                Map.of(), List.of(key)));
     }
 
     private static PolicyAssignment assignmentFor(String policy, String sub) {

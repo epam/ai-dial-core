@@ -1606,7 +1606,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                       "kind": "Settings",
                       "name": "settings/platform/global",
                       "spec": {"globalInterceptors": ["interceptor1"], "retriableErrorCodes": [],
-                               "spendingLimits": {"mode": "enforce"}}
+                               "spendingLimits": {"mode": "shadow"}}
                     }
                   ]
                 }
@@ -1627,7 +1627,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
         assertNotNull(globalInterceptors);
         assertEquals(1, globalInterceptors.size());
         assertEquals("interceptor1", globalInterceptors.get(0).asText());
-        assertEquals("enforce", settings.get("spendingLimits").get("mode").asText());
+        assertEquals("shadow", settings.get("spendingLimits").get("mode").asText());
     }
 
     @Test

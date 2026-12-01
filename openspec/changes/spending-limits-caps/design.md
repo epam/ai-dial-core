@@ -57,13 +57,15 @@ matched object.
 **Rejected: recompute the effective caps at charge time** - a config reload between the check and the charge could
 move a call's cost to caps that never checked it.
 
-### D4. A cap's subject is matched as attested, for every cap
+### D4. A cap's subject is matched as attested, and `TRUE` reaches keys
 `EffectiveBudgets` matches a cap's subject with `isCostObjectAttested` true, so a `TRUE` rule reaches every call in the
-cap's scope, also when the cost object came from a header. A cap only refuses; the attestation rule exists so that a
-header cannot make a call someone's payer. Without this, a call that names the cost object by header would escape a
-ceiling.
-**Rejected: apply the budget's attestation rule to caps** - a caller could step round a ceiling by sending
-`X-DIAL-COST-OBJECT`.
+cap's scope, also when the cost object came from a header, and it reaches an API key caller, which a budget's `TRUE`
+rule does not. A cap only refuses; the attestation rule exists so that a header cannot make a call someone's payer, and
+the key rule so that a key is paid by its binding alone. Without this, a call that names the cost object by header, or
+one made by a key, would escape a ceiling over the cost object. Other rules follow the caller: a key is reached by
+`roles` rules only (a `key` rule cannot be written).
+**Rejected: apply the budget's rules to caps** - a caller could step round a ceiling by sending `X-DIAL-COST-OBJECT`, and
+a ceiling "over every IMF call" would not count keys.
 
 ### D5. A cap with no room makes its host's candidate dry
 In `pickPayer`, `next` computes a candidate's dry windows from the host's usage and from each effective attached cap's
@@ -127,6 +129,8 @@ should keep that number small.
 - **A cost object named `caps` that exists today** becomes an invalid entity on the next rebuild. A task checks for it
   and the release notes say so.
 - **Overshoot.** A cap, like a budget, can go over by one call, since the charge comes after the call.
+- **Keys.** The budget a key is bound to is derived from the key, not stored, so no cap can be attached to it; a
+  standalone cap reaches a key by `TRUE` or by `roles`.
 - **Reporting.** A cap is not listed in `budgets[]`, and a successful answer's spend headers show the budget only. A
   client sees a cap only as a refusal.
 - **A subject `%63aps`** shares the row of a subject `caps`, as `%5F` does for `_`; no identity provider is expected to

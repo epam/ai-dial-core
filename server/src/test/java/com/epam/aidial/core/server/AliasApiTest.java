@@ -539,10 +539,13 @@ class AliasApiTest extends ResourceBaseTest {
         }
         List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
         assertEquals(2, rows.size());
-        rowOf(rows, "assistant");
+        AnalyticsLogContext alias = rowOf(rows, "assistant");
         AnalyticsLogContext target = rowOf(rows, "gpt-4-internal");
         assertEquals("assistant", target.getParentDeployment());
         assertEquals(List.of("assistant", "gpt-4-internal"), target.getExecutionPath());
+        // analytics-log "Root deployment in the analytics row", scenario "Alias"
+        assertEquals("assistant", alias.getRootDeployment());
+        assertEquals("assistant", target.getRootDeployment());
     }
 
     // deployment-aliases "Headers of an in-process alias call"

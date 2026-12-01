@@ -300,6 +300,12 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
         }
 
+        if (logContext.getRootDeployment() != null) {
+            append(entry, ",\"root_deployment\":\"", false);
+            append(entry, logContext.getRootDeployment(), true);
+            append(entry, "\"", false);
+        }
+
         List<String> executionPath = logContext.getExecutionPath();
         if (executionPath != null) {
             append(entry, ",\"execution_path\":", false);

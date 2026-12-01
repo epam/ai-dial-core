@@ -72,13 +72,14 @@ public class ConfigManifestSupport {
             Map.entry("Interceptor", 4),
             Map.entry("Router", 5),
             Map.entry("Role", 6),
-            Map.entry("Key", 7),
-            Map.entry("Route", 8),
-            Map.entry("Model", 9),
-            Map.entry("ToolSet", 10),
-            Map.entry("Application", 11),
-            Map.entry("Package", 12),
-            Map.entry("Policy", 13),
+            Map.entry("Route", 7),
+            Map.entry("Model", 8),
+            Map.entry("ToolSet", 9),
+            Map.entry("Application", 10),
+            Map.entry("Package", 11),
+            Map.entry("Policy", 12),
+            // a key's budget names a policy
+            Map.entry("Key", 13),
             Map.entry("PolicyAssignment", 14));
 
     /**

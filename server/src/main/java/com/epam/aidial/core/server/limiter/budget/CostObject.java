@@ -19,12 +19,15 @@ public record CostObject(String id, Source source) {
     }
 
     /**
-     * The token's cost object claim, else the API key's project, else {@code defaultCostObject}, which is read only
-     * when neither is there.
+     * The token's cost object claim, else the cost object of the API key's budget binding, else the key's project, else
+     * {@code defaultCostObject}, which is read only when none is there.
      */
     public static CostObject resolve(@Nullable String claim, @Nullable Key key, Supplier<SpendingLimits> settings) {
         if (claim != null) {
             return new CostObject(claim, Source.CLAIM);
+        }
+        if (key != null && key.getBudget() != null && key.getBudget().getCostObject() != null) {
+            return new CostObject(key.getBudget().getCostObject(), Source.KEY);
         }
         if (key != null && key.getProject() != null) {
             return new CostObject(key.getProject(), Source.KEY);

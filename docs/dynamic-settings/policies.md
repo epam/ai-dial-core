@@ -101,8 +101,8 @@ a budget pays only through a subject rule that names the caller, such as `sub` o
 
 **Calls an application makes** with its per-request key use the indication and the header cost object of the user's
 request: their own `X-DIAL-BUDGET` and `X-DIAL-COST-OBJECT` are ignored. The indication is looked up again on each
-call, so a budget withdrawn mid-session refuses the next call with 403. API key callers are not paid by budgets yet,
-and Core ignores both headers on their calls.
+call, so a budget withdrawn mid-session refuses the next call with 403. API keys are paid by the one budget they are
+bound to; see [API keys](#api-keys).
 
 The 400s (`invalid_budget_indication` for an `X-DIAL-BUDGET` that is not `<costObject>/<id>`, `invalid_cost_object`
 for an `X-DIAL-COST-OBJECT` that is not one name, `cost_object_mismatch`, `budget_indication_required`) are checked on
@@ -114,6 +114,31 @@ the user's request to any deployment, in every `spendingLimits.mode`, `off` incl
 Existing policies require no migration and use the policy path as their label. Deploy supporting Core versions
 on all instances before configuring names: older versions reject unknown policy fields. Before rolling back,
 remove `displayName` from stored policy records while the supporting version is still running.
+
+## API keys
+
+An API key is bound to exactly one budget by the key's `budget` field (see
+[Budget of a key](keys.md#budget-of-a-key)). Core derives its assignment, `<costObject>/key:<name>`, whose subject is
+`{"source": "key", "function": "EQUAL", "targets": ["keys/platform/<name>"]}`. That budget pays every call of the key,
+and of the applications the key calls, as a standing indication: it is the only payer.
+
+* **The `key` subject source** matches an API key caller by its id. It never matches a user signed in with a JWT,
+  whatever their token's claims. Only a key's binding creates a `key` rule: a policy or assignment with one is
+  refused with 422, and so is an assignment id starting with `key:`.
+* **For a key caller**, only `key` and `roles` rules match, `roles` against the key's `role` and `roles`. Rules on
+  any other source, `TRUE` included, never reach a key. A role rule reaches keys that are not bound yet, in
+  `shadow`: they are walked over their `project`, so the spend they would have is visible before `enforce`.
+* **Counters.** A key's per-user folder is `key:<name>`; a user whose id starts with `key:` is stored under
+  another name and never shares it.
+* **Off, shadow, enforce.** In `off` no key call is checked. In `shadow` bound keys are charged to their budget and
+  unbound keys are walked; nothing is refused. In `enforce` every key must be bound, the bound budget refuses with 403
+  `budget_not_applicable`, 403 `no_budget` (withdrawn) or 429 `budget_exhausted`, and the role `costLimit` is not read.
+
+**Rollout.** Before upgrading a deployment in `shadow` or `enforce`, check which keys hold the roles that budgets'
+`roles` rules name: in `shadow` they are walked from then on. Upgrade every instance before writing a binding: an
+older Core rejects a key with `budget` or `id`. Then add an `id` to each file key, bind each key (with
+`copyCounters=true` to keep this period's spend), and switch to `enforce` once the `shadow` rebuild warning lists no
+unbound key. To roll back, switch to `off`, remove `budget` and `id` from the keys, then downgrade.
 
 # Packages in a policy's object
 
@@ -240,7 +265,9 @@ A ceiling is a cap that hangs on no budget, with a `costObject` or without one.
 - A cap policy that pins no subject is assigned like a budget, by an assignment without `attachedTo` that pins the subject
   and the cost object. A self-applying cap takes no assignment.
 - A cap's subject rule `TRUE` reaches every call in its scope, however the cost object arrived, even by
-  `X-DIAL-COST-OBJECT`: a cap only refuses, so the rule about attesting a cost object does not apply to it.
+  `X-DIAL-COST-OBJECT`, and an API key's calls too: a cap only refuses, so the rule about attesting a cost object does
+  not apply to it, and a ceiling over a cost object counts users and keys alike. Other rules follow the caller: a key
+  is reached by `roles` rules only. A key's bound budget is not stored, so no cap can be attached to it.
 
 Every effective standalone cap must have room in every window, checked before the payer is resolved, whether the payer
 is indicated, the default or found by the walk, and before a call with no budget gets its `no_budget`. A cap with no room
@@ -278,7 +305,7 @@ budget only. Write caps only after every instance runs a version that supports t
 
 # Spending limits in the analytics log
 
-The analytics log row of a JWT caller's model call whose limits Core checks carries a `spending_limits` object,
+The analytics log row of a model call whose limits Core checks, a JWT caller's or an API key's, carries a `spending_limits` object,
 right after `project`:
 
 ```json
@@ -316,7 +343,8 @@ the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applic
 
 A row has no `spending_limits` when:
 
-- the caller is an API key, or an application whose call chain started with an API key;
+- the caller is an API key, or an application whose call chain started with an API key, while the mode is `off`,
+  or the key has no id;
 - Core does not check the limits of the pass, as for the outer request of a translated interface;
 - the row is not a model's: an application, interceptor or route row, or the router row of a decided request,
   whose `price` rolls up the model's;
@@ -341,7 +369,8 @@ came from. It follows `spending_limits`, or `project` when the row has none:
 "cost_object": { "id": "project-a", "source": "claim" },
 ```
 
-`source` is `claim` (the token's claim at `identityProviders.*.costObjectPath`), `key` (the API key's project),
+`source` is `claim` (the token's claim at `identityProviders.*.costObjectPath`), `key` (the cost object of the API
+key's budget binding, else the key's project),
 `header` (the cost object the user's request named with `X-DIAL-COST-OBJECT` or `X-DIAL-BUDGET`, where the identity
 provider sets no `costObjectPath`) or `default` (`spendingLimits.defaultCostObject`). `project` stays in the row while consumers move to `cost_object`. The
 row a background Responses job writes when it ends carries the cost object of the request that started the job; a job

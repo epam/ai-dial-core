@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.limiter.budget;
 
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
@@ -205,6 +207,9 @@ public class BudgetCounterSweepService implements AutoCloseable {
      * Read from storage rather than from the config, which can lag behind a write made on another pod.
      */
     private boolean isLive(String costObject, String instanceKey, long now) {
+        if (instanceKey.startsWith(PolicyAssignmentValidator.KEY_INSTANCE_PREFIX)) {
+            return isKeyBound(costObject, instanceKey.substring(PolicyAssignmentValidator.KEY_INSTANCE_PREFIX.length()));
+        }
         String path = costObject + "/" + instanceKey;
         ResourceDescriptor assignment = PolicyService.describe(ResourceTypes.POLICY_ASSIGNMENT, path);
         String assignmentJson = resourceService.getResource(assignment);
@@ -213,6 +218,23 @@ public class BudgetCounterSweepService implements AutoCloseable {
             return record.getExpiresAt() == null || OffsetDateTime.parse(record.getExpiresAt()).toInstant().isAfter(Instant.ofEpochMilli(now));
         }
         return resourceService.hasResource(PolicyService.describe(ResourceTypes.POLICY, path));
+    }
+
+    /**
+     * Whether the key {@code keys/platform/<name>} is bound in the cost object: a key of the API as storage has it, else
+     * a file key of the config.
+     */
+    @SneakyThrows
+    private boolean isKeyBound(String costObject, String name) {
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, name);
+        String keyJson = resourceService.getResource(descriptor);
+        if (keyJson != null) {
+            return costObject.equals(ProxyUtil.MAPPER.readTree(keyJson).path("budget").path("costObject").asText(null));
+        }
+        String keyId = Key.ID_PREFIX + name;
+        return configStore.get().getKeys().values().stream()
+                .anyMatch(key -> keyId.equals(key.getId()) && key.getBudget() != null && costObject.equals(key.getBudget().getCostObject()));
     }
 
     private boolean isClosed(BudgetCounter counter, long now) {

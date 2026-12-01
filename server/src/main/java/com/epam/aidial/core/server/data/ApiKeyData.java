@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
@@ -64,6 +65,10 @@ public class ApiKeyData {
     private String budgetIndication;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String headerCostObject;
+    // the id of the API key that started the chain, which a budget binding names. The root key's own id is never
+    // written; this is set only while spending limits are on, as a Core without the field refuses a key that has it
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String keyId;
     // OpenTelemetry trace ID
     private String traceId;
     // OpenTelemetry span ID created by the Core
@@ -116,6 +121,11 @@ public class ApiKeyData {
     // the name of the alias whose call this key serves, recorded by the alias pass next to its grant of the target and
     // carried on with that grant; null otherwise
     private String aliasName;
+    // the deployment or route the client called in the request that started the chain: set on a root request and copied
+    // into every key minted below it, see resolveRootDeployment. Left out when null: a Core that does not ignore unknown fields refuses
+    // a stored key that has it, so a key without a root keeps the shape such a Core reads
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String rootDeployment;
 
     public ApiKeyData() {
     }
@@ -146,6 +156,21 @@ public class ApiKeyData {
         return path;
     }
 
+    /**
+     * The deployment or route the client called in the request that started the chain: what the incoming per-request key
+     * carries, or on a root request the first entry of the pass's path, which is the router of a decided pass. A pass
+     * that enters an interceptor chain reads it before it switches to the interceptor, whose name would then come first.
+     */
+    @Nullable
+    public static String resolveRootDeployment(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        if (apiKeyData.getPerRequestKey() != null) {
+            return apiKeyData.getRootDeployment();
+        }
+        List<String> path = pathOf(context);
+        return path.isEmpty() ? null : path.getFirst();
+    }
+
     public static void initFromContext(ApiKeyData proxyApiKeyData, ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
         proxyApiKeyData.setHttpHeaders(collectHttpHeaders(context));
@@ -155,12 +180,17 @@ public class ApiKeyData {
             proxyApiKeyData.setExtractedClaims(context.getExtractedClaims());
             proxyApiKeyData.setBudgetIndication(context.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(context.getHeaderCostObject());
+            if (context.getExtractedClaims() == null && context.getKeyId() != null
+                    && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF) {
+                proxyApiKeyData.setKeyId(context.getKeyId());
+            }
             proxyApiKeyData.setTraceId(context.getTraceId());
         } else {
             proxyApiKeyData.setOriginalKey(apiKeyData.getOriginalKey());
             proxyApiKeyData.setExtractedClaims(apiKeyData.getExtractedClaims());
             proxyApiKeyData.setBudgetIndication(apiKeyData.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(apiKeyData.getHeaderCostObject());
+            proxyApiKeyData.setKeyId(apiKeyData.getKeyId());
             proxyApiKeyData.setTraceId(apiKeyData.getTraceId());
         }
         String receiver = null;
@@ -205,6 +235,7 @@ public class ApiKeyData {
             }
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
+        proxyApiKeyData.setRootDeployment(resolveRootDeployment(context));
         proxyApiKeyData.setSpanId(context.getSpanId());
     }
 

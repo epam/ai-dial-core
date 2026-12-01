@@ -121,16 +121,24 @@ Core SHALL keep the spend of a cap in one row per slice, under `platform/limits`
 - **THEN** the budget's rows and the cap's rows stay apart
 
 ### Requirement: Cap effective for a call
-A cap SHALL be effective for a call when its subject matches the caller's claims, whatever the source of the
-cost object, it is not expired, and its `object` covers the call by the coverage chain. An attached cap SHALL also need
-its host to be the payer being checked. A standalone cap with a `costObject` SHALL need the call's effective cost
-object to be that cost object. The matched object of a cap that has `object` in its `per` SHALL be read from the chain
-as for a budget.
+A cap SHALL be effective for a call when its subject matches the caller, whatever the source of the cost object,
+it is not expired, and its `object` covers the call by the coverage chain. A `TRUE` rule SHALL reach every caller, an
+API key included. An attached cap SHALL also need its host to be the payer being checked, and a standalone cap with a
+`costObject` the call's effective cost object to be that cost object. The matched object follows the chain, as for a budget.
 
 #### Scenario: TRUE subject through a header cost object
 - **WHEN** the identity provider sets no `costObjectPath`, a cap of cost object `IMF` has subject `TRUE`, and a caller
   sends `X-DIAL-COST-OBJECT: IMF` with a chat completion
 - **THEN** the call counts against the cap
+
+#### Scenario: Ceiling counts a key's call
+- **WHEN** a standalone cap of cost object `IMF` has subject `TRUE`, and a key bound to a budget of `IMF` calls a model
+  the cap covers
+- **THEN** the call counts against the cap, and is refused with `cap_exhausted` once the cap has no room
+
+#### Scenario: Cap with a claim rule and a key
+- **WHEN** a cap's subject is `sub` `EQUAL` `alice`, and a key calls a model the cap covers
+- **THEN** the call does not count against the cap
 
 #### Scenario: Cap on another cost object
 - **WHEN** a cap's `costObject` is `IMF` and the call's effective cost object is `EDU`
