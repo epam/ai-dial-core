@@ -58,7 +58,7 @@ final class ShortNameResolver {
         Set<ResourceTypes> skipped = findSkipped(candidates, name);
 
         if (holders.size() > 1) {
-            return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, null, name, null);
+            return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, null, name, null, null);
         }
         if (holders.isEmpty()) {
             return resolveAbsent(candidates, name, skipped);
@@ -69,29 +69,34 @@ final class ShortNameResolver {
     /**
      * A valid platform blob wins over a file entity of the same type and name, whichever entity the merged map holds, and it needs no file
      * configuration to say so; the file configuration's entity is the origin only when no valid blob exists and the merged map holds an equal
-     * one. Anything else leaves the origin unknown.
+     * one. Anything else leaves the origin unknown. The result carries the path of the blob, because an entity may lie in a folder; blobs of
+     * one name in two folders do not say which of them the merged map holds, so none is chosen.
      */
     private ShortNameResolution resolveHeld(ResourceTypes type, String name, Set<ResourceTypes> skipped) {
-        if (hasPlatformBlob(type, name) && !skipped.contains(type)) {
-            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.PLATFORM);
+        List<String> blobPaths = listPlatformBlobPaths(type, name);
+        if (!blobPaths.isEmpty() && !skipped.contains(type)) {
+            if (blobPaths.size() > 1) {
+                return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null, null);
+            }
+            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.PLATFORM, blobPaths.get(0));
         }
         if (fileConfig == null) {
-            return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null);
+            return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null, null);
         }
         Deployment fileEntity = DependencyTypePolicy.findDeployment(fileConfig, type, name);
         boolean isFileEntity = fileEntity != null && fileEntity.equals(DependencyTypePolicy.findDeployment(merged, type, name));
         if (isFileEntity) {
-            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.FILE);
+            return new ShortNameResolution(Outcome.FOUND, type, name, Origin.FILE, null);
         }
-        return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null);
+        return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null, null);
     }
 
     private ShortNameResolution resolveAbsent(List<ResourceTypes> candidates, String name, Set<ResourceTypes> skipped) {
         if (!skipped.isEmpty()) {
-            return new ShortNameResolution(Outcome.SKIPPED, null, name, null);
+            return new ShortNameResolution(Outcome.SKIPPED, null, name, null, null);
         }
         boolean hasBlob = candidates.stream().anyMatch(type -> hasPlatformBlob(type, name));
-        return new ShortNameResolution(hasBlob ? Outcome.ORIGIN_UNKNOWN : Outcome.NOT_FOUND, null, name, null);
+        return new ShortNameResolution(hasBlob ? Outcome.ORIGIN_UNKNOWN : Outcome.NOT_FOUND, null, name, null, null);
     }
 
     /** A type is skipped by a name when the skipped record is of the blob at the top of the folder of the type or of one of the blobs that lie under that name. */

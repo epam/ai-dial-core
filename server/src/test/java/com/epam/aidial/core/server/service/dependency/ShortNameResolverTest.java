@@ -106,6 +106,31 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         assertTrue(store.get().getModels().containsKey("m"), "precondition: the model is effective under its short name");
 
         assertFound(resolve(store, "m"), ResourceTypes.MODEL, Origin.PLATFORM);
+        assertEquals("team/m", resolve(store, "m").blobPath(), "the result carries the path of the blob, which the name does not give");
+    }
+
+    @Test
+    public void testNameHeldByBlobsInTwoFoldersIsOriginUnknown() {
+        Config merged = fileConfig(model(BLOB_ENDPOINT), "m");
+        PlatformBlobIndex index = scanningIndexOver(blob(ResourceTypes.MODEL, "a/m", modelBody(BLOB_ENDPOINT)),
+                blob(ResourceTypes.MODEL, "b/m", modelBody(BLOB_ENDPOINT)));
+
+        ShortNameResolution result = newResolverOver(merged, new Config(), index).resolve("m");
+
+        assertOriginUnknown(result);
+        assertNull(result.blobPath(), "none of the two blobs is chosen");
+    }
+
+    @Test
+    public void testBlobPathIsNullForAnEntityOfTheFileConfiguration() {
+        fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
+        stubBlobs();
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        ShortNameResolution result = resolve(store, "m");
+
+        assertFound(result, ResourceTypes.MODEL, Origin.FILE);
+        assertNull(result.blobPath());
     }
 
     @Test

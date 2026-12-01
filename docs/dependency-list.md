@@ -111,7 +111,7 @@ For an Application, a Model, a ToolSet and an Interceptor Core reads these refer
 
 For an Application Core also reads `application_type_schema_id` and the marked values of `application_properties`.
 
-A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type. A name that nothing holds, that more than one type holds, or whose origin
+A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type, and it is listed at the URL of that blob. A name that two blobs of one type hold in different folders is not followed, because the configuration does not say which of them it holds. A name that nothing holds, that more than one type holds, or whose origin
 Core cannot establish is not followed. Schemas, Files, Skills and Prompts are listed when they exist and are never read for references.
 `function.source_folder`, `user_roles`, `interfaces.*.translator`, inline `routes`, Routers, Projects and Conversations are not examined.
 

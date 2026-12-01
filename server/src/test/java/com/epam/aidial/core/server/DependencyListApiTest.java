@@ -85,6 +85,22 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testModelInFolderOfPlatformIsListedByItsBlobPathAndFollowed() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"foldered\"]}");
+        store("platform/models/team/foldered", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\","
+                + "\"dependencies\":[\"applications/platform/leaf\"]}");
+        store("platform/applications/leaf", "{\"endpoint\":\"http://leaf.invalid\"}");
+        ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        assertEquals(List.of("models/platform/team/foldered", "applications/platform/leaf"),
+                namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)),
+                "the model is listed at the blob in its folder, and what it refers to is followed");
+    }
+
+    @Test
     void testToolSetOfThePlatformIsListedWithItsReferences() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"toolsets/platform/search\"]}");
         store("platform/toolsets/search", "{\"endpoint\":\"http://search.invalid/mcp\",\"dependencies\":[\"applications/platform/helper\"]}");

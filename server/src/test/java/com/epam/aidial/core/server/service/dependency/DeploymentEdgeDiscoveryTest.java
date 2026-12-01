@@ -221,6 +221,30 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     @Test
+    public void testShortNameOfPlatformModelInFolderIsTargetedAtTheBlobInTheFolder() {
+        merged.getModels().put("m", new Model());
+        listPlatformBlob(ResourceTypes.MODEL, "team/m");
+
+        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/deployment_id", "m")));
+
+        assertNull(edge.status());
+        assertEquals(ResourceTypes.MODEL, typeOf(edge));
+        assertEquals("models/platform/team/m", edge.target().getUrl(), "the target is the blob, not a blob of that name at the top of the folder");
+    }
+
+    @Test
+    public void testShortNameHeldByBlobsInTwoFoldersIsNotResolvedToEither() {
+        merged.getModels().put("m", new Model());
+        listPlatformBlob(ResourceTypes.MODEL, "a/m");
+        listPlatformBlob(ResourceTypes.MODEL, "b/m");
+
+        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/deployment_id", "m")));
+
+        assertEquals(EdgeStatus.ORIGIN_UNKNOWN, edge.status());
+        assertNull(edge.target());
+    }
+
+    @Test
     public void testShortNameHeldByToolSetAndModelIsListedAsOriginUnknownWithoutTarget() {
         givenPlatformToolSet("shared");
         givenPlatformModel("shared");

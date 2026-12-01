@@ -209,7 +209,7 @@ final class DeploymentEdgeDiscovery {
 
     private static ResourceDescriptor resolvePlatformTarget(ShortNameResolution resolution) {
         return ResourceDescriptorFactory.fromDecoded(resolution.type(), ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
-                resolution.name());
+                resolution.blobPath());
     }
 }
 

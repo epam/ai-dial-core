@@ -229,7 +229,11 @@ Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker ag
 
 #### Scenario: Platform entity in a folder
 - **WHEN** a Model lies in a folder of the platform, as `platform/models/team/m`, and an Application names `m`
-- **THEN** the Model is listed with its `platform/` URL, and a skipped record of that blob makes the name skipped
+- **THEN** the Model is listed with the URL of that blob, `models/platform/team/m`, what it refers to is followed, and a skipped record of that blob makes the name skipped
+
+#### Scenario: Blobs of one name in two folders
+- **WHEN** Models lie in `platform/models/a/m` and `platform/models/b/m`, and an Application names `m`
+- **THEN** the name is not followed, because the merged configuration does not say which of the two it holds
 
 ### Requirement: A name that cannot be placed is not followed
 Core SHALL NOT follow a short name that no entity holds, that more than one Deployment type holds, or whose origin the file configuration, the platform blob and the skipped-entity records do not establish. It SHALL NOT choose a candidate by map order or type priority. A skipped entity SHALL NOT make a name ambiguous and SHALL NOT be listed.
