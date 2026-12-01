@@ -231,7 +231,9 @@ against the declared links when the holder calls back; this is that check.
   stops granting on the next request.
 - Only an entry that passes the link rules counts (D10).
 - Routes. The key of a config route names the route as its holder. Routes do not share the
-  namespace of deployments, so a holder whose name a route also has grants nothing. The key of an application's own
+  namespace of deployments, and nothing in a key tells a route's key from a deployment's. So a holder whose name a
+  config route also has grants nothing, to the route's upstream and to itself. Core logs a warning for such a pair
+  when the config is loaded or rebuilt. The key of an application's own
   route names the application, so the upstream of that route acts for the application.
 
 **Rejected: the link as a right to call only** - the holder's origin asks for the deployment's description, limits
@@ -245,6 +247,9 @@ application's requests are** - the key would carry the holder's whole reach for 
 which the design of the delegated link warns against. A removed link would also grant until the key ends.
 **Rejected: the same rule for a decide request key** - a decision router does not serve the request, and a key that
 reaches every candidate before the choice is made is what D5 avoids.
+**Rejected: a mark in the key of a config route, so that a holder with the route's name keeps its links** - it
+needs a new key field, which a Core of an earlier version cannot read in a stored key. The clash is a mistake in
+the config, and the warning names it.
 
 ### D7. The key of what serves a granted deployment holds the grant, as the key of an alias's target does
 
@@ -504,10 +509,11 @@ recorded.
   endpoint. Each of them, and whoever they hand the key to, reaches the holder's links for as long as the key
   lives: the request, or a background job the holder started.
 - **A route with the name of a deployment.** A route with the name of a holder switches the holder's links off at
-  a call back (D6), and nothing reports it. A route with the name of an alias switches D12 and the third case of
-  D9 off for that alias: Core's poll of its background response is then refused when the caller's own roles do
-  not admit the alias. A request that started at a route takes, for the limits of D8, the `userRoles` of a
-  deployment that has the route's name, when there is one.
+  a call back (D6). Core logs a warning for it when the config is loaded or rebuilt; the `403` itself does not
+  name the cause. A route with the name of an alias switches D12 and the third case of
+  D9 off for that alias, and no warning reports it: Core's poll of its background response is then refused when
+  the caller's own roles do not admit the alias. A request that started at a route takes, for the limits of D8,
+  the `userRoles` of a deployment that has the route's name, when there is one.
 - **Limits follow the entry deployment, not the last name the caller could call on the way (D8).** A caller calls
   an application that is open to more roles than an alias, and reaches a hidden model through that alias. The
   caller gets the limits of the roles the application admits. A direct call of the alias gives those of the
@@ -592,7 +598,10 @@ rolling back.
   `ResourceController.java:validateCustomApplication`, which must not get the grant. One other caller of it runs
   inside a pass that already holds the grant and relies on `isGranted` reading the pass's grant:
   `ApplyDefaultDeploymentSettingsFn.java`, at the first interceptor hop of a granted deployment. The key's holder is `ApiKeyData.java:sourceDeployment`, looked up among the applications
-  and the proxy routers of the config, and skipped when a route of the config has that name. A holder's links are
+  and the proxy routers of the config, and skipped when a route of the config has that name. The warning for a
+  config route with the name of a holder is logged at the end of `ConfigPostProcessor.java:processSemantic`, which
+  runs on the file load and on each rebuild of the merged config; a single write through the API is reported at
+  the next rebuild. A holder's links are
   its entries that pass the link rules (D10), without a link to an alias of type toolset
   (`Alias.java:getEffectivePresentation`). The lookup only sets the field and never clears it, so the grant of a
   stored response request (D9) stays. A deployment is matched by its url:

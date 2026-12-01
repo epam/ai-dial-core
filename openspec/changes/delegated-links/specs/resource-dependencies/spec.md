@@ -155,7 +155,9 @@ in decision mode SHALL get nothing.
 #### Scenario: Route with the name of a holder
 - **WHEN** the config has a route and an application that are both named `shared-name`, the application has a
   delegated link to `hidden-model`, and the route's upstream calls `hidden-model` with the key it received
-- **THEN** that call answers `403`, and so does the application's own call of `hidden-model`
+- **THEN** that call answers `403`, and so does a call of `hidden-model` that the application makes with the key
+  it received: Core cannot tell the two keys apart, so the application's links are off while the route has its
+  name
 
 #### Scenario: Interceptor in front of the linked deployment
 - **WHEN** `linked-app` has a delegated link to `hidden-int`, which has `userRoles: []` and `interceptors: ["i2"]`, and

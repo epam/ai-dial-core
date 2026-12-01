@@ -208,7 +208,9 @@
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
   decision; and not on a lookup outside D6 (an application's routes, its MCP resources).
   `ApiKeyDataTest`: the decide request key of a router that a holder's link granted holds the router's grant and no
-  candidate's.
+  candidate's. `ConfigPostProcessorTest.routeWithTheNameOfAHolderIsWarnedAbout`: a config route with the name of an
+  application or a router that holds a link logs one warning, and a route with the name of a deployment without
+  links logs none.
 - [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D6): set in
   `DeploymentService.findCallableDeployment` and for the views (`DeploymentController.getDeploymentInfo`,
   `LimitController`, and the single-item endpoints `ModelController.getModel`,
@@ -220,10 +222,12 @@
   (D12); the limits lookup of D8 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
   the key names as its holder, and not for a model or an application so named, a name a config route has, or a
   mapping of another deployment. `ResponseItemControllerTest`: the third case of D9 does not hold for a stored
-  name that a config route also has.
+  name that a config route also has. The warning for a config route with the name of a holder, at the end of
+  `ConfigPostProcessor.processSemantic` (D6).
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
   `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest`,
-  `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest`, `RouterApiTest` with `--tests`.
+  `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest`, `RouterApiTest`, `ConfigPostProcessorTest` with
+  `--tests`.
 
 ## 6. Docs
 
