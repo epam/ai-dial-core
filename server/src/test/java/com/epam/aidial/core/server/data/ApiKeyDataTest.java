@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
@@ -189,6 +190,57 @@ class ApiKeyDataTest {
         assertNotNull(decoded);
         assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(decoded));
         assertFalse(ProxyUtil.convertToString(decoded).contains("lentDeployment"));
+    }
+
+    @Test
+    void keyCopiesTheRootOfTheIncomingKey() {
+        ApiKeyData caller = perRequestKey();
+        caller.setRootDeployment("tier");
+        ProxyContext context = context(caller);
+        when(context.getDeployment().getName()).thenReturn("m");
+        ApiKeyData key = new ApiKeyData();
+
+        ApiKeyData.initFromContext(key, context);
+
+        assertEquals("tier", key.getRootDeployment());
+    }
+
+    @Test
+    void rootRequestKeyTakesTheFirstEntryOfItsPath() {
+        ProxyContext direct = context(new ApiKeyData());
+        when(direct.getDeployment().getName()).thenReturn("m");
+        assertEquals("m", rootOfKeyMintedBy(direct));
+
+        // the client called the router; the pass serves the deployment it chose
+        ProxyContext decided = context(new ApiKeyData());
+        when(decided.getDeployment().getName()).thenReturn("m");
+        RouterDecision decision = mock(RouterDecision.class);
+        when(decision.getRouterName()).thenReturn("r1");
+        when(decided.getDecision()).thenReturn(decision);
+        assertEquals("r1", rootOfKeyMintedBy(decided));
+
+        ProxyContext routed = context(new ApiKeyData(), null);
+        Route route = new Route();
+        route.setName("plain");
+        when(routed.getRoute()).thenReturn(route);
+        assertEquals("plain", rootOfKeyMintedBy(routed));
+    }
+
+    @Test
+    void rootIsStoredAndKeyWithoutItDecodesWithNone() {
+        ApiKeyData key = perRequestKey();
+        key.setRootDeployment("tier");
+
+        assertEquals("tier", ProxyUtil.convertToObject(ProxyUtil.convertToString(key), ApiKeyData.class).getRootDeployment());
+        // a key without a root keeps the stored shape an older Core reads
+        assertFalse(ProxyUtil.convertToString(perRequestKey()).contains("rootDeployment"));
+        assertNull(ProxyUtil.convertToObject("{\"perRequestKey\":\"prk\"}", ApiKeyData.class).getRootDeployment());
+    }
+
+    private static String rootOfKeyMintedBy(ProxyContext context) {
+        ApiKeyData key = new ApiKeyData();
+        ApiKeyData.initFromContext(key, context);
+        return key.getRootDeployment();
     }
 
     private static Map<String, Set<ResourceAccessType>> permissions(ApiKeyData apiKeyData) {
