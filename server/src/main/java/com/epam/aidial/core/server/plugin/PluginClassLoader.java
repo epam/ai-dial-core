@@ -15,6 +15,11 @@ import java.util.Enumeration;
 import java.util.List;
 import java.util.jar.Manifest;
 
+/**
+ * Parent first, as any class loader: the parent is a {@link SharedClassLoader}, which answers with the JDK and the
+ * Shared packages and never with a service descriptor. What it lacks comes from the jars directly in the directory,
+ * except a Shared name: a Shared class missing from Core never comes from a bundled copy.
+ */
 final class PluginClassLoader extends URLClassLoader {
 
     static {
@@ -28,25 +33,68 @@ final class PluginClassLoader extends URLClassLoader {
         jarRoots = Arrays.stream(jars).map(jar -> "jar:" + jar.toExternalForm() + "!/").toList();
     }
 
-    private boolean isDirectoryResource(URL resource) {
-        return resource != null && jarRoots.stream().anyMatch(resource.toExternalForm()::startsWith);
-    }
-
     /**
      * URLClassLoader follows a jar's manifest Class-Path, and searches the jars it names right after that jar. A class
      * there is never defined; a listed jar further on that holds the same class still supplies it.
      */
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
+        if (SharedPackages.isSharedClass(name)) {
+            throw new ClassNotFoundException(name);
+        }
         String path = name.replace('.', '/') + ".class";
-        if (isDirectoryResource(super.findResource(path))) {
+        URL first = super.findResource(path);
+        if (first == null) { // no class in any of jars, so short circuit
+            throw new ClassNotFoundException(name);
+        }
+        // check that class file belongs to one of root jars this plugin owns, not manifest's Class-Path:
+        if (isDirectoryResource(first)) {
             return super.findClass(name);
         }
-        URL listed = findResource(path);
+
+        // a Class-Path jar came first: a root jar further on may still hold the class
+        URL listed = findInDirectoryJars(path);
         if (listed == null) {
             throw new ClassNotFoundException(name);
         }
         return defineFrom(name, listed);
+    }
+
+    private boolean isDirectoryResource(URL resource) {
+        return resource != null && jarRoots.stream().anyMatch(resource.toExternalForm()::startsWith);
+    }
+
+    @Override
+    public URL findResource(String name) {
+        if (SharedPackages.isSharedResource(name)) {
+            return null;
+        }
+        URL first = super.findResource(name);
+        return first == null || isDirectoryResource(first) ? first : findInDirectoryJars(name);
+    }
+
+    /** The first copy in a jar directly in the directory, skipping the jars a manifest Class-Path names. */
+    private URL findInDirectoryJars(String name) {
+        try {
+            Enumeration<URL> copies = super.findResources(name);
+            while (copies.hasMoreElements()) {
+                URL copy = copies.nextElement();
+                if (isDirectoryResource(copy)) {
+                    return copy;
+                }
+            }
+            return null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public Enumeration<URL> findResources(String name) throws IOException {
+        if (SharedPackages.isSharedResource(name)) {
+            return Collections.emptyEnumeration();
+        }
+        return Collections.enumeration(Collections.list(super.findResources(name)).stream().filter(this::isDirectoryResource).toList());
     }
 
     private Class<?> defineFrom(String name, URL resource) throws ClassNotFoundException {
@@ -77,72 +125,5 @@ final class PluginClassLoader extends URLClassLoader {
         } catch (IOException | ClassCastException e) {
             throw new ClassNotFoundException(name, e);
         }
-    }
-
-    @Override
-    public URL findResource(String name) {
-        URL resource = super.findResource(name);
-        if (resource == null || isDirectoryResource(resource)) {
-            return resource;
-        }
-        try {
-            Enumeration<URL> resources = findResources(name);
-            return resources.hasMoreElements() ? resources.nextElement() : null;
-        } catch (IOException e) {
-            return null;
-        }
-    }
-
-    @Override
-    public Enumeration<URL> findResources(String name) throws IOException {
-        return Collections.enumeration(Collections.list(super.findResources(name)).stream().filter(this::isDirectoryResource).toList());
-    }
-
-    @Override
-    protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        synchronized (getClassLoadingLock(name)) {
-            Class<?> loaded = findLoadedClass(name);
-            if (loaded == null) {
-                if (SharedPackages.isSharedClass(name)) {
-                    // Missing Shared definitions must not fall back to a bundled class.
-                    loaded = getParent().loadClass(name);
-                } else {
-                    try {
-                        loaded = ClassLoader.getPlatformClassLoader().loadClass(name);
-                    } catch (ClassNotFoundException e) {
-                        loaded = findClass(name);
-                    }
-                }
-            }
-            if (resolve) {
-                resolveClass(loaded);
-            }
-            return loaded;
-        }
-    }
-
-    @Override
-    public URL getResource(String name) {
-        if (name.startsWith("META-INF/services/")) {
-            return findResource(name);
-        }
-        if (SharedPackages.isSharedResource(name)) {
-            return getParent().getResource(name);
-        }
-        URL platform = ClassLoader.getPlatformClassLoader().getResource(name);
-        return platform == null ? findResource(name) : platform;
-    }
-
-    @Override
-    public Enumeration<URL> getResources(String name) throws IOException {
-        if (name.startsWith("META-INF/services/")) {
-            return findResources(name);
-        }
-        if (SharedPackages.isSharedResource(name)) {
-            return getParent().getResources(name);
-        }
-        var resources = Collections.list(ClassLoader.getPlatformClassLoader().getResources(name));
-        resources.addAll(Collections.list(findResources(name)));
-        return Collections.enumeration(resources);
     }
 }
