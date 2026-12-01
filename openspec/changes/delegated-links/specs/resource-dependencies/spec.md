@@ -172,10 +172,11 @@ router in decision mode SHALL get nothing.
 - **THEN** both answer `200`
 
 ### Requirement: Limits of a granted deployment
-The roles of a deployment's limits SHALL be found as before: by the alias in front of it, or by its own `userRoles`.
-When the caller has none of the roles so found and the deployment is granted, by a key or by a delegated link, the
-limits SHALL be those of the caller's roles in the `userRoles` of the deployment the client called in the request
-that started the chain, or of all the caller's roles when that deployment has no `userRoles` or is not found.
+The roles of a deployment's limits SHALL be found as before, by the alias in front of it or by its own `userRoles`.
+When that leaves the caller none and the deployment is granted, by a key or by a delegated link, the limits SHALL be
+those of the caller's roles in the `userRoles` of the deployment the client called in the request that started the
+chain, an alias without `userRoles` counting as its target, or of all the caller's roles when there are none or
+that deployment is not found.
 
 #### Scenario: Holder with userRoles called directly
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
@@ -197,7 +198,7 @@ that started the chain, or of all the caller's roles when that deployment has no
 #### Scenario: Holder behind an alias without userRoles
 - **WHEN** `app-open`, which has no `userRoles`, targets `linked-app`, the same caller calls `app-open`, and
   `linked-app` calls `hidden-model` with the key it received
-- **THEN** that call answers `429`
+- **THEN** that call answers `200`: `app-open` counts as its target `linked-app`, which admits `default-user` only
 
 #### Scenario: Linked deployment that admits the caller
 - **WHEN** `linked-app` has a delegated link to `limited-model`, which admits `limited-user` only, `limited-user` has
@@ -216,6 +217,29 @@ that started the chain, or of all the caller's roles when that deployment has no
   `linked-app` sends `GET /v1/deployments/hidden-model/limits` with the key it received
 - **THEN** the answer does not carry the `day` token limit of `limited-user`: it shows the limits a call of
   `hidden-model` with that key is checked against
+
+### Requirement: Background response behind a delegated link
+Core SHALL follow to its end a background response that the pass of an alias started, also when the alias was
+reached through a delegated link: a request for a stored response made with the per-request key Core issued to that
+alias's pass SHALL reach the alias. That key SHALL open no other deployment this way, and a key issued to another
+pass SHALL NOT open the alias.
+
+#### Scenario: Background response through a link to a hidden alias
+- **WHEN** `linked-app` sends `POST /openai/v1/responses` with `"model": "hidden-alias"` and `"background": true` with
+  the key it received, and `hidden-alias` has `userRoles: []` and targets `hidden-model`
+- **THEN** the create answers `200`, and when the job ends Core writes the rows of `hidden-alias` and of
+  `hidden-model` as it does for a background response through an alias the caller may call
+
+#### Scenario: Background response through a link to an alias over a router
+- **WHEN** `linked-app` sends the same request with `"model": "tier-front"`, and `r-linked` grants and chooses
+  `hidden-alias`
+- **THEN** the create answers `200`, and when the job ends the rows of `tier-front`, `r-linked`, `hidden-alias` and
+  `hidden-model` are written in the same way
+
+#### Scenario: Stored response of a hidden alias asked for with another key
+- **WHEN** `linked-app` creates a response through `hidden-alias` with `"store": true`, and the same caller then
+  sends `GET /openai/v1/responses/{id}` directly, and `plain-app` sends it with the key it received
+- **THEN** both answer `403`
 
 ### Requirement: Delegated links need no consent
 A delegated link SHALL need no admin consent and SHALL NOT be part of one: the list an approval names, the admin

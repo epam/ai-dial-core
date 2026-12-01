@@ -93,7 +93,8 @@
   the pass was granted has none while the key names the alias in front of the holder; the deployment the client
   called is looked up only when the roles found leave the caller none. `RateLimiterTest`: a granted deployment that
   admits none of the caller's roles takes their roles in the `userRoles` of the deployment the client called, and
-  all of them when that deployment has no `userRoles`, is gone or is not named; a deployment that is not granted, and
+  all of them when that deployment has no `userRoles`, is gone or is not named; an alias without `userRoles` as that
+  deployment gives the roles of its target; a deployment that is not granted, and
   one that admits a role of the caller, keep today's rule; one whose key names an alias that is gone is checked by
   its own `userRoles` and then by the same fallback. `AliasServiceTest`: a granted alias passes the check made when
   its target is resolved by the pass's grant, and a key with `READ` on the alias's url does not open it.
@@ -167,7 +168,7 @@
   resource-dependencies "Limits of a granted deployment": `linkedDeploymentTakesTheRolesOfTheHolderCalledDirectly`
   ("Holder with userRoles called directly"), `linkedDeploymentTakesAllRolesWhenTheHolderHasNoUserRoles` ("Holder
   without userRoles called directly"), `linkedDeploymentTakesTheRolesOfTheAliasTheClientCalled` ("Holder behind an
-  alias"), `linkedDeploymentTakesAllRolesBehindAnAliasWithoutUserRoles` ("Holder behind an alias without
+  alias"), `linkedDeploymentTakesTheRolesOfTheTargetOfAnAliasWithoutUserRoles` ("Holder behind an alias without
   userRoles"), `linkedDeploymentThatAdmitsTheCallerKeepsItsOwnLimits` ("Linked deployment that admits the caller"),
   `keyOfALinkedDeploymentNamesNoAlias` ("Key of a deployment called through a link"),
   `limitsViewOfALinkedDeploymentShowsTheLimitsOfACall` ("Limits view of a linked deployment"). For "Links to routers and
@@ -176,7 +177,12 @@
   does not grant its candidate"), `linkToAToolsetAliasGrantsNothing` ("Toolset alias"). For router-deployment
   "Stored response of a granted candidate": `applicationReadsBackThroughItsLinkToAnAliasOverTheRouter` ("Read back by
   an application through its link to an alias over the router"), `applicationReadsBackThroughItsLinkToTheRouter`
-  ("Read back by an application through its link to the router").
+  ("Read back by an application through its link to the router"). For "Background response behind a delegated
+  link": `backgroundResponseThroughALinkToAHiddenAliasEndsAsUsual` ("Background response through a link to a hidden
+  alias"), `backgroundResponseThroughALinkToAnAliasOverARouterEndsAsUsual` ("Background response through a link to
+  an alias over a router"), `storedResponseOfAHiddenAliasStaysClosedToAnotherKey` ("Stored response of a hidden
+  alias asked for with another key"); each background case compares the rows with those of the same request
+  through an alias the caller may call.
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, a link to a router included, and not for a router in decision mode, a holder that is gone, a holder
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
@@ -186,7 +192,10 @@
 - [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D5): set in
   `DeploymentService.findCallableDeployment` and for the two views (`DeploymentController.getDeploymentInfo`,
   `LimitController`), not inside `DeploymentService.findDeployment`; in `ResponseItemController.loadMapping` the
-  holder's link to the stored name (D8); the limits lookup of D7 for `LimitController`.
+  holder's link to the stored name (D8) and the grant of the alias whose pass the request's key was issued to
+  (D12); the limits lookup of D7 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
+  the key names as its holder, and not for a model or an application so named, a name a config route has, or a
+  mapping of another deployment.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
   `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest` with `--tests`.
 

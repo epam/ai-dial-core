@@ -56,11 +56,13 @@ served hop by hop, not only the chain above.
 - The limits of a deployment are found as today, by the alias in front of it or by its own `userRoles`. A granted
   deployment that admits none of the caller's roles this way, such as a hidden model or the target of a hidden
   alias, takes the caller's roles in the `userRoles` of the deployment the client called in the request that started
-  the chain, which every per-request key names; all the caller's roles count when that deployment has no
-  `userRoles`.
+  the chain, which every per-request key names. An alias without `userRoles` counts as its target there, and all
+  the caller's roles count when there are no `userRoles` to read.
 - The requests for a stored response (read, cancel, delete) that a granted candidate created in the router's pass are
   served when a call of the alias or router the response was created through would pass for that request, by the
   caller's roles or by a delegated link, as long as the router still has the link.
+- Core follows a background response that the pass of a linked alias started to its end: the request Core makes
+  with the key it issued to that pass reaches the alias, so the job's rows carry the result and its usage.
 - A delegated link needs no admin consent and is not part of one. An admin's write that leaves an application with
   links only withdraws its approval.
 - Unchanged: a router and an application without delegated links; the entries of an application that are not
@@ -80,9 +82,6 @@ Out of scope, each a later change if wanted:
   it was called by, as today.
 - The routes and MCP resources of a linked application, a sign-in to a linked deployment, and the single-item views
   of a linked deployment under `/openai/`: they keep checking the caller's own roles.
-- Core's own poll of a background response that a holder started through its link to a hidden alias: it is
-  refused, so the job's rows carry no result and no usage, while the holder's own requests for the response are
-  served.
 - A folder as the target of a delegated link, and a name pattern.
 - `execute` as a right of its own: `read` stands for it in a delegated link, as `READ` does in the key since
   alias-grant-as-shared-resource.
@@ -106,8 +105,8 @@ None.
 ### Modified Capabilities
 
 - `resource-dependencies`: ADDED "Delegated links" (the `delegate` field and who may hold it), "Delegated links of an
-  application", "Links to routers and aliases", "Call through a delegated link", "Limits of a granted deployment"
-  and "Delegated links need no consent"; MODIFIED "Resource dependencies in an application" (the field joins the
+  application", "Links to routers and aliases", "Call through a delegated link", "Limits of a granted deployment",
+  "Background response behind a delegated link" and "Delegated links need no consent"; MODIFIED "Resource dependencies in an application" (the field joins the
   entry, and only a delegated link gives access of its own).
 - `router-deployment`: ADDED "Granted candidates", "Delegated links of a router", "Delegated links of a proxy
   router", "Grant of a candidate in the per-request key", "Limits of a granted candidate" and "Stored response of a

@@ -199,9 +199,9 @@ same roles.
 - **THEN** the answer is `200`: the roles are those `r-default` admits
 
 #### Scenario: Alias without userRoles in front of the router
-- **WHEN** `plain-front`, which has no `userRoles`, targets `routers/r-grant`, the same caller calls it, and `r-grant`
-  grants and chooses `hidden-alias`, which targets `hidden-model`
-- **THEN** the answer is `429`
+- **WHEN** `plain-front`, which has no `userRoles`, targets `routers/r-grant`, which has none either, the same caller
+  calls it, and `r-grant` grants and chooses `hidden-alias`, which targets `hidden-model`
+- **THEN** the answer is `429`: all the caller's roles count
 
 #### Scenario: Model behind an alias without userRoles
 - **WHEN** the same caller calls `plain-front`, and `r-grant` grants and chooses `hidden-model`
