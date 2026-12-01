@@ -14,12 +14,6 @@ delegated link they SHALL instead be those of router-deployment "Limits of a gra
 - **THEN** the limit of `limited-user` does not apply: a call of `plain-alias-v1` after the limit is used up answers
   `200`
 
-#### Scenario: Limits through an alias without userRoles
-- **WHEN** a caller has the roles `power-user` and `limited-user`, `limited-user` has a `day` token limit for
-  `gpt-4-internal`, whose `userRoles` are `power-user`, and `inherited-alias`, which targets it, has no `userRoles`
-- **THEN** the limit of `limited-user` does not apply: a call of `inherited-alias` after the limit is used up answers
-  `200`
-
 ### Requirement: Alias name in the per-request key
 The per-request key of the target pass SHALL record the name of the alias as `aliasName`, except for an alias
 behind a delegated link. A key that the grant of the target goes on to, for an interceptor in front of the target or
@@ -44,8 +38,8 @@ for, as it is when the target pass runs.
 #### Scenario: Alias name past a granted candidate
 - **WHEN** `front`, which has `userRoles`, targets `routers/r-hidden`, and `r-hidden` grants and chooses
   `hidden-alias`, which targets `hidden-model`
-- **THEN** the per-request key `hidden-model` receives has `grantedDeployment` `models/platform/hidden-model` and
-  `aliasName` `front`, not `hidden-alias`
+- **THEN** the per-request key `hidden-model` receives has `READ` on `models/platform/hidden-model` and `aliasName`
+  `front`, not `hidden-alias`
 
 ### Requirement: Alias to a router
 A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the

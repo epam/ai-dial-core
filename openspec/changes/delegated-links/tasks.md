@@ -61,8 +61,8 @@
   `keyHandedOnByGrantedCandidateDoesNotCarryTheGrant` ("Key handed on by a granted candidate"),
   `fallbackCandidateKeyHoldsNoGrant` ("Fallback to a candidate the router does not grant"),
   `decideKeysHoldNoCandidateGrant` ("Decide request key holds no candidate's grant", the first key and a re-decide
-  key; behind `front` the key still holds the grant of the router, so the case asserts the `403`, not an empty
-  `grantedDeployment`). `aliasOverRouterAfterGlobalInterceptor` keeps "No alias name past a router's decision".
+  key; behind `front` the key still holds the grant of the router, so the case asserts the `403`, not a key
+  without entries). `aliasOverRouterAfterGlobalInterceptor` keeps "No alias name past a router's decision".
 - [ ] 3.3 `RouterDecisionApiTest` for "Limits of a granted candidate": `grantedModelTakesTheLimitsOfTheCallingAlias`
   ("Roles of the alias in front of the router" and deployment-aliases "Chosen deployment the router grants"),
   `grantedAliasPassesTheCallingAliasOn` ("Roles passed on by a granted alias" and deployment-aliases "Alias name past
@@ -117,7 +117,7 @@
   `private-model`, the interceptor `i2` and `hidden-int` behind it; roles `default-user` and `limited-user` with a
   `day` token limit for `hidden-model`.
 - [ ] 5.2 New `DelegatedLinkApiTest` for "Call through a delegated link", each case calling Core with the key the
-  application received, as `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheGrant` does:
+  application received, as `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheLending` does:
   `applicationCallsAHiddenModel` ("Application calls a hidden model"), `applicationNamesTheModelInTheBody` ("Model
   named in the body"), `applicationCallsAHiddenAlias` ("Hidden alias"),
   `applicationCallsADeploymentClosedToPerRequestKeys` ("Deployment closed to per-request keys"),

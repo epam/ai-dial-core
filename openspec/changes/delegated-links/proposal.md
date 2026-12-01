@@ -38,9 +38,8 @@ or calls for that request.
   caller's roles.
 - A granted deployment that is an alias grants its own target, as on any call. So a chain of an alias, a router, a
   second alias and a model can be served with only the first alias open to callers.
-- The per-request key Core mints while it serves a granted deployment holds the right to call it
-  (`grantedDeployment` and `READ` on its url), so the interceptors in front of it and calls back for it are
-  accepted. **Behaviour change**: today no key holds the grant of a deployment a router chose or an application
+- The per-request key Core mints while it serves a granted deployment holds the right to call it (`READ` on its url
+  in `perRequestSharedResources`), so the interceptors in front of it and calls back for it are accepted. **Behaviour change**: today no key holds the grant of a deployment a router chose or an application
   called; only the key an alias mints for its own target holds a grant. The grant does not let its holder call
   another deployment, and the decide request key does not get it.
 - The limits of a granted deployment come from the caller's roles in the `userRoles` of the alias the holder was
@@ -103,11 +102,10 @@ None.
   (`ResponseItemController`) and the admin and user consent (`AdminConsentService`, `ConsentService`,
   `ResolveResourceDependenciesFn`). Two new config fields, `resourceDependencies` of a router and `delegate` of an
   entry; no setting.
-- Records: the per-request key of a granted deployment gains `grantedDeployment`, a `perRequestSharedResources` entry
-  and, behind an alias with `userRoles`, `aliasName`; the key of a granted alias's target may have no `aliasName`. The
-  fields exist already: the entry and `aliasName` since alias-grant-as-shared-resource, `grantedDeployment` since
-  alias-granted-deployment. A stored router may hold `resourceDependencies`, and a stored platform application an
-  entry with `delegate`.
+- Records: the per-request key of a granted deployment gains a `perRequestSharedResources` entry and, behind an alias
+  with `userRoles`, `aliasName`; the key of a granted alias's target may have no `aliasName`. Both exist since
+  alias-grant-as-shared-resource. A stored router may hold `resourceDependencies`, and a stored platform application
+  an entry with `delegate`.
 - Motivation: "Delegated link v1 — the alias cut" (10 Nov 2026), which makes the alias the first delegated link and
   names the router as the next holder (section 5, "The Auto Router instance — the same link, one generalization"),
   and issue #2361, open item "Three-hop lend spike (router workstream)". alias-grant-as-shared-resource took the
@@ -117,14 +115,13 @@ None.
   chooses or calls against its links; only that one deployment in the key; each hop granting by its own
   declaration; a link to an alias, which an alias's own `target` still may not name; and the url that addresses a
   config alias in a link, `aliases/platform/<name>`. It leaves out: folder targets and links created by users, which
-  that document also keeps out of its first version; `execute` and the separate lend set, for which Core already
-  has `READ` and `grantedDeployment`; and refusing a deployment outside the links that the caller may call anyway.
+  that document also keeps out of its first version; `execute` and the separate lend set, for which Core has `READ`
+  in `perRequestSharedResources`; and refusing a deployment outside the links that the caller may call anyway.
   It differs in one point: a decision router does not call Core back for the chosen deployment, so Core applies
   the links when it serves the candidate.
 - Supersedes: alias-router-target decision 9, in what a chosen deployment is checked against when the router grants
-  it (the alias's own grant still stops at the decision); alias-grant-as-shared-resource D7, in which alias a granted
-  alias's key names; alias-granted-deployment D1, in who writes `grantedDeployment` (a pass that serves a granted
-  deployment does too) and in what the grant check reads (the pass's own grant next to the key's field).
-- Dependencies: alias-granted-deployment (`grantedDeployment` in the key), not merged yet; this change is written on
-  top of it. alias-open-without-user-roles is independent: it changes what an alias without `userRoles` means, not
-  what a granted alias does.
+  it (the alias's own grant still stops at the decision); alias-grant-as-shared-resource D2, in what the grant check
+  reads (the pass's own grant and the links of the key's holder, next to the key's entry), and D7, in which alias a
+  granted alias's key names.
+- Dependencies: none open. alias-open-without-user-roles is independent: it changes what an alias without
+  `userRoles` means, not what a granted alias does.

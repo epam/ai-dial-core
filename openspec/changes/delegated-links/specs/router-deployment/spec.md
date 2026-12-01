@@ -119,14 +119,14 @@ in decision mode SHALL grant its candidates only: a decide request key SHALL get
 ### Requirement: Grant of a candidate in the per-request key
 The per-request key Core sends to a granted candidate's origin, or to its interceptors, SHALL hold the right to call
 the candidate, as deployment-aliases "Grant of the target in the per-request key" states it for an alias's target:
-its url in `grantedDeployment`, with `READ` on it. The grant SHALL go on to calls back for the candidate and to no
+`READ` on its url in `perRequestSharedResources`. The grant SHALL go on to calls back for the candidate and to no
 other deployment. A granted alias's key for its target pass SHALL hold the target's grant instead. A decide request
 key SHALL hold no candidate's grant.
 
 #### Scenario: Grant in the key of a granted model
 - **WHEN** `r-grant` grants and chooses the config model `hidden-model`
-- **THEN** the per-request key the model's origin receives has `grantedDeployment` `models/platform/hidden-model` and
-  `perRequestSharedResources` `{"models/platform/hidden-model": {"permissions": ["READ"]}}`
+- **THEN** the per-request key the model's origin receives has `perRequestSharedResources`
+  `{"models/platform/hidden-model": {"permissions": ["READ"]}}`
 
 #### Scenario: Interceptor in front of a granted candidate
 - **WHEN** `hidden-int` has `userRoles: []` and `interceptors: ["i2"]`, and a router grants and chooses it
@@ -146,7 +146,7 @@ key SHALL hold no candidate's grant.
 #### Scenario: Fallback to a candidate the router does not grant
 - **WHEN** `r-grant` answers `{"candidates": ["hidden-model", "gpt-4"]}`, the upstream of `hidden-model` answers
   `503`, and the caller may call `gpt-4`, which the router does not grant
-- **THEN** `gpt-4` serves the request, and the per-request key it receives has no `grantedDeployment`
+- **THEN** `gpt-4` serves the request, and the per-request key it receives holds no `READ` on a deployment's url
 
 #### Scenario: Decide request key holds no candidate's grant
 - **WHEN** the router, on receiving the decide request, or a second one after a granted candidate failed, calls
@@ -180,8 +180,8 @@ candidate is served SHALL carry that alias's name as `aliasName`, or none.
 #### Scenario: Alias without userRoles in front of the router
 - **WHEN** `plain-front`, which has no `userRoles`, targets `routers/r-grant`, the same caller calls it, and `r-grant`
   grants and chooses `hidden-alias`, which targets `hidden-model`
-- **THEN** the answer is `429`, and the key `hidden-model` receives has `grantedDeployment`
-  `models/platform/hidden-model` and no `aliasName`
+- **THEN** the answer is `429`, and the key `hidden-model` receives has `READ` on `models/platform/hidden-model` and
+  no `aliasName`
 
 #### Scenario: Model behind an alias without userRoles
 - **WHEN** the same caller calls `plain-front`, and `r-grant` grants and chooses `hidden-model`
