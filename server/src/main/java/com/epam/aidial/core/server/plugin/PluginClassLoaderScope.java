@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.plugin;
 
 /** Restores the calling thread's loader on synchronous return, including nested plugin calls. */
-public final class PluginClassLoaderScope implements AutoCloseable {
+final class PluginClassLoaderScope implements AutoCloseable {
 
     private final Thread thread;
     private final ClassLoader previous;
@@ -12,7 +12,7 @@ public final class PluginClassLoaderScope implements AutoCloseable {
         thread.setContextClassLoader(loader);
     }
 
-    public static PluginClassLoaderScope enter(ClassLoader loader) {
+    static PluginClassLoaderScope enter(ClassLoader loader) {
         return new PluginClassLoaderScope(loader);
     }
 
