@@ -14,15 +14,17 @@
   link in an application of the public bucket"), `entryWithoutDelegateReadAsBefore` ("Entry without the field"),
   `platformApplicationKeepsItsDelegatedLink` ("Platform application"), `delegatedLinkInAUserApplicationRefused`
   ("Application of a user"), `platformApplicationLinkThatBreaksTheRulesRefused` ("Link that breaks the entry rules"),
-  `requestAndLinkInOneSection` ("Request and link in one section"). `ResolveResourceDependenciesFnTest`:
-  `brokenLinkOfAConfigFileApplicationAddsNothing` ("Link of a config-file application that breaks the entry rules").
-  `ResourceDependencyValidatorTest`: the rules by bucket.
+  `requestAndLinkInOneSection` ("Request and link in one section"), `entryShapeWithDelegateStoredAndReturned`
+  (MODIFIED "Resource dependencies in an application"). `ResolveResourceDependenciesFnTest`: a delegated link is
+  not resolved as a request. `ResourceDependencyValidatorTest`: the rules by bucket, `required` on a link refused.
 - [ ] 1.4 `ResourceDependencyConsentApiTest`: `approvalNamesOnlyTheRequests` ("Approval of an application with a
-  request and a link"), `applicationWithLinksOnlyNeedsNoApproval` ("Application with links only").
+  request and a link"), `applicationWithLinksOnlyNeedsNoApproval` ("Application with links only"),
+  `approvalWithdrawnWhenOnlyLinksAreLeft` ("Requests removed while a link stays").
 - [ ] 1.5 The checks of a router's entries in `ConfigPostProcessor.validateRouterInvariants` (D9); the rules of an
   application's links by its bucket in `ResourceDependencyValidator` and its callers (D2, D9); one view of an
-  application's entries without the links for `AdminConsentService`, `ConsentService` and
-  `ResolveResourceDependenciesFn` (D10).
+  application's entries without the links for `AdminConsentService`, `ConsentService`,
+  `ResolveResourceDependenciesFn` and the `declaresDependencies` of `ApplicationService` and
+  `ExternalServiceService` (D10).
 - [ ] 1.6 Run `./gradlew checkstyleMain checkstyleTest` and `ConfigPostProcessorTest`, `ResourceDependencyApiTest`,
   `ResourceDependencyValidatorTest`, `ResourceDependencyConsentApiTest`, `ResolveResourceDependenciesFnTest` and the
   class of the platform router case with `--tests`.
@@ -50,7 +52,8 @@
   deployments POST), `grantedHiddenModelServedByTheBodyModel` ("Model named in the body"),
   `grantedEmbeddingModelServed` ("Embeddings"), `candidateWithoutALinkStillForbidden` ("Candidate the router does not
   grant"), `fallbackPastGrantedCandidateStillForbidden` ("Fallback past a granted candidate"),
-  `grantedHiddenAliasServesItsTarget` ("Hidden alias over a hidden model"), `grantedAliasWithoutUserRolesServed`
+  `grantedHiddenAliasServesItsTarget` ("Hidden alias over a hidden model"), `grantedStoredAliasServed` ("Stored
+  alias", the alias stored through the API in the test), `grantedAliasWithoutUserRolesServed`
   ("Granted alias without userRoles"), `onlyTheFirstNameOfTheChainIsOpen` ("Only the first name of a chain is open"),
   `grantedCandidateClosedToPerRequestKeysServed` ("Candidate closed to per-request keys"),
   `steeredChoiceAmongTheLinksServed` ("Choice the caller steered"), `tokenCountThroughTheChain` ("Token count through
@@ -108,33 +111,42 @@
 - [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` with
   `--tests`.
 
-## 5. Grant at a call back
+## 5. Grant at a holder's request
 
 - [ ] 5.1 Fixture `dial-config/delegated-links.json`: config applications `linked-app` (admits `default-user`, links
-  to `hidden-model`, `hidden-alias`, `closed-model` and `hidden-int`) and `plain-app` (no links); the alias
-  `app-front` over `linked-app` (admits `default-user` only); the router `r-proxy` in proxy mode with a link to
-  `hidden-model`; `hidden-model` (chat completions, Responses and Messages), `hidden-alias`, `closed-model`,
-  `private-model`, the interceptor `i2` and `hidden-int` behind it; roles `default-user` and `limited-user` with a
-  `day` token limit for `hidden-model`.
+  to `hidden-model`, `hidden-alias`, `closed-model` and `hidden-int`), `plain-app` (no links), `guarded-app`
+  (`interceptors: ["i1"]`, a link to `hidden-model`), `broken-app` (a link to `hidden-model` with
+  `access: ["read", "write"]`) and `shared-name` (a link to `hidden-model`), with a route `shared-name`; the alias
+  `app-front` over `linked-app` (admits `default-user` only); the routers `r-proxy` in proxy mode with a link to
+  `hidden-model` and `r-open` in decision mode without links; `hidden-model` (chat completions, Responses and
+  Messages), `hidden-alias`, `closed-model`, `private-model`, the interceptors `i1` and `i2` and `hidden-int` behind
+  `i2`; roles `default-user` and `limited-user` with a `day` token limit for `hidden-model`.
 - [ ] 5.2 New `DelegatedLinkApiTest` for "Call through a delegated link", each case calling Core with the key the
   application received, as `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheLending` does:
   `applicationCallsAHiddenModel` ("Application calls a hidden model"), `applicationNamesTheModelInTheBody` ("Model
-  named in the body"), `applicationCallsAHiddenAlias` ("Hidden alias"),
-  `applicationCallsADeploymentClosedToPerRequestKeys` ("Deployment closed to per-request keys"),
-  `deploymentWithoutALinkStillForbidden` ("Deployment without a link"), `keyOfAnotherApplicationGetsNothing` ("Key of
-  another application"), `keyHandedDownGetsNothing` ("Key handed down"),
+  named in the body"), `applicationAsksAboutALinkedDeployment` ("Request about a linked deployment"),
+  `applicationCallsAHiddenAlias` ("Hidden alias"), `applicationCallsADeploymentClosedToPerRequestKeys` ("Deployment
+  closed to per-request keys"), `deploymentWithoutALinkStillForbidden` ("Deployment without a link"),
+  `candidateOfARouterTheApplicationCallsIsNotGranted` ("Candidate of a router the application calls"),
+  `keyOfAnotherApplicationGetsNothing` ("Key of another application"), `keyHandedDownGetsNothing` ("Key handed
+  down"), `holderBehindItsOwnInterceptor` ("Holder behind its own interceptor"),
+  `routeWithTheNameOfAHolderSwitchesItsLinksOff` ("Route with the name of a holder"),
   `interceptorOfLinkedDeploymentCallsBack` ("Interceptor in front of the linked deployment"),
   `removedLinkStopsGranting` ("Link removed", on a platform application),
-  `applicationReadsBackItsStoredResponse` ("Stored response read back by the application").
+  `applicationReadsBackItsStoredResponse` ("Stored response read back by the application"),
+  `brokenLinkOfAConfigFileApplicationGrantsNothing` (resource-dependencies "Link of a config-file application that
+  breaks the entry rules"). One more case without a scenario: an application called on its MCP endpoint calls a
+  linked deployment with the key it received.
 - [ ] 5.3 `DelegatedLinkApiTest` for router-deployment "Delegated links of a proxy router":
   `proxyRouterCallsAHiddenModel` ("Proxy router calls a hidden model"),
   `proxyRouterWithoutALinkStillForbidden` ("Proxy router calls a deployment it has no link to"). For "Limits of a
   deployment called through a delegated link": `linkedDeploymentTakesAllRolesWhenTheHolderIsCalledDirectly` ("Holder
   called directly"), `linkedDeploymentTakesTheRolesOfTheAliasInFrontOfTheHolder` ("Holder behind an alias").
-- [ ] 5.4 `DeploymentServiceGrantTest`: `isGranted` by the links of the key's holder for an application and a proxy
-  router, and not for a router in decision mode, a holder that is gone, or a key without a holder.
-- [ ] 5.5 `DeploymentService.isGranted`: the links of the deployment the key was issued to (D5), with the calling
-  alias of D7 for such a call.
+- [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
+  proxy router, and not for a router in decision mode, a holder that is gone, a holder whose name a route has, a key
+  without a holder, an entry that breaks the link rules, or a pass that has a decision.
+- [ ] 5.5 `DeploymentService.findDeployment`: the pass's grant by the links of the deployment the key was issued to
+  (D5), with the calling alias of D7 for such a request.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
   `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest` with `--tests`.
 

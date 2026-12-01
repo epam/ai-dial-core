@@ -46,6 +46,11 @@ checked as before.
 - **THEN** `hidden-model` serves the request, the key it receives has `executionPath`
   `["r-grant", "hidden-alias", "hidden-model"]`, and the same caller gets `403` from `hidden-alias` directly
 
+#### Scenario: Stored alias
+- **WHEN** `r-grant` has a delegated link to `aliases/public/hidden-v1`, a stored alias with `userRoles: []` that
+  targets `hidden-model`, and answers `{"candidates": ["aliases/public/hidden-v1"]}`
+- **THEN** `hidden-model` serves the request, and the same caller gets `403` from `aliases/public/hidden-v1` directly
+
 #### Scenario: Only the first name of a chain is open
 - **WHEN** the alias `front` with `userRoles: ["default-user"]` targets `routers/r-hidden`, `r-hidden` has
   `userRoles: []` and a delegated link to `aliases/platform/hidden-alias` and answers
@@ -71,14 +76,15 @@ checked as before.
 
 ### Requirement: Delegated links of a router
 A router MAY declare `resourceDependencies` (`resource_dependencies`): entries of the resource-dependencies shape
-with `delegate: true`, `read` as the only access and a `target.url` of a config model, application or alias
-(`<models|applications|aliases>/platform/<name>`) or a stored alias (`aliases/public/<name>`). Core SHALL reject,
-with `Invalid resource dependencies`, a router with another entry, and SHALL NOT check that a target exists.
+with `delegate: true`, `read` as the only access, no `required`, and as `target.url` the encoded url of a config
+model, application or alias (`<models|applications|aliases>/platform/<name>`) or of a stored alias
+(`aliases/public/<name>`). Core SHALL reject, with `Invalid resource dependencies`, a router with another entry, and
+SHALL NOT check that a target exists.
 
 #### Scenario: Entry that is not a delegated link
 - **WHEN** the config declares `routers.r1` with `mode: decision` and an entry of `resourceDependencies` without
-  `delegate`, with `delegate: false`, with `access: ["read", "write"]`, without `linkId`, with a `linkId` another
-  entry has, with a `kind` other than `dial.resourceLink`, or a `null` entry
+  `delegate`, with `delegate: false`, with `access: ["read", "write"]`, with `required: true`, without `linkId`, with
+  a `linkId` another entry has, with a `kind` other than `dial.resourceLink`, or a `null` entry
 - **THEN** each config is rejected with a message containing `Invalid resource dependencies`
 
 #### Scenario: Target a router may not link

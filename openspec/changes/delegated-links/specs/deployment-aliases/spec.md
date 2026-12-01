@@ -6,7 +6,8 @@
 The limits of the target pass of an alias call SHALL be those of the caller's roles that are in the alias's
 `userRoles`. For an alias without `userRoles` they SHALL be those a direct call of the target has: the caller's roles
 in the target's `userRoles`, or all the caller's roles when the target has none. For an alias reached through a
-delegated link they SHALL instead be those of router-deployment "Limits of a granted candidate".
+delegated link they SHALL instead be those of a granted deployment, which router-deployment and
+resource-dependencies state.
 
 #### Scenario: Limit of a role the alias does not admit
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
