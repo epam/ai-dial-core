@@ -252,6 +252,13 @@ other rules SHALL apply unchanged.
   sends `GET /openai/v1/responses/{id}`, both with the key it received
 - **THEN** both answer `200`, and the answer to the `GET` has `"model": "r-linked"`
 
+#### Scenario: Decide request key does not open a stored response
+- **WHEN** `router-app` created a response through `r-linked` as above, then calls `r-linked` again, and the router,
+  on receiving the decide request, sends `GET /openai/v1/responses/{id}` for that response with the decide
+  request's `API-KEY`
+- **THEN** Core answers that request `403`: the key holds the grant of `r-linked`, and the caller may not call
+  `r-linked`
+
 #### Scenario: Read back behind a global interceptor
 - **WHEN** the config declares `globalInterceptors: ["i1"]`, a client creates a response through a router that grants
   and chooses a hidden model, and then sends `GET /openai/v1/responses/{id}`

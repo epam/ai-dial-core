@@ -40,7 +40,8 @@ example.
    they are the caller's roles in the `userRoles` of the deployment the client called first.
 5. A router answers under the name it was called by, as today.
 6. A stored response of a granted candidate opens when a call of the name it was created through would pass now.
-   Core's own poll of a background response reaches a linked alias with the key of that alias's pass.
+   Core's own poll of a background response is the exception: it reaches the alias that started it with the key
+   of that alias's pass.
 
 ### Example
 
@@ -133,7 +134,8 @@ with the key it received.
   holder's link granted the router.
 - A router, or an alias over a router, named as a candidate (`502`), with or without a link to it.
 - The alias name in a per-request key and the name in an answer.
-- The user's consent; budgets, cost and the call chain; the analytics rows.
+- The user's consent; budgets, cost and the call chain; the analytics rows, except those of a background
+  response that Core now follows to its end.
 - Who may call an alias or a model directly.
 
 ### Out of scope, each a later change if wanted
@@ -181,8 +183,9 @@ None.
     candidate in the per-request key", "Limits of a granted candidate", "Stored response of a granted candidate".
   - MODIFIED: "Chosen deployment served as if called directly".
 - `deployment-aliases`
-  - MODIFIED: "Alias to a router", "Limits of a call through an alias", and "Alias name in the per-request key" (its
-    rule is unchanged; a scenario shows the name behind a delegated link).
+  - MODIFIED: "Alias to a router", "Limits of a call through an alias", and "Alias name in the per-request key"
+    (what the key records is unchanged; its last sentence now points to the limits requirement, and a scenario
+    shows the name behind a delegated link).
   - MODIFIED: "Calling an alias", "Who may call a stored alias", "Who may use an alias" and "Granted access is for
     the target pass only" name the exceptions this change adds: an alias behind a delegated link, and Core's own
     request for a stored response.
@@ -226,7 +229,7 @@ None.
 - **It differs in one point**: a decision router does not call Core back for the chosen deployment, so Core applies
   the links when it serves the candidate.
 - **Supersedes**:
-  - alias-router-target decision 9, in what a chosen deployment is checked against when the router grants it (the
+  - alias-router-target D9 (its decision 9), in what a chosen deployment is checked against when the router grants it (the
     alias's own grant still stops at the decision);
   - alias-grant-as-shared-resource D2, in what the grant check reads (the pass's own grant, next to the key's
     entry);

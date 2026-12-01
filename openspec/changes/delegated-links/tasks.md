@@ -23,7 +23,8 @@
   rules").
 - [ ] 1.4 `ResourceDependencyConsentApiTest`: `approvalNamesOnlyTheRequests` ("Approval of an application with a
   request and a link"), `applicationWithLinksOnlyNeedsNoApproval` ("Application with links only"),
-  `approvalWithdrawnWhenOnlyLinksAreLeft` ("Requests removed while a link stays").
+  `approvalWithdrawnWhenOnlyLinksAreLeft` ("Requests removed while a link stays"),
+  `userConsentDocumentLeavesTheLinksOut` ("User consent document").
 - [ ] 1.5 The checks of a router's entries in `ConfigPostProcessor.validateRouterInvariants` (D10); the rules of an
   application's links by its bucket in `ResourceDependencyValidator` and its callers (D3, D10); one view of an
   application's entries without the links for `AdminConsentService`, `ConsentService`,
@@ -184,7 +185,9 @@
   "Stored response of a granted candidate": `applicationReadsBackThroughItsLinkToAnAliasOverTheRouter` ("Read back by
   an application through its link to an alias over the router"), `applicationReadsBackThroughItsLinkToTheRouter`
   ("Read back by an application through its link to the router", with `router-app`, so that only the link to the
-  router can open the response). For "Background response behind a delegated
+  router can open the response), `decideKeyDoesNotOpenAStoredResponse` ("Decide request key does not open a stored
+  response": the router calls Core with the decide request's key, as `decideKeysHoldNoCandidateGrant` does). For
+  "Background response behind a delegated
   link": `backgroundResponseThroughALinkToAHiddenAliasEndsAsUsual` ("Background response through a link to a hidden
   alias"), `backgroundResponseThroughALinkToAnAliasOverARouterEndsAsUsual` ("Background response through a link to
   an alias over a router"), `storedResponseOfAHiddenAliasStaysClosedToAnotherKey` ("Stored response of a hidden

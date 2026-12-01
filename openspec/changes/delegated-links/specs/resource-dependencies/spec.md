@@ -88,13 +88,14 @@ it answers under the alias's name. A link to an alias of type `toolset` SHALL gr
 
 #### Scenario: Toolset alias
 - **WHEN** `linked-app` has a delegated link to `aliases/platform/tools-alias`, an alias of type `toolset` with
-  `userRoles: []`, and posts to `/v1/toolset/tools-alias/mcp` with the key it received
-- **THEN** that request answers `403`
+  `userRoles: []`, and sends `GET /v1/deployments/tools-alias` and `GET /v1/deployments/tools-alias/limits` with the
+  key it received
+- **THEN** both answer `403`: a link covers these requests, and this link grants nothing
 
 ### Requirement: Call through a delegated link
 When an application or a proxy-mode router uses the per-request key it received for a deployment it has a delegated
-link to, Core SHALL serve that deployment as a granted candidate of router-deployment. This SHALL hold for a call,
-a feature request, a request for a stored response it created, and its description, limits and usage under
+link to, Core SHALL serve it as a granted candidate of router-deployment. This SHALL hold for a call other than
+an MCP request, a feature request, a request for a stored response it created, and its description, limits and usage under
 `/v1/deployments/<name>`, and for that deployment only. A key of another deployment, of a route or of
 a router in decision mode SHALL get nothing.
 
@@ -110,9 +111,9 @@ a router in decision mode SHALL get nothing.
 - **THEN** that call answers `200`
 
 #### Scenario: Request about a linked deployment
-- **WHEN** `linked-app` sends `GET /v1/deployments/hidden-model` and `GET /v1/deployments/hidden-model/limits` with the
-  key it received, and then `GET /openai/deployments/hidden-model`
-- **THEN** the first two answer `200`, where the same caller gets `403` for each directly, and the third answers
+- **WHEN** `linked-app` sends `GET /v1/deployments/hidden-model`, `GET /v1/deployments/hidden-model/limits` and
+  `GET /v1/deployments/hidden-model/usage` with the key it received, and then `GET /openai/deployments/hidden-model`
+- **THEN** the first three answer `200`, where the same caller gets `403` for each directly, and the last answers
   `403`, as today
 
 #### Scenario: Hidden alias
@@ -219,10 +220,10 @@ that deployment is not found.
   `app-front` and no `aliasName`
 
 #### Scenario: Limits view of a linked deployment
-- **WHEN** the caller with `default-user` and `limited-user` calls `linked-app`, which admits `default-user` only, and
-  `linked-app` sends `GET /v1/deployments/hidden-model/limits` with the key it received
-- **THEN** the answer does not carry the `day` token limit of `limited-user`: it shows the limits a call of
-  `hidden-model` with that key is checked against
+- **WHEN** the caller with `default-user` and `limited-user` calls `app-both`, which admits both roles and targets
+  `linked-app`, and `linked-app` sends `GET /v1/deployments/hidden-model/limits` with the key it received
+- **THEN** the answer carries the `day` token limit of `limited-user`: it shows the limits a call of `hidden-model`
+  with that key is checked against
 
 ### Requirement: Background response behind a delegated link
 Core SHALL follow to its end a background response that a pass of an alias started, also when the alias was
@@ -273,6 +274,13 @@ that removes the list does.
 - **WHEN** an admin approves the platform application `linked-plt`, which declares `files/public/policies/` with
   `read` and a delegated link, then writes it with the link only, and then with both entries again
 - **THEN** `GET /v1/admin-consent/linked-plt` answers `{"consented": false}` after each of the two writes
+
+#### Scenario: User consent document
+- **WHEN** a user reads `GET /v1/consent/<id>` of a platform application that declares `skills/{current-user}/` and
+  a delegated link to `models/platform/hidden-model`, and of one that declares only that link and sets no
+  `consentRequired`
+- **THEN** the document of the first lists `skills/{current-user}/` only, and the answer for the second is accepted,
+  as for an application that declares nothing
 
 ## MODIFIED Requirements
 
