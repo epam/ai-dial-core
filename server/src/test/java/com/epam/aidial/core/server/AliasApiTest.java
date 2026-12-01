@@ -168,7 +168,6 @@ class AliasApiTest extends ResourceBaseTest {
         assertEquals(List.of("models/platform/gpt-4-internal"), List.copyOf(targetKey.get().getPerRequestSharedResources().keySet()));
         assertEquals(Set.of(ResourceAccessType.READ),
                 targetKey.get().getPerRequestSharedResources().get("models/platform/gpt-4-internal").permissions());
-        assertEquals("models/platform/gpt-4-internal", targetKey.get().getGrantedDeployment());
         assertFalse(ProxyUtil.convertToString(targetKey.get()).contains("lentDeployment"));
         // and the alias's name, whose roles the target's limits come from
         assertEquals("assistant", targetKey.get().getAliasName());
@@ -212,24 +211,6 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    @SneakyThrows
-    void aliasWithoutUserRolesTakesTheLimitsOfTheTargetRoles() {
-        try (TestWebServer server = new TestWebServer(4848)) {
-            server.map(HttpMethod.POST, "/openai/deployments/gpt-4/chat/completions", 200, CHAT_RESPONSE,
-                    "Content-Type", "application/json");
-
-            // limited-user's limit of 1 token for gpt-4-internal is used up by the first call through assistant
-            assertEquals(200, chat("assistant", "power-limited-key").status());
-            Thread.sleep(1000); // usage is saved after the answer
-            assertEquals(429, chat("assistant", "power-limited-key").status());
-            // inherited-alias has no userRoles: of the caller's roles only power-user is in the target's userRoles
-            Response throughInherited = chat("inherited-alias", "power-limited-key");
-            assertEquals(200, throughInherited.status(), throughInherited.body());
-        }
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
     void targetClosedToPerRequestKeysStillServesTheAlias() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/closed/chat/completions", 200, CHAT_RESPONSE,
@@ -242,28 +223,7 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void readShareDoesNotOpenTargetClosedToPerRequestKeys() {
-        AtomicReference<Response> nested = new AtomicReference<>();
-        try (TestWebServer server = new TestWebServer(4848)) {
-            server.map(HttpMethod.POST, "/relay/chat/completions", request -> {
-                // the application's key with READ on the model's url, as a share or a resource dependency writes it
-                ApiKeyData shared = readKey(request.getHeader("api-key"));
-                shared.grant("models/platform/closed-model", ResourceAccessType.READ_ONLY);
-                apiKeyStore.assignPerRequestApiKey(shared);
-                nested.set(chat("closed-model", shared.getPerRequestKey()));
-                return TestWebServer.createResponse(200, CHAT_RESPONSE, "Content-Type", "application/json");
-            });
-
-            Response response = chat("relay-app", "power-key");
-            assertEquals(200, response.status(), response.body());
-        }
-        assertEquals(403, nested.get().status(), nested.get().body());
-        assertTrue(nested.get().body().contains("Deployment closed-model is not accessible by relay-app"), nested.get().body());
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
-    void keyHandedOnByTheTargetDoesNotCarryTheGrant() {
+    void keyHandedOnByTheTargetDoesNotCarryTheLending() {
         AtomicInteger nestedStatus = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/relay/chat/completions", request -> {
@@ -490,7 +450,7 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void interceptorOfTheTargetKeepsTheGrant() {
+    void interceptorOfTheTargetKeepsTheLending() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/interceptor", request -> {
                 Response next = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,

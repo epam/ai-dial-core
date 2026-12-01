@@ -580,7 +580,7 @@ class RouterDecisionApiTest extends ResourceBaseTest {
             verify(response, 200);
             assertEquals("hi", new JsonObject(response.body()).getJsonArray("choices").getJsonObject(0)
                     .getJsonObject("message").getString("content"));
-            // the alias grants the router; the caller may not call it directly
+            // the alias lends the router; the caller may not call it directly
             verify(sendChat("r-tier"), 403);
         }
         assertEquals(1, received.stream().filter(this::isDecide).count());
@@ -1704,7 +1704,6 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("strong", ProxyUtil.MAPPER.readTree(response.body()).get("model").asText());
         // the alias grants the router to its pass and the interceptor in front of it, not to the deployment it chose
         assertTrue(modelKey.get().getPerRequestSharedResources().isEmpty(), modelKey.get().getPerRequestSharedResources().toString());
-        assertNull(modelKey.get().getGrantedDeployment());
         assertNull(modelKey.get().getAliasName());
     }
 

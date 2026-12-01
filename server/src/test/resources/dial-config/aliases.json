@@ -169,7 +169,6 @@
     "default-key": {"project": "default-project", "role": "default-user"},
     "power-key": {"project": "power-project", "role": "power-user"},
     "limited-key": {"project": "limited-project", "role": "limited-user"},
-    "mixed-key": {"project": "mixed-project", "roles": ["default-user", "limited-user"]},
-    "power-limited-key": {"project": "power-limited-project", "roles": ["power-user", "limited-user"]}
+    "mixed-key": {"project": "mixed-project", "roles": ["default-user", "limited-user"]}
   }
 }

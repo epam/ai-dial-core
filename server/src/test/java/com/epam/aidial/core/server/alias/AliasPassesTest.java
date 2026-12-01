@@ -48,6 +48,7 @@ class AliasPassesTest {
         assertInstanceOf(AliasPass.class, pass);
         assertEquals("assistant", pass.getName());
         assertEquals("gpt-4", pass.getOverrideName());
+        assertEquals("gpt-4", ((AliasPass) pass).getTargetName());
         assertNull(pass.getEndpoint());
         assertEquals(Set.of("openaiChatCompletions", "openaiResponses"), pass.getInterfaces().keySet());
         DeploymentInterface chat = pass.getInterfaces().get("openaiChatCompletions");

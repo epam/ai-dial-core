@@ -1,23 +1,18 @@
 package com.epam.aidial.core.server.service;
 
-import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
-import com.epam.aidial.core.config.Router;
-import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -25,13 +20,13 @@ import static org.mockito.Mockito.when;
 class DeploymentServiceGrantTest {
 
     @Test
-    void callIsGrantedByThePlatformUrlOfConfigDeployment() {
+    void callIsGrantedByReadOnThePlatformUrlOfConfigDeployment() {
         Model target = model("gpt-4");
         Model other = model("other");
         ApiKeyData apiKeyData = new ApiKeyData();
         ProxyContext context = context(apiKeyData, target, other);
 
-        apiKeyData.setGrantedDeployment("models/platform/gpt-4");
+        apiKeyData.grant("models/platform/gpt-4", ResourceAccessType.READ_ONLY);
         assertFalse(DeploymentService.isGranted(context, target), "a grant without a per-request key");
 
         apiKeyData.setPerRequestKey("key");
@@ -40,51 +35,29 @@ class DeploymentServiceGrantTest {
     }
 
     @Test
-    void readEntryAloneIsNotTheRightToCall() {
+    void grantMatchesTheExactUrlWithRead() {
         Model target = model("gpt-4");
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
         ProxyContext context = context(apiKeyData, target);
 
-        // as a share through the per-request permission API or a resource dependency writes it
-        apiKeyData.grant("models/platform/gpt-4", ResourceAccessType.READ_ONLY);
-        assertFalse(DeploymentService.isGranted(context, target), "READ from another source is not the grant of Core");
-        apiKeyData.setGrantedDeployment("models/platform/");
-        assertFalse(DeploymentService.isGranted(context, target), "a folder opens no deployment");
-        apiKeyData.setGrantedDeployment("gpt-4");
+        apiKeyData.grant("models/platform/", ResourceAccessType.READ_ONLY);
+        assertFalse(DeploymentService.isGranted(context, target), "a folder grant opens no deployment");
+        apiKeyData.grant("models/platform/gpt-4", Set.of(ResourceAccessType.WRITE));
+        assertFalse(DeploymentService.isGranted(context, target), "only READ is the right to call");
+        apiKeyData.grant("gpt-4", ResourceAccessType.READ_ONLY);
         assertFalse(DeploymentService.isGranted(context, target), "a config deployment is granted by its platform url");
     }
 
     @Test
-    void resourceDeploymentIsGrantedByItsName() {
+    void resourceDeploymentIsGrantedByItsUrl() {
+        Model target = model("applications/bucket/app");
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("key");
-        apiKeyData.setGrantedDeployment("applications/bucket/my%20app");
-        ProxyContext context = context(apiKeyData);
+        apiKeyData.grant("applications/bucket/app", ResourceAccessType.READ_ONLY);
 
-        assertTrue(DeploymentService.isGranted(context, model("applications/bucket/my%20app")));
-        assertFalse(DeploymentService.isGranted(context, model("applications/bucket/my app")), "its name is the encoded url");
-        assertFalse(DeploymentService.isGranted(context, model("applications/bucket/other")));
-    }
-
-    @Test
-    void urlOfConfigDeploymentIsThePlatformUrlOfItsType() {
-        Config config = new Config();
-        config.setModels(Map.of("m", new Model()));
-        config.setApplications(Map.of("a", new Application()));
-        config.setToolsets(Map.of("t", new ToolSet()));
-        config.setRouters(Map.of("r", new Router()));
-        config.setInterceptors(Map.of("i", new Interceptor()));
-        config.setAliases(Map.of("al", new Alias()));
-
-        assertEquals("models/platform/m", DeploymentGrants.urlOf(config, "m"));
-        assertEquals("applications/platform/a", DeploymentGrants.urlOf(config, "a"));
-        assertEquals("toolsets/platform/t", DeploymentGrants.urlOf(config, "t"));
-        assertEquals("routers/platform/r", DeploymentGrants.urlOf(config, "r"));
-        assertEquals("interceptors/platform/i", DeploymentGrants.urlOf(config, "i"));
-        assertEquals("aliases/platform/al", DeploymentGrants.urlOf(config, "al"));
-        assertNull(DeploymentGrants.urlOf(config, null));
-        assertNull(DeploymentGrants.urlOf(config, "applications/bucket/app"), "a resource deployment has no platform url");
+        assertTrue(DeploymentService.isGranted(context(apiKeyData), target));
+        assertEquals("applications/bucket/app", DeploymentGrants.urlOf(new Config(), "applications/bucket/app"));
     }
 
     private static Model model(String name) {

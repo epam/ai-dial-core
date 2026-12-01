@@ -15,10 +15,14 @@ import java.util.List;
 class AliasApplicationPass extends Application implements AliasPass {
 
     private final transient Alias alias;
+    private final transient String targetName;
+    private final transient boolean resourceTarget;
     private final transient List<ResourceDependency> targetDependencies;
 
-    AliasApplicationPass(Alias alias, List<ResourceDependency> targetDependencies) {
+    AliasApplicationPass(Alias alias, String targetName, boolean resourceTarget, List<ResourceDependency> targetDependencies) {
         this.alias = alias;
+        this.targetName = targetName;
+        this.resourceTarget = resourceTarget;
         this.targetDependencies = targetDependencies;
     }
 }

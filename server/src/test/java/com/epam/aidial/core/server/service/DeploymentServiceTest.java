@@ -328,7 +328,6 @@ public class DeploymentServiceTest {
         apiKeyData.setPerRequestKey("prk");
         apiKeyData.setAliasName(aliasName);
         apiKeyData.grant(grantedUrl, ResourceAccessType.READ_ONLY);
-        apiKeyData.setGrantedDeployment(grantedUrl);
         return apiKeyData;
     }
 }

@@ -130,14 +130,13 @@ reachable on `localhost`. The second pass:
 * runs the target's interceptors and the global interceptors once;
 * is not refused by `accessibleByPerRequestKey: false` on the target.
 
-The right to call the target is in the per-request key the alias pass gives the second pass: the target's url in
-`grantedDeployment`, with `READ` on that url in `perRequestSharedResources`. That url is the resource url of a resource
-target, and `<models|applications|toolsets|routers>/platform/<name>` for a config target, the url the config store
-keeps it under. Next to it the key records the alias's name, `aliasName`: the target pass reads the alias's `userRoles`
-from the alias it names for the limits, and a router's answer names the alias. They go on to the target's interceptors
-and to calls back for the target itself (such as a translator's), and to nothing else. `READ` on the target's url from
-another source, such as a share through the per-request permission API or a resource dependency, is not that right,
-and the API refuses a `platform` url.
+The right to call the target is in the per-request key the alias pass gives the second pass: `READ` on the target's
+url in `perRequestSharedResources`. That url is the resource url of a resource target, and
+`<models|applications|toolsets|routers>/platform/<name>` for a config target, the url the config store keeps it under.
+Next to it the key records the alias's name, `aliasName`: the target pass reads the alias's `userRoles` from the alias
+it names for the limits, and a router's answer names the alias. Both go on to the target's interceptors and to calls
+back for the target itself (such as a translator's), and to nothing else. The per-request permission API refuses a
+`platform` url, so an application cannot pass it on.
 
 The alias relays the target's answer, error statuses included, so an error of the target pass may name the target.
 The one exception is the no-budget refusal on the Responses routes and the Anthropic Messages route: the target pass

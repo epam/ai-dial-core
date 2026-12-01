@@ -5,7 +5,6 @@ import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
@@ -33,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -75,7 +75,8 @@ class AliasServiceTest {
     void configTargetIsCalledByItsName() {
         AliasPass pass = (AliasPass) service.toPass(context, alias(null, "models/gpt-4"));
 
-        assertEquals("gpt-4", ((Deployment) pass).getOverrideName());
+        assertEquals("gpt-4", pass.getTargetName());
+        assertFalse(pass.isResourceTarget());
         assertInstanceOf(AliasApplicationPass.class, pass);
         assertTargetDependency(pass, "models/platform/gpt-4");
     }
@@ -108,7 +109,8 @@ class AliasServiceTest {
 
         AliasPass pass = (AliasPass) service.toPass(context, alias(null, "applications/public/app"));
 
-        assertEquals("applications/public/app", ((Deployment) pass).getOverrideName());
+        assertEquals("applications/public/app", pass.getTargetName());
+        assertTrue(pass.isResourceTarget());
         assertTargetDependency(pass, "applications/public/app");
     }
 

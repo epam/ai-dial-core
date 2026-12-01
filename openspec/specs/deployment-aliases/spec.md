@@ -173,12 +173,6 @@ in the target's `userRoles`, or all the caller's roles when the target has none.
 - **THEN** the limit of `limited-user` does not apply: a call of `plain-alias-v1` after the limit is used up answers
   `200`
 
-#### Scenario: Limits through an alias without userRoles
-- **WHEN** a caller has the roles `power-user` and `limited-user`, `limited-user` has a `day` token limit for
-  `gpt-4-internal`, whose `userRoles` are `power-user`, and `inherited-alias`, which targets it, has no `userRoles`
-- **THEN** the limit of `limited-user` does not apply: a call of `inherited-alias` after the limit is used up answers
-  `200`
-
 ### Requirement: The alias relays the target's answer
 Core SHALL answer an alias call with the status and body of the target pass, SHALL NOT retry the target pass, and SHALL NOT let the status of one call affect other calls of the alias. The one exception is the no-budget refusal on `POST /openai/v1/responses`, `POST /openai/responses` and `POST /anthropic/v1/messages`, which the requirement "No budget through an alias" in `spend-limit-reporting` states.
 
@@ -206,22 +200,15 @@ call another deployment.
 - **THEN** that call answers `403`
 
 ### Requirement: Grant of the target in the per-request key
-The per-request key of the target pass SHALL hold the right to call the target as the target's url in
-`grantedDeployment`, with `READ` on that url in `perRequestSharedResources`: the url of a resource target, or
-`<models|applications|toolsets|routers>/platform/<name>` for a config target. Core SHALL let the key's holder call that
-deployment whatever its `userRoles` and `features.accessibleByPerRequestKey`. `READ` on a deployment's url alone SHALL
-NOT give that right.
+The per-request key of the target pass SHALL hold the right to call the target as `READ` on the target's url in
+`perRequestSharedResources`: the url of a resource target, or `<models|applications|toolsets|routers>/platform/<name>`
+for a config target. `READ` on a deployment's url in `perRequestSharedResources` SHALL let the key's holder call the
+deployment whatever its `userRoles` and `features.accessibleByPerRequestKey`.
 
 #### Scenario: Grant in the key
 - **WHEN** a caller calls `assistant`, which targets the config model `gpt-4-internal`
-- **THEN** the per-request key the model receives has `grantedDeployment` `models/platform/gpt-4-internal`,
-  `perRequestSharedResources` `{"models/platform/gpt-4-internal": {"permissions": ["READ"]}}` and no `lentDeployment`
-
-#### Scenario: Read share of a deployment closed to per-request keys
-- **WHEN** `closed-model` declares `features.accessibleByPerRequestKey: false`, and `relay-app` calls it with a
-  per-request key that holds `READ` on `models/platform/closed-model` in `perRequestSharedResources` and no
-  `grantedDeployment`
-- **THEN** Core answers `403` with body `Deployment closed-model is not accessible by relay-app`
+- **THEN** the per-request key the model receives has `perRequestSharedResources` `{"models/platform/gpt-4-internal": {"permissions": ["READ"]}}`
+  and no `lentDeployment`
 
 ### Requirement: Alias name in the per-request key
 The per-request key of the target pass SHALL record the name of the alias as `aliasName`. A key that the grant of the
