@@ -31,6 +31,8 @@ import com.epam.aidial.core.server.limiter.SpendingRefusal;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.vertx.core.Future;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +42,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -939,5 +942,249 @@ class BudgetEnforcerTest {
             assertEquals(costObject, payer.costObject());
             assertEquals(userId, payer.userId());
         }
+    }
+
+    // caps
+
+    private static Policy capPolicy(String day, String month, List<PolicySubjectRule> subject, String object) {
+        Policy policy = policy(1, day, month);
+        policy.setKind(PolicyKind.CAP);
+        policy.setPriority(null);
+        policy.setSubject(subject);
+        policy.setObject(object == null ? PolicyObjectSet.all() : PolicyObjectSet.of(List.of(object)));
+        return policy;
+    }
+
+    private static List<PolicySubjectRule> everyone() {
+        PolicySubjectRule rule = new PolicySubjectRule();
+        rule.setSource("sub");
+        rule.setFunction(PolicySubjectRule.Function.TRUE);
+        return List.of(rule);
+    }
+
+    private static PolicyAssignment attachedCap(String policy, String host) {
+        PolicyAssignment assignment = assignment(policy);
+        assignment.setAttachedTo(host);
+        return assignment;
+    }
+
+    private BudgetInstance cap(String id) {
+        return Stream.concat(config.getCostObjectIndex().getInstances("ORG").stream(),
+                        config.getCostObjectIndex().getUnscopedCaps().stream())
+                .filter(candidate -> candidate.id().equals(id)).findFirst().orElseThrow();
+    }
+
+    private void capUsage(String id, String day, String month) {
+        when(store.loadCap(eq(cap(id)), eq("alice"), any(), eq(NOW), any())).thenReturn(Future.succeededFuture(budgetUsage(day, month)));
+    }
+
+    private BudgetPayer payer() {
+        var captor = org.mockito.ArgumentCaptor.forClass(BudgetCheck.class);
+        verify(context, org.mockito.Mockito.atLeastOnce()).setBudgetCheck(captor.capture());
+        return captor.getValue().payer();
+    }
+
+    @Test
+    void testStandaloneCapRefusesBeforeAnyBudgetIsRead() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        capUsage("company", "5", "5");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, result.status());
+        assertEquals(SpendingRefusal.CAP_EXHAUSTED, result.refusal());
+        assertEquals((DAY_RESET - NOW) / 1000, result.replyAfterSeconds());
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
+        verify(defaultBudgets, never()).findDefault(any());
+    }
+
+    @Test
+    void testStandaloneCapRefusesCallWithoutBudget() {
+        index(Map.of("company", capPolicy("5", null, everyone(), null)), Map.of());
+        capUsage("company", "5", "5");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(SpendingRefusal.CAP_EXHAUSTED, result.refusal());
+    }
+
+    @Test
+    void testStandaloneCapRefusesIndicatedAndDefaultPayers() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        capUsage("company", "5", "5");
+        usage("ORG/a", "0", "0");
+        when(context.getBudgetIndication()).thenReturn("ORG/a");
+        assertEquals(SpendingRefusal.CAP_EXHAUSTED, enforcer.check(context, model, NOW, SCHEDULE).result().refusal());
+
+        when(context.getBudgetIndication()).thenReturn(null);
+        when(defaultBudgets.findDefault(context)).thenReturn(instance("ORG/a"));
+        assertEquals(SpendingRefusal.CAP_EXHAUSTED, enforcer.check(context, model, NOW, SCHEDULE).result().refusal());
+    }
+
+    @Test
+    void testStandaloneCapWithRoomIsChargedWithThePayer() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        capUsage("company", "4", "4");
+        usage("ORG/a", "0", "0");
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+        assertEquals(List.of(new EffectiveCap(cap("company"), "gpt")), payer().caps());
+    }
+
+    @Test
+    void testCapOutsideTheChainIsNeitherReadNorCharged() {
+        index(Map.of("p", policy(1, "10", null), "claude-cap", capPolicy("5", null, everyone(), "claude")), Map.of("ORG/a", assignment("p")));
+        usage("ORG/a", "0", "0");
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+        verify(store, never()).loadCap(any(), any(), any(), anyLong(), any());
+        assertTrue(payer().caps().isEmpty());
+    }
+
+    @Test
+    void testRetryAfterOfUsedUpCapsIsTheLatestReset() {
+        index(Map.of("day-cap", capPolicy("5", null, everyone(), null), "month-cap", capPolicy(null, "50", everyone(), null)), Map.of());
+        capUsage("day-cap", "5", "5");
+        capUsage("month-cap", "5", "50");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals((MONTH_RESET - NOW) / 1000, result.replyAfterSeconds());
+    }
+
+    @Test
+    void testShadowLogsAndMetersCapAndGoesOn() {
+        config.getSpendingLimits().setMode(SpendingLimitMode.SHADOW);
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        capUsage("company", "5", "5");
+        usage("ORG/a", "0", "0");
+        var registry = new SimpleMeterRegistry();
+        Metrics.addRegistry(registry);
+        try {
+            assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+            assertEquals(1, registry.counter("dial_budget_rejections_total", "reason", "cap_exhausted", "mode", "shadow").count());
+        } finally {
+            Metrics.removeRegistry(registry);
+        }
+        assertEquals("ORG/a", payer().instance().id());
+        assertEquals(1, payer().caps().size());
+    }
+
+    @Test
+    void testUsedUpCapOnTheMessagesRouteReportsItsWindow() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        capUsage("company", "5", "5");
+
+        RateLimitResult result = enforcer.checkWithSpendCaps(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(SpendingRefusal.CAP_EXHAUSTED, result.refusal());
+        assertEquals(CalendarPeriod.DAY, result.spendCaps().reported().period());
+    }
+
+    @Test
+    void testUnreadableCapFailsOnlyWhereItCapsTheCaller() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        when(store.loadCap(eq(cap("company")), eq("alice"), any(), eq(NOW), any())).thenReturn(Future.failedFuture(new IllegalStateException("boom")));
+
+        assertTrue(enforcer.checkWithSpendCaps(context, model, NOW, SCHEDULE).cause() instanceof SpendReadException);
+        assertFalse(enforcer.check(context, model, NOW, SCHEDULE).cause() instanceof SpendReadException);
+    }
+
+    @Test
+    void testAttachedCapMakesItsHostDryAndTheWalkFallsThrough() {
+        index(Map.of("pool", policy(1, "100", null), "personal", policy(2, "10", null), "opus", capPolicy("5", null, null, null)),
+                Map.of("ORG/pool", assignment("pool"), "ORG/personal", assignment("personal"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        usage("ORG/pool", "1", "1");
+        usage("ORG/personal", "0", "0");
+        capUsage("ORG/opus-cap", "5", "5");
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+        assertEquals("ORG/personal", payer().instance().id());
+        assertTrue(payer().caps().isEmpty());
+    }
+
+    @Test
+    void testIndicatedHostWithUsedUpCapAnswersBudgetExhausted() {
+        index(Map.of("pool", policy(1, "100", null), "personal", policy(2, "10", null), "opus", capPolicy("5", null, null, null)),
+                Map.of("ORG/pool", assignment("pool"), "ORG/personal", assignment("personal"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        usage("ORG/pool", "1", "1");
+        capUsage("ORG/opus-cap", "5", "5");
+        when(context.getBudgetIndication()).thenReturn("ORG/pool");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, result.status());
+        assertEquals(SpendingRefusal.BUDGET_EXHAUSTED, result.refusal());
+        verify(store, never()).load(eq("ORG"), eq(instance("ORG/personal")), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void testCapThatDoesNotCoverTheCallLeavesTheHostToPay() {
+        index(Map.of("pool", policy(1, "100", null), "opus", capPolicy("5", null, null, "claude")),
+                Map.of("ORG/pool", assignment("pool"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        usage("ORG/pool", "1", "1");
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+        assertEquals("ORG/pool", payer().instance().id());
+        verify(store, never()).loadCap(any(), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void testRetryAfterCoversTheHostAndItsCap() {
+        index(Map.of("pool", policy(1, null, "10"), "opus", capPolicy("5", null, null, null)),
+                Map.of("ORG/pool", assignment("pool"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        usage("ORG/pool", "1", "10");
+        capUsage("ORG/opus-cap", "5", "5");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals((MONTH_RESET - NOW) / 1000, result.replyAfterSeconds());
+    }
+
+    @Test
+    void testPayerCarriesItsAttachedCapsAndTheStandaloneOnes() {
+        index(Map.of("pool", policy(1, "100", null), "opus", capPolicy("5", null, null, null), "company", capPolicy("50", null, everyone(), null)),
+                Map.of("ORG/pool", assignment("pool"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        usage("ORG/pool", "1", "1");
+        capUsage("ORG/opus-cap", "1", "1");
+        capUsage("company", "1", "1");
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+
+        assertEquals(List.of("ORG/opus-cap", "company"), payer().caps().stream().map(effective -> effective.cap().id()).toList());
+    }
+
+    @Test
+    void testChargeAddsTheCostToEveryCap() {
+        index(Map.of("pool", policy(1, "100", null), "opus", capPolicy("5", null, null, null), "company", capPolicy("50", null, everyone(), null)),
+                Map.of("ORG/pool", assignment("pool"), "ORG/opus-cap", attachedCap("opus", "ORG/pool")));
+        BudgetPayer payer = new BudgetPayer("ORG", instance("ORG/pool"), "alice", "gpt",
+                List.of(new EffectiveCap(cap("ORG/opus-cap"), "gpt"), new EffectiveCap(cap("company"), "gpt")));
+        when(store.charge(any(), any(), any(), any(), any(), any(), anyLong(), any())).thenReturn(Future.succeededFuture());
+        when(store.chargeCap(any(), any(), any(), any(), anyLong(), any())).thenReturn(Future.succeededFuture());
+
+        enforcer.charge(payer, "gpt", BigDecimal.TEN, NOW, SCHEDULE);
+
+        verify(store).charge("ORG", instance("ORG/pool"), "alice", "gpt", "gpt", BigDecimal.TEN, NOW, SCHEDULE);
+        verify(store).chargeCap(cap("ORG/opus-cap"), "alice", "gpt", BigDecimal.TEN, NOW, SCHEDULE);
+        verify(store).chargeCap(cap("company"), "alice", "gpt", BigDecimal.TEN, NOW, SCHEDULE);
+    }
+
+    @Test
+    void testNoCapChargesWithoutPayer() {
+        index(Map.of("company", capPolicy("50", null, everyone(), null)), Map.of());
+        capUsage("company", "1", "1");
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(SpendingRefusal.NO_BUDGET, result.refusal());
+        var captor = org.mockito.ArgumentCaptor.forClass(BudgetCheck.class);
+        verify(context, org.mockito.Mockito.atLeastOnce()).setBudgetCheck(captor.capture());
+        assertNull(captor.getValue().payer());
     }
 }

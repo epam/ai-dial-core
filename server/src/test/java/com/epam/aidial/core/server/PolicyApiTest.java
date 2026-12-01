@@ -633,11 +633,11 @@ public class PolicyApiTest extends ResourceBaseTest {
 
         verifyRejected(put(POLICIES + "m2-per", head + "\"per\": [\"subject\", \"model\"]}"), 422, "is not supported");
         verifyRejected(put(POLICIES + "m2-per-pool", head + "\"per\": [\"project\"]}"), 422, "is not supported");
-        for (String field : new String[] {"attachedTo", "harness", "broker", "packages"}) {
+        for (String field : new String[] {"harness", "broker", "packages"}) {
             verifyRejected(put(POLICIES + "m2-" + field, head + "\"per\": [\"subject\"], \"" + field + "\": [\"x\"]}"), 422,
                     "'" + field + "' is not supported yet");
         }
-        verifyRejected(put(POLICIES + "m2-kind", head.replace("\"budget\"", "\"cap\"") + "\"per\": [\"subject\"]}"), 400, "\"kind\"");
+        verifyRejected(put(POLICIES + "m2-kind", head.replace("\"budget\"", "\"other\"") + "\"per\": [\"subject\"]}"), 400, "\"kind\"");
     }
 
     @Test
@@ -803,5 +803,148 @@ public class PolicyApiTest extends ResourceBaseTest {
         assertTrue(errorsByEntity.get("policy_assignments/platform/no-folder").contains("<costObject>/<id>"));
         assertTrue(errorsByEntity.get("policies/public/grant").contains("must be 'platform'"));
         assertTrue(errorsByEntity.get("policies/platform/unknown-field").contains("unrecognized field"));
+    }
+
+    // caps
+
+    private static final String CAP_POLICY = """
+            { "kind": "cap", "quantity": "cost", "object": ["strong"], "per": ["subject"], "cost": { "month": 500 } }
+            """;
+
+    private static String capAssignment(String policy, String attachedTo, String costObject) {
+        return """
+                { "policy": "%s", "subject": %s, "costObject": "%s", "attachedTo": "%s" }
+                """.formatted(policy, ALICE, costObject, attachedTo);
+    }
+
+    @Test
+    void testApplyAttachesCapToBudgetOfTheSameBatch() {
+        String body = """
+                { "manifests": [
+                  { "kind": "PolicyAssignment", "name": "policy_assignments/platform/capapply-a/host",
+                    "spec": { "policy": "capapply-grant", "costObject": "capapply-a", "subject": %s } },
+                  { "kind": "PolicyAssignment", "name": "policy_assignments/platform/capapply-a/cap-1",
+                    "spec": { "policy": "capapply-cap", "costObject": "capapply-a", "subject": %s, "attachedTo": "capapply-a/host" } },
+                  { "kind": "Policy", "name": "policies/platform/capapply-cap", "spec": %s },
+                  { "kind": "Policy", "name": "policies/platform/capapply-grant", "spec": %s }
+                ] }
+                """.formatted(ALICE, ALICE, CAP_POLICY, GRANT_POLICY);
+
+        verify(send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin"), 200);
+
+        Config config = dial.getProxy().getConfigStore().get();
+        assertEquals("capapply-a/cap-1", config.getCostObjectIndex().getAttachedCaps("capapply-a/host").get(0).id());
+    }
+
+    @Test
+    void testCapIsStoredWithoutPriority() {
+        verify(put(POLICIES + "cap-ok", CAP_POLICY), 200);
+        JsonNode stored = json(get(POLICIES + "cap-ok"));
+        assertEquals("cap", stored.get("kind").asText());
+        assertFalse(stored.has("priority"));
+
+        verifyRejected(put(POLICIES + "cap-prio", CAP_POLICY.replace("\"kind\"", "\"priority\": 10, \"kind\"")), 422, "a cap has no priority");
+        verifyRejected(put(POLICIES + "cap-tokens", CAP_POLICY.replace("\"cost\", \"object", "\"tokens\", \"object")), 422,
+                "a cap must have quantity 'cost'");
+        verifyRejected(put(POLICIES + "cap-attached", CAP_POLICY.replace("\"per\"", "\"attachedTo\": \"x/y\", \"per\"")), 422,
+                "belongs to the assignment");
+    }
+
+    @Test
+    void testKindOfStoredPolicyCannotChange() {
+        verify(put(POLICIES + "kind-p", GRANT_POLICY), 200);
+
+        verifyRejected(put(POLICIES + "kind-p", CAP_POLICY), 422, "cannot change from budget to cap");
+        assertEquals("budget", json(get(POLICIES + "kind-p")).get("kind").asText());
+    }
+
+    @Test
+    void testCapIsAttachedToBudgetOfItsCostObject() {
+        verify(put(POLICIES + "att-pool", GRANT_POLICY), 200);
+        verify(put(POLICIES + "att-cap", CAP_POLICY), 200);
+        verify(put(ASSIGNMENTS + "att-a/host", assignment("att-pool", ALICE, "att-a")), 200);
+
+        verify(put(ASSIGNMENTS + "att-a/cap-1", capAssignment("att-cap", "att-a/host", "att-a")), 200);
+        assertEquals("att-a/host", json(get(ASSIGNMENTS + "att-a/cap-1")).get("attachedTo").asText());
+    }
+
+    @Test
+    void testAttachedToIsCheckedAgainstTheHost() {
+        verify(put(POLICIES + "chk-pool", GRANT_POLICY), 200);
+        verify(put(POLICIES + "chk-cap", CAP_POLICY), 200);
+        verify(put(ASSIGNMENTS + "chk-a/host", assignment("chk-pool", ALICE, "chk-a")), 200);
+        verify(put(ASSIGNMENTS + "chk-b/host", assignment("chk-pool", ALICE, "chk-b")), 200);
+        verify(put(ASSIGNMENTS + "chk-a/cap-1", capAssignment("chk-cap", "chk-a/host", "chk-a")), 200);
+
+        verifyRejected(put(ASSIGNMENTS + "chk-a/cap-2", capAssignment("chk-cap", "chk-a/nope", "chk-a")), 422, "chk-a/nope");
+        verifyRejected(put(ASSIGNMENTS + "chk-a/cap-2", capAssignment("chk-cap", "chk-b/host", "chk-a")), 422,
+                "is not a budget of cost object 'chk-a'");
+        verifyRejected(put(ASSIGNMENTS + "chk-a/cap-2", capAssignment("chk-cap", "chk-a/cap-1", "chk-a")), 422,
+                "is not a budget of cost object");
+        verifyRejected(put(ASSIGNMENTS + "chk-a/cap-2", capAssignment("chk-cap", "host", "chk-a")), 422, "attachedTo must be");
+        verifyRejected(put(ASSIGNMENTS + "chk-a/bud-2", capAssignment("chk-pool", "chk-a/host", "chk-a")), 422,
+                "attachedTo is for the assignment of a cap");
+        verify(get(ASSIGNMENTS + "chk-a/cap-2"), 404);
+        verify(get(ASSIGNMENTS + "chk-a/bud-2"), 404);
+    }
+
+    @Test
+    void testCapMayBeAttachedToSelfApplyingBudget() {
+        verify(put(POLICIES + "selfhost-cap", CAP_POLICY), 200);
+        verify(put(POLICIES + "selfhost-a/self", policy(50, "\"*\"", "\"subject\": " + ALICE + ", \"costObject\": \"selfhost-a\"")), 200);
+
+        verify(put(ASSIGNMENTS + "selfhost-a/cap-1", capAssignment("selfhost-cap", "selfhost-a/self", "selfhost-a")), 200);
+    }
+
+    @Test
+    void testHostWithAttachedCapsCannotBeDeleted() {
+        verify(put(POLICIES + "del-pool", GRANT_POLICY), 200);
+        verify(put(POLICIES + "del-cap", CAP_POLICY), 200);
+        verify(put(ASSIGNMENTS + "delh-a/host", assignment("del-pool", ALICE, "delh-a")), 200);
+        verify(put(ASSIGNMENTS + "delh-a/cap-1", capAssignment("del-cap", "delh-a/host", "delh-a")), 200);
+
+        verifyRejected(delete(ASSIGNMENTS + "delh-a/host"), 409, "delh-a/cap-1");
+        verify(get(ASSIGNMENTS + "delh-a/host"), 200);
+
+        verify(delete(ASSIGNMENTS + "delh-a/cap-1"), 204);
+        verify(delete(ASSIGNMENTS + "delh-a/host"), 204);
+    }
+
+    @Test
+    void testSelfApplyingHostWithAttachedCapsCannotBeDeleted() {
+        verify(put(POLICIES + "delself-cap", CAP_POLICY), 200);
+        verify(put(POLICIES + "delself-a/self", policy(50, "\"*\"", "\"subject\": " + ALICE + ", \"costObject\": \"delself-a\"")), 200);
+        verify(put(ASSIGNMENTS + "delself-a/cap-1", capAssignment("delself-cap", "delself-a/self", "delself-a")), 200);
+
+        verifyRejected(delete(POLICIES + "delself-a/self"), 409, "delself-a/cap-1");
+
+        verify(delete(ASSIGNMENTS + "delself-a/cap-1"), 204);
+        verify(delete(POLICIES + "delself-a/self"), 204);
+    }
+
+    @Test
+    void testStandaloneCapsApplyByThemselvesOrAreAssigned() {
+        String everyone = "\"subject\": [ { \"source\": \"sub\", \"function\": \"TRUE\" } ]";
+        String free = CAP_POLICY.replace("\"per\"", everyone + ", \"per\"");
+        verify(put(POLICIES + "company-day", free), 200);
+        verifyRejected(put(POLICIES + "cap-a/company-day", free), 422, "must not live in a folder");
+
+        String scoped = CAP_POLICY.replace("\"per\"", everyone + ", \"costObject\": \"cap-a\", \"per\"");
+        verify(put(POLICIES + "cap-a/ceiling", scoped), 200);
+        verifyRejected(put(POLICIES + "ceiling", scoped), 422, "must live in the folder of its cost object");
+
+        verify(put(POLICIES + "bound-cap", CAP_POLICY), 200);
+        verify(put(ASSIGNMENTS + "cap-a/bound", assignment("bound-cap", ALICE, "cap-a")), 200);
+        verifyRejected(put(ASSIGNMENTS + "cap-a/bound-2", assignment("bound-cap", ALICE, null)), 422, "costObject is pinned by neither");
+        verifyRejected(put(ASSIGNMENTS + "cap-a/x", assignment("company-day", null, "cap-a")), 422, "applies by itself");
+    }
+
+    @Test
+    void testCapsIsReservedName() {
+        verify(put(POLICIES + "res-pool", GRANT_POLICY), 200);
+
+        verifyRejected(put(ASSIGNMENTS + "caps/x", assignment("res-pool", ALICE, "caps")), 422, "'caps' is reserved");
+        verifyRejected(put(POLICIES + "caps/p", policy(1, "\"*\"", "")), 422, "'caps' is reserved");
+        verifyRejected(put(POLICIES + "res-p", policy(1, "\"*\"", "\"costObject\": \"caps\"")), 422, "'caps' is reserved");
     }
 }

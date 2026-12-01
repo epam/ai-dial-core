@@ -87,6 +87,9 @@ usage endpoint on `/anthropic/*` then describe a budget.
   it goes upstream with the `billing_error` 429 below. It names the used-up window and the reset of the budget that
   can pay again first, the first by priority on a tie. This holds with one budget or several, and wins over a token
   or request limit.
+  A used-up cap is answered the same way: a standalone cap is checked before any budget, and an attached cap
+  makes its budget used up, so it names the window and reset of the cap. A cap is not reported in the headers of a
+  successful answer.
 - **No budget for the model.** The client's own request gets 402 with `error.type` `billing_error`, whose `message`
   names the model and the cost object
   (`No DIAL spend limit is assigned for <model> in project <cost object>. Ask your DIAL admin to assign one.`),

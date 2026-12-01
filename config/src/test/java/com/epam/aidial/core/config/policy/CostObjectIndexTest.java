@@ -213,4 +213,47 @@ class CostObjectIndexTest {
     void testUnknownCostObjectHasNoInstances() {
         assertTrue(CostObjectIndex.EMPTY.getInstances("IMF").isEmpty());
     }
+
+    private static Policy cap(List<PolicySubjectRule> subject, String costObject) {
+        Policy policy = policy(subject, costObject);
+        policy.setKind(PolicyKind.CAP);
+        return policy;
+    }
+
+    @Test
+    void testAttachedCapIsIndexedByItsHost() {
+        PolicyAssignment attached = assignment("opus-cap", ALICE, "IMF");
+        attached.setAttachedTo("IMF/host");
+
+        CostObjectIndex index = CostObjectIndex.build(Map.of("pool", policy(null, null), "opus-cap", cap(null, null)),
+                Map.of("IMF/host", assignment("pool", ALICE, "IMF"), "IMF/opus", attached), Map.of());
+
+        assertEquals(List.of("IMF/opus"), index.getAttachedCaps("IMF/host").stream().map(BudgetInstance::id).toList());
+        assertTrue(index.getAttachedCaps("IMF/opus").isEmpty());
+        assertTrue(index.getStandaloneCaps("IMF").isEmpty());
+        assertTrue(index.getUnscopedCaps().isEmpty());
+    }
+
+    @Test
+    void testStandaloneCapsAreScopedOrUnscoped() {
+        CostObjectIndex index = CostObjectIndex.build(Map.of(
+                "IMF/ceiling", cap(EVERYONE, "IMF"),
+                "company", cap(EVERYONE, null),
+                "grant", cap(null, null)),
+                Map.of("EDU/cap-1", assignment("grant", ALICE, "EDU")), Map.of());
+
+        assertEquals(List.of("IMF/ceiling"), index.getStandaloneCaps("IMF").stream().map(BudgetInstance::id).toList());
+        assertEquals(List.of("EDU/cap-1"), index.getStandaloneCaps("EDU").stream().map(BudgetInstance::id).toList());
+        assertEquals(List.of("company"), index.getUnscopedCaps().stream().map(BudgetInstance::id).toList());
+    }
+
+    @Test
+    void testBudgetOfNoFolderIsNotAnInstance() {
+        Policy budget = policy(EVERYONE, "IMF");
+
+        CostObjectIndex index = CostObjectIndex.build(Map.of("flat", budget), Map.of(), Map.of());
+
+        assertTrue(index.getUnscopedCaps().isEmpty());
+        assertTrue(index.getInstances("IMF").isEmpty());
+    }
 }

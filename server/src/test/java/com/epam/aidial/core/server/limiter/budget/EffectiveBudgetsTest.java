@@ -587,4 +587,97 @@ class EffectiveBudgetsTest {
         claims.put("sub", sub);
         return new ExtractedClaims(sub, List.of("staff"), "hash", claims, COST_OBJECT, sub, null);
     }
+
+    private static Policy capPolicy(PolicyObjectSet object, List<PolicySubjectRule> subject, String costObject) {
+        Policy policy = new Policy();
+        policy.setKind(PolicyKind.CAP);
+        policy.setQuantity(PolicyQuantity.COST);
+        policy.setObject(object);
+        policy.setSubject(subject);
+        policy.setCostObject(costObject);
+        return policy;
+    }
+
+    private static List<String> capIds(List<EffectiveCap> caps) {
+        return caps.stream().map(cap -> cap.cap().id()).toList();
+    }
+
+    @Test
+    void testStandaloneCapsOfTheCostObjectAndOfNoneAreEffective() {
+        Map<String, Policy> policies = Map.of(
+                "projA/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), COST_OBJECT),
+                "projB/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), "projB"),
+                "company", capPolicy(PolicyObjectSet.all(), anyone(), null));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, Map.of(), Map.of()), COST_OBJECT,
+                BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW);
+
+        assertEquals(List.of("company", "projA/ceiling"), capIds(caps));
+        assertEquals("m", caps.get(0).object());
+    }
+
+    @Test
+    void testCapReachesKeyCallerByTrueOrByRoles() {
+        PolicySubjectRule roles = rule("roles", PolicySubjectRule.Function.EQUAL, "imf-apps");
+        Map<String, Policy> policies = Map.of(
+                "company", capPolicy(PolicyObjectSet.all(), anyone(), null),
+                "projA/by-role", capPolicy(PolicyObjectSet.all(), List.of(roles), COST_OBJECT),
+                "projA/by-claim", capPolicy(PolicyObjectSet.all(), equal("sub", "alice"), COST_OBJECT));
+        BudgetCaller key = BudgetCaller.ofKey("keys/platform/imf-app", List.of("imf-apps"));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, Map.of(), Map.of()), COST_OBJECT, key,
+                List.of("m"), NOW);
+
+        assertEquals(List.of("company", "projA/by-role"), capIds(caps));
+    }
+
+    @Test
+    void testCapSubjectTrueReachesCallWhoseCostObjectCameByHeader() {
+        Map<String, Policy> policies = Map.of("projA/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), COST_OBJECT));
+        CostObjectIndex index = CostObjectIndex.build(policies, Map.of(), Map.of());
+
+        assertEquals(1, EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).size());
+        assertTrue(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("m"), NOW, false).isEmpty());
+    }
+
+    @Test
+    void testCapIsEffectiveOnlyWhereItsObjectCoversTheChain() {
+        Map<String, Policy> policies = Map.of("projA/opus", capPolicy(PolicyObjectSet.of(List.of("claude-opus-vertex")), anyone(), COST_OBJECT));
+        CostObjectIndex index = CostObjectIndex.build(policies, Map.of(), Map.of());
+
+        assertEquals("claude-opus-vertex", EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), ROUTED, NOW).get(0).object());
+        assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+    }
+
+    @Test
+    void testCapOfAnotherSubjectOrExpiredIsNotEffective() {
+        Map<String, Policy> policies = Map.of("cap", capPolicy(PolicyObjectSet.all(), null, null));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/for-bob", assignment("cap", null, equal("sub", "bob")),
+                "projA/expired", assignment("cap", "2026-11-03T09:00:00Z", anyone()),
+                "projA/for-alice", assignment("cap", null, equal("sub", "alice")));
+        assignments.values().forEach(assignment -> assignment.setCostObject(COST_OBJECT));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, assignments, Map.of()), COST_OBJECT,
+                BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW);
+
+        assertEquals(List.of("projA/for-alice"), capIds(caps));
+    }
+
+    @Test
+    void testAttachedCapsAreEffectiveOnlyForTheirHost() {
+        Map<String, Policy> policies = Map.of("pool", policy(10, PolicyObjectSet.all()), "opus", capPolicy(PolicyObjectSet.all(), null, null));
+        PolicyAssignment attached = assignment("opus", null, anyone());
+        attached.setAttachedTo("projA/host");
+        Map<String, PolicyAssignment> assignments = Map.of("projA/host", assignment("pool", null, anyone()),
+                "projA/other", assignment("pool", null, anyone()), "projA/opus-cap", attached);
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+        BudgetInstance host = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/host")).findFirst().orElseThrow();
+        BudgetInstance other = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/other")).findFirst().orElseThrow();
+
+        assertEquals(List.of("projA/opus-cap"), capIds(EffectiveBudgets.resolveAttachedCaps(index, host, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW)));
+        assertTrue(EffectiveBudgets.resolveAttachedCaps(index, other, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+        assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+        assertEquals(List.of("projA/host", "projA/other"), ids(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("m"), NOW)).stream().sorted().toList());
+    }
 }

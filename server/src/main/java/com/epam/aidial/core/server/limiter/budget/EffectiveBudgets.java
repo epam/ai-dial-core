@@ -24,6 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /**
@@ -96,6 +97,44 @@ public class EffectiveBudgets {
                 .toList();
         meterAmbiguousPriority(candidates, costObject);
         return candidates;
+    }
+
+    /**
+     * The standalone caps that count the call: those of its cost object and those of no cost object, whose subject
+     * matches the caller, that have not expired and whose object covers the call along the chain. A cap only refuses, so
+     * its subject is matched as attested, and a {@code TRUE} rule reaches every caller, a key included: the ceiling over
+     * a cost object counts the calls of users and keys alike.
+     *
+     * @return the caps by id
+     */
+    public List<EffectiveCap> resolveStandaloneCaps(CostObjectIndex index, String costObject, BudgetCaller caller, List<String> chain,
+                                                    Instant now) {
+        return Stream.concat(index.getStandaloneCaps(costObject).stream(), index.getUnscopedCaps().stream())
+                .filter(cap -> isEffective(cap, caller, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    /**
+     * The caps attached to the budget that count the call, under the rules of {@link #resolveStandaloneCaps}.
+     */
+    public List<EffectiveCap> resolveAttachedCaps(CostObjectIndex index, BudgetInstance host, BudgetCaller caller, List<String> chain,
+                                                  Instant now) {
+        return index.getAttachedCaps(host.id()).stream()
+                .filter(cap -> isEffective(cap, caller, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    private boolean isEffective(BudgetInstance cap, BudgetCaller caller, List<String> chain, Instant now) {
+        return cap.policy().getQuantity() == PolicyQuantity.COST && !isExpired(cap, now) && isCovered(cap, chain)
+                && (isEveryone(cap) || isSubjectMatched(cap, caller, true));
+    }
+
+    private static boolean isEveryone(BudgetInstance cap) {
+        return cap.subject() != null && cap.subject().stream().anyMatch(rule -> rule.getFunction() == PolicySubjectRule.Function.TRUE);
     }
 
     /**
