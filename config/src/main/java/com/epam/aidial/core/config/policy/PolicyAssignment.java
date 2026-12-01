@@ -25,6 +25,10 @@ public class PolicyAssignment {
     private String source;
     private String ticket;
     /**
+     * For an assignment of a cap policy: the id of the budget instance the cap hangs on, {@code <costObject>/<id>}.
+     */
+    private String attachedTo;
+    /**
      * ISO-8601 date-time with an offset.
      */
     private String expiresAt;

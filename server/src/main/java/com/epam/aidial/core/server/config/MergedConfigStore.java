@@ -966,13 +966,15 @@ public final class MergedConfigStore implements ConfigStore {
     }
 
     /**
-     * Rebuilds the index of {@code next} when a policy, an assignment or a package changed. Cost is linear in the
-     * number of records, like the clone of their map that the change already paid.
+     * Rebuilds the index of {@code next} when a policy, an assignment, a package or a key, whose binding derives an
+     * instance, changed. Cost is linear in the number of records, like the clone of their map that the change already
+     * paid.
      */
     private static void refreshCostObjectIndex(Config next, Set<ResourceTypes> touched) {
         if (touched.contains(ResourceTypes.POLICY) || touched.contains(ResourceTypes.POLICY_ASSIGNMENT)
-                || touched.contains(ResourceTypes.PACKAGE)) {
-            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments(), next.getPackages()));
+                || touched.contains(ResourceTypes.PACKAGE) || touched.contains(ResourceTypes.PROJECT_KEY)) {
+            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments(), next.getPackages(),
+                    next.getKeys().values()));
         }
     }
 
@@ -989,6 +991,77 @@ public final class MergedConfigStore implements ConfigStore {
         if ((invalidPolicies != null && !invalidPolicies.isEmpty()) || ConfigPostProcessor.hasPolicyNamingMissingPackage(next)) {
             requestRebuild();
         }
+    }
+
+    /**
+     * A blob key keeps its id over a file key that declares the same one: the file key loses it, in the merged keys and
+     * in the partition fed to {@link ApiKeyStore}, so that its calls never reach the blob key's budget. The file
+     * store's own {@link Key} instances are shared, so they are copied rather than changed.
+     *
+     * @return the file keys by secret, with the clashing ones replaced
+     */
+    private static Map<String, Key> releaseFileKeyIdsHeldByBlobKeys(Map<String, Key> mergedKeys, Map<String, Key> fileKeysBySecret,
+                                                                    Set<String> blobKeyIds) {
+        Map<String, Key> released = null;
+        for (Map.Entry<String, Key> entry : fileKeysBySecret.entrySet()) {
+            Key fileKey = entry.getValue();
+            if (fileKey == null || fileKey.getId() == null || !blobKeyIds.contains(fileKey.getId())) {
+                continue;
+            }
+            log.warn("File key of project {} declares id {}, which a key managed by the API holds; the file key gets no id",
+                    fileKey.getProject(), fileKey.getId());
+            Key withoutId = copyWithoutId(fileKey);
+            if (released == null) {
+                released = new HashMap<>(fileKeysBySecret);
+            }
+            released.put(entry.getKey(), withoutId);
+            // the merged map keeps a file key under its secret, as the file does
+            mergedKeys.computeIfPresent(entry.getKey(), (secret, merged) -> merged == fileKey ? withoutId : merged);
+        }
+        return released == null ? fileKeysBySecret : released;
+    }
+
+    private static Key copyWithoutId(Key key) {
+        Key copy = new Key();
+        copy.setKey(key.getKey());
+        copy.setProject(key.getProject());
+        copy.setRole(key.getRole());
+        copy.setRoles(key.getRoles());
+        copy.setSecured(key.isSecured());
+        copy.setAllowedIpAddressRanges(key.getAllowedIpAddressRanges());
+        return copy;
+    }
+
+    /**
+     * Why the settings cannot be taken: they turn {@code enforce} on while a key is bound to no budget.
+     *
+     * @return null when they can
+     */
+    public String findEnforceBlocker(GlobalSettings settings) {
+        if (settings.getSpendingLimits() == null || settings.getSpendingLimits().getMode() != SpendingLimitMode.ENFORCE) {
+            return null;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(get().getKeys());
+        return unbound.isEmpty() ? null : "Spending limits mode enforce needs a budget on every key; bound to none: " + unbound;
+    }
+
+    /**
+     * In {@code enforce} every key must be bound, so a config with an unbound key is refused before it is taken; in
+     * {@code shadow} the unbound keys are listed.
+     */
+    static void checkUnboundKeys(Config merged) {
+        SpendingLimitMode mode = merged.getSpendingLimits().getMode();
+        if (mode == SpendingLimitMode.OFF) {
+            return;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(merged.getKeys());
+        if (unbound.isEmpty()) {
+            return;
+        }
+        if (mode == SpendingLimitMode.ENFORCE) {
+            throw new IllegalStateException("Spending limits mode is enforce, but these keys are bound to no budget: " + unbound);
+        }
+        log.warn("Spending limits mode is shadow, and these keys are bound to no budget: {}", unbound);
     }
 
     static boolean isPersonalBudgetMissing(Config config) {
@@ -1188,7 +1261,12 @@ public final class MergedConfigStore implements ConfigStore {
             case TRANSLATOR -> config.getTranslators().put(mapKey, (Translator) entity);
             case PLUGIN -> config.getPlugins().put(mapKey, (Plugin) entity);
             case ROLE -> config.getRoles().put(mapKey, (Role) entity);
-            case PROJECT_KEY -> config.getKeys().put(mapKey, (Key) entity);
+            case PROJECT_KEY -> {
+                // a blob key's id is its canonical id, whatever its body says
+                Key key = (Key) entity;
+                key.setId(mapKey);
+                config.getKeys().put(mapKey, key);
+            }
             case ROUTE -> config.getRoutes().put(mapKey, (Route) entity);
             case APP_TYPE_SCHEMA -> config.getApplicationTypeSchemas().put(mapKey, schemaBody(entity));
             case CATALOG_SCHEMA  -> config.getCatalogSchemas().put(mapKey, schemaBody(entity));
@@ -1462,17 +1540,20 @@ public final class MergedConfigStore implements ConfigStore {
         // File partition = base file keys (keyed by secret); API partition = PROJECT_KEY blob entries
         // collected above (keyed by canonical id). The merged Config.getKeys() folds both for config
         // consumers, but the ApiKeyStore feed stays explicitly source-classified (FINDING #7).
+        // the settings come first, so the mode is known before the keys reach ApiKeyStore; the semantic pass reads none of them
+        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         ConfigPostProcessor.processPlugins(merged, pluginRegistry, onSkip);
-        ConfigPostProcessor.processSemantic(merged, apiKeyStore, base.getKeys(), apiKeysByCanonicalId, onSkip);
+        Map<String, Key> fileKeysBySecret = releaseFileKeyIdsHeldByBlobKeys(keys, base.getKeys(), apiKeysByCanonicalId.keySet());
+        checkUnboundKeys(merged);
+        ConfigPostProcessor.processSemantic(merged, apiKeyStore, fileKeysBySecret, apiKeysByCanonicalId, onSkip);
         ConfigPostProcessor.processPolicies(merged, onSkip);
-        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments, packages));
+        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments, packages, keys.values()));
 
         // ConfigPostProcessor sets entity.name = mapKey. For models/interceptors/roles/
         // applications/toolsets the map key is the short name ("gpt-4"); for schemas it is
         // the $id — in both cases file- and blob-sourced entries share the same map key.
         // Keys and routes are unaffected — their map key stays the canonical id, as before.
 
-        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> finalInvalid =
                 pendingInvalid.isEmpty() ? Map.of() : Collections.unmodifiableMap(pendingInvalid);
         warnIfPersonalBudgetMissing(merged);
@@ -1728,6 +1809,7 @@ public final class MergedConfigStore implements ConfigStore {
             }
             case PROJECT_KEY -> {
                 Key entity = BLOB_MAPPER.treeToValue(node, Key.class);
+                entity.setId(mapKey);
                 Object previous = config.getKeys().put(mapKey, entity);
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);

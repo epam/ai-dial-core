@@ -2,12 +2,15 @@ package com.epam.aidial.core.server.limiter.budget;
 
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.security.RuleMatcher;
+import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import lombok.experimental.UtilityClass;
@@ -21,6 +24,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /**
@@ -61,11 +65,20 @@ public class EffectiveBudgets {
         if (claims == null) {
             return List.of();
         }
+        return resolveForCaller(index, costObject, BudgetCaller.ofClaims(claims), chain, now, isCostObjectAttested);
+    }
+
+    /**
+     * {@link #resolve(CostObjectIndex, String, ExtractedClaims, List, Instant, boolean)} for any caller, a key caller
+     * included.
+     */
+    public List<BudgetInstance> resolveForCaller(CostObjectIndex index, String costObject, BudgetCaller caller, List<String> chain, Instant now,
+                                        boolean isCostObjectAttested) {
         Map<BudgetInstance, Integer> positions = new HashMap<>();
         int earliest = Integer.MAX_VALUE;
         for (BudgetInstance instance : index.getInstances(costObject)) {
             if (instance.policy().getKind() != PolicyKind.BUDGET || isExpired(instance, now)
-                    || !isSubjectMatched(instance, claims, isCostObjectAttested)) {
+                    || !isSubjectMatched(instance, caller, isCostObjectAttested)) {
                 continue;
             }
             // "*" covers the call at the model, the last name of the chain, like a budget naming the model: it ties with
@@ -84,6 +97,44 @@ public class EffectiveBudgets {
                 .toList();
         meterAmbiguousPriority(candidates, costObject);
         return candidates;
+    }
+
+    /**
+     * The standalone caps that count the call: those of its cost object and those of no cost object, whose subject
+     * matches the caller, that have not expired and whose object covers the call along the chain. A cap only refuses, so
+     * its subject is matched as attested, and a {@code TRUE} rule reaches every caller, a key included: the ceiling over
+     * a cost object counts the calls of users and keys alike.
+     *
+     * @return the caps by id
+     */
+    public List<EffectiveCap> resolveStandaloneCaps(CostObjectIndex index, String costObject, BudgetCaller caller, List<String> chain,
+                                                    Instant now) {
+        return Stream.concat(index.getStandaloneCaps(costObject).stream(), index.getUnscopedCaps().stream())
+                .filter(cap -> isEffective(cap, caller, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    /**
+     * The caps attached to the budget that count the call, under the rules of {@link #resolveStandaloneCaps}.
+     */
+    public List<EffectiveCap> resolveAttachedCaps(CostObjectIndex index, BudgetInstance host, BudgetCaller caller, List<String> chain,
+                                                  Instant now) {
+        return index.getAttachedCaps(host.id()).stream()
+                .filter(cap -> isEffective(cap, caller, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    private boolean isEffective(BudgetInstance cap, BudgetCaller caller, List<String> chain, Instant now) {
+        return cap.policy().getQuantity() == PolicyQuantity.COST && !isExpired(cap, now) && isCovered(cap, chain)
+                && (isEveryone(cap) || isSubjectMatched(cap, caller, true));
+    }
+
+    private static boolean isEveryone(BudgetInstance cap) {
+        return cap.subject() != null && cap.subject().stream().anyMatch(rule -> rule.getFunction() == PolicySubjectRule.Function.TRUE);
     }
 
     /**
@@ -110,11 +161,18 @@ public class EffectiveBudgets {
         if (claims == null) {
             return List.of();
         }
+        return resolveInCostObjectForCaller(index, costObject, BudgetCaller.ofClaims(claims), now);
+    }
+
+    /**
+     * {@link #resolveInCostObject(CostObjectIndex, String, ExtractedClaims, Instant)} for any caller.
+     */
+    public List<BudgetInstance> resolveInCostObjectForCaller(CostObjectIndex index, String costObject, BudgetCaller caller, Instant now) {
         return index.getInstances(costObject).stream()
                 .filter(instance -> instance.policy().getKind() == PolicyKind.BUDGET)
                 .filter(instance -> instance.policy().getQuantity() == PolicyQuantity.COST)
                 .filter(instance -> !isExpired(instance, now))
-                .filter(instance -> isSubjectMatched(instance, claims, true))
+                .filter(instance -> isSubjectMatched(instance, caller, true))
                 .sorted(ORDER)
                 .toList();
     }
@@ -129,12 +187,21 @@ public class EffectiveBudgets {
     @Nullable
     public BudgetInstance findHeld(CostObjectIndex index, String costObject, String instanceId, ExtractedClaims claims, Instant now,
                                    boolean isCostObjectAttested) {
+        return findHeldByCaller(index, costObject, instanceId, BudgetCaller.ofClaims(claims), now, isCostObjectAttested);
+    }
+
+    /**
+     * {@link #findHeld(CostObjectIndex, String, String, ExtractedClaims, Instant, boolean)} for any caller.
+     */
+    @Nullable
+    public BudgetInstance findHeldByCaller(CostObjectIndex index, String costObject, String instanceId, BudgetCaller caller, Instant now,
+                                   boolean isCostObjectAttested) {
         return index.getInstances(costObject).stream()
                 .filter(instance -> instance.id().equals(instanceId))
                 .filter(instance -> instance.policy().getKind() == PolicyKind.BUDGET)
                 .filter(instance -> instance.policy().getQuantity() == PolicyQuantity.COST)
                 .filter(instance -> !isExpired(instance, now))
-                .filter(instance -> isSubjectMatched(instance, claims, isCostObjectAttested))
+                .filter(instance -> isSubjectMatched(instance, caller, isCostObjectAttested))
                 .findFirst()
                 .orElse(null);
     }
@@ -161,21 +228,36 @@ public class EffectiveBudgets {
         return !OffsetDateTime.parse(instance.assignment().getExpiresAt()).toInstant().isAfter(now);
     }
 
-    private boolean isSubjectMatched(BudgetInstance instance, ExtractedClaims claims, boolean isCostObjectAttested) {
+    /**
+     * A JWT caller is never reached by a rule on {@code key}. A key caller is reached only by rules on {@code key},
+     * matched on its key id, and on {@code roles}, matched on the key's roles.
+     */
+    private boolean isSubjectMatched(BudgetInstance instance, BudgetCaller caller, boolean isCostObjectAttested) {
         List<PolicySubjectRule> subject = instance.subject();
         if (subject == null) {
             return false;
         }
         List<Rule> rules = subject.stream()
+                .filter(rule -> caller.isKey() ? isKeyCallerSource(rule.getSource()) : !PolicyAssignmentValidator.KEY_SOURCE.equals(rule.getSource()))
                 // a TRUE rule says "everyone on this cost object", which only an attested cost object proves
                 .filter(rule -> isCostObjectAttested || rule.getFunction() != PolicySubjectRule.Function.TRUE)
                 .map(EffectiveBudgets::toRule)
                 .toList();
-        if (!isCostObjectAttested && rules.isEmpty()) {
-            // RuleMatcher matches everybody on no rules, and nothing here names the caller
+        // RuleMatcher matches everybody on no rules: only an empty subject on an attested cost object means that for a
+        // JWT caller; otherwise the rules that named the caller were all left out
+        if (rules.isEmpty() && (caller.isKey() || !isCostObjectAttested || !subject.isEmpty())) {
             return false;
         }
+        if (caller.isKey()) {
+            ObjectNode keyClaims = ProxyUtil.MAPPER.createObjectNode().put(PolicyAssignmentValidator.KEY_SOURCE, caller.keyId());
+            return RuleMatcher.match(caller.keyRoles(), null, keyClaims, rules);
+        }
+        ExtractedClaims claims = caller.claims();
         return RuleMatcher.match(claims.userRoles(), claims.userEmail(), claims.userClaims(), rules);
+    }
+
+    private static boolean isKeyCallerSource(String source) {
+        return PolicyAssignmentValidator.KEY_SOURCE.equals(source) || PolicyAssignmentValidator.ROLES_SOURCE.equals(source);
     }
 
     private Rule toRule(PolicySubjectRule subjectRule) {

@@ -30,6 +30,7 @@ import com.epam.aidial.core.config.UpstreamInterface;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsChangeMode;
 import com.epam.aidial.core.credentials.validation.AuthSettingsValidator;
@@ -357,6 +358,10 @@ public final class ConfigPostProcessor {
         for (String path : List.copyOf(config.getPolicyAssignments().keySet())) {
             validateSingleAssignment(config, path, onSkip);
         }
+        // after every assignment is checked, so that a host dropped above takes the caps attached to it
+        for (String path : List.copyOf(config.getPolicyAssignments().keySet())) {
+            validateAttachedCap(config, path, onSkip);
+        }
     }
 
     static void validateSinglePolicy(Config config, String mapKey,
@@ -366,8 +371,14 @@ public final class ConfigPostProcessor {
             return;
         }
         String error = PolicyAssignmentValidator.validatePolicy(policy);
-        if (error == null && policy.isSelfApplying() && mapKey.indexOf('/') < 0) {
+        if (error == null) {
+            error = PolicyAssignmentValidator.validatePlacement(mapKey, policy.getCostObject());
+        }
+        if (error == null && policy.isSelfApplying() && policy.getCostObject() != null && mapKey.indexOf('/') < 0) {
             error = "A policy that pins both subject and costObject applies by itself and must live in the folder of its cost object";
+        }
+        if (error == null && policy.isSelfApplying() && policy.getCostObject() == null && mapKey.indexOf('/') >= 0) {
+            error = "A cap that pins no costObject counts every cost object and must not live in a folder";
         }
         if (error == null) {
             error = findMissingPackage(config, policy);
@@ -432,12 +443,40 @@ public final class ConfigPostProcessor {
         if (assignment == null) {
             return;
         }
-        String error = PolicyAssignmentValidator.validateAssignment(assignment);
+        String error = PolicyAssignmentValidator.validateAssignmentPath(mapKey);
+        if (error == null) {
+            error = PolicyAssignmentValidator.validateAssignment(assignment);
+        }
+        if (error == null) {
+            error = PolicyAssignmentValidator.validatePlacement(mapKey, assignment.getCostObject());
+        }
         if (error == null && !config.getPolicies().containsKey(assignment.getPolicy())) {
             error = "Policy '" + assignment.getPolicy() + "' does not exist";
         }
+        if (error == null && assignment.getAttachedTo() != null && config.getPolicies().get(assignment.getPolicy()).getKind() != PolicyKind.CAP) {
+            error = "attachedTo is for the assignment of a cap, and policy '" + assignment.getPolicy() + "' is not one";
+        }
         if (error != null) {
             rejectPolicyRecord(ResourceTypes.POLICY_ASSIGNMENT, config.getPolicyAssignments(), mapKey, error, onSkip);
+        }
+    }
+
+    /**
+     * An attached cap whose host is no longer a budget of the config is invalid: it would count calls no budget pays.
+     */
+    private static void validateAttachedCap(Config config, String mapKey,
+                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+        PolicyAssignment assignment = config.getPolicyAssignments().get(mapKey);
+        if (assignment == null || assignment.getAttachedTo() == null) {
+            return;
+        }
+        String hostId = assignment.getAttachedTo();
+        PolicyAssignment host = config.getPolicyAssignments().get(hostId);
+        Policy hostPolicy = host == null ? config.getPolicies().get(hostId) : config.getPolicies().get(host.getPolicy());
+        boolean isBudget = hostPolicy != null && hostPolicy.getKind() == PolicyKind.BUDGET && (host != null || hostPolicy.isSelfApplying());
+        if (!isBudget) {
+            rejectPolicyRecord(ResourceTypes.POLICY_ASSIGNMENT, config.getPolicyAssignments(), mapKey,
+                    "attachedTo '" + hostId + "' is not a budget of the config", onSkip);
         }
     }
 

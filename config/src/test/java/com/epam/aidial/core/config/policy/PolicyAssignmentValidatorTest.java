@@ -70,6 +70,28 @@ class PolicyAssignmentValidatorTest {
     }
 
     @Test
+    void testKeyRuleRefusedInPolicyAndAssignment() {
+        for (PolicySubjectRule keyRule : List.of(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"),
+                rule("key", PolicySubjectRule.Function.TRUE))) {
+            Policy policy = validPolicy();
+            policy.setSubject(List.of(rule("roles", PolicySubjectRule.Function.TRUE), keyRule));
+            assertTrue(PolicyAssignmentValidator.validatePolicy(policy).contains("'budget' field"));
+
+            PolicyAssignment assignment = new PolicyAssignment();
+            assignment.setPolicy("p");
+            assignment.setSubject(List.of(keyRule));
+            assertTrue(PolicyAssignmentValidator.validateAssignment(assignment).contains("'budget' field"));
+        }
+    }
+
+    @Test
+    void testReservedAssignmentId() {
+        assertTrue(PolicyAssignmentValidator.validateAssignmentPath("IMF/key:imf-app").contains("reserved"));
+        assertNull(PolicyAssignmentValidator.validateAssignmentPath("IMF/a1"));
+        assertNull(PolicyAssignmentValidator.validateAssignmentPath("IMF/monkey:x"));
+    }
+
+    @Test
     void testPerShapes() {
         for (List<String> per : List.of(List.of("subject"), List.<String>of(), List.of("object"), List.of("subject", "object"))) {
             Policy policy = validPolicy();
@@ -109,10 +131,9 @@ class PolicyAssignmentValidatorTest {
 
     @Test
     void testReservedFieldsAreRejected() throws Exception {
-        for (String field : List.of("attachedTo", "harness", "broker", "packages")) {
+        for (String field : List.of("harness", "broker", "packages")) {
             Policy policy = validPolicy();
             switch (field) {
-                case "attachedTo" -> policy.setAttachedTo(MAPPER.readTree("\"x\""));
                 case "harness" -> policy.setHarness(MAPPER.readTree("[\"x\"]"));
                 case "broker" -> policy.setBroker(MAPPER.readTree("{}"));
                 default -> policy.setPackages(MAPPER.readTree("[\"x\"]"));
@@ -122,6 +143,96 @@ class PolicyAssignmentValidatorTest {
         Policy policy = validPolicy();
         policy.setHarness(MAPPER.readTree("null"));
         assertNull(PolicyAssignmentValidator.validatePolicy(policy));
+    }
+
+    private static Policy validCap() {
+        Policy policy = validPolicy();
+        policy.setKind(PolicyKind.CAP);
+        policy.setPriority(null);
+        return policy;
+    }
+
+    @Test
+    void testValidCap() {
+        assertNull(PolicyAssignmentValidator.validatePolicy(validCap()));
+    }
+
+    @Test
+    void testCapHasNoPriorityAndCostQuantity() {
+        Policy cap = validCap();
+        cap.setPriority(10);
+        assertTrue(PolicyAssignmentValidator.validatePolicy(cap).startsWith("a cap has no priority"));
+
+        cap = validCap();
+        cap.setQuantity(PolicyQuantity.TOKENS);
+        assertEquals("a cap must have quantity 'cost', got 'tokens'", PolicyAssignmentValidator.validatePolicy(cap));
+
+        cap = validCap();
+        cap.setQuantity(PolicyQuantity.REQUESTS);
+        assertEquals("a cap must have quantity 'cost', got 'requests'", PolicyAssignmentValidator.validatePolicy(cap));
+    }
+
+    @Test
+    void testCapUsesTheSameShapesAndAmounts() {
+        Policy cap = validCap();
+        for (List<String> per : List.of(List.<String>of(), List.of("object"), List.of("subject", "object"))) {
+            cap.setPer(per);
+            assertNull(PolicyAssignmentValidator.validatePolicy(cap));
+        }
+        cap.setPer(List.of("object", "subject"));
+        assertTrue(PolicyAssignmentValidator.validatePolicy(cap).contains("is not supported"));
+
+        cap = validCap();
+        cap.setCost(new PolicyAmounts());
+        assertTrue(PolicyAssignmentValidator.validatePolicy(cap).startsWith("cost must set an amount"));
+    }
+
+    @Test
+    void testAttachedToBelongsToTheAssignment() throws Exception {
+        Policy policy = validCap();
+        policy.setAttachedTo(MAPPER.readTree("\"IMF/host\""));
+        assertEquals("'attachedTo' belongs to the assignment of a cap, not to a policy", PolicyAssignmentValidator.validatePolicy(policy));
+        policy.setAttachedTo(MAPPER.readTree("null"));
+        assertNull(PolicyAssignmentValidator.validatePolicy(policy));
+
+        assertNull(PolicyAssignmentValidator.rejectPolicyFieldsOn(MAPPER.createObjectNode().put("attachedTo", "IMF/host")));
+    }
+
+    @Test
+    void testAttachedToShapeOnAssignment() {
+        PolicyAssignment assignment = new PolicyAssignment();
+        assignment.setPolicy("p");
+        assignment.setAttachedTo("IMF/host");
+        assertNull(PolicyAssignmentValidator.validateAssignment(assignment));
+        for (String bad : List.of("host", "IMF/host/x", "/host", "IMF/", " /host")) {
+            assignment.setAttachedTo(bad);
+            assertTrue(PolicyAssignmentValidator.validateAssignment(assignment).startsWith("attachedTo must be"), bad);
+        }
+    }
+
+    @Test
+    void testCapSelfAppliesWithSubjectOnly() {
+        Policy cap = validCap();
+        assertFalse(cap.isSelfApplying());
+        cap.setSubject(List.of(rule("sub", PolicySubjectRule.Function.TRUE)));
+        assertTrue(cap.isSelfApplying());
+        cap.setCostObject("IMF");
+        assertTrue(cap.isSelfApplying());
+
+        Policy budget = validPolicy();
+        budget.setSubject(List.of(rule("sub", PolicySubjectRule.Function.TRUE)));
+        assertFalse(budget.isSelfApplying());
+        budget.setCostObject("IMF");
+        assertTrue(budget.isSelfApplying());
+    }
+
+    @Test
+    void testCapsIsReservedAsCostObject() {
+        assertNull(PolicyAssignmentValidator.validatePlacement("IMF/p", "IMF"));
+        assertNull(PolicyAssignmentValidator.validatePlacement("p", null));
+        assertNull(PolicyAssignmentValidator.validatePlacement("IMF/caps", null));
+        assertTrue(PolicyAssignmentValidator.validatePlacement("caps/p", null).contains("reserved"));
+        assertTrue(PolicyAssignmentValidator.validatePlacement("p", "caps").contains("reserved"));
     }
 
     @Test

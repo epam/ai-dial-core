@@ -1,14 +1,17 @@
 package com.epam.aidial.core.server.limiter;
 
 import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.SpendingLimitMode;
+import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
@@ -444,6 +447,35 @@ public class RateLimiter {
         }
 
         return userLimitStats;
+    }
+
+    /**
+     * Copies the current day and month spend of the key's role cost records, one per model, into the key's slice of its
+     * bound budget, raising each row to at least that much. The records are the key's project's, which every key of the
+     * project shares. Blocking.
+     *
+     * @param boundInstance the instance the key's binding derives
+     */
+    public void copyKeyCostsToBudget(Key key, BudgetInstance boundInstance, Config config) {
+        String bucketLocation = BucketBuilder.API_KEY_BUCKET_PATTERN.formatted(key.getProject());
+        RateLimitSchedule schedule = config.getRateLimitSchedule();
+        long timestamp = System.currentTimeMillis();
+        Map<String, String> modelByRecordPath = new HashMap<>();
+        for (String model : config.getModels().keySet()) {
+            modelByRecordPath.put(getLimitAbsolutePath(bucketLocation, getPathToDeploymentCosts(model)), model);
+        }
+        for (Pair<ResourceItemMetadata, String> record : loadLimitRecords(bucketLocation, modelByRecordPath.keySet())) {
+            CostRateLimit costs = ProxyUtil.convertToObject(record.getValue(), CostRateLimit.class);
+            if (costs == null) {
+                continue;
+            }
+            BigDecimal day = costs.getDay().reconcile(timestamp, CalendarPeriod.DAY, schedule);
+            BigDecimal month = costs.getMonth().reconcile(timestamp, CalendarPeriod.MONTH, schedule);
+            if (day.signum() > 0 || month.signum() > 0) {
+                String model = modelByRecordPath.get(record.getKey().getDescriptor().getAbsoluteFilePath());
+                budgetEnforcer.raiseKeyRowBlocking(boundInstance, key.getId(), model, day, month, timestamp, schedule);
+            }
+        }
     }
 
     /**

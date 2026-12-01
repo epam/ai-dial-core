@@ -116,7 +116,7 @@ class PolicyRecordCodecTest {
     @Test
     void testUnknownEnumValuesAreRejected() throws Exception {
         assertTrue(parseError("""
-                {"kind": "cap"}""").startsWith("Failed to parse Policy at \"kind\""));
+                {"kind": "allowance"}""").startsWith("Failed to parse Policy at \"kind\""));
         assertTrue(parseError("""
                 {"quantity": "tokens-per-fortnight"}""").startsWith("Failed to parse Policy at \"quantity\""));
         assertThrows(IllegalArgumentException.class, () -> PolicyRecordCodec.parseAssignment(json("""

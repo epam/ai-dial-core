@@ -1,0 +1,70 @@
+{
+  "spendingLimits": {
+    "mode": "enforce"
+  },
+  "models": {
+    "m": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m/chat/completions",
+      "pricing": {
+        "unit": "token",
+        "prompt": "0.025",
+        "completion": "0.025"
+      }
+    },
+    "m2": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m2/chat/completions",
+      "pricing": {
+        "unit": "token",
+        "prompt": "0.025",
+        "completion": "0.025"
+      }
+    }
+  },
+  "applications": {
+    "app": {
+      "endpoint": "http://localhost:4848/openai/deployments/app/chat/completions"
+    }
+  },
+  "roles": {
+    "user": {
+      "limits": {
+        "m": {},
+        "m2": {},
+        "app": {}
+      }
+    },
+    "apps": {
+      "limits": {
+        "m": {},
+        "m2": {},
+        "app": {}
+      },
+      "costLimit": {
+        "day": "10",
+        "month": "100"
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "id": "keys/platform/proxy-key-1",
+      "project": "test",
+      "role": "user",
+      "budget": {
+        "policy": "proxy-key-1",
+        "costObject": "test"
+      }
+    },
+    "imf-secret": {
+      "id": "keys/platform/imf-app",
+      "project": "platform-team",
+      "roles": ["apps"],
+      "budget": {
+        "policy": "IMF/apps",
+        "costObject": "IMF"
+      }
+    }
+  }
+}

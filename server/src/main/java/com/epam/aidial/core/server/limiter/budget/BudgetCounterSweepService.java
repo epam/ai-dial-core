@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.limiter.budget;
 
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
@@ -48,11 +50,14 @@ import javax.annotation.Nullable;
 public class BudgetCounterSweepService implements AutoCloseable {
 
     private static final String BUDGETS_FOLDER = "budgets";
+    private static final String CAPS_FOLDER = "caps";
     private static final String COSTS_ROW = "costs";
     // folders above a row: <costObject>/budgets/<instance>/<per-key>/<model>, with the matched object before the model
-    // when the budget is kept per object
+    // when the budget is kept per object; a cap's row has no model and sits under caps/, see isCounterRow
     private static final int ROW_FOLDERS = 5;
     private static final int ROW_FOLDERS_PER_OBJECT = 6;
+    // folders above the row of a cap of no cost object: caps/<cap>/<per-key>, plus the object when kept per object
+    private static final int CAP_FOLDERS_UNSCOPED = 3;
     private static final String STATE_KEY = "budget_counter_sweep";
 
     private final ResourceService resourceService;
@@ -137,11 +142,11 @@ public class BudgetCounterSweepService implements AutoCloseable {
 
     private void sweepRow(ResourceDescriptor row, long now) {
         List<String> folders = row.getParentFolders();
-        if ((folders.size() != ROW_FOLDERS && folders.size() != ROW_FOLDERS_PER_OBJECT) || !BUDGETS_FOLDER.equals(folders.get(1)) || !COSTS_ROW.equals(row.getName())) {
+        if (!COSTS_ROW.equals(row.getName()) || !isCounterRow(folders)) {
             return;
         }
         scannedCounter.increment();
-        if (isLive(folders.get(0), folders.get(2), now)) {
+        if (isLive(folders, now)) {
             return;
         }
         try (LockService.Lock lock = resourceService.tryLockResource(row)) {
@@ -159,9 +164,52 @@ public class BudgetCounterSweepService implements AutoCloseable {
     }
 
     /**
+     * Whether the folders above a {@code costs} row are the layout of a budget's row or of a cap's. {@code caps} is
+     * reserved as a cost object and as a subject's per-key, so the layouts cannot be mistaken for one another.
+     */
+    private static boolean isCounterRow(List<String> folders) {
+        int size = folders.size();
+        if (CAPS_FOLDER.equals(folders.get(0))) {
+            return size == CAP_FOLDERS_UNSCOPED || size == CAP_FOLDERS_UNSCOPED + 1;
+        }
+        if (isAttachedCapRow(folders)) {
+            return true;
+        }
+        if (size > 1 && CAPS_FOLDER.equals(folders.get(1))) {
+            return size == CAP_FOLDERS_UNSCOPED + 1 || size == CAP_FOLDERS_UNSCOPED + 2;
+        }
+        return (size == ROW_FOLDERS || size == ROW_FOLDERS_PER_OBJECT) && BUDGETS_FOLDER.equals(folders.get(1));
+    }
+
+    /**
+     * {@code <costObject>/budgets/<host>/caps/<cap>/<per-key>[/<object>]}, with six or seven folders.
+     */
+    private static boolean isAttachedCapRow(List<String> folders) {
+        return (folders.size() == ROW_FOLDERS_PER_OBJECT || folders.size() == ROW_FOLDERS_PER_OBJECT + 1)
+                && BUDGETS_FOLDER.equals(folders.get(1)) && CAPS_FOLDER.equals(folders.get(3));
+    }
+
+    /**
+     * Whether the budget or cap that owns the row is stored; an attached cap needs its host too.
+     */
+    private boolean isLive(List<String> folders, long now) {
+        if (CAPS_FOLDER.equals(folders.get(0))) {
+            return resourceService.hasResource(PolicyService.describe(ResourceTypes.POLICY, folders.get(1)));
+        }
+        if (isAttachedCapRow(folders)) {
+            return isLive(folders.get(0), folders.get(4), now) && isLive(folders.get(0), folders.get(2), now);
+        }
+        // a budget's row and a standalone cap's row both name their instance in the third folder
+        return isLive(folders.get(0), folders.get(2), now);
+    }
+
+    /**
      * Read from storage rather than from the config, which can lag behind a write made on another pod.
      */
     private boolean isLive(String costObject, String instanceKey, long now) {
+        if (instanceKey.startsWith(PolicyAssignmentValidator.KEY_INSTANCE_PREFIX)) {
+            return isKeyBound(costObject, instanceKey.substring(PolicyAssignmentValidator.KEY_INSTANCE_PREFIX.length()));
+        }
         String path = costObject + "/" + instanceKey;
         ResourceDescriptor assignment = PolicyService.describe(ResourceTypes.POLICY_ASSIGNMENT, path);
         String assignmentJson = resourceService.getResource(assignment);
@@ -170,6 +218,23 @@ public class BudgetCounterSweepService implements AutoCloseable {
             return record.getExpiresAt() == null || OffsetDateTime.parse(record.getExpiresAt()).toInstant().isAfter(Instant.ofEpochMilli(now));
         }
         return resourceService.hasResource(PolicyService.describe(ResourceTypes.POLICY, path));
+    }
+
+    /**
+     * Whether the key {@code keys/platform/<name>} is bound in the cost object: a key of the API as storage has it, else
+     * a file key of the config.
+     */
+    @SneakyThrows
+    private boolean isKeyBound(String costObject, String name) {
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, name);
+        String keyJson = resourceService.getResource(descriptor);
+        if (keyJson != null) {
+            return costObject.equals(ProxyUtil.MAPPER.readTree(keyJson).path("budget").path("costObject").asText(null));
+        }
+        String keyId = Key.ID_PREFIX + name;
+        return configStore.get().getKeys().values().stream()
+                .anyMatch(key -> keyId.equals(key.getId()) && key.getBudget() != null && costObject.equals(key.getBudget().getCostObject()));
     }
 
     private boolean isClosed(BudgetCounter counter, long now) {

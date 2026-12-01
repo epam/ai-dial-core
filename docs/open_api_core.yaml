@@ -20511,6 +20511,18 @@ components:
             type: string
         secured:
           type: boolean
+        budget:
+          $ref: "#/components/schemas/KeyBudget"
+        id:
+          type: string
+          writeOnly: true
+    KeyBudget:
+      type: object
+      properties:
+        costObject:
+          type: string
+        policy:
+          type: string
     Limit:
       type: object
       properties:
@@ -21248,10 +21260,13 @@ components:
             $ref: "#/components/schemas/PolicySubjectRule"
         ticket:
           type: string
+        attachedTo:
+          type: string
     PolicyKind:
       type: string
       enum:
       - budget
+      - cap
     PolicyObjectSet:
       type: object
       oneOf:
