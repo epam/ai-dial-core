@@ -2,7 +2,7 @@
 
 ## 1. Declaration
 
-- [ ] 1.1 `Router.resourceDependencies` and `ResourceDependency.delegate` (D1): the fields only, so that the fixtures
+- [ ] 1.1 `Router.resourceDependencies` and `ResourceDependency.delegate` (D2): the fields only, so that the fixtures
   of groups 2 and 5 load. A config file with a field the entity does not know fails to load, and every test class of
   that fixture with it.
 - [ ] 1.2 `ConfigPostProcessorTest`: `routerEntryThatIsNotADelegatedLinkRejected` ("Entry that is not a delegated
@@ -23,11 +23,11 @@
 - [ ] 1.4 `ResourceDependencyConsentApiTest`: `approvalNamesOnlyTheRequests` ("Approval of an application with a
   request and a link"), `applicationWithLinksOnlyNeedsNoApproval` ("Application with links only"),
   `approvalWithdrawnWhenOnlyLinksAreLeft` ("Requests removed while a link stays").
-- [ ] 1.5 The checks of a router's entries in `ConfigPostProcessor.validateRouterInvariants` (D9); the rules of an
-  application's links by its bucket in `ResourceDependencyValidator` and its callers (D2, D9); one view of an
+- [ ] 1.5 The checks of a router's entries in `ConfigPostProcessor.validateRouterInvariants` (D10); the rules of an
+  application's links by its bucket in `ResourceDependencyValidator` and its callers (D3, D10); one view of an
   application's entries without the links for `AdminConsentService`, `ConsentService`,
   `ResolveResourceDependenciesFn` and the `declaresDependencies` of `ApplicationService` and
-  `ExternalServiceService` (D10).
+  `ExternalServiceService` (D11).
 - [ ] 1.6 Run `./gradlew checkstyleMain checkstyleTest` and `ConfigPostProcessorTest`, `ResourceDependencyApiTest`,
   `ResourceDependencyValidatorTest`, `ResourceDependencyConsentApiTest`, `ResolveResourceDependenciesFnTest` and the
   `RouterApiTest`, `AdminApplyApiTest` with `--tests`.
@@ -99,12 +99,12 @@
   its own `userRoles` and then by the same fallback. `AliasServiceTest`: a granted alias passes the check made when
   its target is resolved by the pass's grant, and a key with `READ` on the alias's url does not open it.
 - [ ] 3.5 The pass's grant, set for the current candidate when the router has a delegated link to it, in all four
-  deciding controllers, and read by `DeploymentService.isGranted` (D3, D4, D9).
+  deciding controllers, and read by `DeploymentService.isGranted` (D4, D5, D10).
 - [ ] 3.6 `AliasService.hasAccess` lets a granted alias through when its target is resolved, whatever the alias
-  takes from its target, by the pass's grant only and never by a `READ` entry of the key (D4).
+  takes from its target, by the pass's grant only and never by a `READ` entry of the key (D5).
 - [ ] 3.7 `ApiKeyData.initFromContext`: the grant in the key of the granted deployment's origin and interceptors
-  (D6); the alias pass branch and the decide request keys unchanged in what they grant.
-- [ ] 3.8 The roles of the limits of a granted deployment (D7): `DeploymentService.findCallingAlias` and
+  (D7); the alias pass branch and the decide request keys unchanged in what they grant.
+- [ ] 3.8 The roles of the limits of a granted deployment (D8): `DeploymentService.findCallingAlias` and
   `RouterDecisionFlow.aliasCalled` read the key's entry alone; the deployment the client called, found in
   `DeploymentService.findCallableDeployment` when the roles found leave the caller none; the fallback in
   `RateLimiter.getLimitByUser`.
@@ -123,7 +123,7 @@
   `storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed` ("Candidate behind its own interceptors"),
   `storedResponseOfCandidateNoLongerGranted` ("Candidate no longer granted": a router stored with
   `PUT /v1/routers/platform/`, then stored again without the link).
-- [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D8), for
+- [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D9), for
   the caller's key and for the key of a background job's poll. The router counts as reached by the caller's roles on
   the stored name or by the key's own grant of the router; a link of the key's holder to the stored name joins in
   5.5, with the two cases of 5.3 that need it. The lookup only adds the grant: a request it does not open is checked
@@ -186,14 +186,14 @@
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, a link to a router included, and not for a router in decision mode, a holder that is gone, a holder
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
-  decision; and not on a lookup outside D5 (`ApplicationController.getApplication`, an application's routes).
+  decision; and not on a lookup outside D6 (`ApplicationController.getApplication`, an application's routes).
   `ApiKeyDataTest`: the decide request key of a router that a holder's link granted holds the router's grant and no
   candidate's.
-- [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D5): set in
+- [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D6): set in
   `DeploymentService.findCallableDeployment` and for the two views (`DeploymentController.getDeploymentInfo`,
   `LimitController`), not inside `DeploymentService.findDeployment`; in `ResponseItemController.loadMapping` the
-  holder's link to the stored name (D8) and the grant of the alias whose pass the request's key was issued to
-  (D12); the limits lookup of D7 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
+  holder's link to the stored name (D9) and the grant of the alias whose pass the request's key was issued to
+  (D12); the limits lookup of D8 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
   the key names as its holder, and not for a model or an application so named, a name a config route has, or a
   mapping of another deployment.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
