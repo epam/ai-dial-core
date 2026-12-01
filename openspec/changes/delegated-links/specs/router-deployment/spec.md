@@ -247,9 +247,9 @@ other rules SHALL apply unchanged.
 - **THEN** both answer `200`, and the answer to the `GET` has `"model": "tier-front"`
 
 #### Scenario: Read back by an application through its link to the router
-- **WHEN** `linked-app` has a delegated link to `routers/platform/r-linked`, creates a response through `r-linked`
-  with `"store": true`, `r-linked` grants and chooses `hidden-model`, and `linked-app` then sends
-  `GET /openai/v1/responses/{id}`, both with the key it received
+- **WHEN** `router-app` has a delegated link to `routers/platform/r-linked` and to nothing else, creates a response
+  through `r-linked` with `"store": true`, `r-linked` grants and chooses `hidden-model`, and `router-app` then
+  sends `GET /openai/v1/responses/{id}`, both with the key it received
 - **THEN** both answer `200`, and the answer to the `GET` has `"model": "r-linked"`
 
 #### Scenario: Read back behind a global interceptor
@@ -260,8 +260,10 @@ other rules SHALL apply unchanged.
 #### Scenario: Background response through the chain
 - **WHEN** a client sends `POST /openai/v1/responses` with `"model": "front"` and `"background": true`, `r-hidden`
   grants and chooses `hidden-alias`, and the client then polls `GET /openai/v1/responses/{id}`
-- **THEN** the create answers `200`, each poll answers `200` with the job's status, and Core's own polls of the job
-  are not refused: when the job ends, the `hidden-model` row carries the job's usage
+- **THEN** the create answers `200`, each poll answers `200` with the job's status, and none of Core's own polls is
+  refused: when the job ends, the `hidden-model` row carries the job's usage, and the rows of `front` and
+  `hidden-alias` and the router row of `r-hidden` are written with the job's result, not as rows of a job Core gave
+  up on
 
 #### Scenario: Candidate no longer granted
 - **WHEN** `r-plt` is stored under `/v1/routers/platform/` with a delegated link to `models/platform/hidden-model`, a

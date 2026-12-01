@@ -10,7 +10,8 @@
   `routerLinkToAnUnknownTargetAccepted` ("Unknown target accepted"), `proxyRouterWithLinksLoads` ("Links of a proxy
   router"), `routerLinkToARouterAccepted` (the config of "Link of a decision router to a router" loads).
   `RouterApiTest`, which covers `PUT /v1/routers/platform/`: `platformRouterKeepsItsDelegatedLinks` ("Platform
-  router").
+  router"). `AdminApplyApiTest`, without a scenario: a router manifest with an entry that is not a delegated link
+  fails as a router manifest with another invalid field does.
 - [ ] 1.3 `ResourceDependencyApiTest`: `delegatedLinkInAPublicApplicationRefused` (resource-dependencies "Delegated
   link in an application of the public bucket"), `entryWithoutDelegateReadAsBefore` ("Entry without the field"),
   `platformApplicationKeepsItsDelegatedLink` ("Platform application"), `delegatedLinkInAUserApplicationRefused`
@@ -38,7 +39,7 @@
   (`userRoles: []`, with delegated links) and `r-default` (admits `default-user` only, a link to `hidden-model`),
   all serving chat completions, Responses and Messages, `r-grant` embeddings too; a link per hidden deployment and
   alias of this task, by url (`models/platform/<name>`, `applications/platform/<name>`, `aliases/platform/<name>`),
-  and a link of `r-grant` to `routers/platform/r-hidden`; aliases `front` and `front-both` over `r-hidden` and
+  a link of `r-grant` to `aliases/public/hidden-v1`, which a test stores, and one to `routers/platform/r-hidden`; aliases `front` and `front-both` over `r-hidden` and
   `plain-front` over `r-grant`; `hidden-model` (the three interfaces), `hidden-b`, `hidden-embed` (an embedding
   model), `hidden-alias`, `open-as-target` (no `userRoles`, over `hidden-model`), `closed-model`,
   `hidden-translated`, the application `relay-app` (no `userRoles`) and the alias `relay-alias` over it (admits
@@ -87,7 +88,8 @@
   caller may not call".
 - [ ] 3.4 `ApiKeyDataTest`: a key minted for the origin or the interceptors of the deployment the pass was granted
   gets the grant and no alias name, a key of another deployment gets nothing, a decide request key gets no
-  candidate's grant, and an alias pass that a router granted records its own name. `DeploymentServiceGrantTest`:
+  candidate's grant, and an alias pass that a router granted records its own name and mints no grant of the alias
+  itself. `DeploymentServiceGrantTest`:
   `isGranted` by the pass's grant on a root request, which has no per-request key, and not for a candidate the
   router has no link to. `DeploymentServiceTest`: the calling alias is read by the key's entry alone, so a deployment
   the pass was granted has none while the key names the alias in front of the holder; the deployment the client
@@ -118,24 +120,27 @@
   `storedResponseOfUngrantedCandidateReadBackAsBefore` ("Response of a candidate the router does not grant"),
   `storedResponseOfGrantedCandidateReadBack` ("Read back"), `storedResponseOfGrantedAliasReadBackThroughTheChain`
   ("Read back through the chain"), `storedResponseOfGrantedCandidateReadBackBehindGlobalInterceptor` ("Read back
-  behind a global interceptor"), `backgroundResponseThroughTheChain` ("Background response through the chain": the
-  job ends through Core's own poll, shown by the usage in the model's row),
+  behind a global interceptor"), `backgroundResponseThroughTheChain` ("Background response through the chain":
+  the job of every pass ends through Core's own poll, shown by the model's row and by the rows of `front`,
+  `hidden-alias` and the router),
   `storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed` ("Candidate behind its own interceptors"),
   `storedResponseOfCandidateNoLongerGranted` ("Candidate no longer granted": a router stored with
   `PUT /v1/routers/platform/`, then stored again without the link).
 - [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D9), for
   the caller's key and for the key of a background job's poll. The router counts as reached by the caller's roles on
-  the stored name or by the key's own grant of the router; a link of the key's holder to the stored name joins in
-  5.5, with the two cases of 5.3 that need it. The lookup only adds the grant: a request it does not open is checked
-  as today.
-- [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` with
-  `--tests`.
+  the stored name or, when that name is an alias, by a key Core issued to a pass of it; a key that only holds the
+  router's grant does not count. A link of the key's holder to the stored name joins in 5.5, with the case of 5.3
+  that needs it (`router-app`). The lookup only adds the grant: a request it does not open is checked as today.
+- [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest`,
+  `ResponseItemControllerTest` with `--tests`.
 
 ## 5. Grant at a holder's request
 
 - [ ] 5.1 Fixture `dial-config/delegated-links.json`: config applications `linked-app` (admits `default-user` only;
   links to `hidden-model`, `hidden-alias`, `closed-model`, `hidden-int`, `limited-model`, `tier-front`,
-  `tools-alias`, `r-linked` and `r-bare`), `plain-app` (no links), `guarded-app` (`interceptors: ["i1"]`, a link to
+  `tools-alias`, `r-linked`, `r-bare` and `hidden-app`), `router-app` (admits `default-user` only; a link to
+  `r-linked` and to nothing else), `hidden-app` (`userRoles: []`, with a route), `plain-app` (no links),
+  `guarded-app` (`interceptors: ["i1"]`, a link to
   `hidden-model`), `broken-app` (a link to `hidden-model` with `access: ["read", "write"]` and `required: true`) and `shared-name` (a
   link to `hidden-model`), with a route `shared-name`; the aliases `app-front` (admits `default-user` only),
   `app-both` (admits `default-user` and `limited-user`) and `app-open` (no `userRoles`) over `linked-app`,
@@ -159,6 +164,7 @@
   `interceptorOfLinkedDeploymentCallsBack` ("Interceptor in front of the linked deployment"),
   `removedLinkStopsGranting` ("Link removed", on a platform application),
   `applicationReadsBackItsStoredResponse` ("Stored response read back by the application"),
+  `requestsALinkDoesNotCoverStayForbidden` ("Requests a link does not cover"),
   `brokenLinkOfAConfigFileApplicationGrantsNothing` (resource-dependencies "Link of a config-file application that
   breaks the entry rules"). One more case without a scenario: an application called on its MCP endpoint calls a
   linked deployment with the key it received.
@@ -177,12 +183,14 @@
   does not grant its candidate"), `linkToAToolsetAliasGrantsNothing` ("Toolset alias"). For router-deployment
   "Stored response of a granted candidate": `applicationReadsBackThroughItsLinkToAnAliasOverTheRouter` ("Read back by
   an application through its link to an alias over the router"), `applicationReadsBackThroughItsLinkToTheRouter`
-  ("Read back by an application through its link to the router"). For "Background response behind a delegated
+  ("Read back by an application through its link to the router", with `router-app`, so that only the link to the
+  router can open the response). For "Background response behind a delegated
   link": `backgroundResponseThroughALinkToAHiddenAliasEndsAsUsual` ("Background response through a link to a hidden
   alias"), `backgroundResponseThroughALinkToAnAliasOverARouterEndsAsUsual` ("Background response through a link to
   an alias over a router"), `storedResponseOfAHiddenAliasStaysClosedToAnotherKey` ("Stored response of a hidden
-  alias asked for with another key"); each background case compares the rows with those of the same request
-  through an alias the caller may call.
+  alias asked for with another key"), `backgroundResponseEndsWhenTheAliasStopsAdmittingTheCaller` ("Alias that
+  stops admitting the caller while the job runs", the alias stored through the API in the test); each background
+  case compares the rows with those of the same request through an alias the caller may call.
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, a link to a router included, and not for a router in decision mode, a holder that is gone, a holder
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
@@ -191,13 +199,14 @@
   candidate's.
 - [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D6): set in
   `DeploymentService.findCallableDeployment` and for the two views (`DeploymentController.getDeploymentInfo`,
-  `LimitController`), not inside `DeploymentService.findDeployment`; in `ResponseItemController.loadMapping` the
+  `LimitController`), not inside `DeploymentService.findDeployment` and not for `McpProxyController`; in `ResponseItemController.loadMapping` the
   holder's link to the stored name (D9) and the grant of the alias whose pass the request's key was issued to
   (D12); the limits lookup of D8 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
   the key names as its holder, and not for a model or an application so named, a name a config route has, or a
   mapping of another deployment.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
-  `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest` with `--tests`.
+  `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest`,
+  `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest` with `--tests`.
 
 ## 6. Docs
 
@@ -208,4 +217,6 @@
   `resource_dependencies`, which applications may hold one, what it may target, a router included, that it needs no
   approval, and that the key the application receives acts for it. `docs/dynamic-settings/aliases.md`: an alias
   behind a delegated link, and the limits of a target the caller holds no role for.
+  `docs/dynamic-settings/admin_consent_api.md`: an approval lists the entries that are not delegated links, an
+  application with links only is answered `400`, and adding or removing a link needs no new approval.
 - [ ] 6.3 Run `./gradlew checkstyleMain checkstyleTest`.

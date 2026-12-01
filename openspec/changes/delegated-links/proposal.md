@@ -32,8 +32,10 @@ example.
 
 1. Core checks the first deployment of a request by the caller's own rights, as today.
 2. Inside the request, deployment X may call or choose deployment Y when the caller could call Y themself, or X has
-   a delegated link to Y. Only X uses the links of X.
-3. The per-request key Core mints while it serves a granted Y holds the right to call Y, and no other deployment.
+   a delegated link to Y. Only X uses the links of X: a router in decision mode to choose candidates, an
+   application and a proxy router to call.
+3. The per-request key Core mints while it serves a granted Y holds one grant and no more: of Y, or of the target
+   of Y when Y is an alias.
 4. The roles for the limits of Y are found as today. When that finds none of the caller's roles and Y is granted,
    they are the caller's roles in the `userRoles` of the deployment the client called first.
 5. A router answers under the name it was called by, as today.
@@ -78,9 +80,9 @@ with the key it received.
   `features.accessibleByPerRequestKey`. A candidate without a link is checked as today, the next one of the same
   walk included.
 - An application and a router in proxy mode grant a deployment they have a link to when they use the per-request
-  key they received for one of these requests: a call of it, a feature request for it, or a request for its
-  description, limits or usage under `/v1/deployments/<name>`. Core reads the links of the deployment the key was
-  issued to when the request arrives.
+  key they received for one of these requests: a call of it, a feature request for it, a request for a stored
+  response it created, or a request for its description, limits or usage under `/v1/deployments/<name>`. Core
+  reads the links of the deployment the key was issued to when the request arrives.
 - Such a link grants that deployment only. What a router chooses for the application is granted by the router's
   own links. A key of another deployment, of a route or of a router in decision mode gets nothing from the links.
 - A link to a router grants a call of the router. An application or a proxy router calls it, the router answers
@@ -120,12 +122,15 @@ with the key it received.
   the caller's roles or by a delegated link. The router must still have the link.
 - Core follows a background response that the pass of a linked alias started to its end. The request Core makes
   with the key it issued to that pass reaches the alias, so the job's rows carry the result and its usage.
+- **Behaviour change**: the same holds for an alias the caller called by their own rights that stops admitting
+  them while the job runs. Today Core's poll is then refused.
 
 ### Unchanged
 
 - A router and an application without delegated links.
 - The entries of an application that are not delegated links.
-- The verdict and the decide request.
+- The verdict and the decide request. Its key changes in one case: it holds the grant of the router when a
+  holder's link granted the router.
 - A router, or an alias over a router, named as a candidate (`502`), with or without a link to it.
 - The alias name in a per-request key and the name in an answer.
 - The user's consent; budgets, cost and the call chain; the analytics rows.
@@ -141,8 +146,8 @@ with the key it received.
 - A toolset and an alias of type toolset as the target of a link.
 - The alias's name in the answer of an alias over a model or an application: only a router answers under the name
   it was called by, as today.
-- The routes and MCP resources of a linked application, a sign-in to a linked deployment, and the single-item views
-  of a linked deployment under `/openai/`: they keep checking the caller's own roles.
+- The MCP endpoint, the MCP resources and the routes of a linked application, a sign-in to a linked deployment, and
+  the single-item views of a linked deployment under `/openai/`: they keep checking the caller's own roles.
 - A folder as the target of a delegated link, and a name pattern.
 - `execute` as a right of its own: `read` stands for it in a delegated link, as `READ` does in the key since
   alias-grant-as-shared-resource.
@@ -178,8 +183,9 @@ None.
 - `deployment-aliases`
   - MODIFIED: "Alias to a router", "Limits of a call through an alias", and "Alias name in the per-request key" (its
     rule is unchanged; a scenario shows the name behind a delegated link).
-  - MODIFIED: "Calling an alias" and "Who may call a stored alias" name the alias behind a delegated link as the one
-    exception to their `403`.
+  - MODIFIED: "Calling an alias", "Who may call a stored alias", "Who may use an alias" and "Granted access is for
+    the target pass only" name the exceptions this change adds: an alias behind a delegated link, and Core's own
+    request for a stored response.
 
 ## Impact
 

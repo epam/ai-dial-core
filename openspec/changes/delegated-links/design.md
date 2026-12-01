@@ -51,8 +51,10 @@ application, a router that an application calls.
 
 1. Entry. Core checks the first deployment of a request by the caller's own rights, as today.
 2. Hop. Deployment X may call or choose deployment Y when the caller could call Y themself, or X has a link to Y. An
-   alias is such an X: its target works as its one link. Only X uses the links of X (D4, D5, D6).
-3. Key. The key Core mints while it serves a granted Y holds the grant of Y, and of no other deployment (D7).
+   alias is such an X: its target works as its one link. Only X uses the links of X. A router in decision mode uses
+   its links to choose candidates only. An application and a proxy router use theirs to call (D4, D5, D6).
+3. Key. The key Core mints while it serves a granted Y holds one grant and no more: of Y, or of the target of Y
+   when Y is an alias (D7).
 4. Limits. Core finds the roles for the limits of Y as today. When that finds none of the caller's roles and Y is
    granted, as for a hidden deployment, the roles are the caller's roles in the `userRoles` of the entry
    deployment (D8).
@@ -154,6 +156,9 @@ approval, tied to everything the application does, and a way for the target's ow
   on it.
 - A holder without links does not change. One holder can reach both open and linked deployments.
 
+**Why.** A link is a statement about one deployment. A holder often reaches open deployments too, and its first
+link must not break the calls that work today.
+
 **Rejected: with links declared, refuse everything without one** - the design of the delegated link refuses a choice
 outside the declared links, at the router's call back to Core, where every choice is lent. Here a holder may also
 reach open deployments, and nothing is granted outside the links either way. Once everything behind a holder is
@@ -172,9 +177,11 @@ by its own declaration.
 **Details.**
 
 - `DeploymentService.isGranted` answers true for the pass's grant, next to the key's `READ` entry. So a granted
-  candidate passes the checks that the grant of an alias passes: the roles when the candidate is found,
-  `accessibleByPerRequestKey`, and, for an alias candidate, the check made when its target is resolved.
-- That last check reads the alias's `userRoles`. For an alias without them it reads what the alias takes from its
+  candidate passes the two checks that read it: the roles when the candidate is found, and
+  `accessibleByPerRequestKey`.
+- An alias candidate has one more check, made when its target is resolved. It does not read a grant today, and
+  this change makes it read the pass's grant (Code map).
+- That check reads the alias's `userRoles`. For an alias without them it reads what the alias takes from its
   target: the target's roles, or the caller's read access to a resource target. A granted alias passes all of it, as
   an alias whose `userRoles` admit the caller does.
 - A granted alias passes that check by the pass's grant only. A `READ` entry on an alias's url in the key does not
@@ -189,8 +196,8 @@ may choose is the router's to declare.
 ### D6. For an application and a proxy router Core reads the holder's links when the holder's request arrives, for the deployment that request names
 
 **Rule.** When a request arrives with a per-request key, Core looks at the key's holder. If it is a holder with a
-link to the deployment the request names, the pass is granted that deployment, as in D5 and through the same field
-of the pass.
+link to the deployment the request is for, the pass is granted that deployment, as in D5 and through the same
+field of the pass.
 
 **Why.** An application and a router in proxy mode choose by calling, so Core learns the target only when the
 request arrives. The key already names the deployment it was issued to. The design of the delegated link has Core check the choice
@@ -198,13 +205,15 @@ against the declared links when the holder calls back; this is that check.
 
 **Details.**
 
-- Which requests. A call of the deployment, a feature request for it, and the requests under
-  `/v1/deployments/<name>` for its description, limits and usage. Core reads the links for these requests only.
+- Which requests. A call of the deployment, a feature request for it, a request for a stored response it created
+  (read, cancel, delete), and the requests under `/v1/deployments/<name>` for its description, limits and usage.
+  Core reads the links for these requests only.
 - Every other request that looks a deployment up keeps checking the caller's own rights: the single-item views under
-  `/openai/`, the routes and MCP resources of an application, a sign-in to a secured deployment and the consent
-  requests. This holds also where the key of an alias's target is honoured today.
-- Which deployment. The one the request names, and no other. When the request names a router in decision mode, the
-  router's candidates are granted by the router's own links (D5). The holder's links are not read for them.
+  `/openai/`, the MCP endpoint, the MCP resources and the routes of an application, a sign-in to a secured
+  deployment and the consent requests. This holds also where the key of an alias's target is honoured today.
+- Which deployment. The one the request names, or for a stored response the one that created it, and no other.
+  When the request names a router in decision mode, the router's candidates are granted by the router's own links
+  (D5). The holder's links are not read for them.
 - Which holders. Core looks the key's holder up among the applications and the proxy routers of the config. A router in
   decision mode is not a holder here, whatever key Core issued to it: a decide request key, or the key of a feature
   request forwarded to it. Its links grant candidates.
@@ -298,8 +307,8 @@ off.
 **Rule.** For a request for such a response Core finds the router behind the stored name and checks two things.
 
 1. The request reaches the router as a call would. One of these holds: the caller may call the stored name; a link
-   of the key's holder grants it (D6); or the key holds the router's grant, which the pass of the alias in front
-   minted after it checked the alias.
+   of the key's holder grants it (D6); or the stored name is an alias and the key was issued to a pass of that
+   alias, which minted it with the router's grant after it checked the alias.
 2. The router still has a link to the deployment that created the response.
 
 The pass is then granted that deployment, as in D5.
@@ -313,6 +322,8 @@ router itself. So Core can repeat the check of the call, with the router's decla
   when the stored name is gone or has no router behind it, when the router is not reached this way, or when it has
   no link to the deployment.
 - Nothing about the grant is stored.
+- A key that only holds the router's grant does not count. A decide request key and the key of an interceptor in
+  front of the router hold that grant too, and they get nothing from the router's links.
 - A response created behind the candidate's own interceptors is saved by another pass, which does not know the
   router. It stays closed.
 - A response an application created through a link to a model, or to an alias over a model, needs none of this: the
@@ -320,6 +331,8 @@ router itself. So Core can repeat the check of the call, with the router's decla
 
 **Rejected: only the caller's own right to call the name** - a router that is linked, or behind a linked alias,
 would serve a call and refuse the read back of the response it created.
+**Rejected: any key that holds the router's grant** - a decide request key and the key of an interceptor in front
+of the router hold it, and would read the stored responses of the router's hidden candidates.
 **Rejected: a `granted` flag in the mapping** - a stored right that outlives the declaration: dropping a link would
 not close the responses created through it.
 **Rejected: leaving these requests `403`** - hiding a model would break the read back of every response created
@@ -394,7 +407,7 @@ requests, and an application with links only would need an approval that approve
 ### D12. Core's own request for a stored response reaches an alias by the key Core issued to that alias's pass
 
 **Rule.** A request for a stored response is granted the alias that created the response, when the request's key
-was issued to that alias's pass.
+was issued to a pass of that alias.
 
 **Why.**
 
@@ -409,6 +422,9 @@ was issued to that alias's pass.
 - Core sends that key to itself only: to the target pass, and with its polls. So the rule opens nothing to a holder
   or to an origin.
 - A name a config route also has does not count, as in D6.
+- The rule holds for every alias, linked or not. So Core's poll also goes on when an alias stops admitting the
+  caller while the job runs. Today that poll is refused.
+- Core compares the two names first and reads nothing for it. The alias is then looked up once, as on a call.
 - The grant is the pass's grant of D5. The request goes on as a call of the alias does, and the alias grants its
   target for the next pass.
 - The rule does not read the link the alias was reached by. So dropping that link does not stop a job that is
@@ -430,14 +446,16 @@ recorded.
 | An entry with `delegate: true` in an application of another bucket | `400` (unknown field) | `400` `Invalid resource dependencies` | resource-dependencies "Delegated links" |
 | A candidate the router has a link to, which the caller's roles do not admit, a choice the caller steered included | skipped, reason `forbidden` | served | router-deployment "Granted candidates" |
 | A linked deployment that an application or a proxy router calls back for, which the caller's roles do not admit | `403` | served | resource-dependencies "Call through a delegated link" |
-| A feature request for a linked deployment, or a request under `/v1/deployments/<name>` for its description, limits or usage, with the holder's key | `403` | answered | resource-dependencies "Call through a delegated link" |
+| A feature request for a linked deployment, a request for a stored response it created, or a request under `/v1/deployments/<name>` for its description, limits or usage, with the holder's key | `403` | answered | resource-dependencies "Call through a delegated link" |
 | A linked deployment closed to per-request keys, reached through the holder | skipped as `forbidden`, or `403` | served | router-deployment "Granted candidates", resource-dependencies "Call through a delegated link" |
 | A linked alias whose `userRoles` do not admit the caller | skipped as `forbidden`, or `403` | served; it grants its target | the same two |
 | A linked alias without `userRoles` whose target the caller may not use | skipped (`forbidden` for a config target, `unavailable` for a resource target the caller cannot read), or `403` | served; it grants its target | the same two |
 | A linked router, or a linked alias over a router, that an application or a proxy router calls | `403` | the router decides, answers under its own name or the alias's, and grants its candidates by its own links | resource-dependencies "Links to routers and aliases" |
 | Key for the origin or the interceptors of a granted deployment | no grant of the deployment, no `aliasName` | `READ` on the url, no `aliasName` | router-deployment "Grant of a candidate in the per-request key" |
 | Limits of a granted deployment that admits none of the caller's roles, itself or by the alias in front of it | not reached: `403` | the caller's roles in the `userRoles` of the deployment the client called, an alias without `userRoles` counting as its target; all the caller's roles when there are none | resource-dependencies "Limits of a granted deployment", router-deployment "Limits of a granted candidate" |
-| Core's poll of a background response that the pass of a linked alias started | not reached | answered: the key Core issued to that pass reaches the alias | resource-dependencies "Background response behind a delegated link" |
+| Core's poll of a background response that a pass of a linked alias started | not reached | answered: a key Core issued to a pass of that alias reaches the alias | resource-dependencies "Background response behind a delegated link" |
+| Core's poll of a background response behind an alias that stops admitting the caller while the job runs | refused: the job's rows are written without the result and its usage | answered, by the same rule | the same |
+| Limits of an alias's target after the alias is deleted while the call runs | the `default` role's | the roles the entry deployment admits, by the fallback above | resource-dependencies "Limits of a granted deployment" |
 | Limits of a linked deployment that admits one of the caller's roles | its own rule | unchanged | resource-dependencies "Limits of a granted deployment" |
 | Requests for a stored response of a granted candidate | `403` for a caller without rights on the candidate | served while the router is reached as a call reaches it and has the link | router-deployment "Stored response of a granted candidate" |
 | A deployment without a link, a holder without links | - | unchanged | - |
@@ -531,7 +549,9 @@ rolling back.
   lookup, only while the pass has no decision, so that a router's candidates are not granted by it: by
   `DeploymentService.java:findCallableDeployment`, which the calls, the feature requests
   (`DeploymentFeatureController.java`) and the stored response requests go through, and by the two views of D6
-  (`DeploymentController.java:getDeploymentInfo`, `LimitController.java`). It is not set inside
+  (`DeploymentController.java:getDeploymentInfo`, `LimitController.java`). `McpProxyController.java` also goes through
+  `findCallableDeployment` and must not get the grant: the MCP endpoint keeps checking the caller (D6). It is not
+  set inside
   `DeploymentService.java:findDeployment`: that method also serves `ApplicationController.java:getApplication`,
   `ApplicationRouteController.java:getRoutes`, `McpResourceController.java`, `ResourceCredentialsController.java`,
   `ConsentService.java`, `AdminConsentService.java` and `ResourceController.java:validateCustomApplication`, which
@@ -558,8 +578,9 @@ rolling back.
 - Key: `ApiKeyData.java:initFromContext` (the alias pass branch and the carry branch, which a decision stops today),
   `ApiKeyData.java:grant`, `DeploymentGrants.java:urlOf`: the new branch reads the pass's grant, not the decision, so
   it also serves a call back and a stored response request, whose interceptor hop starts in
-  `ResponseItemController.java:dispatch`. It sets no `aliasName`; the alias pass branch and the carry branch keep
-  writing it as they do. `ApiKeyData.java:resolveRootDeployment` already puts the name the client called into every
+  `ResponseItemController.java:dispatch`. It comes after the alias pass branch, so an alias pass, granted or not,
+  mints the grant of its target only and never one of the alias itself (D7, D12). It sets no `aliasName`; the alias
+  pass branch and the carry branch keep writing it as they do. `ApiKeyData.java:resolveRootDeployment` already puts the name the client called into every
   key. The key of a candidate's interceptors is minted in
   `BaseInterceptorController.java:handle`, after `RouterDecisionFlow.java:handOffToInterceptors` or, on deployments
   POST, after `DeploymentPostController.java:handleDeployment` closed the decision itself.
@@ -586,17 +607,18 @@ rolling back.
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and
   `ResponsesController.java:rewriteResponseId` (`ResponseMapping.router`, written only where the pass has the
   decision), `AliasTargets.java:isRouterPath` and `AliasTargets.java:resolve` to find the router behind an alias.
-  The router is reached when the key's entry grants it (`DeploymentGrants.java:isGranted`), or when the stored name
-  passes what `DeploymentService.java:findDeployment` checks: the caller's roles, or a link of the key's holder
-  (D6).
+  The router is reached when the stored name passes what a call of it passes, the caller's roles or a link of the
+  key's holder (D6), or when the stored name is an alias and equals `ApiKeyData.java:sourceDeployment` of the
+  request's key (D9). A key that only holds the router's grant does not count.
   `BackgroundJobService.java:poll` sends the `GET` with the job's key, the one its pass minted
   (`BackgroundJobRecord.java:from`), so D9 has to hold for that key too: a `403` there makes Core give up, and the
   job's rows are written without the result and its usage. A job through a chain of aliases is one job per pass,
   each polled with its own key. The key of an alias's pass names the alias as its holder and grants the target
   only, so today its poll passes when the caller's roles admit the alias. D12 adds the case where they do not:
-  in `loadMapping`, before the lookup, the pass is granted `ResponseMapping.deploymentName` when that name is an
-  alias (`DeploymentService.java:findAlias`), equals `ApiKeyData.java:sourceDeployment` of the request's key and is
-  not the name of a config route. The mapping and the key take the name from the same place, the deployment of the
+  in `loadMapping`, before the lookup, the pass is granted `ResponseMapping.deploymentName` when that name equals
+  `ApiKeyData.java:sourceDeployment` of the request's key, is not the name of a config route and is an alias: a
+  name of `Config.java:aliases`, or a url under `aliases/`. The comparison reads nothing; `findCallableDeployment`
+  then reads a stored alias once, as on a call. The mapping and the key take the name from the same place, the deployment of the
   pass (`ReplaceResponseIdFn.java:saveIdMapping`, `ApiKeyData.java:initFromContext`).
   `BackgroundJobService.java:processResult` looks the deployment up in the config without an access check.
 - Not touched: `AutoShareDeploymentFn.java:apply` and `DeploymentService.java:toResourceDescriptor`, which check the

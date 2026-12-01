@@ -92,11 +92,11 @@ it answers under the alias's name. A link to an alias of type `toolset` SHALL gr
 - **THEN** that request answers `403`
 
 ### Requirement: Call through a delegated link
-When an application or a proxy-mode router sends, with the per-request key it received, a call of a deployment it
-has a delegated link to, a feature request for it, or a request under `/v1/deployments/<name>`, Core SHALL treat the
-deployment as a granted candidate of router-deployment: no check that the caller may use it, and the grant in the
-keys minted for it. The link SHALL grant that deployment only. A key of another deployment, of a route or of a
-router in decision mode SHALL get nothing.
+When an application or a proxy-mode router uses the per-request key it received for a deployment it has a delegated
+link to, Core SHALL serve that deployment as a granted candidate of router-deployment. This SHALL hold for a call,
+a feature request, a request for a stored response it created, and its description, limits and usage under
+`/v1/deployments/<name>`, and for that deployment only. A key of another deployment, of a route or of
+a router in decision mode SHALL get nothing.
 
 #### Scenario: Application calls a hidden model
 - **WHEN** the config application `linked-app` admits `default-user` and has a delegated link to
@@ -171,6 +171,12 @@ router in decision mode SHALL get nothing.
   `GET /openai/v1/responses/{id}`, both with the key it received
 - **THEN** both answer `200`
 
+#### Scenario: Requests a link does not cover
+- **WHEN** `linked-app` has a delegated link to the application `hidden-app`, which has `userRoles: []`, and sends
+  `POST /v1/deployments/hidden-app/mcp`, `GET /openai/applications/hidden-app` and a request to a route of
+  `hidden-app`, each with the key it received
+- **THEN** each answers `403`, as today
+
 ### Requirement: Limits of a granted deployment
 The roles of a deployment's limits SHALL be found as before, by the alias in front of it or by its own `userRoles`.
 When that leaves the caller none and the deployment is granted, by a key or by a delegated link, the limits SHALL be
@@ -219,10 +225,10 @@ that deployment is not found.
   `hidden-model` with that key is checked against
 
 ### Requirement: Background response behind a delegated link
-Core SHALL follow to its end a background response that the pass of an alias started, also when the alias was
-reached through a delegated link: a request for a stored response made with the per-request key Core issued to that
-alias's pass SHALL reach the alias. That key SHALL open no other deployment this way, and a key issued to another
-pass SHALL NOT open the alias.
+Core SHALL follow to its end a background response that a pass of an alias started, also when the alias was
+reached through a delegated link or stopped admitting the caller: a request for a stored response made with a
+per-request key Core issued to a pass of that alias SHALL reach the alias. That key SHALL open no other deployment
+this way, and a key issued to a pass of another deployment SHALL NOT open the alias.
 
 #### Scenario: Background response through a link to a hidden alias
 - **WHEN** `linked-app` sends `POST /openai/v1/responses` with `"model": "hidden-alias"` and `"background": true` with
@@ -240,6 +246,13 @@ pass SHALL NOT open the alias.
 - **WHEN** `linked-app` creates a response through `hidden-alias` with `"store": true`, and the same caller then
   sends `GET /openai/v1/responses/{id}` directly, and `plain-app` sends it with the key it received
 - **THEN** both answer `403`
+
+#### Scenario: Alias that stops admitting the caller while the job runs
+- **WHEN** a caller with `default-user` sends a background response to the stored alias `aliases/public/job-v1`,
+  which admits `default-user`, and an admin stores `job-v1` again with `userRoles: ["power-user"]` before the job
+  ends
+- **THEN** Core's own polls of the job are not refused and its rows are written with the job's result, while the
+  caller's own `GET /openai/v1/responses/{id}` answers `403`
 
 ### Requirement: Delegated links need no consent
 A delegated link SHALL need no admin consent and SHALL NOT be part of one: the list an approval names, the admin

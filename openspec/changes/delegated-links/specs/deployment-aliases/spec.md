@@ -18,8 +18,8 @@ deployment" states.
 ### Requirement: Alias name in the per-request key
 The per-request key of the target pass SHALL record the name of the alias as `aliasName`. A key that the grant of the
 target goes on to, for an interceptor in front of the target or a call back for it, SHALL carry the same `aliasName`; a
-key that does not get the grant SHALL have none. The name SHALL grant nothing itself: the limits of the target pass
-SHALL come from the roles of the alias that name stands for, as it is when the target pass runs.
+key that does not get the grant SHALL have none. The name SHALL grant nothing itself: it names the alias whose
+roles "Limits of a call through an alias" reads, as that alias is when the target pass runs.
 
 #### Scenario: Alias name in the key
 - **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
@@ -72,8 +72,9 @@ caller's own rights.
 ### Requirement: Calling an alias
 Core SHALL let a caller who may use the alias call it, whatever the caller's rights on the target, SHALL answer `403`
 to other callers, and SHALL forward a request of the endpoints in "Endpoints of an alias" to the target and relay its
-answer. Calling through an alias SHALL NOT give the caller rights to read the target. The one exception to the `403` is
-an alias reached through a delegated link (see router-deployment and resource-dependencies).
+answer. Calling through an alias SHALL NOT give the caller rights to read the target. The exceptions to the `403`
+are an alias reached through a delegated link and Core's own request for a stored response (see router-deployment
+and resource-dependencies).
 
 #### Scenario: Caller without rights on the target
 - **WHEN** `gpt-4-internal` has `userRoles: ["power-user"]`, `assistant` targets it with `userRoles: ["default-user"]`, and a caller with only `default-user` sends a chat completion to `assistant`
@@ -95,8 +96,7 @@ an alias reached through a delegated link (see router-deployment and resource-de
 Core SHALL let a caller use a stored alias when one of the caller's roles is in the alias's `userRoles`, or, when the
 alias has none, when the caller may use its target, exactly as for an alias of the config file, and SHALL answer
 `403` to other callers. The same SHALL decide whether listings show the alias and whether its single-item endpoints
-answer. The one exception to the `403` is an alias reached through a delegated link (see router-deployment and
-resource-dependencies).
+answer. The exceptions to the `403` are those "Calling an alias" names.
 
 #### Scenario: Caller with a role of the alias
 - **WHEN** `pub-v1` is stored with `userRoles: ["default-user"]` and target `models/gpt-4-internal`
@@ -109,3 +109,27 @@ resource-dependencies).
 #### Scenario: No userRoles
 - **WHEN** `open-v1` is stored without `userRoles`, with target `models/gpt-4-internal`, which has `userRoles: ["power-user"]`
 - **THEN** a caller with `power-user` calls `aliases/public/open-v1` with `200` and sees it in `/openai/models`, and a caller with only `default-user` gets `403` and does not see it
+
+### Requirement: Who may use an alias
+The callers who may use an alias SHALL be those with one of its `userRoles`. An alias without `userRoles` SHALL take
+the target's: the `userRoles` of a config target, or read access to a resource target. Listings and single-item
+endpoints SHALL apply the same rule. A delegated link, and Core's own request for a stored response, SHALL reach an
+alias beyond this rule, as "Calling an alias" names.
+
+#### Scenario: Alias without userRoles
+- **WHEN** an alias without `userRoles` targets `gpt-4-internal`, which has `userRoles: ["power-user"]`
+- **THEN** a caller with `power-user` calls the alias and sees it in `/openai/models`, and a caller with only `default-user` gets `403` and does not see it
+
+### Requirement: Granted access is for the target pass only
+The right to call the target SHALL be granted only to the target pass of the alias call, to the interceptors in
+front of the target, and to calls back for the target itself (such as a translator's). It SHALL NOT let any of them
+call another deployment. The one exception is Core's own request for a stored response with the key of a pass of the
+alias, which reaches the alias itself (resource-dependencies "Background response behind a delegated link").
+
+#### Scenario: Interceptor in front of the target
+- **WHEN** the target of an alias has an interceptor, and a caller without a role on the target calls the alias
+- **THEN** the interceptor's call back to Core is accepted and the answer is `200`
+
+#### Scenario: Key handed on by the target
+- **WHEN** the target of an alias is an application that calls `gpt-4-internal` with its own per-request key, and the caller has no role on `gpt-4-internal`
+- **THEN** that call answers `403`
