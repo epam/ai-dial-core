@@ -1188,6 +1188,42 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testRootDeploymentFollowsTheParent() {
+        JsonNode log = logOf(row("m", "{}").parentDeployment("app").rootDeployment("app")
+                .executionPath(List.of("app", "m")).build());
+
+        List<String> fields = fieldNames(log);
+        assertEquals(List.of("deployment", "parent_deployment", "root_deployment", "execution_path"),
+                fields.subList(fields.indexOf("deployment"), fields.indexOf("execution_path") + 1));
+        assertEquals("app", log.get("root_deployment").asText());
+    }
+
+    @Test
+    public void testRootDeploymentFollowsTheDeploymentOfRootRow() {
+        JsonNode log = logOf(row("m", "{}").rootDeployment("m").executionPath(List.of("m")).build());
+
+        List<String> fields = fieldNames(log);
+        assertEquals(List.of("deployment", "root_deployment", "execution_path"),
+                fields.subList(fields.indexOf("deployment"), fields.indexOf("execution_path") + 1));
+    }
+
+    @Test
+    public void testNoRootDeploymentWhenTheRowHasNone() {
+        assertFalse(logOf(row("m", "{}").build()).has("root_deployment"));
+    }
+
+    @Test
+    public void testRootDeploymentFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("gpt-4")
+                .rootDeployment("r3")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("r3", logOf(AnalyticsLogContext.from(record, null, null)).get("root_deployment").asText());
+    }
+
+    @Test
     public void testUpstreamIdFromBackgroundJobRecord() {
         BackgroundJobRecord record = BackgroundJobRecord.builder()
                 .deploymentName("m")
