@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.limiter.budget;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
@@ -41,6 +43,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
@@ -209,6 +212,53 @@ class BudgetCounterSweepServiceTest {
         charge("g1", "alice");
         resourceService.putResource(PolicyService.describe(ResourceTypes.POLICY, COST_OBJECT + "/g1"),
                 PolicyRecordCodec.write(new Policy()), EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testClosedRowOfBoundKeyIsKept() {
+        charge("key:imf-app", "key:imf-app");
+        resourceService.putResource(ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, "imf-app"), """
+                {"key": "secret", "project": "P", "role": "r", "budget": {"policy": "p", "costObject": "%s"}}
+                """.formatted(COST_OBJECT), EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testClosedRowOfDeletedOrReboundKeyIsDeleted() {
+        charge("key:imf-app", "key:imf-app");
+        charge("key:edu-app", "key:edu-app");
+        resourceService.putResource(ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, "edu-app"), """
+                {"key": "secret", "project": "P", "role": "r", "budget": {"policy": "p", "costObject": "other"}}
+                """, EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(0, countRows());
+    }
+
+    @Test
+    void testClosedRowOfBoundFileKeyIsKept() {
+        KeyBudget budget = new KeyBudget();
+        budget.setPolicy("p");
+        budget.setCostObject(COST_OBJECT);
+        Key fileKey = new Key();
+        fileKey.setId("keys/platform/file-app");
+        fileKey.setBudget(budget);
+        Config config = new Config();
+        config.setKeys(Map.of("file-secret", fileKey));
+        ConfigStore configStore = mock(ConfigStore.class);
+        when(configStore.get()).thenReturn(config);
+        sweeper = newSweeper(new LockService(redissonClient, null), configStore, 500);
+        charge("key:file-app", "key:file-app");
 
         sweeper.tick(NEXT_MONTH);
 

@@ -129,7 +129,7 @@ For a Responses request to a deployment that Core serves through a translator, w
 - **THEN** Core answers the `usage_limit_reached` 429 without calling the translator
 
 ### Requirement: Budgets decide the caps in enforce mode
-When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. A JWT caller of anything else SHALL get no caps. API key callers and other modes keep the role limit.
+When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. An API key gets them from its bound budget. A caller of anything else SHALL get no caps. Other modes keep the role limit.
 
 #### Scenario: Project budget reported on Messages
 - **WHEN** a caller whose token carries project `projA` has one budget in `projA` with a day amount of $10 and $8.20
@@ -151,7 +151,13 @@ When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /a
 - **THEN** the usage endpoint returns one `monthly` row with `percent` 40
 
 #### Scenario: API key caller
-- **WHEN** an API key at 82% of its role day cost limit sends a Responses request that the upstream answers 200
+- **WHEN** an API key at 10% of its role day cost limit, whose bound budget is at 82% of its day amount, sends a
+  Responses request that the upstream answers 200
+- **THEN** the answer carries `x-codex-primary-used-percent: 82`
+
+#### Scenario: API key caller in shadow
+- **WHEN** `spendingLimits.mode` is `shadow` and an API key at 82% of its role day cost limit sends a Responses
+  request that the upstream answers 200
 - **THEN** the answer carries `x-codex-primary-used-percent: 82`
 
 #### Scenario: Call to an application

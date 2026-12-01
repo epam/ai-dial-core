@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.server.FileUtil;
+import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
@@ -14,6 +15,7 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.service.TimerService;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -288,6 +290,37 @@ class BudgetCounterStoreTest {
         assertEquals(0, new BigDecimal("5").compareTo(load(pool, "alice", null, DAY1).day()));
         assertTrue(hasRow("projA/budgets/g1/%5F/gpt/costs"));
         assertFalse(hasRow("projA/budgets/g1/_/gpt/costs"));
+    }
+
+    @Test
+    void testKeyAndUserSpelledLikeItDoNotShareRows() {
+        BudgetInstance perSubject = instance("projA/g1", List.of("subject"));
+        String keySubject = BudgetCaller.ofKey("keys/platform/x", List.of()).resolveSubjectId();
+        ObjectNode claims = ProxyUtil.MAPPER.createObjectNode().put("sub", "key:x");
+        String userSubject = BudgetCaller.ofClaims(new ExtractedClaims("key:x", List.of(), "hash", claims, null, "x", null))
+                .resolveSubjectId();
+
+        charge(perSubject, keySubject, null, "gpt", "1", DAY1);
+        charge(perSubject, userSubject, null, "gpt", "5", DAY1);
+
+        assertEquals("key:x", keySubject);
+        assertEquals(0, BigDecimal.ONE.compareTo(load(perSubject, keySubject, null, DAY1).day()));
+        assertEquals(0, new BigDecimal("5").compareTo(load(perSubject, userSubject, null, DAY1).day()));
+        assertTrue(hasRow("projA/budgets/g1/key:x/gpt/costs"));
+    }
+
+    @Test
+    void testRaiseNeverLowersAndCountsNothingTwice() {
+        BudgetInstance perSubject = instance("projA/g1", List.of("subject"));
+        charge(perSubject, "key:k", null, "gpt", "2", DAY1);
+
+        store.raiseBlocking(COST_OBJECT, perSubject, "key:k", "gpt", new BigDecimal("5"), new BigDecimal("40"), DAY1, SCHEDULE);
+        store.raiseBlocking(COST_OBJECT, perSubject, "key:k", "gpt", new BigDecimal("5"), new BigDecimal("40"), DAY1, SCHEDULE);
+        store.raiseBlocking(COST_OBJECT, perSubject, "key:k", "gpt", new BigDecimal("1"), new BigDecimal("1"), DAY1, SCHEDULE);
+
+        BudgetUsage usage = load(perSubject, "key:k", null, DAY1);
+        assertEquals(0, new BigDecimal("5").compareTo(usage.day()));
+        assertEquals(0, new BigDecimal("40").compareTo(usage.month()));
     }
 
     @Test

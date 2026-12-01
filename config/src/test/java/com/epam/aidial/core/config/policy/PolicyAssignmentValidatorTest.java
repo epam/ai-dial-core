@@ -70,6 +70,28 @@ class PolicyAssignmentValidatorTest {
     }
 
     @Test
+    void testKeyRuleRefusedInPolicyAndAssignment() {
+        for (PolicySubjectRule keyRule : List.of(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"),
+                rule("key", PolicySubjectRule.Function.TRUE))) {
+            Policy policy = validPolicy();
+            policy.setSubject(List.of(rule("roles", PolicySubjectRule.Function.TRUE), keyRule));
+            assertTrue(PolicyAssignmentValidator.validatePolicy(policy).contains("'budget' field"));
+
+            PolicyAssignment assignment = new PolicyAssignment();
+            assignment.setPolicy("p");
+            assignment.setSubject(List.of(keyRule));
+            assertTrue(PolicyAssignmentValidator.validateAssignment(assignment).contains("'budget' field"));
+        }
+    }
+
+    @Test
+    void testReservedAssignmentId() {
+        assertTrue(PolicyAssignmentValidator.validateAssignmentPath("IMF/key:imf-app").contains("reserved"));
+        assertNull(PolicyAssignmentValidator.validateAssignmentPath("IMF/a1"));
+        assertNull(PolicyAssignmentValidator.validateAssignmentPath("IMF/monkey:x"));
+    }
+
+    @Test
     void testPerShapes() {
         for (List<String> per : List.of(List.of("subject"), List.<String>of(), List.of("object"), List.of("subject", "object"))) {
             Policy policy = validPolicy();
