@@ -30,14 +30,15 @@ served hop by hop, not only the chain above.
 A holder is a router or an application that declares delegated links. design.md D1 has the terms and a full
 example.
 
-1. Core checks the first deployment of a request by the caller's own roles, as today.
+1. Core checks the first deployment of a request by the caller's own rights, as today.
 2. Inside the request, deployment X may call or choose deployment Y when the caller could call Y themself, or X has
    a delegated link to Y. Only X uses the links of X.
-3. The per-request key Core mints for Y holds the right to call Y only.
-4. The roles for the limits of Y are found as today. When that finds none of the caller's roles, they are the roles
-   admitted by the deployment the client called first.
-5. A router answers under the name it was called by, as today. A stored response opens when the call that created
-   it would pass now.
+3. The per-request key Core mints while it serves a granted Y holds the right to call Y, and no other deployment.
+4. The roles for the limits of Y are found as today. When that finds none of the caller's roles and Y is granted,
+   they are the caller's roles in the `userRoles` of the deployment the client called first.
+5. A router answers under the name it was called by, as today.
+6. A stored response of a granted candidate opens when a call of the name it was created through would pass now.
+   Core's own poll of a background response reaches a linked alias with the key of that alias's pass.
 
 ### Example
 
@@ -47,6 +48,7 @@ application app                     link to the alias strong
 alias strong -> router r            admits nobody
 router r (decision mode)            admits nobody, link to the alias opus
 alias opus   -> model m             admits nobody
+model m                             admits nobody
 ```
 
 A caller with the role `basic` calls `front`. While `app` serves the call, it sends a chat completion to `strong`
@@ -203,7 +205,7 @@ None.
   - Issue #2361, open item "Three-hop lend spike (router workstream)".
   - alias-grant-as-shared-resource took the alias and left out "the Auto Router's decide-time grant" and "declaring
     a delegated dependency in an application".
-- **This change covers** these points of that document:
+- **This change covers**:
   - the `delegate` field of the link, gated by who may write the holder and not by the kind of holder;
   - a holder's reach declared as delegated links with concrete targets;
   - Core's check of what the holder chooses or calls against its links;
@@ -212,7 +214,7 @@ None.
   - a link to an alias, which an alias's own `target` still may not name, and to a router;
   - the url that addresses a config alias in a link, `aliases/platform/<name>`.
 - **It leaves out**:
-  - folder targets and links created by users, which that document also keeps out of its first version;
+  - folder targets and links created by users, which "Delegated link v1" also keeps out of its first version;
   - `execute` and the separate lend set, for which Core has `READ` in `perRequestSharedResources`;
   - refusing a deployment outside the links that the caller may call anyway.
 - **It differs in one point**: a decision router does not call Core back for the chosen deployment, so Core applies
