@@ -310,7 +310,7 @@ public enum RouteTemplate {
             "/v1/ops/publication/rule/list"
     ),
     RESOURCE_OPERATIONS(
-            "^/v1/ops/resource/(move|copy|subscribe)$",
+            "^/v1/ops/resource/(move|copy|subscribe|list-dependencies)$",
             "/v1/ops/resource/{operation}"
     ),
     NOTIFICATIONS(
