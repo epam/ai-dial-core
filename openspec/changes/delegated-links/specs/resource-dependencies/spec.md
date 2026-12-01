@@ -37,7 +37,7 @@ of another bucket, SHALL grant nothing.
 
 #### Scenario: Link that breaks the entry rules
 - **WHEN** an admin writes a platform application whose delegated link has `access: ["read", "write"]`, has
-  `required: true`, or targets `files/public/policies/`, `routers/platform/r1` or `applications/public/some-app`
+  `required: true`, or targets `files/public/policies/`, `toolsets/platform/search` or `applications/public/some-app`
 - **THEN** each write is answered `400`
 
 #### Scenario: Link of a config-file application that breaks the entry rules
@@ -57,14 +57,34 @@ of another bucket, SHALL grant nothing.
   with `precheck: true`
 - **THEN** Core answers `422`, and the application is `FAILED` with a message starting `Invalid resource dependencies`
 
-### Requirement: Links to aliases
-A delegated link to an alias SHALL grant nothing when the alias is of type `toolset` or its target is a router. Such
-an alias is reached only by a caller who may call it.
+### Requirement: Links to routers and aliases
+A delegated link to a router SHALL grant a call of the router and nothing the router chooses: its candidates SHALL
+be granted by the router's own links, or else checked against the caller's rights. A delegated link to an alias
+SHALL grant what a caller the alias admits gets: the alias grants its target, a router included, and a router behind
+it answers under the alias's name. A link to an alias of type `toolset` SHALL grant nothing.
 
 #### Scenario: Alias over a router
 - **WHEN** `linked-app` has a delegated link to `aliases/platform/tier-front`, which has `userRoles: []` and targets
-  the router `r-open`, and calls `tier-front` with the key it received
-- **THEN** that call answers `403`
+  `routers/r-linked`, `r-linked` has `userRoles: []` and a delegated link to `aliases/platform/hidden-alias` and
+  answers `{"candidates": ["hidden-alias"]}`, and `linked-app` sends a chat completion to `tier-front` with the key
+  it received
+- **THEN** that call answers `200` with the answer of `hidden-model` and `"model": "tier-front"`, the key the model
+  receives has `executionPath` `["linked-app", "tier-front", "r-linked", "hidden-alias", "hidden-model"]`, and the
+  same caller gets `403` from `tier-front`, `r-linked`, `hidden-alias` and `hidden-model` directly
+
+#### Scenario: Router
+- **WHEN** `app-front` targets `linked-app`, a caller calls `app-front`, `linked-app` has a delegated link to
+  `routers/platform/r-linked` and sends a chat completion to `r-linked` with the key it received, and `r-linked`
+  grants and chooses `hidden-model`
+- **THEN** that call answers `200` with `"model": "r-linked"`: the alias in front of the application is not in front
+  of the router
+
+#### Scenario: Router that does not grant its candidate
+- **WHEN** `linked-app` has a delegated link to `routers/platform/r-bare`, which has `userRoles: []`, is in decision
+  mode and has no delegated links, calls it with the key it received, and `r-bare` answers
+  `{"candidates": ["hidden-model"]}`
+- **THEN** the candidate is skipped with reason `forbidden`, although `linked-app` has a delegated link to
+  `hidden-model` too
 
 #### Scenario: Toolset alias
 - **WHEN** `linked-app` has a delegated link to `aliases/platform/tools-alias`, an alias of type `toolset` with
@@ -111,8 +131,8 @@ router in decision mode SHALL get nothing.
 - **THEN** that call answers `403`
 
 #### Scenario: Candidate of a router the application calls
-- **WHEN** `linked-app` calls the router `r-open`, which is in decision mode and has no delegated links, with the key
-  it received, and `r-open` answers `{"candidates": ["hidden-model"]}`
+- **WHEN** `linked-app` calls the router `r-open`, which the caller may call, is in decision mode and has no
+  delegated links, with the key it received, and `r-open` answers `{"candidates": ["hidden-model"]}`
 - **THEN** the candidate is skipped with reason `forbidden`: the application's link does not grant what the router
   chooses
 
@@ -151,26 +171,45 @@ router in decision mode SHALL get nothing.
   `GET /openai/v1/responses/{id}`, both with the key it received
 - **THEN** both answer `200`
 
-### Requirement: Limits of a deployment called through a delegated link
-The limits of a deployment called through a delegated link SHALL be those of router-deployment "Limits of a granted
-candidate", with the holder in place of the router: the caller's roles in the `userRoles` of the alias the holder
-was called through, or all the caller's roles when it was called directly or through an alias without `userRoles`.
+### Requirement: Limits of a granted deployment
+The roles of a deployment's limits SHALL be found as before: by the alias in front of it, or by its own `userRoles`.
+When the caller has none of the roles so found and the deployment is granted, by a key or by a delegated link, the
+limits SHALL be those of the caller's roles in the `userRoles` of the deployment the client called in the request
+that started the chain, or of all the caller's roles when that deployment has no `userRoles` or is not found.
 
-#### Scenario: Holder called directly
+#### Scenario: Holder with userRoles called directly
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
-  `hidden-model` that is used up, the caller calls `linked-app`, and `linked-app` calls `hidden-model` with the key
-  it received
-- **THEN** that call answers `429`
+  `hidden-model` that is used up, the caller calls `linked-app`, which admits `default-user` only, and `linked-app`
+  calls `hidden-model` with the key it received
+- **THEN** that call answers `200`: the roles are those `linked-app` admits
+
+#### Scenario: Holder without userRoles called directly
+- **WHEN** the same caller calls `r-proxy`, a router in proxy mode without `userRoles` that has a delegated link to
+  `hidden-model`, and `r-proxy` calls `hidden-model` with the key it received
+- **THEN** that call answers `429`: all the caller's roles count
 
 #### Scenario: Holder behind an alias
-- **WHEN** `app-front`, which admits `default-user` only, targets `linked-app`, the same caller calls `app-front`, and
-  `linked-app` calls `hidden-model` with the key it received
-- **THEN** that call answers `200`
+- **WHEN** `app-both`, which admits `default-user` and `limited-user`, targets `linked-app`, the same caller calls
+  `app-both`, and `linked-app` calls `hidden-model` with the key it received
+- **THEN** that call answers `429`: the roles are those of `app-both`, the name the client called, not those of
+  `linked-app`
 
 #### Scenario: Holder behind an alias without userRoles
 - **WHEN** `app-open`, which has no `userRoles`, targets `linked-app`, the same caller calls `app-open`, and
   `linked-app` calls `hidden-model` with the key it received
 - **THEN** that call answers `429`
+
+#### Scenario: Linked deployment that admits the caller
+- **WHEN** `linked-app` has a delegated link to `limited-model`, which admits `limited-user` only, `limited-user` has
+  a `day` token limit for `limited-model` that is used up, the same caller calls `linked-app`, and `linked-app` calls
+  `limited-model` with the key it received
+- **THEN** that call answers `429`, as a direct call of `limited-model` by that caller does
+
+#### Scenario: Key of a deployment called through a link
+- **WHEN** `app-front` targets `linked-app`, a caller calls `app-front`, and `linked-app` calls `hidden-model` with
+  the key it received
+- **THEN** the per-request key `hidden-model` receives has `READ` on `models/platform/hidden-model`, `rootDeployment`
+  `app-front` and no `aliasName`
 
 ### Requirement: Delegated links need no consent
 A delegated link SHALL need no admin consent and SHALL NOT be part of one: the list an approval names, the admin

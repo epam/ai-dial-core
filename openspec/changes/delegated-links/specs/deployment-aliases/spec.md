@@ -5,9 +5,9 @@
 ### Requirement: Limits of a call through an alias
 The limits of the target pass of an alias call SHALL be those of the caller's roles that are in the alias's
 `userRoles`. For an alias without `userRoles` they SHALL be those a direct call of the target has: the caller's roles
-in the target's `userRoles`, or all the caller's roles when the target has none. For an alias reached through a
-delegated link they SHALL instead be those of a granted deployment, which router-deployment and
-resource-dependencies state.
+in the target's `userRoles`, or all the caller's roles when the target has none. When the caller has none of the
+roles so found, as behind a delegated link, the limits SHALL be those resource-dependencies "Limits of a granted
+deployment" states.
 
 #### Scenario: Limit of a role the alias does not admit
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
@@ -16,11 +16,10 @@ resource-dependencies state.
   `200`
 
 ### Requirement: Alias name in the per-request key
-The per-request key of the target pass SHALL record the name of the alias as `aliasName`, except for an alias
-behind a delegated link. A key that the grant of the target goes on to, for an interceptor in front of the target or
-a call back for it, SHALL carry the same `aliasName`; a key that does not get the grant SHALL have none. The name
-SHALL grant nothing itself: the limits of the target pass SHALL come from the roles of the alias that name stands
-for, as it is when the target pass runs.
+The per-request key of the target pass SHALL record the name of the alias as `aliasName`. A key that the grant of the
+target goes on to, for an interceptor in front of the target or a call back for it, SHALL carry the same `aliasName`; a
+key that does not get the grant SHALL have none. The name SHALL grant nothing itself: the limits of the target pass
+SHALL come from the roles of the alias that name stands for, as it is when the target pass runs.
 
 #### Scenario: Alias name in the key
 - **WHEN** a caller calls `assistant`, which targets `gpt-4-internal`
@@ -36,11 +35,11 @@ for, as it is when the target pass runs.
 - **WHEN** an alias targets a router, and the router chooses `gpt-4`, which it does not grant
 - **THEN** the per-request key `gpt-4` receives has no grant and no `aliasName`
 
-#### Scenario: Alias name past a granted candidate
-- **WHEN** `front`, which has `userRoles`, targets `routers/r-hidden`, and `r-hidden` grants and chooses
-  `hidden-alias`, which targets `hidden-model`
+#### Scenario: Alias name behind a delegated link
+- **WHEN** `front` targets `routers/r-hidden`, and `r-hidden` grants and chooses `hidden-alias`, which has
+  `userRoles: []` and targets `hidden-model`
 - **THEN** the per-request key `hidden-model` receives has `READ` on `models/platform/hidden-model` and `aliasName`
-  `front`, not `hidden-alias`
+  `hidden-alias`, as after a call of `hidden-alias` by a caller it admits
 
 ### Requirement: Alias to a router
 A call of an alias whose target is a router SHALL be served as a call of that router by the same caller is, in the

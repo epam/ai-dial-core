@@ -77,7 +77,7 @@ checked as before.
 ### Requirement: Delegated links of a router
 A router MAY declare `resourceDependencies` (`resource_dependencies`): entries of the resource-dependencies shape
 with `delegate: true`, `read` as the only access, no `required`, and as `target.url` the encoded url of a config
-model, application or alias (`<models|applications|aliases>/platform/<name>`) or of a stored alias
+model, application, router or alias (`<models|applications|routers|aliases>/platform/<name>`) or of a stored alias
 (`aliases/public/<name>`). Core SHALL reject, with `Invalid resource dependencies`, a router with another entry, and
 SHALL NOT check that a target exists.
 
@@ -88,9 +88,14 @@ SHALL NOT check that a target exists.
 - **THEN** each config is rejected with a message containing `Invalid resource dependencies`
 
 #### Scenario: Target a router may not link
-- **WHEN** an entry targets `routers/platform/r2`, `toolsets/platform/search`, `applications/public/app`,
-  `aliases/platform/` or `files/public/f`
+- **WHEN** an entry targets `toolsets/platform/search`, `applications/public/app`, `aliases/platform/` or
+  `files/public/f`
 - **THEN** each config is rejected with a message containing `Invalid resource dependencies`
+
+#### Scenario: Link of a decision router to a router
+- **WHEN** the config declares `routers.r1` with `mode: decision` and a delegated link to `routers/platform/r2`, and
+  `r1` answers `{"candidates": ["r2"]}`
+- **THEN** the config loads, and Core answers `502` and sends nothing to `r2`, as without the link
 
 #### Scenario: Unknown target accepted
 - **WHEN** an entry targets `models/platform/no-such-model`
@@ -124,15 +129,20 @@ in decision mode SHALL grant its candidates only: no key Core issued to that rou
 
 ### Requirement: Grant of a candidate in the per-request key
 The per-request key Core sends to a granted candidate's origin, or to its interceptors, SHALL hold the right to call
-the candidate, as deployment-aliases "Grant of the target in the per-request key" states it for an alias's target:
-`READ` on its url in `perRequestSharedResources`. The grant SHALL go on to calls back for the candidate and to no
-other deployment. A granted alias's key for its target pass SHALL hold the target's grant instead. A decide request
-key SHALL hold no candidate's grant.
+the candidate as the key of an alias's target holds it, `READ` on its url in `perRequestSharedResources`, and SHALL
+name no alias. The grant SHALL go on to calls back for the candidate and to no other deployment. A granted alias's
+key for its target pass SHALL hold the target's grant and the alias's name. A decide request key SHALL hold no
+candidate's grant.
 
 #### Scenario: Grant in the key of a granted model
 - **WHEN** `r-grant` grants and chooses the config model `hidden-model`
 - **THEN** the per-request key the model's origin receives has `perRequestSharedResources`
   `{"models/platform/hidden-model": {"permissions": ["READ"]}}`
+
+#### Scenario: Granted candidate of a router behind an alias
+- **WHEN** `front` targets `routers/r-hidden`, and `r-hidden` grants and chooses `hidden-model`
+- **THEN** the per-request key `hidden-model` receives has `READ` on `models/platform/hidden-model`, `rootDeployment`
+  `front` and no `aliasName`
 
 #### Scenario: Interceptor in front of a granted candidate
 - **WHEN** `hidden-int` has `userRoles: []` and `interceptors: ["i2"]`, and a router grants and chooses it
@@ -161,33 +171,37 @@ key SHALL hold no candidate's grant.
 - **THEN** Core answers that call `403`
 
 ### Requirement: Limits of a granted candidate
-A granted candidate's limits SHALL be those of the caller's roles in the `userRoles` of the alias the router was
-called through, or those of all the caller's roles when the router was called directly or through an alias without
-`userRoles`. A granted alias SHALL pass the same roles on to its target: the keys Core mints while a granted
-candidate is served SHALL carry that alias's name as `aliasName`, or none.
+A granted candidate's limits SHALL be those resource-dependencies "Limits of a granted deployment" states: by its
+own `userRoles` when they admit the caller, and otherwise by the `userRoles` of the deployment the client called in
+the request that started the chain. The target of a granted alias that does not admit the caller SHALL take the
+same roles.
 
-#### Scenario: Roles of the alias in front of the router
+#### Scenario: Roles of the alias the client called
 - **WHEN** a caller has the roles `default-user` and `limited-user`, `limited-user` has a `day` token limit for
   `hidden-model` that is used up, `front`, which admits `default-user` only, and `front-both`, which admits both roles,
   target `routers/r-hidden`, and `r-hidden` grants and chooses `hidden-model`
 - **THEN** a call of `front` answers `200` and a call of `front-both` answers `429`
 
-#### Scenario: Roles passed on by a granted alias
+#### Scenario: Target of a granted alias
 - **WHEN** the same caller calls `front` and `front-both`, and `r-hidden` grants and chooses `hidden-alias`, which
-  targets `hidden-model`
+  has `userRoles: []` and targets `hidden-model`
 - **THEN** the call of `front` answers `200` and the call of `front-both` answers `429`, and the key `hidden-model`
-  receives has `aliasName` `front` or `front-both`, the alias that was called
+  receives has `rootDeployment` `front` or `front-both`, the alias that was called
 
-#### Scenario: Router called directly
-- **WHEN** the same caller calls `r-grant` directly, and `r-grant` grants and chooses `hidden-model`, which has
-  `userRoles: []`
+#### Scenario: Router without userRoles called directly
+- **WHEN** the same caller calls `r-grant`, which has no `userRoles`, directly, and `r-grant` grants and chooses
+  `hidden-model`, which has `userRoles: []`
 - **THEN** the answer is `429`: the limit of `limited-user` counts, as all the caller's roles do
+
+#### Scenario: Router with userRoles called directly
+- **WHEN** the same caller calls `r-default`, a router that admits `default-user` only, directly, and `r-default`
+  grants and chooses `hidden-model`
+- **THEN** the answer is `200`: the roles are those `r-default` admits
 
 #### Scenario: Alias without userRoles in front of the router
 - **WHEN** `plain-front`, which has no `userRoles`, targets `routers/r-grant`, the same caller calls it, and `r-grant`
   grants and chooses `hidden-alias`, which targets `hidden-model`
-- **THEN** the answer is `429`, and the key `hidden-model` receives has `READ` on `models/platform/hidden-model` and
-  no `aliasName`
+- **THEN** the answer is `429`
 
 #### Scenario: Model behind an alias without userRoles
 - **WHEN** the same caller calls `plain-front`, and `r-grant` grants and chooses `hidden-model`
@@ -196,15 +210,20 @@ candidate is served SHALL carry that alias's name as `aliasName`, or none.
 #### Scenario: Router called by an application behind an alias
 - **WHEN** `relay-alias`, which admits `default-user` only, targets the application `relay-app`, the same caller calls
   `relay-alias`, `relay-app` calls `r-grant` with its per-request key, and `r-grant` grants and chooses `hidden-model`
-- **THEN** that call answers `429`: the alias the application was reached through is not the one the router was
-  called through
+- **THEN** that call answers `200`: the roles are those of `relay-alias`, the name the client called
+
+#### Scenario: Alias called by an application the client called directly
+- **WHEN** the same caller calls `relay-app`, which has no `userRoles`, directly, `relay-app` calls `front` with its
+  per-request key, and `r-hidden` grants and chooses `hidden-model`
+- **THEN** that call answers `429`: the roles are those of `relay-app`, the name the client called, not those of
+  `front`
 
 ### Requirement: Stored response of a granted candidate
-Core SHALL serve the requests for a stored response (read, cancel, delete) that a granted candidate created in the
-router's pass to a caller who may call the alias or router the response was created through, as long as that
-router grants the candidate. A response created behind the candidate's own interceptors SHALL NOT be opened by this
-rule. A request this rule does not open SHALL be checked as before, and the response's other rules SHALL apply
-unchanged.
+Core SHALL serve a request for a stored response (read, cancel, delete) that a granted candidate created in the
+router's pass when a call of the alias or router it was created through would pass for that request, by the
+caller's roles or a delegated link, and the router still grants the candidate. It SHALL NOT open a response created
+behind the candidate's own interceptors. A request it does not open SHALL be checked as before, and the response's
+other rules SHALL apply unchanged.
 
 #### Scenario: Response of a candidate the router does not grant
 - **WHEN** a client creates a response with `"store": true` through `r-grant`, which chooses `gpt-4`, a model the
@@ -220,6 +239,18 @@ unchanged.
 - **WHEN** a client creates a response through `front` with `"store": true`, `r-hidden` grants and chooses
   `hidden-alias`, which targets `hidden-model`, and the client then sends `GET /openai/v1/responses/{id}`
 - **THEN** Core answers `200` with `"model": "front"`
+
+#### Scenario: Read back by an application through its link to an alias over the router
+- **WHEN** `linked-app` has a delegated link to `aliases/platform/tier-front`, which has `userRoles: []` and targets
+  `routers/r-linked`, creates a response through `tier-front` with `"store": true`, `r-linked` grants and chooses
+  `hidden-model`, and `linked-app` then sends `GET /openai/v1/responses/{id}`, both with the key it received
+- **THEN** both answer `200`, and the answer to the `GET` has `"model": "tier-front"`
+
+#### Scenario: Read back by an application through its link to the router
+- **WHEN** `linked-app` has a delegated link to `routers/platform/r-linked`, creates a response through `r-linked`
+  with `"store": true`, `r-linked` grants and chooses `hidden-model`, and `linked-app` then sends
+  `GET /openai/v1/responses/{id}`, both with the key it received
+- **THEN** both answer `200`, and the answer to the `GET` has `"model": "r-linked"`
 
 #### Scenario: Read back behind a global interceptor
 - **WHEN** the config declares `globalInterceptors: ["i1"]`, a client creates a response through a router that grants
