@@ -432,7 +432,10 @@ public final class ConfigPostProcessor {
         if (assignment == null) {
             return;
         }
-        String error = PolicyAssignmentValidator.validateAssignment(assignment);
+        String error = PolicyAssignmentValidator.validateAssignmentPath(mapKey);
+        if (error == null) {
+            error = PolicyAssignmentValidator.validateAssignment(assignment);
+        }
         if (error == null && !config.getPolicies().containsKey(assignment.getPolicy())) {
             error = "Policy '" + assignment.getPolicy() + "' does not exist";
         }

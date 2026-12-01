@@ -32,6 +32,17 @@ public class PolicyAssignmentValidator {
      */
     public static final String ROLES_SOURCE = "roles";
 
+    /**
+     * The subject source of an API key caller's key id. Only the assignment Core derives from a key's {@code budget}
+     * carries a rule on it; a stored policy or assignment never does.
+     */
+    public static final String KEY_SOURCE = "key";
+
+    /**
+     * The prefix of the id of the budget instance a key's binding derives, {@code <costObject>/key:<name>}.
+     */
+    public static final String KEY_INSTANCE_PREFIX = "key:";
+
     private static final String NOT_SUPPORTED = "'%s' is not supported yet";
 
     /**
@@ -129,6 +140,18 @@ public class PolicyAssignmentValidator {
         return assignment.getSubject() == null ? null : validateSubject(assignment.getSubject());
     }
 
+    /**
+     * The ids of the budget instances that keys' bindings derive are reserved.
+     *
+     * @param path the assignment's path, {@code <costObject>/<id>}
+     */
+    public static String validateAssignmentPath(String path) {
+        if (path.substring(path.indexOf('/') + 1).startsWith(KEY_INSTANCE_PREFIX)) {
+            return "assignment ids starting with '" + KEY_INSTANCE_PREFIX + "' are reserved for the budgets of keys";
+        }
+        return null;
+    }
+
     public static String validateSubject(List<PolicySubjectRule> subject) {
         if (subject.isEmpty()) {
             return "subject must have at least one rule; an empty list would match everybody, "
@@ -137,6 +160,9 @@ public class PolicyAssignmentValidator {
         for (PolicySubjectRule rule : subject) {
             if (rule == null || rule.getSource() == null || rule.getSource().isBlank()) {
                 return "every subject rule needs a source";
+            }
+            if (KEY_SOURCE.equals(rule.getSource())) {
+                return "a subject rule on 'key' is not allowed: a key is bound to its budget through the key's 'budget' field";
             }
             if (rule.getFunction() == null) {
                 return "every subject rule needs a function";

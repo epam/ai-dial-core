@@ -99,6 +99,10 @@ public final class FileConfigStore implements ConfigStore {
 
         Config config = jsonMapper.convertValue(tree, Config.class);
         rejectCanonicalShapedKeys(config);
+        String keyIdError = KeyValidator.validateFileKeyIds(config.getKeys());
+        if (keyIdError != null) {
+            throw new IllegalArgumentException(keyIdError);
+        }
         return config;
     }
 

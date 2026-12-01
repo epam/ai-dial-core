@@ -87,6 +87,7 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testFixturesLoad() {
+        keyBudget("10");
         assertFixtureAnswers();
     }
 
@@ -143,7 +144,22 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testApiKeyCallerKeepsRoleCaps() {
+    void testApiKeyCallerReportsItsBoundBudget() {
+        roleSpend("Keys/spend/", "1");
+        keyBudget("10");
+        keySpend("gpt-spend", "8.2");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = send(HttpMethod.POST, RESPONSES_PATH, null, responsesBody("gpt-spend"),
+                    "content-type", "application/json", "api-key", "proxyKey1");
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("82", header(response, PRIMARY + "used-percent"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(SHADOW_CONFIG)
+    void testApiKeyCallerKeepsRoleCapsInShadow() {
         roleSpend("Keys/spend/", "8.2");
         try (TestWebServer server = upstreams(null)) {
             Response response = send(HttpMethod.POST, RESPONSES_PATH, null, responsesBody("gpt-spend"),
@@ -208,8 +224,9 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testApiKeyCallerOfApplicationKeepsRoleCostLimit() {
+    void testApiKeyCallerOfApplicationPastRoleCostLimitIsPaidByItsBudget() {
         roleSpend("Keys/spend/", "10");
+        keyBudget("10");
         AtomicInteger appCalls = new AtomicInteger();
         try (TestWebServer server = upstreams(null)) {
             server.map(HttpMethod.POST, APP_CHAIN_PATH, request -> {
@@ -220,8 +237,8 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             Response response = send(HttpMethod.POST, CHAT_PATH, null, APP_CHAIN_BODY,
                     "content-type", "application/json", "api-key", "proxyKey1");
 
-            assertEquals(429, response.status(), response.body());
-            assertEquals(0, appCalls.get());
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, appCalls.get());
         }
     }
 
@@ -1627,6 +1644,24 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
                 .load(costObject, instance(config, instanceId), "user", null, System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture();
         assertThrows(ExecutionException.class, () -> load.get(10, TimeUnit.SECONDS));
+    }
+
+    /**
+     * The global policy {@code proxyKey1} is bound to, in {@code spend}: its binding is withdrawn until this is written.
+     */
+    private void keyBudget(String day) {
+        verify(send(HttpMethod.PUT, POLICIES + "proxy-key-1", null, """
+                { "priority": 10, "kind": "budget", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "day": %s } }
+                """.formatted(day), "authorization", "admin"), 200);
+    }
+
+    @SneakyThrows
+    private void keySpend(String model, String dollars) {
+        Config config = dial.getProxy().getConfigStore().get();
+        new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
+                .charge("spend", instance(config, "spend/key:proxy-key-1"), "key:proxy-key-1", null, model,
+                        new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
+                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
     private void roleSpend(String bucket, String dollars) {

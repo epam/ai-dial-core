@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.limiter.budget;
 
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.SpendingLimits;
+import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
@@ -12,6 +14,8 @@ import io.micrometer.core.instrument.Metrics;
 import io.vertx.core.MultiMap;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
+
+import javax.annotation.Nullable;
 
 /**
  * Reads the budget headers of a JWT caller's root request to a deployment: {@code X-DIAL-BUDGET}, the budget instance
@@ -32,6 +36,10 @@ public class BudgetHeaders {
         String indication = headers.get(Proxy.HEADER_DIAL_BUDGET);
         String costObjectHeader = headers.get(Proxy.HEADER_DIAL_COST_OBJECT);
         ExtractedClaims claims = context.getExtractedClaims();
+        if (claims == null && context.isOriginalRequest()) {
+            verifyKeyRootCall(context, indication);
+            return;
+        }
         if (claims == null || !context.isOriginalRequest()) {
             if (indication != null || costObjectHeader != null) {
                 log.debug("Budget headers ignored on a call with a per-request key or an API key");
@@ -70,6 +78,23 @@ public class BudgetHeaders {
             }
         }
         context.setBudgetIndication(indication);
+    }
+
+    /**
+     * A bound key's budget is its standing indication, so a header naming any other budget is refused, in every mode.
+     * An unbound key's headers are ignored, and so is any key's cost object header.
+     */
+    private static void verifyKeyRootCall(ProxyContext context, @Nullable String indication) {
+        Key key = context.getKey();
+        String bound = key == null ? null : CostObjectIndex.resolveKeyInstanceId(key);
+        if (indication == null || bound == null || bound.equals(indication)) {
+            if (indication != null && bound == null) {
+                log.debug("Budget headers ignored on a call with an unbound API key");
+            }
+            return;
+        }
+        refuse(context.getConfig().getSpendingLimits(), SpendingRefusal.BUDGET_MISMATCH, "This key is paid by its budget " + bound
+                + "; do not send " + Proxy.HEADER_DIAL_BUDGET + " or send that budget");
     }
 
     private static boolean isValidIndication(String indication) {

@@ -97,6 +97,12 @@ public class ProxyContext {
     // the cost object the root request's headers named where the identity provider has no costObjectPath: the
     // indicated budget's, else X-DIAL-COST-OBJECT; null when they name none or the default
     private String headerCostObject;
+    /**
+     * The id of the API key that started the chain: the root key's own on a root call, the one the per-request key
+     * carries on a later call; null for a JWT chain and for a key without an id.
+     */
+    @Setter(AccessLevel.NONE)
+    private String keyId;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -192,12 +198,14 @@ public class ProxyContext {
             initExtractedClaims(apiKeyData.getExtractedClaims(), apiKeyData.getOriginalKey());
             this.budgetIndication = apiKeyData.getBudgetIndication();
             this.headerCostObject = apiKeyData.getHeaderCostObject();
+            this.keyId = apiKeyData.getKeyId();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
+            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;

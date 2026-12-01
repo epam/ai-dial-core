@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
+import com.epam.aidial.core.server.limiter.CostFixedRateBucket;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
@@ -126,6 +127,27 @@ public class BudgetCounterStore {
         return new BudgetUsage(day, month,
                 CalendarWindowCalculator.nextPeriodStart(CalendarPeriod.DAY, timestamp, schedule),
                 CalendarWindowCalculator.nextPeriodStart(CalendarPeriod.MONTH, timestamp, schedule));
+    }
+
+    /**
+     * Raises the current windows of the model's row of the slice to at least the amounts, and never lowers them, so that
+     * a repeated copy counts nothing twice. Blocking.
+     */
+    public void raiseBlocking(String costObject, BudgetInstance instance, String userId, String model, BigDecimal day, BigDecimal month,
+                              long timestamp, RateLimitSchedule schedule) {
+        resourceService.computeResource(describe(costObject, instance, userId, null, model), json -> {
+            BudgetCounter counter = json == null ? new BudgetCounter() : ProxyUtil.convertToObject(json, BudgetCounter.class);
+            raise(counter.getDay(), CalendarPeriod.DAY, day, timestamp, schedule);
+            raise(counter.getMonth(), CalendarPeriod.MONTH, month, timestamp, schedule);
+            return ProxyUtil.convertToString(counter);
+        });
+    }
+
+    private static void raise(CostFixedRateBucket bucket, CalendarPeriod period, BigDecimal amount, long timestamp, RateLimitSchedule schedule) {
+        BigDecimal stored = bucket.reconcile(timestamp, period, schedule);
+        if (amount.compareTo(stored) > 0) {
+            bucket.add(timestamp, period, schedule, amount.subtract(stored));
+        }
     }
 
     /**

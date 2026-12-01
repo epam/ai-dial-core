@@ -85,9 +85,10 @@ before its origin is logged as on a direct call.
 - **THEN** the alias's row has no `assembled_response`, and the row of `gpt-4-internal` has its `assembled_response`
 
 ### Requirement: Spending limits in the analytics row
-When Core checks the limits of a JWT caller's call to a model, it SHALL write, in that model's row, right after
+When Core checks the limits of a call to a model by a JWT caller, or by an API key that budgets check, it SHALL
+write, in that model's row, right after
 `project`, a `spending_limits` object with `mode` (`off`, `shadow` or `enforce`). In `shadow` and `enforce` it SHALL
-also carry `cost_object` (the effective cost object the call is charged to) and `outcome`: `paid` when a budget pays,
+also carry `cost_object` (the cost object the call is charged to) and `outcome`: `paid` when a budget pays,
 `no_budget` when the budget check refuses with a 403 code, or `exhausted` when the budget that would pay is used up.
 
 #### Scenario: Enforce mode
@@ -120,6 +121,12 @@ also carry `cost_object` (the effective cost object the call is charged to) and 
 - **WHEN** `spendingLimits.mode` is `enforce` and the caller's only budget is used up
 - **THEN** Core refuses the call with 429, and the model's row has `spending_limits` with `outcome` `exhausted`
 
+#### Scenario: Key paid by its bound budget
+- **WHEN** `spendingLimits.mode` is `enforce` and key `keys/platform/imf-app`, bound to policy `IMF/apps` in `IMF`,
+  calls the model
+- **THEN** the model's row has `spending_limits` with `cost_object` `IMF`, `outcome` `paid`, `policy` `IMF/apps` and
+  `assignment` `IMF/key:imf-app`, and `cost_object` with `source` `key`
+
 ### Requirement: Budget in the analytics row
 When a budget pays for the call, its `spending_limits` object SHALL also name that budget, the one charged with
 the call's cost: `policy` (the policy path, as `budgets[].policy` of `GET /v1/user/limits` has it) and
@@ -144,12 +151,12 @@ the call's cost: `policy` (the policy path, as `budgets[].policy` of `GET /v1/us
 - **THEN** the row's `spending_limits` has `cost_object` `ORG` and `policy` `ORG/personal`, and no `assignment`
 
 ### Requirement: Rows without spending limits
-Core SHALL NOT write `spending_limits` in the row of an API key caller, of a pass whose limits Core does not
-check, of a deployment that is not a model (including the router row of a decided request), or that Core writes
-from a background Responses job's record when the job ends.
+Core SHALL NOT write `spending_limits` in the row of an API key caller whose call budgets do not check, of a pass
+whose limits Core does not check, of a deployment that is not a model (including the router row of a decided
+request), or that Core writes from a background Responses job's record when the job ends.
 
 #### Scenario: API key caller
-- **WHEN** an API key calls the model
+- **WHEN** `spendingLimits.mode` is `off` and an API key calls the model
 - **THEN** the row has no `spending_limits`
 
 #### Scenario: Application calling a model
