@@ -109,7 +109,7 @@ SHALL NOT check that a target exists.
 ### Requirement: Delegated links of a proxy router
 The delegated links of a router in proxy mode SHALL grant the calls the router makes back to Core with the
 per-request key it received, as resource-dependencies "Call through a delegated link" states. The links of a router
-in decision mode SHALL grant its candidates only: a decide request key SHALL get nothing from them.
+in decision mode SHALL grant its candidates only: no key Core issued to that router SHALL get anything from them.
 
 #### Scenario: Proxy router calls a hidden model
 - **WHEN** `r-proxy` is a router in proxy mode with a delegated link to `models/platform/hidden-model`, a caller who

@@ -85,17 +85,20 @@ may choose is the router's to declare.
 These holders choose by calling: Core learns the target when the request arrives, with the key Core issued to the
 holder. The key already names that holder, so Core looks the holder up among the applications and the proxy routers
 of the config, and when it has a link to the deployment the request names, the pass is granted that deployment as
-in D4, through the same field of the pass. The grant covers every request that names the deployment, not only a
-call: its feature requests, its description, its limits, as the key of an alias's target covers them today. It
+in D4, through the same field of the pass. The grant covers a call of the deployment, a feature request for it and
+the requests under `/v1/deployments/<name>` for its description, limits and usage: the requests that look a
+deployment up the common way, where the key of an alias's target is honoured today. The single-item views under
+`/openai/` and the routes of an application check the caller's roles themselves and are not covered. The grant
 covers that deployment only: when the request names a router in decision mode, the candidates are granted by the
 router's own links (D4), and the holder's links are not read for them. Nothing is added to the holder's key, and
 the links are read as they are then: a link that is removed stops granting on the next request. Only an entry that
 passes the link rules counts (D9). A route's key names the route in the field that names the holder, and routes do
-not share the namespace of deployments, so a holder whose name a route also has grants nothing. The keys of a router
-in decision mode are decide request keys, and they get nothing: its links grant candidates.
+not share the namespace of deployments, so a holder whose name a route also has grants nothing. A router in decision
+mode is not a holder here, whatever key Core issued to it, a decide request key or the key of a feature request it
+is forwarded: its links grant candidates.
 
 **Rejected: the link as a right to call only** - the holder's origin asks for the deployment's description, limits
-and feature endpoints with the same key, and the grant of an alias's target covers them too.
+and feature endpoints with the same key, and the grant of an alias's target covers those too.
 **Rejected: reading the holder's links for every deployment a pass looks up** - a router that the application calls
 would then serve a candidate by the application's links, which the router does not grant.
 
@@ -161,13 +164,16 @@ of a config deployment, whether it comes from the config file or the platform bu
 `aliases/platform/<name>`. A stored alias is addressed by its own url, `aliases/public/<name>`. The url is the
 encoded one, as in the key's entry: a name with a character that needs encoding is written encoded. A link may name
 an alias, which an alias's own `target` may not: the chain of the proposal needs it. A router is not a target,
-because a router, or an alias over a router, is refused as a candidate; the rule is kept for an application too, so
-that one check serves both holders, and an application reaches a router through an alias over it. The entry keeps
-the shape rules of an application's other entries (kind, link id, target, access). On top, a link must ask for
-`read` only, target one of these urls and not set `required`: a link is not resolved when the holder is called, so
-the field would do nothing. A router's entries are checked wherever a router is validated, at the config load and
-on every write; an application's on every write, as its other entries are. So Core counts an entry as a link only
-when it passes these rules, whenever it reads a holder's links: a link of a config-file application that breaks them
+because a router, or an alias over a router, is refused as a candidate. The rule is kept for an application too,
+and a link to an alias over a router grants nothing: the key of an alias's target carries one alias name, which a
+router answers under and which the limits read, and for a linked alias the two would differ. A link to an alias of
+type toolset grants nothing either, as a toolset is not a target. Both are found when the link is used, because an
+alias can be retargeted after the holder is written. The entry keeps the shape rules of an application's other
+entries (kind, link id, target, access). On top, a link must ask for `read` only, target one of these urls and not
+set `required`: a link is not resolved when the holder is called, so the field would do nothing. A router's entries
+are checked wherever a router is validated, at the config load and on every write; an application's on every write
+and in the admin manifest API, as its other entries are. An entry with `delegate: true` is never a request, whether
+or not it passes these rules, and it grants only when it does: a link of a config-file application that breaks them
 is not refused and grants nothing. Core finds holders in the config only, so a link that reached an application of
 another bucket grants nothing either. A target may be added later, so Core does not check that it exists, and a
 link whose target is missing grants nothing.
@@ -183,7 +189,7 @@ callers cannot, which is a different right from calling a deployment and has its
 ### D10. Delegated links stay out of the admin consent and of the user consent document
 An approval is of an application's requests: its list has to equal the declared entries. A link is not a request
 and needs no approval (D2), so the approval's list, the consent status and the user consent document count the
-entries that are not links. The same holds for the rule that an admin's write which removes the list withdraws the
+entries without `delegate: true`. The same holds for the rule that an admin's write which removes the list withdraws the
 approval: a write that leaves links only withdraws it, or the approval would come back unreviewed when the requests
 do.
 
@@ -199,7 +205,7 @@ requests, and an application with links only would need an approval that approve
 | An entry with `delegate: true` in an application of another bucket | `400` (unknown field) | `400` `Invalid resource dependencies` | resource-dependencies "Delegated links" |
 | A candidate the router has a link to, which the caller's roles do not admit, a choice the caller steered included | skipped, reason `forbidden` | served | router-deployment "Granted candidates" |
 | A linked deployment that an application or a proxy router calls back for, which the caller's roles do not admit | `403` | served | resource-dependencies "Call through a delegated link" |
-| A request about a linked deployment with the holder's key: its description, limits, usage, a feature request | `403` | answered | resource-dependencies "Call through a delegated link" |
+| A feature request for a linked deployment, or a request under `/v1/deployments/<name>` for its description, limits or usage, with the holder's key | `403` | answered | resource-dependencies "Call through a delegated link" |
 | A linked deployment closed to per-request keys, reached through the holder | skipped as `forbidden`, or `403` | served | router-deployment "Granted candidates", resource-dependencies "Call through a delegated link" |
 | A linked alias whose `userRoles` do not admit the caller | skipped as `forbidden`, or `403` | served; it grants its target | the same two |
 | A linked alias without `userRoles` whose target the caller may not use | skipped (`forbidden` for a config target, `unavailable` for a resource target the caller cannot read), or `403` | served; it grants its target | the same two |
@@ -249,8 +255,9 @@ and blob calls rests on the code.
 - A deployment that asks for the user's consent cannot be served as a hidden deployment: the consent requests check
   the caller's own rights on it.
 - Dropping a link closes the stored responses created through a router with it (D8), and a granted candidate with
-  interceptors of its own never opens them. A background job that is still running through the dropped link ends
-  early: Core's poll is refused, and the job's rows are written without the result and its usage.
+  interceptors of its own never opens them. A background job that is still running through a dropped link to an
+  alias ends early: Core's poll is refused, and the job's rows are written without the result and its usage. A job
+  of a linked model keeps the grant in its key and ends as usual.
 
 ## Migration Plan
 
@@ -270,7 +277,7 @@ rolling back.
   `validateShape` are what the write paths call: `ResourceController.java:validateCustomApplication`,
   `ConfigResourceController.java:handleAppOrToolSetPut`, `ConfigApplyService.java`, `ConfigValidationService.java`);
   it needs to know whether the application is of the platform bucket. `ApplicationService.java` compares a
-  non-admin's section with the stored one and is not touched. Docs `docs/dynamic-settings/routers.md` and
+  non-admin's section with the stored one, as before. Docs `docs/dynamic-settings/routers.md` and
   `docs/dynamic-settings/applications.md`; `docs/open_api_core.yaml` is generated from the entities by the
   `generate_openai_spec` job of the PR.
 - Consent (D10): one view of an application's entries without the links, for `AdminConsentService.java`,
@@ -285,9 +292,13 @@ rolling back.
   `DeploymentService.java:findDeployment`, only while the pass has no decision, so that a router's candidates are
   not granted by it: the key's holder is `ApiKeyData.java:sourceDeployment`, looked up among the applications and
   the proxy routers of the config, and skipped when a route of the config has that name. A holder's links are its
-  entries that pass the link rules (D9). `DeploymentService.java:findDeployment` serves the calls and the requests
-  about a deployment alike (`DeploymentController.java`, `LimitController.java`, `DeploymentFeatureController.java`,
-  `ApplicationRouteController.java`). A deployment is matched by its url:
+  entries that pass the link rules (D9), without a link to an alias of type toolset
+  (`Alias.java:getEffectivePresentation`) or over a router (`AliasTargets.java:isRouterPath`). The lookup only sets
+  the field and never clears it, so the grant of a stored response request (D8) stays. `findDeployment` serves the
+  calls, the feature requests (`DeploymentFeatureController.java`) and the requests under `/v1/deployments/`
+  (`DeploymentController.java:getDeploymentInfo`, `LimitController.java`). `DeploymentController.java:getDeployment` and
+  the routes of an application (`ApplicationRouteController.java`) check the caller's roles themselves and stay as
+  they are. A deployment is matched by its url:
   `DeploymentGrants.java:urlOf` for a config deployment, the name itself for a stored alias, whose name holds only
   letters, digits, `.`, `_` and `-`. `DeploymentService.java:isGranted` is what `DeploymentService.java:findDeployment`,
   `findStoredAlias` and the `accessibleByPerRequestKey` checks already call
@@ -310,9 +321,11 @@ rolling back.
   for a call back, when the key grants the holder itself, and wrong for a candidate: an application reached through
   one alias may call the router. Only an alias with `userRoles` becomes the calling alias of a granted deployment,
   and the `Alias` the pass found when it looked the router up (`ProxyContext.java:callingAlias`) is kept for the
-  candidates. `findCallableDeployment`, `RateLimiter.java:getLimitByUser` (a deployment granted with no alias named,
-  by the pass or by the key: all the caller's roles, where today the deployment's own `userRoles` are read; a named
-  alias that is gone since keeps the deployment's own).
+  candidates. `findCallableDeployment`, `RateLimiter.java:getLimitByUser`: the cases of a granted deployment. A
+  calling alias with `userRoles`: the caller's roles in them, as today. Granted through a link, by the pass or by a
+  key that names no alias, with no such alias in front of the holder: all the caller's roles, where today the
+  deployment's own `userRoles` are read. The target of a plain call of an alias without `userRoles`, and a named
+  alias that is gone since: the deployment's own, as today.
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and
   `ResponsesController.java:rewriteResponseId` (`ResponseMapping.router`, written only where the pass has the
   decision), `AliasTargets.java:isRouterPath` and `AliasTargets.java:resolve` to find the router behind an alias,

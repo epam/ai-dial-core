@@ -8,7 +8,7 @@
 - [ ] 1.2 `ConfigPostProcessorTest`: `routerEntryThatIsNotADelegatedLinkRejected` ("Entry that is not a delegated
   link", each of its cases), `routerLinkToATargetARouterMayNotLinkRejected` ("Target a router may not link"),
   `routerLinkToAnUnknownTargetAccepted` ("Unknown target accepted"), `proxyRouterWithLinksLoads` ("Links of a proxy
-  router"). `ConfigResourceApiTest`, or the class that covers `PUT /v1/routers/platform/`:
+  router"). `RouterApiTest`, which covers `PUT /v1/routers/platform/`:
   `platformRouterKeepsItsDelegatedLinks` ("Platform router").
 - [ ] 1.3 `ResourceDependencyApiTest`: `delegatedLinkInAPublicApplicationRefused` (resource-dependencies "Delegated
   link in an application of the public bucket"), `entryWithoutDelegateReadAsBefore` ("Entry without the field"),
@@ -17,6 +17,8 @@
   `requestAndLinkInOneSection` ("Request and link in one section"), `entryShapeWithDelegateStoredAndReturned`
   (MODIFIED "Resource dependencies in an application"). `ResolveResourceDependenciesFnTest`: a delegated link is
   not resolved as a request. `ResourceDependencyValidatorTest`: the rules by bucket, `required` on a link refused.
+  `AdminApplyApiTest`: `applicationManifestWithABrokenLinkFails` ("Manifest with a link that breaks the entry
+  rules").
 - [ ] 1.4 `ResourceDependencyConsentApiTest`: `approvalNamesOnlyTheRequests` ("Approval of an application with a
   request and a link"), `applicationWithLinksOnlyNeedsNoApproval` ("Application with links only"),
   `approvalWithdrawnWhenOnlyLinksAreLeft` ("Requests removed while a link stays").
@@ -27,7 +29,7 @@
   `ExternalServiceService` (D10).
 - [ ] 1.6 Run `./gradlew checkstyleMain checkstyleTest` and `ConfigPostProcessorTest`, `ResourceDependencyApiTest`,
   `ResourceDependencyValidatorTest`, `ResourceDependencyConsentApiTest`, `ResolveResourceDependenciesFnTest` and the
-  class of the platform router case with `--tests`.
+  `RouterApiTest`, `AdminApplyApiTest` with `--tests`.
 
 ## 2. Fixtures of the router cases
 
@@ -117,7 +119,9 @@
   to `hidden-model`, `hidden-alias`, `closed-model` and `hidden-int`), `plain-app` (no links), `guarded-app`
   (`interceptors: ["i1"]`, a link to `hidden-model`), `broken-app` (a link to `hidden-model` with
   `access: ["read", "write"]`) and `shared-name` (a link to `hidden-model`), with a route `shared-name`; the alias
-  `app-front` over `linked-app` (admits `default-user` only); the routers `r-proxy` in proxy mode with a link to
+  `app-front` (admits `default-user` only) and `app-open` (no `userRoles`) over `linked-app`, `tier-front`
+  (`userRoles: []`) over `r-open` and `tools-alias` (type `toolset`, `userRoles: []`), both linked by `linked-app`;
+  the routers `r-proxy` in proxy mode with a link to
   `hidden-model` and `r-open` in decision mode without links; `hidden-model` (chat completions, Responses and
   Messages), `hidden-alias`, `closed-model`, `private-model`, the interceptors `i1` and `i2` and `hidden-int` behind
   `i2`; roles `default-user` and `limited-user` with a `day` token limit for `hidden-model`.
@@ -141,7 +145,10 @@
   `proxyRouterCallsAHiddenModel` ("Proxy router calls a hidden model"),
   `proxyRouterWithoutALinkStillForbidden` ("Proxy router calls a deployment it has no link to"). For "Limits of a
   deployment called through a delegated link": `linkedDeploymentTakesAllRolesWhenTheHolderIsCalledDirectly` ("Holder
-  called directly"), `linkedDeploymentTakesTheRolesOfTheAliasInFrontOfTheHolder` ("Holder behind an alias").
+  called directly"), `linkedDeploymentTakesTheRolesOfTheAliasInFrontOfTheHolder` ("Holder behind an alias"),
+  `linkedDeploymentTakesAllRolesBehindAnAliasWithoutUserRoles` ("Holder behind an alias without userRoles"). For
+  "Links to aliases": `linkToAnAliasOverARouterGrantsNothing` ("Alias over a router"),
+  `linkToAToolsetAliasGrantsNothing` ("Toolset alias").
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, and not for a router in decision mode, a holder that is gone, a holder whose name a route has, a key
   without a holder, an entry that breaks the link rules, or a pass that has a decision.

@@ -30,11 +30,12 @@ or calls for that request.
   such a candidate, neither its `userRoles`, nor what an alias without `userRoles` takes from its target, nor its
   `features.accessibleByPerRequestKey`. A candidate without a link is checked as today, the next one of the same
   walk included.
-- An application and a router in proxy mode grant a deployment they have a link to when they send Core a request
-  that names it, with the per-request key they received: a call, a feature request, or a request for its description
-  or limits. Core reads the links of the deployment the key was issued to when the request arrives. The link grants
-  that deployment only: what a router chooses for the application is granted by the router's own links. A key of
-  another deployment or of a route gets nothing from them.
+- An application and a router in proxy mode grant a deployment they have a link to when they use the per-request key
+  they received to call it, to send a feature request for it, or to ask for its description, limits or usage under
+  `/v1/deployments/<name>`. Core reads the links of the deployment the key was issued to when the request arrives.
+  The link grants that deployment only: what a router chooses for the application is granted by the router's own
+  links. A key of another deployment, of a route or of a router in decision mode gets nothing from them.
+- A link to an alias grants nothing when the alias is of type `toolset` or its target is a router.
 - **Behaviour change for a holder that declares delegated links**: Core no longer checks the caller's rights on what
   the holder chooses or calls among them. Whatever lets a caller steer that choice, such as a header a router reads
   or a prompt an application follows, now reaches every linked deployment. Today it is still refused by the
@@ -66,6 +67,9 @@ Out of scope, each a later change if wanted:
 - Interceptors and toolsets as holders.
 - A resource that is not a deployment (a file, a prompt) as the target of a delegated link, and an application or
   toolset resource of a bucket.
+- A router, an alias over a router, a toolset and an alias of type toolset as the target of a link.
+- The routes of a linked application, and the single-item views of a linked deployment under `/openai/`: they keep
+  checking the caller's own roles.
 - A folder as the target of a delegated link, and a name pattern.
 - `execute` as a right of its own: `read` stands for it in a delegated link, as `READ` does in the key since
   alias-grant-as-shared-resource.
@@ -89,7 +93,8 @@ None.
 ### Modified Capabilities
 
 - `resource-dependencies`: ADDED "Delegated links" (the `delegate` field and who may hold it), "Delegated links of an
-  application", "Call through a delegated link", "Limits of a deployment called through a delegated link" and
+  application", "Links to aliases", "Call through a delegated link", "Limits of a deployment called through a
+  delegated link" and
   "Delegated links need no consent"; MODIFIED "Resource dependencies in an application" (the field joins the entry,
   and only a delegated link gives access of its own).
 - `router-deployment`: ADDED "Granted candidates", "Delegated links of a router", "Delegated links of a proxy

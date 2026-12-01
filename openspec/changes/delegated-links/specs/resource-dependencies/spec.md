@@ -4,10 +4,10 @@
 
 ### Requirement: Delegated links
 An entry with `delegate: true` is a delegated link: a right its holder gives its callers, whatever their rights on
-the target. Only a deployment that an admin alone can write SHALL hold such entries: a router (router-deployment
-"Delegated links of a router") and an application of the config file or the platform bucket ("Delegated links of an
-application"). The other requirements of this capability SHALL apply only to entries that are not delegated links.
-`delegate` defaults to `false`.
+the target. Only a deployment that only an admin can write SHALL hold one: a router, and an application of the
+config file or the platform bucket. The requirements on targets, on consent and on how entries reach the key SHALL
+apply only to the other entries; the shape rules and the admin manifest API apply to every entry. `delegate`
+defaults to `false`.
 
 #### Scenario: Delegated link in an application of the public bucket
 - **WHEN** an admin sends `PUT /v1/applications/public/resource-dependency-app` with an entry targeting
@@ -19,11 +19,11 @@ application"). The other requirements of this capability SHALL apply only to ent
 - **THEN** the entry is read as before, and `GET` of the application returns it without `delegate`
 
 ### Requirement: Delegated links of an application
-An application of the config file or of the platform bucket MAY hold delegated links, under the entry rules of
-router-deployment "Delegated links of a router". Core SHALL answer `400` `Invalid resource dependencies: ` to a write
-of a platform application whose link breaks those rules, and to a write of an application of another bucket that
-holds a link, an admin's included. A link that breaks the rules, or whose application is of another bucket, SHALL
-grant nothing.
+An application of the config file or of the platform bucket MAY hold delegated links next to its other entries. A
+link SHALL meet what router-deployment "Delegated links of a router" asks of an entry. Core SHALL answer `400`
+`Invalid resource dependencies: ` to a write of a platform application whose link does not, and to a write of an
+application of another bucket that holds a link, an admin's included. A link that does not, or whose application is
+of another bucket, SHALL grant nothing.
 
 #### Scenario: Platform application
 - **WHEN** an admin sends `PUT /v1/applications/platform/linked-plt` with `resource_dependencies` that hold
@@ -42,20 +42,41 @@ grant nothing.
 
 #### Scenario: Link of a config-file application that breaks the entry rules
 - **WHEN** the config-file application `broken-app` declares a delegated link to `models/platform/hidden-model` with
-  `access: ["read", "write"]`, a caller calls it, and `broken-app` calls `hidden-model` with the key it received
-- **THEN** the config loads, and that call answers `403`
+  `access: ["read", "write"]` and `required: true`, a caller calls it, and `broken-app` calls `hidden-model` with the
+  key it received
+- **THEN** the config loads, `broken-app` is called as an application without that entry is, and its call of
+  `hidden-model` answers `403`
 
 #### Scenario: Request and link in one section
 - **WHEN** a platform application declares `files/public/policies/` with `read` and no `delegate`, and a delegated
   link to `models/platform/hidden-model`
 - **THEN** Core answers `200`, and the first entry is resolved as before
 
+#### Scenario: Manifest with a link that breaks the entry rules
+- **WHEN** an admin applies a manifest of a platform application whose delegated link has `access: ["read", "write"]`,
+  with `precheck: true`
+- **THEN** Core answers `422`, and the application is `FAILED` with a message starting `Invalid resource dependencies`
+
+### Requirement: Links to aliases
+A delegated link to an alias SHALL grant nothing when the alias is of type `toolset` or its target is a router. Such
+an alias is reached only by a caller who may call it.
+
+#### Scenario: Alias over a router
+- **WHEN** `linked-app` has a delegated link to `aliases/platform/tier-front`, which has `userRoles: []` and targets
+  the router `r-open`, and calls `tier-front` with the key it received
+- **THEN** that call answers `403`
+
+#### Scenario: Toolset alias
+- **WHEN** `linked-app` has a delegated link to `aliases/platform/tools-alias`, an alias of type `toolset` with
+  `userRoles: []`, and posts to `/v1/toolset/tools-alias/mcp` with the key it received
+- **THEN** that request answers `403`
+
 ### Requirement: Call through a delegated link
-When a request with a per-request key issued to an application or a proxy-mode router names a deployment that
-holder has a delegated link to, Core SHALL treat it as a granted candidate of router-deployment: no check that the
-caller may use it, and the grant in the keys minted for it. The link SHALL grant that deployment only, not what its
-pass goes on to, and SHALL be read when the request arrives. A key issued to another deployment or to a route, and a
-decide request key, SHALL get nothing.
+When an application or a proxy-mode router sends, with the per-request key it received, a call of a deployment it
+has a delegated link to, a feature request for it, or a request under `/v1/deployments/<name>`, Core SHALL treat the
+deployment as a granted candidate of router-deployment: no check that the caller may use it, and the grant in the
+keys minted for it. The link SHALL grant that deployment only. A key of another deployment, of a route or of a
+router in decision mode SHALL get nothing.
 
 #### Scenario: Application calls a hidden model
 - **WHEN** the config application `linked-app` admits `default-user` and has a delegated link to
@@ -69,9 +90,10 @@ decide request key, SHALL get nothing.
 - **THEN** that call answers `200`
 
 #### Scenario: Request about a linked deployment
-- **WHEN** `linked-app` sends `GET /openai/deployments/hidden-model` and `GET /v1/deployments/hidden-model/limits` with
-  the key it received
-- **THEN** both answer `200`, and the same caller gets `403` for each directly
+- **WHEN** `linked-app` sends `GET /v1/deployments/hidden-model` and `GET /v1/deployments/hidden-model/limits` with the
+  key it received, and then `GET /openai/deployments/hidden-model`
+- **THEN** the first two answer `200`, where the same caller gets `403` for each directly, and the third answers
+  `403`, as today
 
 #### Scenario: Hidden alias
 - **WHEN** `linked-app` has a delegated link to `aliases/platform/hidden-alias`, which has `userRoles: []` and targets
@@ -144,6 +166,11 @@ was called through, or all the caller's roles when it was called directly or thr
 - **WHEN** `app-front`, which admits `default-user` only, targets `linked-app`, the same caller calls `app-front`, and
   `linked-app` calls `hidden-model` with the key it received
 - **THEN** that call answers `200`
+
+#### Scenario: Holder behind an alias without userRoles
+- **WHEN** `app-open`, which has no `userRoles`, targets `linked-app`, the same caller calls `app-open`, and
+  `linked-app` calls `hidden-model` with the key it received
+- **THEN** that call answers `429`
 
 ### Requirement: Delegated links need no consent
 A delegated link SHALL need no admin consent and SHALL NOT be part of one: the list an approval names, the admin
