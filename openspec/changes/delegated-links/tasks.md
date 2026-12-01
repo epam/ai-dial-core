@@ -45,8 +45,8 @@
   model), `hidden-alias`, `open-as-target` (no `userRoles`, over `hidden-model`), `closed-model`,
   `hidden-translated`, the application `relay-app` (no `userRoles`) and the alias `relay-alias` over it (admits
   `default-user` only);
-  roles `default-user` and `limited-user` with a `day` token limit for `hidden-model`; keys for a caller with
-  `default-user`, with `limited-user` and with both. The names `tier` and `app` are taken there; `private-model` and
+  roles `default-user`, which has no limit for `hidden-model`, and `limited-user`, which has a `day` token limit
+  for it; keys for a caller with `default-user`, with `limited-user` and with both. The names `tier` and `app` are taken there; `private-model` and
   `gpt-4` exist.
 - [ ] 2.2 `dial-config/router-decision-interceptors.json`: the interceptor `i2`, `hidden-int` behind it, a hidden
   model for the global interceptor case, and a router that grants both.
@@ -129,8 +129,9 @@
   `PUT /v1/routers/platform/`, then stored again without the link).
 - [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D9), for
   the caller's key and for the key of a background job's poll. The router counts as reached by the caller's roles on
-  the stored name or, when that name is an alias, by a key Core issued to a pass of it; a key that only holds the
-  router's grant does not count. A link of the key's holder to the stored name joins in 5.5, with the case of 5.3
+  the stored name or, when that name is an alias and no config route has it, by a key Core issued to a pass of it.
+  A key that only holds the router's grant does not count, so the check reads the caller's roles and never the
+  key's entry. A link of the key's holder to the stored name joins in 5.5, with the case of 5.3
   that needs it (`router-app`). The lookup only adds the grant: a request it does not open is checked as today.
 - [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest`,
   `ResponseItemControllerTest` with `--tests`.
@@ -150,12 +151,15 @@
   `userRoles`, no links), `r-bare` (`userRoles: []`, no links) and `r-linked` (`userRoles: []`, links to
   `hidden-model` and `hidden-alias`, serving chat completions and Responses); `hidden-model` (chat completions,
   Responses and Messages), `hidden-alias` (`userRoles: []`), `closed-model`, `private-model`, `limited-model` (admits
-  `limited-user` only), the interceptors `i1` and `i2` and `hidden-int` behind `i2`; roles `default-user` and
-  `limited-user` with a `day` token limit for `hidden-model` and for `limited-model`.
+  `limited-user` only), the toolset `tools`, which `tools-alias` targets, the interceptors `i1` and `i2` and
+  `hidden-int` behind `i2`; roles `default-user`, which has no limit for these models, and `limited-user`, which
+  has a `day` token limit for `hidden-model` and for `limited-model`; keys for a caller with `default-user` and
+  for one with both roles. `hidden-model` declares `features.tokenizeEndpoint`.
 - [ ] 5.2 New `DelegatedLinkApiTest` for "Call through a delegated link", each case calling Core with the key the
   application received, as `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheLending` does:
   `applicationCallsAHiddenModel` ("Application calls a hidden model"), `applicationNamesTheModelInTheBody` ("Model
   named in the body"), `applicationAsksAboutALinkedDeployment` ("Request about a linked deployment"),
+  `applicationSendsAFeatureRequestForALinkedDeployment` ("Feature request for a linked deployment"),
   `applicationCallsAHiddenAlias` ("Hidden alias"), `applicationCallsADeploymentClosedToPerRequestKeys` ("Deployment
   closed to per-request keys"), `deploymentWithoutALinkStillForbidden` ("Deployment without a link"),
   `candidateOfARouterTheApplicationCallsIsNotGranted` ("Candidate of a router the application calls"),
@@ -206,7 +210,8 @@
   holder's link to the stored name (D9) and the grant of the alias whose pass the request's key was issued to
   (D12); the limits lookup of D8 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
   the key names as its holder, and not for a model or an application so named, a name a config route has, or a
-  mapping of another deployment.
+  mapping of another deployment. `ResponseItemControllerTest`: the third case of D9 does not hold for a stored
+  name that a config route also has.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
   `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest`,
   `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest` with `--tests`.

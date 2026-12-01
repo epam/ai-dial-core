@@ -94,8 +94,8 @@ it answers under the alias's name. A link to an alias of type `toolset` SHALL gr
 
 ### Requirement: Call through a delegated link
 When an application or a proxy-mode router uses the per-request key it received for a deployment it has a delegated
-link to, Core SHALL serve it as a granted candidate of router-deployment. This SHALL hold for a call other than
-an MCP request, a feature request, a request for a stored response it created, and its description, limits and usage under
+link to, Core SHALL serve it as a granted candidate of router-deployment. This SHALL hold for a call (not an MCP
+request), a feature request, a request for a stored response it created, and its description, limits and usage under
 `/v1/deployments/<name>`, and for that deployment only. A key of another deployment, of a route or of
 a router in decision mode SHALL get nothing.
 
@@ -115,6 +115,12 @@ a router in decision mode SHALL get nothing.
   `GET /v1/deployments/hidden-model/usage` with the key it received, and then `GET /openai/deployments/hidden-model`
 - **THEN** the first three answer `200`, where the same caller gets `403` for each directly, and the last answers
   `403`, as today
+
+#### Scenario: Feature request for a linked deployment
+- **WHEN** `hidden-model` declares `features.tokenizeEndpoint`, and `linked-app` sends
+  `POST /v1/deployments/hidden-model/tokenize` with the key it received
+- **THEN** the tokenize endpoint of `hidden-model` receives the request and the answer is `200`, where the same
+  caller gets `403` directly
 
 #### Scenario: Hidden alias
 - **WHEN** `linked-app` has a delegated link to `aliases/platform/hidden-alias`, which has `userRoles: []` and targets
@@ -169,8 +175,8 @@ a router in decision mode SHALL get nothing.
 
 #### Scenario: Stored response read back by the application
 - **WHEN** `linked-app` creates a response through `hidden-model` with `"store": true` and then sends
-  `GET /openai/v1/responses/{id}`, both with the key it received
-- **THEN** both answer `200`
+  `GET /openai/v1/responses/{id}` and `DELETE /openai/v1/responses/{id}`, each with the key it received
+- **THEN** none is refused: the create and the `GET` answer `200`, and the `DELETE` deletes the response
 
 #### Scenario: Requests a link does not cover
 - **WHEN** `linked-app` has a delegated link to the application `hidden-app`, which has `userRoles: []`, and sends

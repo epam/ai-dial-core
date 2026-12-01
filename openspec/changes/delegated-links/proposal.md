@@ -40,8 +40,8 @@ example.
    they are the caller's roles in the `userRoles` of the deployment the client called first.
 5. A router answers under the name it was called by, as today.
 6. A stored response of a granted candidate opens when a call of the name it was created through would pass now.
-   Core's own poll of a background response is the exception: it reaches the alias that started it with the key
-   of that alias's pass.
+   Core's own poll of a background response is the exception: it reaches the alias that started it, and a router
+   behind it, with the key of that alias's pass.
 
 ### Example
 
@@ -160,7 +160,7 @@ with the key it received.
   the client called: an application open to more roles than an alias it calls.
 - Stored responses of a granted candidate that has interceptors of its own.
 - The user's consent to a deployment the user cannot call directly: its consent requests still check the caller's
-  own rights.
+  own rights. So a holder must not list a hidden deployment in its `dependencies`.
 - A field in the analytics rows that tells a granted deployment from one the caller may call, and listing a linked
   deployment to a caller who may not call it.
 

@@ -72,9 +72,9 @@ caller's own rights.
 ### Requirement: Calling an alias
 Core SHALL let a caller who may use the alias call it, whatever the caller's rights on the target, SHALL answer `403`
 to other callers, and SHALL forward a request of the endpoints in "Endpoints of an alias" to the target and relay its
-answer. Calling through an alias SHALL NOT give the caller rights to read the target. The exceptions to the `403`
-are an alias reached through a delegated link and Core's own request for a stored response (see router-deployment
-and resource-dependencies).
+answer. Calling through an alias SHALL NOT give the caller rights to read the target. The `403` has two exceptions,
+which router-deployment and resource-dependencies state: a request a delegated link covers, and Core's own request
+for a stored response.
 
 #### Scenario: Caller without rights on the target
 - **WHEN** `gpt-4-internal` has `userRoles: ["power-user"]`, `assistant` targets it with `userRoles: ["default-user"]`, and a caller with only `default-user` sends a chat completion to `assistant`
