@@ -52,7 +52,7 @@ final class PluginClassLoader extends URLClassLoader {
             return super.findClass(name);
         }
 
-        // a Class-Path jar came first: a root jar further on may still hold the class
+        // a Class-Path jar came first: a root jar further  may still hold the class
         URL listed = findInDirectoryJars(path);
         if (listed == null) {
             throw new ClassNotFoundException(name);
@@ -97,6 +97,10 @@ final class PluginClassLoader extends URLClassLoader {
         return Collections.enumeration(Collections.list(super.findResources(name)).stream().filter(this::isDirectoryResource).toList());
     }
 
+    /**
+     * Defines the class from the given jar entry. {@code super.findClass} always defines the first copy in search
+     * order, which here is a Class-Path jar's, and URLClassLoader cannot be told to define another copy.
+     */
     private Class<?> defineFrom(String name, URL resource) throws ClassNotFoundException {
         try {
             JarURLConnection connection = (JarURLConnection) resource.openConnection();
