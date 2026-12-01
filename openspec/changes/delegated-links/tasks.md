@@ -158,7 +158,7 @@
 - [ ] 5.2 New `DelegatedLinkApiTest` for "Call through a delegated link", each case calling Core with the key the
   application received, as `AliasApiTest.keyHandedOnByTheTargetDoesNotCarryTheLending` does:
   `applicationCallsAHiddenModel` ("Application calls a hidden model"), `applicationNamesTheModelInTheBody` ("Model
-  named in the body"), `applicationAsksAboutALinkedDeployment` ("Request about a linked deployment"),
+  named in the body"),
   `applicationSendsAFeatureRequestForALinkedDeployment` ("Feature request for a linked deployment"),
   `applicationCallsAHiddenAlias` ("Hidden alias"), `applicationCallsADeploymentClosedToPerRequestKeys` ("Deployment
   closed to per-request keys"), `deploymentWithoutALinkStillForbidden` ("Deployment without a link"),
@@ -172,7 +172,12 @@
   `requestsALinkDoesNotCoverStayForbidden` ("Requests a link does not cover"),
   `brokenLinkOfAConfigFileApplicationGrantsNothing` (resource-dependencies "Link of a config-file application that
   breaks the entry rules"). One more case without a scenario: an application called on its MCP endpoint calls a
-  linked deployment with the key it received.
+  linked deployment with the key it received. For "Views of a linked deployment":
+  `applicationAsksAboutALinkedDeployment` ("Request about a linked deployment"),
+  `applicationReadsTheSingleItemEndpointsOfALinkedModel` ("Single-item endpoints of a linked model"),
+  `applicationReadsTheSingleItemEndpointsOfOtherLinkedDeployments`
+  ("Single-item endpoints of a linked application, router and alias"),
+  `listingsDoNotShowALinkedDeployment` ("Listing does not show a linked deployment").
 - [ ] 5.3 `DelegatedLinkApiTest` for router-deployment "Delegated links of a proxy router":
   `proxyRouterCallsAHiddenModel` ("Proxy router calls a hidden model"),
   `proxyRouterWithoutALinkStillForbidden` ("Proxy router calls a deployment it has no link to"). For
@@ -201,12 +206,16 @@
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, a link to a router included, and not for a router in decision mode, a holder that is gone, a holder
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
-  decision; and not on a lookup outside D6 (`ApplicationController.getApplication`, an application's routes).
+  decision; and not on a lookup outside D6 (an application's routes, its MCP resources).
   `ApiKeyDataTest`: the decide request key of a router that a holder's link granted holds the router's grant and no
   candidate's.
 - [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D6): set in
-  `DeploymentService.findCallableDeployment` and for the two views (`DeploymentController.getDeploymentInfo`,
-  `LimitController`), not inside `DeploymentService.findDeployment` and not for `McpProxyController`; in `ResponseItemController.loadMapping` the
+  `DeploymentService.findCallableDeployment` and for the views (`DeploymentController.getDeploymentInfo`,
+  `LimitController`, and the single-item endpoints `ModelController.getModel`,
+  `DeploymentController.getDeployment`, `AnthropicModelController.getModel`, `RouterController.getRouter` and
+  `ApplicationController.getApplication`, each for a deployment and for an alias; `AliasService.toView` for a
+  granted alias), not inside `DeploymentService.findDeployment` and not for `McpProxyController`; in
+  `ResponseItemController.loadMapping` the
   holder's link to the stored name (D9) and the grant of the alias whose pass the request's key was issued to
   (D12); the limits lookup of D8 for `LimitController`. `DeploymentServiceGrantTest`: the D12 grant for an alias
   the key names as its holder, and not for a model or an application so named, a name a config route has, or a
@@ -214,7 +223,7 @@
   name that a config route also has.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
   `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest`,
-  `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest` with `--tests`.
+  `ResponseItemControllerTest`, `LimitApiTest`, `DeploymentApiTest`, `RouterApiTest` with `--tests`.
 
 ## 6. Docs
 

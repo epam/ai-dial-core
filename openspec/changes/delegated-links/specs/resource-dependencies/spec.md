@@ -95,9 +95,9 @@ it answers under the alias's name. A link to an alias of type `toolset` SHALL gr
 ### Requirement: Call through a delegated link
 When an application or a proxy-mode router uses the per-request key it received for a deployment it has a delegated
 link to, Core SHALL serve it as a granted candidate of router-deployment. This SHALL hold for a call (not an MCP
-request), a feature request, a request for a stored response it created, and its description, limits and usage under
-`/v1/deployments/<name>`, and for that deployment only. A key of another deployment, of a route or of
-a router in decision mode SHALL get nothing.
+request), a feature request, a request for a stored response it created, and a request for a view that "Views of
+a linked deployment" names, and for that deployment only. A key of another deployment, of a route or of a router
+in decision mode SHALL get nothing.
 
 #### Scenario: Application calls a hidden model
 - **WHEN** the config application `linked-app` admits `default-user` and has a delegated link to
@@ -109,12 +109,6 @@ a router in decision mode SHALL get nothing.
 #### Scenario: Model named in the body
 - **WHEN** `linked-app` sends `POST /anthropic/v1/messages` with `"model": "hidden-model"` and the key it received
 - **THEN** that call answers `200`
-
-#### Scenario: Request about a linked deployment
-- **WHEN** `linked-app` sends `GET /v1/deployments/hidden-model`, `GET /v1/deployments/hidden-model/limits` and
-  `GET /v1/deployments/hidden-model/usage` with the key it received, and then `GET /openai/deployments/hidden-model`
-- **THEN** the first three answer `200`, where the same caller gets `403` for each directly, and the last answers
-  `403`, as today
 
 #### Scenario: Feature request for a linked deployment
 - **WHEN** `hidden-model` declares `features.tokenizeEndpoint`, and `linked-app` sends
@@ -180,9 +174,34 @@ a router in decision mode SHALL get nothing.
 
 #### Scenario: Requests a link does not cover
 - **WHEN** `linked-app` has a delegated link to the application `hidden-app`, which has `userRoles: []`, and sends
-  `POST /v1/deployments/hidden-app/mcp`, `GET /openai/applications/hidden-app` and a request to a route of
-  `hidden-app`, each with the key it received
-- **THEN** each answers `403`, as today
+  `POST /v1/deployments/hidden-app/mcp` and a request to a route of `hidden-app`, each with the key it received
+- **THEN** both answer `403`, as today
+
+### Requirement: Views of a linked deployment
+Under the condition of "Call through a delegated link", Core SHALL answer a request for a view of the linked
+deployment with that view. The views are its description, limits and usage under `/v1/deployments/<name>`, and its
+single-item endpoint: `/openai/models/<name>`, `/openai/deployments/<name>`, `/openai/applications/<name>`,
+`/v1/routers/<name>` or `/anthropic/v1/models/<name>`. A listing SHALL NOT show a deployment because of a link.
+
+#### Scenario: Request about a linked deployment
+- **WHEN** `linked-app` sends `GET /v1/deployments/hidden-model`, `GET /v1/deployments/hidden-model/limits` and
+  `GET /v1/deployments/hidden-model/usage` with the key it received
+- **THEN** each answers `200`, where the same caller gets `403` for each directly
+
+#### Scenario: Single-item endpoints of a linked model
+- **WHEN** `linked-app` sends `GET /openai/models/hidden-model`, `GET /openai/deployments/hidden-model` and
+  `GET /anthropic/v1/models/hidden-model` with the key it received
+- **THEN** each answers `200` with the entry of `hidden-model`, where the same caller gets `403` for each
+  directly, and so does `plain-app` with the key it received
+
+#### Scenario: Single-item endpoints of a linked application, router and alias
+- **WHEN** `linked-app` sends `GET /openai/applications/hidden-app`, `GET /v1/routers/r-linked` and
+  `GET /openai/models/hidden-alias` with the key it received
+- **THEN** each answers `200`, where the same caller gets `403` for each directly
+
+#### Scenario: Listing does not show a linked deployment
+- **WHEN** `linked-app` sends `GET /openai/models` and `GET /v1/deployments` with the key it received
+- **THEN** neither list has `hidden-model` or `hidden-alias`
 
 ### Requirement: Limits of a granted deployment
 The roles of a deployment's limits SHALL be found as before, by the alias in front of it or by its own `userRoles`.

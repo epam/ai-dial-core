@@ -206,11 +206,21 @@ against the declared links when the holder calls back; this is that check.
 **Details.**
 
 - Which requests. A call of the deployment, a feature request for it, a request for a stored response it created
-  (read, cancel, delete), and the requests under `/v1/deployments/<name>` for its description, limits and usage.
-  Core reads the links for these requests only.
-- Every other request that looks a deployment up keeps checking the caller's own rights: the single-item views under
-  `/openai/`, the MCP endpoint, the MCP resources and the routes of an application, a sign-in to a secured
-  deployment and the consent requests. This holds also where the key of an alias's target is honoured today.
+  (read, cancel, delete), and a request for one of its views. Core reads the links for these requests only.
+- The views. Its description, limits and usage under `/v1/deployments/<name>`, and its single-item endpoint:
+  `/openai/models/<name>`, `/openai/deployments/<name>`, `/openai/applications/<name>`, `/v1/routers/<name>` or
+  `/anthropic/v1/models/<name>`. A single-item endpoint describes the same deployment in another shape, so one
+  rule covers both. A name of another type is answered as today (`404`). A listing never shows a deployment
+  because of a link.
+- Every other request that looks a deployment up keeps checking the caller's own rights. This holds also where
+  the key of an alias's target is honoured today.
+  - The MCP endpoint and the MCP resources of an application. A link could cover them later, together with
+    toolsets as targets of a link (D10).
+  - The routes of an application. A link could cover them later. They need rules of their own first: for a
+    route that has its own `userRoles`, and for the limits of a route.
+  - A sign-in. A toolset sign-in has no linked target: a link grants no toolset and no alias of type toolset
+    (D10). The requests for an external service of an application check the caller's rights on the application.
+  - The consent requests (Risks).
 - Which deployment. The one the request names, or for a stored response the one that created it, and no other.
   When the request names a router in decision mode, the router's candidates are granted by the router's own links
   (D5). The holder's links are not read for them.
@@ -226,6 +236,8 @@ against the declared links when the holder calls back; this is that check.
 
 **Rejected: the link as a right to call only** - the holder's origin asks for the deployment's description, limits
 and feature endpoints with the same key, and the grant of an alias's target covers those too.
+**Rejected: the single-item endpoints left on the caller's roles** - the same key would get `200` from
+`/v1/deployments/<name>` and `403` from `/openai/models/<name>` for one deployment.
 **Rejected: reading the holder's links for every deployment a pass looks up** - a router that the application calls
 would then serve a candidate by the application's links, which the router does not grant.
 **Rejected: baking `READ` on every linked deployment into the holder's key when the holder is called, as an
@@ -455,7 +467,9 @@ recorded.
 | An entry with `delegate: true` in an application of another bucket | `400` (unknown field) | `400` `Invalid resource dependencies` | resource-dependencies "Delegated links" |
 | A candidate the router has a link to, which the caller's roles do not admit, a choice the caller steered included | skipped, reason `forbidden` | served | router-deployment "Granted candidates" |
 | A linked deployment that an application or a proxy router calls back for, which the caller's roles do not admit | `403` | served | resource-dependencies "Call through a delegated link" |
-| A feature request for a linked deployment, a request for a stored response it created, or a request under `/v1/deployments/<name>` for its description, limits or usage, with the holder's key | `403` | answered | resource-dependencies "Call through a delegated link" |
+| A feature request for a linked deployment, or a request for a stored response it created, with the holder's key | `403` | answered | resource-dependencies "Call through a delegated link" |
+| A view of a linked deployment with the holder's key: its description, limits or usage under `/v1/deployments/<name>`, or its single-item endpoint (`/openai/models/<name>`, `/openai/deployments/<name>`, `/openai/applications/<name>`, `/v1/routers/<name>`, `/anthropic/v1/models/<name>`) | `403` | answered | resource-dependencies "Views of a linked deployment" |
+| A listing asked for with the holder's key | without the linked deployments the caller may not call | unchanged | the same |
 | A linked deployment closed to per-request keys, reached through the holder | skipped as `forbidden`, or `403` | served | router-deployment "Granted candidates", resource-dependencies "Call through a delegated link" |
 | A linked alias whose `userRoles` do not admit the caller | skipped as `forbidden`, or `403` | served; it grants its target | the same two |
 | A linked alias without `userRoles` whose target the caller may not use | skipped (`forbidden` for a config target, `unavailable` for a resource target the caller cannot read), or `403` | served; it grants its target | the same two |
@@ -561,11 +575,18 @@ rolling back.
   `ResponseItemController.java:loadMapping` (D9). For a holder's request (D6) the same field is set before the
   lookup, only while the pass has no decision, so that a router's candidates are not granted by it: by
   `DeploymentService.java:findCallableDeployment`, which the calls, the feature requests
-  (`DeploymentFeatureController.java`) and the stored response requests go through, and by the two views of D6
-  (`DeploymentController.java:getDeploymentInfo`, `LimitController.java`). `McpProxyController.java` also goes through
+  (`DeploymentFeatureController.java`) and the stored response requests go through, and by the views of D6:
+  `DeploymentController.java:getDeploymentInfo`, `LimitController.java` and the single-item endpoints
+  `ModelController.java:getModel`, `DeploymentController.java:getDeployment`,
+  `AnthropicModelController.java:getModel`, `RouterController.java:getRouter` and
+  `ApplicationController.java:getApplication`. The first four do not go through `findDeployment`: they check the
+  caller's roles themselves, and each has to accept the pass's grant next to that check, for a deployment and
+  for an alias (`DeploymentService.java:findAliasView`, `RouterController.java:getRouterAlias`). The lookup of
+  the holder's links reads the config only, so it adds no storage read to them. The listings of the same
+  controllers are not changed. `McpProxyController.java` also goes through
   `findCallableDeployment` and must not get the grant: the MCP endpoint keeps checking the caller (D6). It is not
   set inside
-  `DeploymentService.java:findDeployment`: that method also serves `ApplicationController.java:getApplication`,
+  `DeploymentService.java:findDeployment`: that method also serves
   `ApplicationRouteController.java:getRoutes`, `McpResourceController.java`, `ResourceCredentialsController.java`,
   `ConsentService.java`, `AdminConsentService.java`, `ToolSetController.java`, `ToolSetToolsController.java` and
   `ResourceController.java:validateCustomApplication`, which must not get the grant. One other caller of it runs
@@ -574,8 +595,7 @@ rolling back.
   and the proxy routers of the config, and skipped when a route of the config has that name. A holder's links are
   its entries that pass the link rules (D10), without a link to an alias of type toolset
   (`Alias.java:getEffectivePresentation`). The lookup only sets the field and never clears it, so the grant of a
-  stored response request (D9) stays. `DeploymentController.java:getDeployment` checks the caller's roles itself and
-  stays as it is. A deployment is matched by its url:
+  stored response request (D9) stays. A deployment is matched by its url:
   `DeploymentGrants.java:urlOf` for a config deployment, the name itself for a stored alias, whose name holds only
   letters, digits, `.`, `_` and `-`. `DeploymentService.java:isGranted` is what `DeploymentService.java:findDeployment`,
   `findStoredAlias` and the `accessibleByPerRequestKey` checks already call
@@ -584,7 +604,9 @@ rolling back.
   `AliasService.java:hasAccess` behind `AliasService.java:resolveUsableTarget`. A granted alias passes it whole, the
   read access to a resource target included, by the pass's grant only and never by the key's entry (D5):
   `DeploymentService.java:findStoredAlias` already lets a key with `READ` on a stored alias's url through, and this
-  check is what keeps that alias closed. `DeploymentPostController.java:handleDeployment` is the only path of embeddings and re-enters
+  check is what keeps that alias closed. `AliasService.java:toView` checks the caller's access to a resource
+  target of an alias without `userRoles`, for a view of the alias. A granted alias passes that check in the same
+  way. `DeploymentPostController.java:handleDeployment` is the only path of embeddings and re-enters
   itself per candidate, so the grant is set there per candidate too. Two callers of `isGranted` ask a narrower
   question, whether the alias the key names stands in front of the deployment, and have to read the key's entry
   alone (`DeploymentGrants.java:isGranted`), not the pass's grant: `RouterDecisionFlow.java:aliasCalled` and

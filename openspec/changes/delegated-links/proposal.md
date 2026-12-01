@@ -82,8 +82,11 @@ with the key it received.
   walk included.
 - An application and a router in proxy mode grant a deployment they have a link to when they use the per-request
   key they received for one of these requests: a call of it, a feature request for it, a request for a stored
-  response it created, or a request for its description, limits or usage under `/v1/deployments/<name>`. Core
-  reads the links of the deployment the key was issued to when the request arrives.
+  response it created, or a request for one of its views. Core reads the links of the deployment the key was
+  issued to when the request arrives.
+- The views are its description, limits and usage under `/v1/deployments/<name>`, and its single-item endpoint:
+  `/openai/models/<name>`, `/openai/deployments/<name>`, `/openai/applications/<name>`, `/v1/routers/<name>` or
+  `/anthropic/v1/models/<name>`. A listing does not show a deployment because of a link.
 - Such a link grants that deployment only. What a router chooses for the application is granted by the router's
   own links. A key of another deployment, of a route or of a router in decision mode gets nothing from the links.
 - A link to a router grants a call of the router. An application or a proxy router calls it, the router answers
@@ -148,8 +151,10 @@ with the key it received.
 - A toolset and an alias of type toolset as the target of a link.
 - The alias's name in the answer of an alias over a model or an application: only a router answers under the name
   it was called by, as today.
-- The MCP endpoint, the MCP resources and the routes of a linked application, a sign-in to a linked deployment, and
-  the single-item views of a linked deployment under `/openai/`: they keep checking the caller's own roles.
+- The MCP endpoint, the MCP resources and the routes of a linked application: they keep checking the caller's own
+  roles. The MCP part belongs with toolsets as targets of a link, and a route needs rules of its own first.
+- A sign-in through a link. A toolset sign-in has no linked target, because a link grants no toolset. The
+  requests for an external service of an application keep checking the caller's rights on the application.
 - A folder as the target of a delegated link, and a name pattern.
 - `execute` as a right of its own: `read` stands for it in a delegated link, as `READ` does in the key since
   alias-grant-as-shared-resource.
@@ -174,8 +179,8 @@ None.
 
 - `resource-dependencies`
   - ADDED: "Delegated links" (the `delegate` field and who may hold it), "Delegated links of an application",
-    "Links to routers and aliases", "Call through a delegated link", "Limits of a granted deployment", "Background
-    response behind a delegated link", "Delegated links need no consent".
+    "Links to routers and aliases", "Call through a delegated link", "Views of a linked deployment", "Limits of a
+    granted deployment", "Background response behind a delegated link", "Delegated links need no consent".
   - MODIFIED: "Resource dependencies in an application" (the field joins the entry, and only a delegated link gives
     access of its own).
 - `router-deployment`
