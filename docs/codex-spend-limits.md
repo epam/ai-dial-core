@@ -70,6 +70,9 @@ instead of by the role `costLimit` (see the `spendingLimits` row in the README).
   limit` or `You've exceeded your monthly cost limit`. It names the used-up window and the reset of the budget that
   can pay again first, the first by priority on a tie. This holds with one budget or several, and wins over a token
   or request limit.
+  A used-up cap is answered the same way: a standalone cap is checked before any budget, and an attached cap
+  makes its budget used up, so it names the window and reset of the cap. A cap is not reported in the headers of a
+  successful answer.
 - **No budget for the model.** 400 with the message as `text/plain`:
   `No DIAL spend limit is assigned for <model> in project <cost object>. Ask your DIAL admin to assign one.` It
   comes with `x-should-retry: false`, and no `retry-after` or `x-codex-*` header, also when the request asked for a

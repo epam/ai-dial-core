@@ -21260,10 +21260,13 @@ components:
             $ref: "#/components/schemas/PolicySubjectRule"
         ticket:
           type: string
+        attachedTo:
+          type: string
     PolicyKind:
       type: string
       enum:
       - budget
+      - cap
     PolicyObjectSet:
       type: object
       oneOf:

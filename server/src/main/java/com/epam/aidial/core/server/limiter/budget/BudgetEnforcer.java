@@ -132,25 +132,80 @@ public class BudgetEnforcer {
         // without an outcome until the counters are read, so a failed read leaves the row without one
         BudgetCheck started = BudgetCheck.started(settings.getMode(), costObject);
         context.setBudgetCheck(started);
-        Future<Candidates> resolved;
-        if (caller.isKey()) {
-            resolved = Future.succeededFuture(boundKey != null
-                    ? resolveBound(context, caller, boundKey, timestamp)
-                    : resolveUnboundKey(context, caller, model, costObject, timestamp));
-        } else if (context.getBudgetIndication() != null) {
-            resolved = Future.succeededFuture(resolveIndicated(context, costObject, timestamp));
-        } else {
-            resolved = taskExecutor.submit(() -> defaultBudgets.findDefault(context))
-                    .map(defaultBudget -> resolveUnindicated(context, model, costObject, defaultBudget, timestamp));
-        }
-        return resolved.compose(candidates -> {
-            if (candidates.refusal() != null) {
-                context.setBudgetCheck(started.noBudget());
-                return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), caller, costObject, model,
-                        isWithSpendCaps));
+        List<EffectiveCap> standaloneCaps = EffectiveBudgets.resolveStandaloneCaps(context.getConfig().getCostObjectIndex(), costObject, caller,
+                resolveCoverageChain(context), Instant.ofEpochMilli(timestamp));
+        return checkStandaloneCaps(standaloneCaps, caller.resolveSubjectId(), timestamp, schedule, isWithSpendCaps).compose(capRefusal -> {
+            if (capRefusal != null) {
+                RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model, capRefusal);
+                if (refused.status() != HttpStatus.OK) {
+                    context.setBudgetCheck(started.exhausted());
+                    return Future.succeededFuture(refused);
+                }
             }
-            return pickAndReport(context, caller, model, candidates.budgets(), costObject, started, timestamp, schedule, isWithSpendCaps);
+            Future<Candidates> resolved;
+            if (caller.isKey()) {
+                resolved = Future.succeededFuture(boundKey != null
+                        ? resolveBound(context, caller, boundKey, timestamp)
+                        : resolveUnboundKey(context, caller, model, costObject, timestamp));
+            } else if (context.getBudgetIndication() != null) {
+                resolved = Future.succeededFuture(resolveIndicated(context, costObject, timestamp));
+            } else {
+                resolved = taskExecutor.submit(() -> defaultBudgets.findDefault(context))
+                        .map(defaultBudget -> resolveUnindicated(context, model, costObject, defaultBudget, timestamp));
+            }
+            return resolved.compose(candidates -> {
+                if (candidates.refusal() != null) {
+                    context.setBudgetCheck(started.noBudget());
+                    return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), caller, costObject, model,
+                            isWithSpendCaps));
+                }
+                return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, started, timestamp, schedule,
+                        isWithSpendCaps);
+            });
         });
+    }
+
+    /**
+     * Reads every effective standalone cap before the payer is resolved.
+     *
+     * @return the refusal when a cap has no room in a window, else {@code null}
+     */
+    private Future<RateLimitResult> checkStandaloneCaps(List<EffectiveCap> caps, String userId, long timestamp, RateLimitSchedule schedule,
+                                                        boolean isWithSpendCaps) {
+        if (caps.isEmpty()) {
+            return Future.succeededFuture(null);
+        }
+        return loadCaps(caps, userId, timestamp, schedule)
+                .<RateLimitResult>map(usages -> {
+                    long resetAt = 0;
+                    SpendCap reported = null;
+                    for (int i = 0; i < caps.size(); i++) {
+                        long capResetAt = dryResetAt(caps.get(i).cap(), usages.get(i));
+                        // every dry cap must reset before the call can pass, so the one that resets last is the one to report
+                        if (capResetAt > resetAt) {
+                            resetAt = capResetAt;
+                            reported = toSpendCaps(caps.get(i).cap(), usages.get(i)).reported();
+                        }
+                    }
+                    if (resetAt == 0) {
+                        return null;
+                    }
+                    long retryAfter = Math.max(1, Math.ceilDiv(resetAt - timestamp, 1000L));
+                    SpendingRefusal refusal = SpendingRefusal.CAP_EXHAUSTED;
+                    RateLimitResult exhausted = new RateLimitResult(refusal.status(), "Spending cap reached",
+                            isWithSpendCaps ? null : "You've reached a spending cap", retryAfter, null, null, false, refusal);
+                    return isWithSpendCaps
+                            ? exhausted.withSpendCaps(reported == null ? SpendCaps.EMPTY : new SpendCaps(List.of(reported), reported)) : exhausted;
+                })
+                .recover(error -> Future.failedFuture(isWithSpendCaps && caps.stream().anyMatch(cap -> hasLimitedWindow(cap.cap()))
+                        ? new SpendReadException(error) : error));
+    }
+
+    private Future<List<BudgetUsage>> loadCaps(List<EffectiveCap> caps, String userId, long timestamp, RateLimitSchedule schedule) {
+        List<Future<BudgetUsage>> loads = caps.stream()
+                .map(cap -> store.loadCap(cap.cap(), userId, cap.object(), timestamp, schedule))
+                .toList();
+        return Future.all(loads).map(all -> loads.stream().map(Future::result).toList());
     }
 
     private static BudgetCaller resolveCaller(ProxyContext context) {
@@ -212,10 +267,11 @@ public class BudgetEnforcer {
     }
 
     private Future<RateLimitResult> pickAndReport(ProxyContext context, BudgetCaller caller, Model model, List<BudgetInstance> candidates,
-                                                  String costObject, BudgetCheck started, long timestamp, RateLimitSchedule schedule,
-                                                  boolean isWithSpendCaps) {
+                                                  List<EffectiveCap> standaloneCaps, String costObject, BudgetCheck started, long timestamp,
+                                                  RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
-        Future<Outcome> picked = pickPayer(candidates, resolveCoverageChain(context), costObject, caller.resolveSubjectId(), timestamp, schedule);
+        Future<Outcome> picked = pickPayer(context, caller, candidates, standaloneCaps, resolveCoverageChain(context), costObject,
+                caller.resolveSubjectId(), timestamp, schedule);
         if (isWithSpendCaps) {
             picked = picked.recover(error -> Future.failedFuture(candidates.stream().anyMatch(BudgetEnforcer::hasLimitedWindow)
                     ? new SpendReadException(error) : error));
@@ -470,45 +526,85 @@ public class BudgetEnforcer {
     }
 
     /**
-     * Adds the cost to the payer's row for the model, in full even when it takes the budget over its limit.
+     * Adds the cost to the payer's row for the model, and to the row of every cap that was effective at the check, in full
+     * even when it takes the budget or a cap over its limit.
      */
     public Future<Void> charge(BudgetPayer payer, String model, BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
-        return store.charge(payer.costObject(), payer.instance(), payer.userId(), payer.object(), model, cost, timestamp, schedule);
+        List<Future<Void>> charges = new ArrayList<>();
+        charges.add(store.charge(payer.costObject(), payer.instance(), payer.userId(), payer.object(), model, cost, timestamp, schedule));
+        for (EffectiveCap cap : payer.caps()) {
+            charges.add(store.chargeCap(cap.cap(), payer.userId(), cap.object(), cost, timestamp, schedule));
+        }
+        return Future.all(charges).mapEmpty();
     }
 
     /**
-     * Loads the candidates in order until one can pay, so a later one is not read once an earlier one pays.
+     * Loads the candidates in order until one can pay, so a later one is not read once an earlier one pays. A candidate
+     * is read together with the caps attached to it.
      */
-    private Future<Outcome> pickPayer(List<BudgetInstance> candidates, List<String> chain, String costObject, String userId,
-                                      long timestamp, RateLimitSchedule schedule) {
+    private Future<Outcome> pickPayer(ProxyContext context, BudgetCaller caller, List<BudgetInstance> candidates, List<EffectiveCap> standaloneCaps,
+                                      List<String> chain, String costObject, String userId, long timestamp, RateLimitSchedule schedule) {
         Future<Outcome> result = Future.succeededFuture(new Outcome(null, null, Long.MAX_VALUE, null));
         for (BudgetInstance instance : candidates) {
-            result = result.compose(previous -> previous.payer != null
-                    ? Future.succeededFuture(previous)
-                    : store.load(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain), timestamp, schedule)
-                            .map(usage -> next(previous, instance, chain, usage, costObject, userId)));
+            result = result.compose(previous -> {
+                if (previous.payer != null) {
+                    return Future.succeededFuture(previous);
+                }
+                List<EffectiveCap> attached = EffectiveBudgets.resolveAttachedCaps(context.getConfig().getCostObjectIndex(), instance,
+                        caller, chain, Instant.ofEpochMilli(timestamp));
+                Future<BudgetUsage> usage = store.load(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain),
+                        timestamp, schedule);
+                return usage.compose(budgetUsage -> (attached.isEmpty() ? Future.succeededFuture(List.<BudgetUsage>of())
+                        : loadCaps(attached, userId, timestamp, schedule))
+                        .map(capUsages -> next(previous, new Candidate(instance, budgetUsage, attached, capUsages), standaloneCaps, chain,
+                                costObject, userId)));
+            });
         }
         return result;
     }
 
+    private record Candidate(BudgetInstance instance, BudgetUsage usage, List<EffectiveCap> caps, List<BudgetUsage> capUsages) {
+    }
+
     /**
-     * The outcome after one more candidate. {@code previous.earliestCap} is the reported cap of the dry candidate
-     * that pays again first so far; a later candidate takes its place only when it resets strictly earlier, so a
-     * tie keeps the earlier one.
+     * The outcome after one more candidate. A candidate is dry when its own windows or the windows of a cap attached to
+     * it have no room; it pays again once every dry window has reset. {@code previous.earliestCap} is the reported cap of
+     * the dry candidate that pays again first so far; a later candidate takes its place only when it resets strictly
+     * earlier, so a tie keeps the earlier one.
      */
-    private static Outcome next(Outcome previous, BudgetInstance instance, List<String> chain, BudgetUsage usage, String costObject,
+    private static Outcome next(Outcome previous, Candidate candidate, List<EffectiveCap> standaloneCaps, List<String> chain, String costObject,
                                 String userId) {
-        boolean dayDry = isDry(usage.day(), instance.policy().getCost().getDay());
-        boolean monthDry = isDry(usage.month(), instance.policy().getCost().getMonth());
-        if (!dayDry && !monthDry) {
-            return new Outcome(new BudgetPayer(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain)), usage, 0, null);
+        BudgetInstance instance = candidate.instance();
+        long resetAt = dryResetAt(instance, candidate.usage());
+        SpendCap reported = resetAt == 0 ? null : toSpendCaps(instance, candidate.usage()).reported();
+        for (int i = 0; i < candidate.caps().size(); i++) {
+            BudgetInstance cap = candidate.caps().get(i).cap();
+            long capResetAt = dryResetAt(cap, candidate.capUsages().get(i));
+            if (capResetAt > resetAt) {
+                resetAt = capResetAt;
+                reported = toSpendCaps(cap, candidate.capUsages().get(i)).reported();
+            }
         }
-        // the budget pays again once every window that is dry has reset, which is the cap SpendCaps reports for it
-        long resetAt = Math.max(dayDry ? usage.dayResetsAt() : 0, monthDry ? usage.monthResetsAt() : 0);
+        if (resetAt == 0) {
+            List<EffectiveCap> caps = new ArrayList<>(candidate.caps());
+            caps.addAll(standaloneCaps);
+            return new Outcome(new BudgetPayer(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain), caps),
+                    candidate.usage(), 0, null);
+        }
         if (resetAt >= previous.earliestResetAt) {
             return previous;
         }
-        return new Outcome(null, null, resetAt, toSpendCaps(instance, usage).reported());
+        return new Outcome(null, null, resetAt, reported);
+    }
+
+    /**
+     * When every window of the budget or cap that has no room has reset, 0 when it has room: the cap that
+     * {@link SpendCaps} reports for it.
+     */
+    private static long dryResetAt(BudgetInstance instance, BudgetUsage usage) {
+        boolean dayDry = isDry(usage.day(), instance.policy().getCost().getDay());
+        boolean monthDry = isDry(usage.month(), instance.policy().getCost().getMonth());
+        return Math.max(dayDry ? usage.dayResetsAt() : 0, monthDry ? usage.monthResetsAt() : 0);
     }
 
     /**

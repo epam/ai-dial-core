@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.config.policy.PolicyObjectSet;
 import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
@@ -127,6 +128,9 @@ public class PolicyService {
             if (existing == null) {
                 return null;
             }
+            if (PolicyRecordCodec.readPolicy(existing).isSelfApplying() && folderOf(path) != null) {
+                requireNoAttachedCaps(path);
+            }
             List<String> references = listAssignments(referencingScope(path)).entrySet().stream()
                     .filter(entry -> path.equals(entry.getValue().getPolicy()))
                     .map(Map.Entry::getKey)
@@ -144,7 +148,25 @@ public class PolicyService {
      * @return whether the assignment existed
      */
     public boolean deleteAssignment(String path, EtagHeader etag) {
-        return resourceService.deleteResource(describe(ResourceTypes.POLICY_ASSIGNMENT, path), etag);
+        ResourceDescriptor descriptor = describe(ResourceTypes.POLICY_ASSIGNMENT, path);
+        requireNoAttachedCaps(path);
+        return resourceService.deleteResource(descriptor, etag);
+    }
+
+    /**
+     * Refuses while a cap hangs on the budget instance; the caller holds the admin bucket locks, so no cap can be
+     * attached meanwhile.
+     */
+    private void requireNoAttachedCaps(String hostId) {
+        List<String> caps = listAssignments(folderOf(hostId)).entrySet().stream()
+                .filter(entry -> hostId.equals(entry.getValue().getAttachedTo()))
+                .map(Map.Entry::getKey)
+                .sorted()
+                .toList();
+        if (!caps.isEmpty()) {
+            throw new HttpException(HttpStatus.CONFLICT, "Budget '" + hostId + "' is the host of " + caps.size()
+                    + " attached cap(s), for example " + caps.subList(0, Math.min(caps.size(), MAX_REFERENCES_LISTED)));
+        }
     }
 
     /**
@@ -194,6 +216,11 @@ public class PolicyService {
     private void checkPolicy(String path, Policy policy, @Nullable Policy previous) {
         requireIdMatches(policy.getId(), path);
         reject(PolicyAssignmentValidator.validatePolicy(policy));
+        reject(PolicyAssignmentValidator.validatePlacement(path, policy.getCostObject()));
+        if (previous != null && previous.getKind() != policy.getKind()) {
+            throw unprocessable("kind of policy '" + path + "' cannot change from " + previous.getKind().getValue()
+                    + " to " + policy.getKind().getValue() + ": write a new policy");
+        }
         for (String packageName : policy.getObject().packageNames().stream().sorted().toList()) {
             if (findPackage(packageName) == null) {
                 throw unprocessable("Package '" + packageName + "' does not exist");
@@ -207,18 +234,22 @@ public class PolicyService {
             }
         }
         if (policy.isSelfApplying()) {
-            if (folder == null) {
+            boolean isScoped = policy.getCostObject() != null;
+            if (isScoped && folder == null) {
                 throw unprocessable("A policy that pins both subject and costObject applies by itself "
                         + "and must live in the folder of its cost object");
             }
-            if (staged.assignments.containsKey(path) || resourceService.hasResource(describe(ResourceTypes.POLICY_ASSIGNMENT, path))) {
+            if (!isScoped && folder != null) {
+                throw unprocessable("A cap that pins no costObject counts every cost object and must not live in a folder");
+            }
+            if (isScoped && (staged.assignments.containsKey(path) || resourceService.hasResource(describe(ResourceTypes.POLICY_ASSIGNMENT, path)))) {
                 throw new HttpException(HttpStatus.CONFLICT, "'" + path + "' is already used by an assignment of the cost object");
             }
         }
         // The assignments of the policy take its new values: they must stay valid and must not start to tie.
         Instances instances = new Instances(Map.of(path, policy), Map.of());
         List<String> costObjects = new ArrayList<>();
-        if (policy.isSelfApplying()) {
+        if (policy.isSelfApplying() && folder != null) {
             costObjects.add(folder);
         }
         // Reading every assignment of a global policy is costly: skip it when nothing they depend on changes.
@@ -246,6 +277,7 @@ public class PolicyService {
         requireIdMatches(assignment.getId(), path);
         reject(PolicyAssignmentValidator.validateAssignmentPath(path));
         reject(PolicyAssignmentValidator.validateAssignment(assignment));
+        reject(PolicyAssignmentValidator.validatePlacement(path, assignment.getCostObject()));
         String folder = folderOf(path);
         if (assignment.getCostObject() != null) {
             requireValidElement("costObject", assignment.getCostObject());
@@ -264,9 +296,18 @@ public class PolicyService {
         if (policyFolder != null && !policyFolder.equals(folder)) {
             throw unprocessable("Policy '" + policyPath + "' is a project policy of cost object '" + policyFolder + "'");
         }
+        if (policy.getKind() == PolicyKind.CAP && policy.isSelfApplying()) {
+            throw unprocessable("Cap '" + policyPath + "' pins its subject and applies by itself; it takes no assignment");
+        }
+        if (policy.getKind() != PolicyKind.CAP && assignment.getAttachedTo() != null) {
+            throw unprocessable("attachedTo is for the assignment of a cap, and policy '" + policyPath + "' is a " + policy.getKind().getValue());
+        }
         String problem = pinProblem(policy, assignment, folder);
         if (problem != null) {
             throw unprocessable(problem);
+        }
+        if (assignment.getAttachedTo() != null) {
+            requireBudgetHost(assignment.getAttachedTo(), folder);
         }
         if (assignment.getExpiresAt() != null
                 && (previous == null || !assignment.getExpiresAt().equals(previous.getExpiresAt()))
@@ -279,6 +320,30 @@ public class PolicyService {
         }
         // the policy just read stands in for its stored version, so that it is not read again
         new Instances(Map.of(policyPath, policy), Map.of(path, assignment)).requireNoTie(folder, policyPath);
+    }
+
+    private void requireBudgetHost(String hostId, String folder) {
+        try {
+            describe(ResourceTypes.POLICY_ASSIGNMENT, hostId);
+        } catch (HttpException e) {
+            throw unprocessable("attachedTo '" + hostId + "' is not a valid budget id: " + e.getMessage());
+        }
+        if (!hostId.startsWith(folder + "/") || !isBudgetInstance(hostId)) {
+            throw unprocessable("attachedTo '" + hostId + "' is not a budget of cost object '" + folder + "'");
+        }
+    }
+
+    /**
+     * Whether a stored or staged assignment of a budget policy, or a self-applying budget policy, has the id.
+     */
+    private boolean isBudgetInstance(String id) {
+        PolicyAssignment assignment = staged.assignments.get(id);
+        if (assignment == null) {
+            String body = resourceService.getResource(describe(ResourceTypes.POLICY_ASSIGNMENT, id));
+            assignment = body == null ? null : PolicyRecordCodec.readAssignment(body);
+        }
+        Policy policy = findPolicy(assignment == null ? id : assignment.getPolicy());
+        return policy != null && policy.getKind() == PolicyKind.BUDGET && (assignment != null || policy.isSelfApplying());
     }
 
     /**
@@ -508,7 +573,7 @@ public class PolicyService {
                 }
             });
             policies.forEach((path, policy) -> {
-                if (policy.isSelfApplying()) {
+                if (policy.isSelfApplying() && policy.getKind() == PolicyKind.BUDGET) {
                     instances.put(path, new Instance(path, path, policy.getPriority(), covered(policy), policy.getSubject()));
                 }
             });
@@ -524,7 +589,7 @@ public class PolicyService {
                     return;
                 }
                 Policy policy = policyOf(assignment.getPolicy());
-                if (policy != null) {
+                if (policy != null && policy.getKind() == PolicyKind.BUDGET) {
                     List<PolicySubjectRule> subject = policy.getSubject() != null ? policy.getSubject() : assignment.getSubject();
                     instances.put(path, new Instance(path, assignment.getPolicy(), policy.getPriority(), covered(policy), subject));
                 }
