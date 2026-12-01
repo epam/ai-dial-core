@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.plugin;
 
+import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.PluginProvider;
@@ -9,18 +10,23 @@ import com.epam.aidial.core.plugin.Response;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
+import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.streams.ReadStream;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -117,6 +123,76 @@ class ScopedPluginsTest {
         verify(body).fetch(1);
         verify(response).cancel();
         assertSame(previous, Thread.currentThread().getContextClassLoader());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testHostCallbacksRunUnderPluginLoader() {
+        Promise<Response> coreAnswer = Promise.promise();
+        Promise<Void> coreCancelled = Promise.promise();
+        HostDelegate core = mock(HostDelegate.class);
+        when(core.call(any())).thenReturn(coreAnswer.future());
+        when(core.cancelled()).thenReturn(coreCancelled.future());
+        Response coreResponse = mock(Response.class);
+        ReadStream<Buffer> coreBody = mock(ReadStream.class);
+        when(coreResponse.body()).thenReturn(coreBody);
+
+        List<ClassLoader> seen = new ArrayList<>();
+        AtomicReference<ReadStream<Buffer>> pluginView = new AtomicReference<>();
+        Plugin plugin = mock(Plugin.class);
+        when(plugin.handle(any(), any())).thenAnswer(invocation -> {
+            HostDelegate host = invocation.getArgument(1);
+            host.cancelled().onComplete(ignored -> seen.add(Thread.currentThread().getContextClassLoader()));
+            return host.call(new Call("/openai/deployments/target/chat/completions", MultiMap.caseInsensitiveMultiMap(), null))
+                    .map(response -> {
+                        seen.add(Thread.currentThread().getContextClassLoader());
+                        ReadStream<Buffer> body = response.body();
+                        body.handler(buffer -> seen.add(Thread.currentThread().getContextClassLoader()));
+                        body.exceptionHandler(error -> seen.add(Thread.currentThread().getContextClassLoader()));
+                        body.endHandler(ignored -> seen.add(Thread.currentThread().getContextClassLoader()));
+                        pluginView.set(body);
+                        return response;
+                    });
+        });
+        new ScopedPlugins.ScopedPlugin(plugin, origin).handle(mock(Request.class), core);
+
+        // Core completes and emits outside any call into the plugin, as its event loop does
+        assertSame(previous, Thread.currentThread().getContextClassLoader());
+        coreAnswer.complete(coreResponse);
+        assertNotNull(pluginView.get());
+        ArgumentCaptor<Handler<Buffer>> data = ArgumentCaptor.forClass(Handler.class);
+        ArgumentCaptor<Handler<Throwable>> failure = ArgumentCaptor.forClass(Handler.class);
+        ArgumentCaptor<Handler<Void>> end = ArgumentCaptor.forClass(Handler.class);
+        verify(coreBody).handler(data.capture());
+        verify(coreBody).exceptionHandler(failure.capture());
+        verify(coreBody).endHandler(end.capture());
+        data.getValue().handle(Buffer.buffer("chunk"));
+        failure.getValue().handle(new RuntimeException("cut"));
+        end.getValue().handle(null);
+        coreCancelled.complete();
+
+        assertEquals(List.of(origin, origin, origin, origin, origin), seen);
+        assertSame(previous, Thread.currentThread().getContextClassLoader());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testHostBodyPassesCoreCallsAndNullHandlersThrough() {
+        Response coreResponse = mock(Response.class);
+        ReadStream<Buffer> coreBody = mock(ReadStream.class);
+        when(coreResponse.statusCode()).thenReturn(200);
+        when(coreResponse.body()).thenReturn(coreBody);
+        Response response = new ScopedPlugins.ScopedHostResponse(coreResponse, origin);
+
+        assertEquals(200, response.statusCode());
+        response.cancel();
+        verify(coreResponse).cancel();
+        ReadStream<Buffer> body = response.body();
+        assertSame(body, body.handler(null).pause().resume().fetch(2));
+        verify(coreBody).handler(null);
+        verify(coreBody).fetch(2);
+        when(coreResponse.body()).thenReturn(null);
+        assertNull(response.body());
     }
 
     private <T> T expectOrigin(T result) {
