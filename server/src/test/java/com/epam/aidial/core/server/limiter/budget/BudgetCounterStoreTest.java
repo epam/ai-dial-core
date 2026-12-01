@@ -3,6 +3,8 @@ package com.epam.aidial.core.server.limiter.budget;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
+import com.epam.aidial.core.config.policy.PolicyAssignment;
+import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.server.FileUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -39,7 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 class BudgetCounterStoreTest {
@@ -387,5 +392,128 @@ class BudgetCounterStoreTest {
 
     private static BudgetInstance instance(String id) {
         return new BudgetInstance(id, "p", new Policy(), null, null);
+    }
+
+    private static BudgetInstance cap(String id, String attachedTo, List<String> per) {
+        Policy policy = new Policy();
+        policy.setKind(PolicyKind.CAP);
+        policy.setPer(per);
+        PolicyAssignment assignment = null;
+        if (!id.equals("company")) {
+            assignment = new PolicyAssignment();
+            assignment.setAttachedTo(attachedTo);
+        }
+        return new BudgetInstance(id, "p", policy, assignment, null);
+    }
+
+    private void chargeCap(BudgetInstance cap, String userId, String object, String cost, long timestamp) {
+        store.chargeCap(cap, userId, object, new BigDecimal(cost), timestamp, SCHEDULE);
+    }
+
+    private BudgetUsage loadCap(BudgetInstance cap, String userId, String object, long timestamp) {
+        return store.loadCap(cap, userId, object, timestamp, SCHEDULE).result();
+    }
+
+    @Test
+    void testAttachedCapRowSitsUnderItsHost() {
+        BudgetInstance cap = cap("projA/opus-cap", "projA/pool", List.of("subject"));
+
+        chargeCap(cap, "alice", null, "0.5", DAY1);
+
+        assertTrue(hasRow("projA/budgets/pool/caps/opus-cap/alice/costs"));
+        assertEquals(new BigDecimal("0.5"), loadCap(cap, "alice", null, DAY1).day());
+        assertEquals(BigDecimal.ZERO, loadCap(cap, "bob", null, DAY1).day());
+    }
+
+    @Test
+    void testStandaloneCapRowsFollowTheCostObjectAndTheShape() {
+        chargeCap(cap("projA/ceiling", null, List.of()), "alice", null, "1", DAY1);
+        chargeCap(cap("projA/tier-cap", null, List.of("object")), "alice", "strong", "1", DAY1);
+        chargeCap(cap("projA/user-tier", null, List.of("subject", "object")), "alice", "strong", "1", DAY1);
+        chargeCap(cap("company", null, List.of()), "alice", null, "1", DAY1);
+
+        assertTrue(hasRow("projA/caps/ceiling/_/costs"));
+        assertTrue(hasRow("projA/caps/tier-cap/_/strong/costs"));
+        assertTrue(hasRow("projA/caps/user-tier/alice/strong/costs"));
+        assertTrue(hasRow("caps/company/_/costs"));
+    }
+
+    @Test
+    void testCapRowCountsEveryChargeOfTheSlice() {
+        BudgetInstance pool = cap("projA/ceiling", null, List.of());
+
+        chargeCap(pool, "alice", null, "0.5", DAY1);
+        chargeCap(pool, "bob", null, "0.25", DAY1);
+
+        assertEquals(new BigDecimal("0.75"), loadCap(pool, "carol", null, DAY1).day());
+        assertEquals(BigDecimal.ZERO, loadCap(pool, "carol", null, DAY2).day());
+        assertEquals(new BigDecimal("0.75"), loadCap(pool, "carol", null, DAY2).month());
+    }
+
+    @Test
+    void testSubjectCalledCapsDoesNotShareCapsOfBudget() {
+        BudgetInstance budget = instance("projA/pool");
+        BudgetInstance cap = cap("projA/opus-cap", "projA/pool", List.of("subject"));
+
+        charge(budget, "caps", "m", "1", DAY1);
+        chargeCap(cap, "alice", null, "2", DAY1);
+
+        assertTrue(hasRow("projA/budgets/pool/%63aps/m/costs"));
+        assertEquals(new BigDecimal("1"), load(budget, "caps", DAY1).day());
+        assertEquals(BigDecimal.ZERO, load(budget, "alice", DAY1).day());
+        assertEquals(new BigDecimal("2"), loadCap(cap, "alice", null, DAY1).day());
+    }
+
+    @Test
+    void testCapChargeOverItsAmountIsRecordedInFull() {
+        BudgetInstance cap = cap("projA/ceiling", null, List.of());
+
+        chargeCap(cap, "alice", null, "499", DAY1);
+        chargeCap(cap, "alice", null, "2", DAY1);
+
+        assertEquals(new BigDecimal("501"), loadCap(cap, "alice", null, DAY1).day());
+    }
+
+    @Test
+    void testNonPositiveCapChargeIsIgnored() {
+        BudgetInstance cap = cap("projA/ceiling", null, List.of());
+
+        chargeCap(cap, "alice", null, "0", DAY1);
+
+        assertFalse(hasRow("projA/caps/ceiling/_/costs"));
+    }
+
+    private static AsyncTaskExecutor inlineExecutor() {
+        AsyncTaskExecutor executor = mock(AsyncTaskExecutor.class);
+        when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
+            Callable<?> callable = invocation.getArgument(0);
+            return Future.succeededFuture(callable.call());
+        });
+        return executor;
+    }
+
+    private static long calls(ResourceService service, String method) {
+        return mockingDetails(service).getInvocations().stream()
+                .filter(invocation -> invocation.getMethod().getName().equals(method)).count();
+    }
+
+    @Test
+    void testCapIsReadWithoutListingAndChargedWithOneUpdate() {
+        ResourceService counted = spy(resourceService);
+        BudgetCounterStore countingStore = new BudgetCounterStore(inlineExecutor(), counted);
+        BudgetInstance cap = cap("projA/opus-cap", "projA/pool", List.of("subject"));
+        countingStore.chargeCap(cap, "alice", null, BigDecimal.ONE, DAY1, SCHEDULE).result();
+        assertTrue(calls(counted, "computeResource") > 0);
+        assertEquals(0, calls(counted, "listResources"));
+        clearInvocations(counted);
+
+        countingStore.loadCap(cap, "alice", null, DAY1, SCHEDULE).result();
+
+        assertEquals(0, calls(counted, "listResources"));
+        assertTrue(calls(counted, "getResource") > 0);
+
+        countingStore.load(COST_OBJECT, instance("projA/pool"), "alice", null, DAY1, SCHEDULE).result();
+
+        assertEquals(1, calls(counted, "listResources"));
     }
 }

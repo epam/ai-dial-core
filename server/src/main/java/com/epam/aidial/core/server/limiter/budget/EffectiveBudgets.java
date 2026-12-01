@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /**
@@ -84,6 +85,43 @@ public class EffectiveBudgets {
                 .toList();
         meterAmbiguousPriority(candidates, costObject);
         return candidates;
+    }
+
+    /**
+     * The standalone caps that count the call: those of its cost object and those of no cost object, whose subject
+     * matches the caller, that have not expired and whose object covers the call along the chain. A cap's subject is
+     * matched as attested, so a {@code TRUE} rule reaches the call however the cost object arrived: a cap only refuses.
+     *
+     * @param claims claims of the root initiator, {@code null} for an API key caller, which no cap reaches
+     * @return the caps by id
+     */
+    public List<EffectiveCap> resolveStandaloneCaps(CostObjectIndex index, String costObject, ExtractedClaims claims, List<String> chain,
+                                                    Instant now) {
+        if (claims == null) {
+            return List.of();
+        }
+        return Stream.concat(index.getStandaloneCaps(costObject).stream(), index.getUnscopedCaps().stream())
+                .filter(cap -> isEffective(cap, claims, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    /**
+     * The caps attached to the budget that count the call, under the rules of {@link #resolveStandaloneCaps}.
+     */
+    public List<EffectiveCap> resolveAttachedCaps(CostObjectIndex index, BudgetInstance host, ExtractedClaims claims, List<String> chain,
+                                                  Instant now) {
+        return index.getAttachedCaps(host.id()).stream()
+                .filter(cap -> isEffective(cap, claims, chain, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .map(cap -> new EffectiveCap(cap, resolveMatchedObject(cap, chain)))
+                .toList();
+    }
+
+    private boolean isEffective(BudgetInstance cap, ExtractedClaims claims, List<String> chain, Instant now) {
+        return cap.policy().getQuantity() == PolicyQuantity.COST
+                && !isExpired(cap, now) && isSubjectMatched(cap, claims, true) && isCovered(cap, chain);
     }
 
     /**

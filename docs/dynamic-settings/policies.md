@@ -197,6 +197,85 @@ Do not edit the `per` of a policy that has spend. The counters of the old shape 
 new slices start at zero; create a new policy and assign it instead. Roll the new shapes out only after every instance
 runs a version that supports them.
 
+# Caps
+
+A cap is a policy of `kind: "cap"`. A budget pays and a cap only refuses: when a cap has no room in a window, calls
+it covers are refused, and it counts the calls a budget pays for. Both kinds spend `cost`, so a cap has
+`quantity: "cost"`; `tokens` and `requests` stay refused on a policy, and token and request caps stay role limits. A cap has
+the same `object`, `per` and `cost` as a budget, and no `priority`:
+
+```json
+{ "kind": "cap", "quantity": "cost", "object": ["claude-opus-vertex"], "per": [], "cost": { "month": 500 } }
+```
+
+The `kind` of a stored policy cannot change; write a new policy. The name `caps` is reserved, so it cannot be a cost
+object or a folder of a policy or an assignment.
+
+## Attached caps
+
+"No more than $500 on opus within the project's budget." An assignment of a cap policy carries `attachedTo`, the id of
+the budget it hangs on, `<costObject>/<id>`: an assignment of a budget policy, or a self-applying budget policy, in the
+assignment's own cost object.
+
+```json
+{ "policy": "opus-500", "costObject": "IMF", "attachedTo": "IMF/imf-eng-1000",
+  "subject": [ { "source": "title", "function": "EQUAL", "targets": ["Manager"] } ] }
+```
+
+The cap is effective for a call when its budget (the host) is the payer being checked, its subject matches the
+caller, its `object` covers the call along the [coverage chain](#which-budgets-cover-a-call), and the assignment has
+not expired. A cap with no room in a window makes its host used up for that call: an indicated or default host answers
+429 `budget_exhausted`, and the walk goes on to the next candidate. A call the cap does not cover is still paid by the
+host. The cap is charged with its host, in the same call. A host that has attached caps cannot be deleted (409); delete
+the caps first. `attachedTo` is refused on a policy and on an assignment of a budget policy. In an admin manifest batch,
+the host's assignment comes before the cap's, as the batch is checked in order.
+
+## Standalone caps
+
+A ceiling is a cap that hangs on no budget, with a `costObject` or without one.
+
+- A cap policy that pins its `subject` applies by itself, like a self-applying budget. With a `costObject` it lives in
+  that cost object's folder, `IMF/imf-ceiling`, and counts the calls whose cost object it is. Without one it lives
+  outside any folder, counts every call, and is the company-wide cap.
+- A cap policy that pins no subject is assigned like a budget, by an assignment without `attachedTo` that pins the subject
+  and the cost object. A self-applying cap takes no assignment.
+- A cap's subject rule `TRUE` reaches every call in its scope, however the cost object arrived, even by
+  `X-DIAL-COST-OBJECT`: a cap only refuses, so the rule about attesting a cost object does not apply to it.
+
+Every effective standalone cap must have room in every window, checked before the payer is resolved, whether the payer
+is indicated, the default or found by the walk, and before a call with no budget gets its `no_budget`. A cap with no room
+answers 429 `cap_exhausted` with `retry-after`: the time until every used-up window of the used-up caps has reset. The
+message does not name the cap. In `shadow` mode the refusal is logged and counted in `dial_budget_rejections_total`
+with `reason` `cap_exhausted`, and the call goes on; in `off` no cap is read or charged.
+
+The order is: the 400s, the standalone caps, the payer (indication, default, walk), with the attached caps of each
+payer checked while that payer is.
+
+## What a cap counts
+
+A cap counts a call only when a budget pays for it: the cost is added to the cap's slice after the call, in full, even
+when it takes the cap over its amount. A call that no budget pays charges no cap. Core decides at the check which caps
+are effective and charges exactly those. `per` and the matched object follow the rules of
+[`per`](#what-a-budgets-amount-is-shared-by-per).
+
+Cap rows, one per slice and with no model folder, live under `platform/limits`:
+
+| Cap | Row |
+|---|---|
+| attached | `<costObject>/budgets/<host>/caps/<cap>/<per-key>[/<object>]/costs` |
+| standalone, with a cost object | `<costObject>/caps/<cap>/<per-key>[/<object>]/costs` |
+| standalone, without | `caps/<cap>/<per-key>[/<object>]/costs` |
+
+`<per-key>` is as for a budget; a user whose id is `caps` is stored as `%63aps`, so that the rows of a budget and its caps
+stay apart. The sweep removes a closed row when its cap, or the host of an attached cap, is no longer stored.
+
+A cap costs one Redis read before the call and one update after it, for each cap that is effective for the call. Keep
+the number of caps that can cover one call small.
+
+Caps are not listed in `budgets[]` of `GET /v1/user/limits`, and a successful answer's spend headers report the
+budget only. Write caps only after every instance runs a version that supports them: an older instance cannot read
+`kind: "cap"`. Rename a cost object called `caps` before upgrading.
+
 # Spending limits in the analytics log
 
 The analytics log row of a JWT caller's model call whose limits Core checks carries a `spending_limits` object,

@@ -115,8 +115,9 @@ removes limits an admin did not name.
 | Effective standalone cap | none | one `getResource` before the payer, one `computeResource` on a paid call |
 | Effective attached cap | none | one `getResource` per candidate loaded, one `computeResource` on a paid call |
 
-Measured in `BudgetCapsApiTest` by counting the resource-service calls of a call with no cap and of a call with one
-standalone and one attached cap. The cost grows with the number of caps that are effective for a call, so operators
+Measured in `BudgetCounterStoreTest` by counting the resource-service calls of a cap read (one `getResource`, no
+listing) and of a cap charge, and in `BudgetEnforcerTest` by checking that a cap outside the call's chain is never
+loaded. The cost grows with the number of caps that are effective for a call, so operators
 should keep that number small.
 
 ## Risks / Trade-offs
@@ -156,5 +157,6 @@ upgraded. A cost object named `caps` is renamed before the upgrade.
   read for a cap.
 - `BudgetCounterSweepService.java:sweepRow`, `isLive` - cap rows and their liveness.
 - `SpendingRefusal.java:CAP_EXHAUSTED` - already defined; `RateLimitResult.java` and the Messages and Responses
-  controllers (`BaseDeploymentPostController.java`) - the exhausted format for a cap.
+  controllers need no change: a 429 with spend caps is already answered in the route's exhausted format.
+- `EffectiveCap.java` (new) - a cap and its matched object, carried on `BudgetPayer`.
 - `docs/dynamic-settings/policies.md`, `docs/error_codes.md`, `docs/open_api_core.yaml`.

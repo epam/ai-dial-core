@@ -3,7 +3,7 @@ package com.epam.aidial.core.config.policy;
 import java.util.List;
 
 /**
- * One budget that applies to a cost object: an assignment of a policy, or a self-applying policy.
+ * One budget or cap that applies to a cost object: an assignment of a policy, or a self-applying policy.
  *
  * @param id         path of the assignment, or of the policy when it applies by itself
  * @param policyPath path of the policy
@@ -27,6 +27,20 @@ public record BudgetInstance(String id, String policyPath, Policy policy, Policy
      */
     public boolean isPerObject() {
         return policy.getPer() != null && policy.getPer().contains(PolicyAssignmentValidator.OBJECT_PER);
+    }
+
+    /**
+     * The id of the budget instance a cap hangs on, {@code null} for a budget and for a standalone cap.
+     */
+    public String attachedTo() {
+        return assignment == null ? null : assignment.getAttachedTo();
+    }
+
+    /**
+     * Whether the instance is an assignment or a self-applying policy of a cap.
+     */
+    public boolean isCap() {
+        return policy.getKind() == PolicyKind.CAP;
     }
 
     /**

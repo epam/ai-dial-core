@@ -30,8 +30,8 @@ import javax.annotation.Nullable;
  * Spend per budget instance, slice and model, kept as one row at
  * {@code platform/limits/<costObject>/budgets/<instance>/<per-key>[/<object>]/<model>/costs}. The policy's {@code per}
  * sets the folders between the instance and the model: the per-key is the user, or {@code _} when the budget is shared
- * by everyone, and the matched object follows it when {@code per} has {@code object}. The rows are not part of the
- * config and have no route.
+ * by everyone, and the matched object follows it when {@code per} has {@code object}. A cap keeps one row per slice,
+ * without the model. The rows are not part of the config and have no route.
  *
  * <p>A user id, object or model that cannot form a valid path (it holds a slash, a control character, a brace or a
  * double quote, or the whole path exceeds the size limit) is rejected with {@link IllegalArgumentException}
@@ -46,6 +46,11 @@ public class BudgetCounterStore {
      */
     private static final String UNDERSCORE_SUBJECT_KEY = "%5F";
     private static final String SHARED_KEY = "_";
+    /**
+     * The per-key folder of a subject whose id is {@code caps}, which the caps of a budget instance own. Encoded as above.
+     */
+    private static final String CAPS_SUBJECT_KEY = "%63aps";
+    private static final String CAPS_FOLDER = "caps";
 
     private final AsyncTaskExecutor taskExecutor;
     private final ResourceService resourceService;
@@ -101,6 +106,25 @@ public class BudgetCounterStore {
         return usageByObject;
     }
 
+    /**
+     * Spent so far in the slice of a cap, one row, and when the windows reset. A row of an earlier window counts as zero.
+     */
+    public Future<BudgetUsage> loadCap(BudgetInstance cap, String userId, @Nullable String object, long timestamp, RateLimitSchedule schedule) {
+        ResourceDescriptor row = describeCapRow(cap, userId, object);
+        return taskExecutor.submit(() -> {
+            String json = resourceService.getResource(row);
+            return sum(json == null ? List.of() : List.of(ProxyUtil.convertToObject(json, BudgetCounter.class)), timestamp, schedule);
+        });
+    }
+
+    /**
+     * Adds a cost in full to the current windows of a cap's slice, even when it takes the cap over its amount.
+     */
+    public Future<Void> chargeCap(BudgetInstance cap, String userId, @Nullable String object, BigDecimal cost, long timestamp,
+                                  RateLimitSchedule schedule) {
+        return charge(describeCapRow(cap, userId, object), cost, timestamp, schedule);
+    }
+
     private BudgetUsage read(List<String> slice, long timestamp, RateLimitSchedule schedule) {
         // a row of the slice has the model as its last folder; a deeper or shallower one is left by an earlier per
         List<BudgetCounter> counters = listRows(slice, slice.size() + 1).stream()
@@ -133,7 +157,10 @@ public class BudgetCounterStore {
      */
     public Future<Void> charge(String costObject, BudgetInstance instance, String userId, @Nullable String object, String model,
                                BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
-        ResourceDescriptor descriptor = describe(costObject, instance, userId, object, model);
+        return charge(describe(costObject, instance, userId, object, model), cost, timestamp, schedule);
+    }
+
+    private Future<Void> charge(ResourceDescriptor descriptor, BigDecimal cost, long timestamp, RateLimitSchedule schedule) {
         if (cost == null || cost.compareTo(BigDecimal.ZERO) <= 0) {
             return Future.succeededFuture();
         }
@@ -173,6 +200,38 @@ public class BudgetCounterStore {
         return toDescriptor(row, false);
     }
 
+    /**
+     * The row of a cap's slice: under its host for an attached cap, else under its cost object, else under {@code caps}
+     * alone. Like a budget's slice, it ends in the per-key and, when {@code per} has {@code object}, the matched object.
+     */
+    private static ResourceDescriptor describeCapRow(BudgetInstance cap, String userId, @Nullable String object) {
+        List<String> row = new ArrayList<>();
+        String hostId = cap.attachedTo();
+        if (hostId != null) {
+            row.addAll(List.of(costObjectOf(hostId), "budgets", keyOf(hostId), CAPS_FOLDER));
+        } else if (cap.id().indexOf('/') >= 0) {
+            row.addAll(List.of(costObjectOf(cap.id()), CAPS_FOLDER));
+        } else {
+            row.add(CAPS_FOLDER);
+        }
+        List<String> per = cap.policy().getPer() == null ? List.of(PolicyAssignmentValidator.SUBJECT_PER) : cap.policy().getPer();
+        row.add(keyOf(cap.id()));
+        row.add(resolvePerKey(per, userId));
+        if (per.contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            row.add(object);
+        }
+        row.add("costs");
+        return toDescriptor(row, false);
+    }
+
+    private static String costObjectOf(String id) {
+        return id.substring(0, id.indexOf('/'));
+    }
+
+    private static String keyOf(String id) {
+        return id.substring(id.indexOf('/') + 1);
+    }
+
     private static ResourceDescriptor toDescriptor(List<String> elements, boolean isFolder) {
         // every element is encoded exactly once, the factory decodes it back to the stored key
         String path = elements.stream().map(UrlUtil::encodePathSegment).collect(Collectors.joining("/"));
@@ -184,6 +243,9 @@ public class BudgetCounterStore {
         if (!per.contains(PolicyAssignmentValidator.SUBJECT_PER)) {
             return SHARED_KEY;
         }
-        return SHARED_KEY.equals(userId) ? UNDERSCORE_SUBJECT_KEY : userId;
+        if (SHARED_KEY.equals(userId)) {
+            return UNDERSCORE_SUBJECT_KEY;
+        }
+        return CAPS_FOLDER.equals(userId) ? CAPS_SUBJECT_KEY : userId;
     }
 }

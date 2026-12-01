@@ -48,11 +48,14 @@ import javax.annotation.Nullable;
 public class BudgetCounterSweepService implements AutoCloseable {
 
     private static final String BUDGETS_FOLDER = "budgets";
+    private static final String CAPS_FOLDER = "caps";
     private static final String COSTS_ROW = "costs";
     // folders above a row: <costObject>/budgets/<instance>/<per-key>/<model>, with the matched object before the model
-    // when the budget is kept per object
+    // when the budget is kept per object; a cap's row has no model and sits under caps/, see isCounterRow
     private static final int ROW_FOLDERS = 5;
     private static final int ROW_FOLDERS_PER_OBJECT = 6;
+    // folders above the row of a cap of no cost object: caps/<cap>/<per-key>, plus the object when kept per object
+    private static final int CAP_FOLDERS_UNSCOPED = 3;
     private static final String STATE_KEY = "budget_counter_sweep";
 
     private final ResourceService resourceService;
@@ -137,11 +140,11 @@ public class BudgetCounterSweepService implements AutoCloseable {
 
     private void sweepRow(ResourceDescriptor row, long now) {
         List<String> folders = row.getParentFolders();
-        if ((folders.size() != ROW_FOLDERS && folders.size() != ROW_FOLDERS_PER_OBJECT) || !BUDGETS_FOLDER.equals(folders.get(1)) || !COSTS_ROW.equals(row.getName())) {
+        if (!COSTS_ROW.equals(row.getName()) || !isCounterRow(folders)) {
             return;
         }
         scannedCounter.increment();
-        if (isLive(folders.get(0), folders.get(2), now)) {
+        if (isLive(folders, now)) {
             return;
         }
         try (LockService.Lock lock = resourceService.tryLockResource(row)) {
@@ -156,6 +159,46 @@ public class BudgetCounterSweepService implements AutoCloseable {
                 deletedCounter.increment();
             }
         }
+    }
+
+    /**
+     * Whether the folders above a {@code costs} row are the layout of a budget's row or of a cap's. {@code caps} is
+     * reserved as a cost object and as a subject's per-key, so the layouts cannot be mistaken for one another.
+     */
+    private static boolean isCounterRow(List<String> folders) {
+        int size = folders.size();
+        if (CAPS_FOLDER.equals(folders.get(0))) {
+            return size == CAP_FOLDERS_UNSCOPED || size == CAP_FOLDERS_UNSCOPED + 1;
+        }
+        if (isAttachedCapRow(folders)) {
+            return true;
+        }
+        if (size > 1 && CAPS_FOLDER.equals(folders.get(1))) {
+            return size == CAP_FOLDERS_UNSCOPED + 1 || size == CAP_FOLDERS_UNSCOPED + 2;
+        }
+        return (size == ROW_FOLDERS || size == ROW_FOLDERS_PER_OBJECT) && BUDGETS_FOLDER.equals(folders.get(1));
+    }
+
+    /**
+     * {@code <costObject>/budgets/<host>/caps/<cap>/<per-key>[/<object>]}, with six or seven folders.
+     */
+    private static boolean isAttachedCapRow(List<String> folders) {
+        return (folders.size() == ROW_FOLDERS_PER_OBJECT || folders.size() == ROW_FOLDERS_PER_OBJECT + 1)
+                && BUDGETS_FOLDER.equals(folders.get(1)) && CAPS_FOLDER.equals(folders.get(3));
+    }
+
+    /**
+     * Whether the budget or cap that owns the row is stored; an attached cap needs its host too.
+     */
+    private boolean isLive(List<String> folders, long now) {
+        if (CAPS_FOLDER.equals(folders.get(0))) {
+            return resourceService.hasResource(PolicyService.describe(ResourceTypes.POLICY, folders.get(1)));
+        }
+        if (isAttachedCapRow(folders)) {
+            return isLive(folders.get(0), folders.get(4), now) && isLive(folders.get(0), folders.get(2), now);
+        }
+        // a budget's row and a standalone cap's row both name their instance in the third folder
+        return isLive(folders.get(0), folders.get(2), now);
     }
 
     /**

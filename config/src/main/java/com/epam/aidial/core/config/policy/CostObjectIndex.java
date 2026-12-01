@@ -13,12 +13,25 @@ import java.util.Set;
  */
 public final class CostObjectIndex {
 
-    public static final CostObjectIndex EMPTY = new CostObjectIndex(Map.of());
+    public static final CostObjectIndex EMPTY = new CostObjectIndex(Map.of(), List.of());
 
     private final Map<String, List<BudgetInstance>> instancesByCostObject;
+    private final Map<String, List<BudgetInstance>> standaloneCapsByCostObject;
+    private final Map<String, List<BudgetInstance>> attachedCapsByHost;
+    private final List<BudgetInstance> unscopedCaps;
 
-    private CostObjectIndex(Map<String, List<BudgetInstance>> instancesByCostObject) {
+    private CostObjectIndex(Map<String, List<BudgetInstance>> instancesByCostObject, List<BudgetInstance> unscopedCaps) {
         this.instancesByCostObject = instancesByCostObject;
+        this.unscopedCaps = unscopedCaps;
+        this.standaloneCapsByCostObject = new HashMap<>();
+        this.attachedCapsByHost = new HashMap<>();
+        instancesByCostObject.forEach((costObject, instances) -> instances.stream().filter(BudgetInstance::isCap).forEach(cap -> {
+            if (cap.attachedTo() == null) {
+                standaloneCapsByCostObject.computeIfAbsent(costObject, key -> new ArrayList<>()).add(cap);
+            } else {
+                attachedCapsByHost.computeIfAbsent(cap.attachedTo(), key -> new ArrayList<>()).add(cap);
+            }
+        }));
     }
 
     /**
@@ -29,6 +42,7 @@ public final class CostObjectIndex {
     public static CostObjectIndex build(Map<String, Policy> policies, Map<String, PolicyAssignment> assignments,
                                         Map<String, PolicyPackage> packages) {
         Map<String, List<BudgetInstance>> instancesByCostObject = new HashMap<>();
+        List<BudgetInstance> unscopedCaps = new ArrayList<>();
         Map<String, PolicyObjectSet> coveredByPolicyPath = new HashMap<>();
         policies.forEach((path, policy) -> {
             if (policy.getObject() != null) {
@@ -37,9 +51,13 @@ public final class CostObjectIndex {
         });
         policies.forEach((path, policy) -> {
             String costObject = folderOf(path);
-            if (policy.isSelfApplying() && costObject != null) {
-                add(instancesByCostObject, costObject,
-                        new BudgetInstance(path, path, policy, null, policy.getSubject(), coveredByPolicyPath.get(path)));
+            if (policy.isSelfApplying()) {
+                BudgetInstance instance = new BudgetInstance(path, path, policy, null, policy.getSubject(), coveredByPolicyPath.get(path));
+                if (costObject != null) {
+                    add(instancesByCostObject, costObject, instance);
+                } else if (instance.isCap()) {
+                    unscopedCaps.add(instance);
+                }
             }
         });
         assignments.forEach((path, assignment) -> {
@@ -52,7 +70,7 @@ public final class CostObjectIndex {
             }
         });
         instancesByCostObject.replaceAll((costObject, instances) -> List.copyOf(instances));
-        return new CostObjectIndex(Map.copyOf(instancesByCostObject));
+        return new CostObjectIndex(Map.copyOf(instancesByCostObject), List.copyOf(unscopedCaps));
     }
 
     public Set<String> getCostObjects() {
@@ -61,6 +79,28 @@ public final class CostObjectIndex {
 
     public List<BudgetInstance> getInstances(String costObject) {
         return instancesByCostObject.getOrDefault(costObject, List.of());
+    }
+
+    /**
+     * The caps that count the calls of one cost object and hang on no budget: the self-applying ones that pin it,
+     * and the assignments without {@code attachedTo}.
+     */
+    public List<BudgetInstance> getStandaloneCaps(String costObject) {
+        return standaloneCapsByCostObject.getOrDefault(costObject, List.of());
+    }
+
+    /**
+     * The caps that hang on the budget instance with that id.
+     */
+    public List<BudgetInstance> getAttachedCaps(String hostId) {
+        return attachedCapsByHost.getOrDefault(hostId, List.of());
+    }
+
+    /**
+     * The self-applying caps that pin no cost object and so count every call.
+     */
+    public List<BudgetInstance> getUnscopedCaps() {
+        return unscopedCaps;
     }
 
     private static void add(Map<String, List<BudgetInstance>> instancesByCostObject, String costObject, BudgetInstance instance) {

@@ -234,6 +234,66 @@ class MergedConfigStorePolicyTest {
         assertTrue(store.getInvalidEntities().get(ResourceTypes.POLICY).containsKey("policies/platform/loose"));
     }
 
+    private static final String CAP = """
+            { "kind": "cap", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "month": 500 } }
+            """;
+    private static final String CAP_ASSIGNMENT = """
+            { "policy": "cap", "costObject": "IMF", "attachedTo": "%s",
+              "subject": [ { "source": "sub", "function": "EQUAL", "targets": ["alice"] } ] }
+            """;
+
+    @Test
+    void testAttachedCapOfMissingHostIsSkipped() {
+        stubStored(ResourceTypes.POLICY, "grant", GRANT);
+        stubStored(ResourceTypes.POLICY, "cap", CAP);
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/host", ASSIGNMENT.formatted("grant", "IMF"));
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/cap-1", CAP_ASSIGNMENT.formatted("IMF/host"));
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/cap-2", CAP_ASSIGNMENT.formatted("IMF/gone"));
+
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(List.of("IMF/cap-1", "IMF/host"), store.get().getPolicyAssignments().keySet().stream().sorted().toList());
+        assertEquals(List.of("IMF/cap-1"), store.get().getCostObjectIndex().getAttachedCaps("IMF/host").stream().map(BudgetInstance::id).toList());
+        assertTrue(store.getInvalidEntities().get(ResourceTypes.POLICY_ASSIGNMENT).containsKey("policy_assignments/platform/IMF/cap-2"));
+    }
+
+    @Test
+    void testCapsAttachedToCapsAndAttachedBudgetsAreSkipped() {
+        stubStored(ResourceTypes.POLICY, "grant", GRANT);
+        stubStored(ResourceTypes.POLICY, "cap", CAP);
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/cap-1", CAP_ASSIGNMENT.formatted("IMF/cap-2"));
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/cap-2", CAP_ASSIGNMENT.formatted("IMF/cap-1"));
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/bad", ASSIGNMENT.formatted("grant", "IMF").replace("{ \"policy\"", "{ \"attachedTo\": \"IMF/x\", \"policy\""));
+
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_SKIP);
+
+        assertTrue(store.get().getPolicyAssignments().isEmpty());
+        assertEquals(3, store.getInvalidEntities().get(ResourceTypes.POLICY_ASSIGNMENT).size());
+    }
+
+    @Test
+    void testCapInReservedFolderIsSkipped() {
+        stubStored(ResourceTypes.POLICY, "caps/p", GRANT);
+
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_SKIP);
+
+        assertTrue(store.get().getPolicies().isEmpty());
+        assertTrue(store.getInvalidEntities().get(ResourceTypes.POLICY).containsKey("policies/platform/caps/p"));
+    }
+
+    @Test
+    void testSelfApplyingCapWithoutCostObjectKeepsItsPlace() {
+        String everyone = "\"subject\": [ { \"source\": \"sub\", \"function\": \"TRUE\" } ], \"per\"";
+        stubStored(ResourceTypes.POLICY, "company", CAP.replace("\"per\"", everyone));
+        stubStored(ResourceTypes.POLICY, "IMF/misplaced", CAP.replace("\"per\"", everyone));
+
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(List.of("company"), List.copyOf(store.get().getPolicies().keySet()));
+        assertEquals(1, store.get().getCostObjectIndex().getUnscopedCaps().size());
+        assertTrue(store.getInvalidEntities().get(ResourceTypes.POLICY).containsKey("policies/platform/IMF/misplaced"));
+    }
+
     @Test
     void testPolicyNamingMissingPackageIsSkippedAndItsAssignmentsDangle() {
         stubStored(ResourceTypes.POLICY, "eng", PACKAGE_GRANT);

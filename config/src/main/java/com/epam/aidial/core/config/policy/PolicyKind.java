@@ -3,7 +3,8 @@ package com.epam.aidial.core.config.policy;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 public enum PolicyKind {
-    BUDGET("budget");
+    BUDGET("budget"),
+    CAP("cap");
 
     private final String value;
 
