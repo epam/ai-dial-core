@@ -78,8 +78,11 @@ Out of scope, each a later change if wanted:
 - A toolset and an alias of type toolset as the target of a link.
 - The alias's name in the answer of an alias over a model or an application: only a router answers under the name
   it was called by, as today.
-- The routes of a linked application, and the single-item views of a linked deployment under `/openai/`: they keep
-  checking the caller's own roles.
+- The routes and MCP resources of a linked application, a sign-in to a linked deployment, and the single-item views
+  of a linked deployment under `/openai/`: they keep checking the caller's own roles.
+- Core's own poll of a background response that a holder started through its link to a hidden alias: it is
+  refused, so the job's rows carry no result and no usage, while the holder's own requests for the response are
+  served.
 - A folder as the target of a delegated link, and a name pattern.
 - `execute` as a right of its own: `read` stands for it in a delegated link, as `READ` does in the key since
   alias-grant-as-shared-resource.

@@ -4,10 +4,10 @@
 
 ### Requirement: Delegated links
 An entry with `delegate: true` is a delegated link: a right its holder gives its callers, whatever their rights on
-the target. Only a deployment that only an admin can write SHALL hold one: a router, and an application of the
-config file or the platform bucket. The requirements on targets, on consent and on how entries reach the key SHALL
-apply only to the other entries; the shape rules and the admin manifest API apply to every entry. `delegate`
-defaults to `false`.
+the target. Only a deployment only an admin can write SHALL hold one: a router, and an application of the config
+file or platform bucket. The requirements on targets and their declarable types, on consent and on how entries
+reach the key SHALL apply only to the other entries; the other shape rules and the admin manifest API apply to
+every entry. `delegate` defaults to `false`.
 
 #### Scenario: Delegated link in an application of the public bucket
 - **WHEN** an admin sends `PUT /v1/applications/public/resource-dependency-app` with an entry targeting
@@ -210,6 +210,12 @@ that started the chain, or of all the caller's roles when that deployment has no
   the key it received
 - **THEN** the per-request key `hidden-model` receives has `READ` on `models/platform/hidden-model`, `rootDeployment`
   `app-front` and no `aliasName`
+
+#### Scenario: Limits view of a linked deployment
+- **WHEN** the caller with `default-user` and `limited-user` calls `linked-app`, which admits `default-user` only, and
+  `linked-app` sends `GET /v1/deployments/hidden-model/limits` with the key it received
+- **THEN** the answer does not carry the `day` token limit of `limited-user`: it shows the limits a call of
+  `hidden-model` with that key is checked against
 
 ### Requirement: Delegated links need no consent
 A delegated link SHALL need no admin consent and SHALL NOT be part of one: the list an approval names, the admin

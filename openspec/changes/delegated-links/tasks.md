@@ -94,12 +94,13 @@
   called is looked up only when the roles found leave the caller none. `RateLimiterTest`: a granted deployment that
   admits none of the caller's roles takes their roles in the `userRoles` of the deployment the client called, and
   all of them when that deployment has no `userRoles`, is gone or is not named; a deployment that is not granted, and
-  one that admits a role of the caller, keep today's rule; one whose key names an alias that is gone keeps its own
-  `userRoles`.
+  one that admits a role of the caller, keep today's rule; one whose key names an alias that is gone is checked by
+  its own `userRoles` and then by the same fallback. `AliasServiceTest`: a granted alias passes the check made when
+  its target is resolved by the pass's grant, and a key with `READ` on the alias's url does not open it.
 - [ ] 3.5 The pass's grant, set for the current candidate when the router has a delegated link to it, in all four
   deciding controllers, and read by `DeploymentService.isGranted` (D3, D4, D9).
 - [ ] 3.6 `AliasService.hasAccess` lets a granted alias through when its target is resolved, whatever the alias
-  takes from its target (D4).
+  takes from its target, by the pass's grant only and never by a `READ` entry of the key (D4).
 - [ ] 3.7 `ApiKeyData.initFromContext`: the grant in the key of the granted deployment's origin and interceptors
   (D6); the alias pass branch and the decide request keys unchanged in what they grant.
 - [ ] 3.8 The roles of the limits of a granted deployment (D7): `DeploymentService.findCallingAlias` and
@@ -123,9 +124,9 @@
   `PUT /v1/routers/platform/`, then stored again without the link).
 - [ ] 4.2 `ResponseItemController.loadMapping`: the grant by the router the response was created through (D8), for
   the caller's key and for the key of a background job's poll. The router counts as reached by the caller's roles on
-  the stored name, by a link of the key's holder to it, or by the key's own grant of the router. The lookup only
-  adds the grant: a request it does not open is checked as today. The two cases of an application that reads back
-  through its link are in 5.3.
+  the stored name or by the key's own grant of the router; a link of the key's holder to the stored name joins in
+  5.5, with the two cases of 5.3 that need it. The lookup only adds the grant: a request it does not open is checked
+  as today.
 - [ ] 4.3 Run `./gradlew checkstyleMain checkstyleTest` and `RouterDecisionApiTest`, `ResponsesApiTest` with
   `--tests`.
 
@@ -134,7 +135,7 @@
 - [ ] 5.1 Fixture `dial-config/delegated-links.json`: config applications `linked-app` (admits `default-user` only;
   links to `hidden-model`, `hidden-alias`, `closed-model`, `hidden-int`, `limited-model`, `tier-front`,
   `tools-alias`, `r-linked` and `r-bare`), `plain-app` (no links), `guarded-app` (`interceptors: ["i1"]`, a link to
-  `hidden-model`), `broken-app` (a link to `hidden-model` with `access: ["read", "write"]`) and `shared-name` (a
+  `hidden-model`), `broken-app` (a link to `hidden-model` with `access: ["read", "write"]` and `required: true`) and `shared-name` (a
   link to `hidden-model`), with a route `shared-name`; the aliases `app-front` (admits `default-user` only),
   `app-both` (admits `default-user` and `limited-user`) and `app-open` (no `userRoles`) over `linked-app`,
   `tier-front` (`userRoles: []`) over `r-linked`, and `tools-alias` (type `toolset`, `userRoles: []`); the routers
@@ -168,7 +169,8 @@
   without userRoles called directly"), `linkedDeploymentTakesTheRolesOfTheAliasTheClientCalled` ("Holder behind an
   alias"), `linkedDeploymentTakesAllRolesBehindAnAliasWithoutUserRoles` ("Holder behind an alias without
   userRoles"), `linkedDeploymentThatAdmitsTheCallerKeepsItsOwnLimits` ("Linked deployment that admits the caller"),
-  `keyOfALinkedDeploymentNamesNoAlias` ("Key of a deployment called through a link"). For "Links to routers and
+  `keyOfALinkedDeploymentNamesNoAlias` ("Key of a deployment called through a link"),
+  `limitsViewOfALinkedDeploymentShowsTheLimitsOfACall` ("Limits view of a linked deployment"). For "Links to routers and
   aliases": `applicationCallsAnAliasOverARouterThroughItsLink` ("Alias over a router"),
   `applicationCallsARouterThroughItsLink` ("Router"), `linkedRouterDoesNotGrantByTheApplicationsLinks` ("Router that
   does not grant its candidate"), `linkToAToolsetAliasGrantsNothing` ("Toolset alias"). For router-deployment
@@ -178,11 +180,15 @@
 - [ ] 5.4 `DeploymentServiceGrantTest`: the pass's grant by the links of the key's holder for an application and a
   proxy router, a link to a router included, and not for a router in decision mode, a holder that is gone, a holder
   whose name a route has, a key without a holder, an entry that breaks the link rules, or a pass that has a
-  decision.
-- [ ] 5.5 `DeploymentService.findDeployment`: the pass's grant by the links of the deployment the key was issued to
-  (D5).
+  decision; and not on a lookup outside D5 (`ApplicationController.getApplication`, an application's routes).
+  `ApiKeyDataTest`: the decide request key of a router that a holder's link granted holds the router's grant and no
+  candidate's.
+- [ ] 5.5 The pass's grant by the links of the deployment the key was issued to (D5): set in
+  `DeploymentService.findCallableDeployment` and for the two views (`DeploymentController.getDeploymentInfo`,
+  `LimitController`), not inside `DeploymentService.findDeployment`; in `ResponseItemController.loadMapping` the
+  holder's link to the stored name (D8); the limits lookup of D7 for `LimitController`.
 - [ ] 5.6 Run `./gradlew checkstyleMain checkstyleTest` and `DelegatedLinkApiTest`, `DeploymentServiceGrantTest`,
-  `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest` with `--tests`.
+  `ApiKeyDataTest`, `RouterDecisionApiTest`, `AliasApiTest`, `PerRequestPermissionsApiTest` with `--tests`.
 
 ## 6. Docs
 

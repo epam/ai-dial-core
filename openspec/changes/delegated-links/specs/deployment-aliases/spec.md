@@ -69,7 +69,6 @@ caller's own rights.
   `{"candidates": ["claude"]}`
 - **THEN** `claude` receives the request and the client receives its answer
 
-
 ### Requirement: Calling an alias
 Core SHALL let a caller who may use the alias call it, whatever the caller's rights on the target, SHALL answer `403`
 to other callers, and SHALL forward a request of the endpoints in "Endpoints of an alias" to the target and relay its
