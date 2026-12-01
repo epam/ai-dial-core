@@ -12,6 +12,7 @@ import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.data.UserLimitStats;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.DeploymentService;
@@ -146,6 +147,28 @@ public class LimitController {
     )
     public Future<?> getUserUsage() {
         return respondWithUserStats(true, getDeploymentTypes());
+    }
+
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/user/budgets",
+            operationId = "getUserBudgets",
+            tags = {"Limits"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = UserBudgets.class)),
+                    @ApiResponse(code = 401),
+                    @ApiResponse(code = 500)
+            }
+    )
+    public Future<?> getUserBudgets() {
+        proxy.getRateLimiter().listUserBudgets(context)
+                .onSuccess(budgets -> context.respond(HttpStatus.OK, budgets))
+                .onFailure(error -> {
+                    context.respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to list budgets");
+                    log.error("LimitController. Failed to list budgets", error);
+                });
+
+        return Future.succeededFuture();
     }
 
     private Set<String> getDeploymentTypes() {

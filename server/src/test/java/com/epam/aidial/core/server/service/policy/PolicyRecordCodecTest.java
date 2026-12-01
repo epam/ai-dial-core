@@ -134,7 +134,7 @@ class PolicyRecordCodecTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"priority", "displayName"})
+    @ValueSource(strings = {"priority", "cost"})
     void testAssignmentNamesTheFieldThatBelongsToThePolicy(String field) throws Exception {
         String message = assertThrows(IllegalArgumentException.class, () -> PolicyRecordCodec.parseAssignment(json("""
                 {"policy": "p", "%s": 5}""".formatted(field)))).getMessage();

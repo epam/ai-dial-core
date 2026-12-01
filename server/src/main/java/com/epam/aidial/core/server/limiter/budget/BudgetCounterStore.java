@@ -119,6 +119,40 @@ public class BudgetCounterStore {
     }
 
     /**
+     * {@link #loadCap} on the calling thread, for a caller that is already on the task executor.
+     */
+    public BudgetUsage loadCapBlocking(BudgetInstance cap, String userId, @Nullable String object, long timestamp, RateLimitSchedule schedule) {
+        String json = resourceService.getResource(describeCapRow(cap, userId, object));
+        return sum(json == null ? List.of() : List.of(ProxyUtil.convertToObject(json, BudgetCounter.class)), timestamp, schedule);
+    }
+
+    /**
+     * The spend of each object slice of a cap whose {@code per} has {@code object}, by object name. A slice without a row
+     * in the windows has zero spend and is listed when {@code namedObjects} holds it; a slice with a row is listed only
+     * when {@code namedObjects} is {@code null} or holds it. Blocking.
+     *
+     * @param namedObjects the objects the policy names, or {@code null} for every object
+     */
+    public Map<String, BudgetUsage> loadCapSlicesBlocking(BudgetInstance cap, String userId, @Nullable Collection<String> namedObjects,
+                                                          long timestamp, RateLimitSchedule schedule) {
+        List<String> folder = describeCapSlice(cap, userId);
+        Map<String, List<BudgetCounter>> countersByObject = new TreeMap<>();
+        if (namedObjects != null) {
+            namedObjects.forEach(object -> countersByObject.put(object, new ArrayList<>()));
+        }
+        // a row is <folder>/<object>/costs; the object is the folder after the per-key
+        for (var row : listRows(folder, folder.size() + 1)) {
+            String object = row.getKey().getDescriptor().getParentFolders().get(folder.size());
+            if (namedObjects == null || namedObjects.contains(object)) {
+                countersByObject.computeIfAbsent(object, key -> new ArrayList<>()).add(ProxyUtil.convertToObject(row.getValue(), BudgetCounter.class));
+            }
+        }
+        Map<String, BudgetUsage> usageByObject = new TreeMap<>();
+        countersByObject.forEach((object, counters) -> usageByObject.put(object, sum(counters, timestamp, schedule)));
+        return usageByObject;
+    }
+
+    /**
      * Adds a cost in full to the current windows of a cap's slice, even when it takes the cap over its amount.
      */
     public Future<Void> chargeCap(BudgetInstance cap, String userId, @Nullable String object, BigDecimal cost, long timestamp,
@@ -227,6 +261,18 @@ public class BudgetCounterStore {
      * alone. Like a budget's slice, it ends in the per-key and, when {@code per} has {@code object}, the matched object.
      */
     private static ResourceDescriptor describeCapRow(BudgetInstance cap, String userId, @Nullable String object) {
+        List<String> row = new ArrayList<>(describeCapSlice(cap, userId));
+        if (cap.policy().getPer() != null && cap.policy().getPer().contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            row.add(object);
+        }
+        row.add("costs");
+        return toDescriptor(row, false);
+    }
+
+    /**
+     * The folders down to the per-key of a cap, before the matched object a cap with {@code per} {@code object} adds.
+     */
+    private static List<String> describeCapSlice(BudgetInstance cap, String userId) {
         List<String> row = new ArrayList<>();
         String hostId = cap.attachedTo();
         if (hostId != null) {
@@ -239,11 +285,7 @@ public class BudgetCounterStore {
         List<String> per = cap.policy().getPer() == null ? List.of(PolicyAssignmentValidator.SUBJECT_PER) : cap.policy().getPer();
         row.add(keyOf(cap.id()));
         row.add(resolvePerKey(per, userId));
-        if (per.contains(PolicyAssignmentValidator.OBJECT_PER)) {
-            row.add(object);
-        }
-        row.add("costs");
-        return toDescriptor(row, false);
+        return row;
     }
 
     private static String costObjectOf(String id) {
