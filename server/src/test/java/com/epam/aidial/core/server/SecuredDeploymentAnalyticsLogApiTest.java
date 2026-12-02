@@ -34,6 +34,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             + "\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\n"
             + "data: [DONE]\n\n";
 
+    private static final String TOOLS_LIST = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
+    private static final String MCP_ANSWER = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}";
+
     @Test
     @DialConfigLocation(CONFIG)
     void testSecuredModel() {
@@ -81,6 +84,24 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         AnalyticsLogContext app = awaitRow("app");
         assertTrue(app.isSecured());
         assertEquals(List.of("app"), app.getExecutionPath());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testApplicationCallsSecuredToolset() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/st/mcp", 200, MCP_ANSWER, "Content-Type", "application/json");
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                Response mcp = send(HttpMethod.POST, "/v1/toolset/st/mcp", null, TOOLS_LIST,
+                        "content-type", "application/json", "api-key", request.getHeader("Api-Key"));
+                verify(mcp, 200);
+                return TestWebServer.createResponse(200, CHAT_ANSWER, "Content-Type", "application/json");
+            });
+            verify(chat("app"), 200);
+        }
+        assertTrue(awaitRow("st").isSecured());
+        // the MCP pass starts its span before it sets its deployment, and still marks the application's span
+        assertTrue(awaitRow("app").isSecured());
     }
 
     @Test

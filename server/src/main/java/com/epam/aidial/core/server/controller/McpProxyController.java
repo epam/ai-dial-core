@@ -446,6 +446,9 @@ public class McpProxyController implements Controller {
     }
 
     private Future<?> handleRateLimitSuccess(Deployment deployment) {
+        // the span starts before the pass sets its deployment, so it credits no aggregated cost; a secured toolset still
+        // marks it and its ancestors
+        context.markAnalyticsSecured(deployment);
         return tokenStatsTracker.startSpan(context).map(ignore -> {
             UpstreamRoute upstreamRoute = upstreamRouteProvider.get(deployment, null, this::getUpstreamEndpoint);
             if (!canRetry(upstreamRoute)) {

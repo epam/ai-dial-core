@@ -96,7 +96,9 @@ public class ProxyContext {
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private boolean servedAnalyticsSecured;
-    // the usage read before the row found this pass's span marked by a secured pass at or below it
+    // a usage read before the row found this pass's span marked by a secured pass at or below it; never cleared, so a
+    // later read that finds no record (a router's next candidate, a lost trace record) keeps it
+    @Setter(AccessLevel.NONE)
     private boolean securedBelow;
     private String userId;
     private List<String> userRoles;
@@ -362,9 +364,24 @@ public class ProxyContext {
      */
     public void setDeployment(Deployment deployment) {
         this.deployment = deployment;
+        markAnalyticsSecured(deployment);
+    }
+
+    /**
+     * Makes the pass secured when {@code deployment} has {@code analyticsSecured}, before the pass serves it: an MCP pass
+     * starts its span, which must carry the mark, before it sets its deployment.
+     */
+    public void markAnalyticsSecured(@Nullable Deployment deployment) {
         if (deployment != null && deployment.isAnalyticsSecured()) {
             servedAnalyticsSecured = true;
         }
+    }
+
+    /**
+     * Records what a usage read found: whether a secured pass started at or below this pass's span.
+     */
+    public void addSecuredBelow(boolean securedBelow) {
+        this.securedBelow |= securedBelow;
     }
 
     /**

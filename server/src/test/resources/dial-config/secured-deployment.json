@@ -54,6 +54,12 @@
       "endpoint": "http://localhost:4848/openai/deployments/b/chat/completions"
     }
   },
+  "toolsets": {
+    "st": {
+      "endpoint": "http://localhost:4848/st/mcp",
+      "analyticsSecured": true
+    }
+  },
   "routers": {
     "sr": {
       "baseUrl": "http://localhost:4848",
