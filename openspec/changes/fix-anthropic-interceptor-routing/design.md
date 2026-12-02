@@ -39,13 +39,34 @@ Skip it on this route; preserve the declaration-based skip policy on the other r
 
 **Rejected: reject the configuration** - a broader change to configuration writes and reloads than this request needs.
 
+### D3. The client's `Authorization` stays with Core on the Anthropic interceptor hop, unless `forwardAuthToken`
+
+Core accepts a DIAL API key as a bearer token, and Claude Code sends one from `ANTHROPIC_AUTH_TOKEN`. The interceptor
+calls Core back with the per-request key, so it needs no client credential. The deployment pass already drops
+`Authorization` unless the deployment sets `forwardAuthToken`; the Anthropic interceptor hop now does the same.
+
+**Rejected: the same on every interceptor hop** - chat completions and Responses interceptors receive the header
+today, and some may rely on it; changing that needs its own change and release note.
+**Rejected: keep forwarding it** - a long-lived user key would reach every Anthropic interceptor service.
+
+### D4. The other routes keep skipping an Anthropic interceptor that has no URL for them
+
+An interceptor declaring `anthropicMessages` is skipped on chat completions, embeddings and the Responses API when it
+has no URL for their interface, also when it serves chat completions and only lacks a Responses endpoint. The
+maintainers chose not to fail those requests (2026-12-02); the spec scenario and the docs state that such Responses
+requests run without the interceptor.
+
+**Rejected: skip only interceptors serving no OpenAI API** (review finding #1) - keeps a misconfigured guardrail
+failing the request, at the price of failing requests the maintainers want served.
+
 ## Differences from today
 
 | Request or configuration | Today | After | Requirement |
 |---|---|---|---|
 | Same target, different key and Anthropic lists | Uses the key's next position | Starts the Anthropic list | Interceptor call back on the Anthropic Messages route |
 | Direct call to an application with escaped characters | Can fail or restart the chain | Continues once through each interceptor | Interceptor call back on the Anthropic Messages route |
-| Translator-mode Anthropic interceptor | Calls its translator, or fails with no URL | Skipped on Anthropic | Interceptors on the Anthropic Messages route |
+| Translator-mode Anthropic interceptor | Calls its translator, or fails with no URL | Skipped on Anthropic | Anthropic interface of an interceptor |
+| Client's `Authorization` on the Anthropic interceptor hop | Forwarded | Forwarded only with `forwardAuthToken` | Interceptors on the Anthropic Messages route |
 
 ## Effect per request
 
@@ -57,6 +78,8 @@ tests count interceptor and origin calls; no throughput or latency improvement i
 
 A translator-mode guard is skipped, not validated as a configuration error. The docs state this explicitly. Matching
 lists permit cross-API continuation when every interceptor is compatible. Chat callbacks retain their existing rules.
+An interceptor serving chat completions and Anthropic Messages but not the Responses API does not guard Responses
+requests (D4); the docs say so. The chat completions and Responses interceptor hops still forward `Authorization`.
 
 ## Migration Plan
 
@@ -67,4 +90,7 @@ None: no new configuration fields or stored-key fields.
 - `MessagesBaseController.java:dispatch`, `isChainContinuation`, `serveCandidate`: route-local continuation and target storage.
 - `DeploymentService.java:getInterceptors`, `isRunOn`: ordered chain and route eligibility.
 - `DeploymentEndpointUtil.java:resolveMode`, `resolveServingEndpoint`, `isInterfaceDeclared`: reuse mode and URL resolution.
+- `MessagesInterceptorController.java:enrichProxyRequestHeaders`: drops `Authorization` on the hop, as
+  `BaseDeploymentPostController.java:sendProxyRequest` does for a deployment without `forwardAuthToken`.
+- `MessagesController.java:handle` (OpenAPI annotation) and `docs/open_api_core.yaml`: the 402 text.
 - `MessagesInterceptorApiTest.java`, `DeploymentServiceTest.java`: HTTP regression and eligibility checks.

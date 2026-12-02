@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MessagesInterceptorApiTest extends ResourceBaseTest {
@@ -400,6 +401,68 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
             assertEquals(0, received.size());
             assertEquals(1, origin.get());
         }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void responsesRequestSkipsMessagesGuardWithoutResponsesUrl() {
+        AtomicInteger guard = new AtomicInteger();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/dual-guard", request -> {
+                guard.incrementAndGet();
+                return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"gpt-responses\",\"input\":\"hi\"}", "Content-Type", "application/json");
+
+            // the guard serves chat completions and Anthropic Messages but not the Responses API, so Responses skips it
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, origin.get());
+            assertEquals(0, guard.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interceptorDoesNotReceiveTheClientsBearerToken() {
+        List<RecordedRequest> received = new CopyOnWriteArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            mapInterceptor(server, "i1", received);
+            server.map(HttpMethod.POST, MESSAGES_PATH, 200, MESSAGE, "Content-Type", "application/json");
+
+            Response response = postMessagesWithBearerKey(requestBody("claude-guarded", false));
+
+            assertEquals(200, response.status(), response.body());
+            assertNull(received.getFirst().getHeader("authorization"));
+            assertNotNull(received.getFirst().getHeader("api-key"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interceptorWithForwardAuthTokenReceivesTheClientsBearerToken() {
+        List<RecordedRequest> received = new CopyOnWriteArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            mapInterceptor(server, "i-forward", received);
+            server.map(HttpMethod.POST, MESSAGES_PATH, 200, MESSAGE, "Content-Type", "application/json");
+
+            Response response = postMessagesWithBearerKey(requestBody("claude-forwarded", false));
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("Bearer proxyKey1", received.getFirst().getHeader("authorization"));
+        }
+    }
+
+    // as Claude Code sends a DIAL API key from ANTHROPIC_AUTH_TOKEN; the test validator answers it as an API key
+    private Response postMessagesWithBearerKey(String body) {
+        return send(HttpMethod.POST, MESSAGES_PATH, null, body, "Authorization", "Bearer proxyKey1",
+                "Content-Type", "application/json", "anthropic-version", "2023-06-01");
     }
 
     private void assertUsed(String deployment, long expected) {

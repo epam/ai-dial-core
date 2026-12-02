@@ -11,11 +11,13 @@ import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
 
 import java.io.IOException;
@@ -65,6 +67,14 @@ class MessagesInterceptorController extends BaseInterceptorController {
     @Override
     protected void removeCoreHeaders(MultiMap headers) {
         headers.remove(Proxy.HEADER_DIAL_REFUSAL);
+    }
+
+    // Claude Code may send its DIAL API key as a bearer token; the interceptor calls back with the per-request key
+    @Override
+    protected void enrichProxyRequestHeaders(ProxyRequest proxyRequest) {
+        if (!context.getDeployment().isForwardAuthToken()) {
+            proxyRequest.headers().remove(HttpHeaders.AUTHORIZATION);
+        }
     }
 
     /**
