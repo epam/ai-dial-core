@@ -1,17 +1,12 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.server.data.FileTarget;
-import com.epam.aidial.core.server.service.resource.ComplexResourceHandler;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
-import com.epam.aidial.core.server.service.resource.ProjectHandler;
-import com.epam.aidial.core.server.service.resource.SkillHandler;
 import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.data.UserMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.epam.aidial.core.storage.resource.ResourceType;
-import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
@@ -21,14 +16,10 @@ import lombok.RequiredArgsConstructor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 
 /** Coordinates files only; callers authorize both roots before entering this blocking service. */
 @RequiredArgsConstructor
 public class FileOperationService {
-
-    private static final Map<ResourceType, ComplexResourceHandler> HANDLERS = Map.of(
-            ResourceTypes.SKILL, new SkillHandler(), ResourceTypes.PROJECT, new ProjectHandler());
 
     private final ResourceService resourceService;
     private final ComplexResourceService complexResourceService;
@@ -74,7 +65,7 @@ public class FileOperationService {
     private void copyFileLocked(FileTarget source, FileTarget destination, boolean move, boolean overwrite, String author) {
         if (source.isComplexFile() && destination.isComplexFile() && source.resource().equals(destination.resource())) {
             try {
-                complexResourceService.copyFileLocked(source.resource(), HANDLERS.get(source.resource().getType()),
+                complexResourceService.copyFileLocked(source.resource(), ComplexResourceService.handler(source.resource().getType()),
                         source.filePath(), destination.filePath(), move, overwrite, author);
             } catch (HttpException e) {
                 if (e.getStatus() == HttpStatus.NOT_FOUND) {
@@ -92,11 +83,11 @@ public class FileOperationService {
             throw missingSource(source);
         }
         if (move && source.isComplexFile()) {
-            complexResourceService.validateFileDeleteLocked(source.resource(), HANDLERS.get(source.resource().getType()), source.filePath());
+            complexResourceService.validateFileDeleteLocked(source.resource(), ComplexResourceService.handler(source.resource().getType()), source.filePath());
         }
 
         if (destination.isComplexFile()) {
-            complexResourceService.importFileLocked(destination.resource(), HANDLERS.get(destination.resource().getType()),
+            complexResourceService.importFileLocked(destination.resource(), ComplexResourceService.handler(destination.resource().getType()),
                     destination.filePath(), snapshot.descriptor(), snapshot.metadata(), overwrite, author);
         } else {
             UserMetadata metadata = buildUserMetadata(snapshot.metadata(), destination.descriptor());
@@ -109,7 +100,7 @@ public class FileOperationService {
             // Each deletion is atomic: a complex source commits one new version; a failure leaves the source and the
             // committed destination in place, and the client retries with overwrite=true.
             if (source.isComplexFile()) {
-                complexResourceService.deleteFileLocked(source.resource(), HANDLERS.get(source.resource().getType()), source.filePath(), author);
+                complexResourceService.deleteFileLocked(source.resource(), ComplexResourceService.handler(source.resource().getType()), source.filePath(), author);
             } else if (!resourceService.deleteResourceLocked(source.descriptor(), EtagHeader.ANY)) {
                 throw new IllegalStateException("Source file could not be deleted: " + source.descriptor().getUrl());
             }

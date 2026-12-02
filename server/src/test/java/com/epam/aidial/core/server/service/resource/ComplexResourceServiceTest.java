@@ -684,27 +684,6 @@ class ComplexResourceServiceTest {
     }
 
     @Test
-    void testStreamRereadsMarkerWhenWriterReplacesVersion() throws IOException {
-        ResourceDescriptor resource = skill("stream-replaced");
-        putSkill(resource, EtagHeader.ANY);
-        putFile(resource, "a.txt", "old");
-        AtomicBoolean replaced = new AtomicBoolean();
-        Mockito.doAnswer(invocation -> {
-            if (replaced.compareAndSet(false, true)) {
-                // The version read from the marker is replaced and cleaned up before its stream opens.
-                putFile(resource, "a.txt", "new");
-            }
-            return invocation.callRealMethod();
-        }).when(resourceService).getResourceStream(Mockito.argThat(file -> file != null && "a.txt".equals(file.getName())), Mockito.any());
-        ComplexResourceService.FileReadResult read = complexResourceService.getFileStream(resource, "a.txt", EtagHeader.ANY);
-        assertNotNull(read);
-        try (ResourceService.ResourceStream stream = read.stream()) {
-            assertEquals("new", new String(stream.inputStream().readAllBytes(), StandardCharsets.UTF_8));
-        }
-        assertEquals(complexResourceService.getMarker(resource).getEtag(), read.resourceEtag());
-    }
-
-    @Test
     void testSameResourceCopyOfMissingVersionBlobIsBadRequest() {
         ResourceDescriptor resource = skill("missing-version-blob");
         putSkill(resource, EtagHeader.ANY);
@@ -1317,7 +1296,6 @@ class ComplexResourceServiceTest {
         FileMetadata stale = resourceService.putFile(source, MANIFEST.getBytes(StandardCharsets.UTF_8), EtagHeader.ANY, "text/plain", "user1");
         resourceService.putFile(source, "invalid".getBytes(StandardCharsets.UTF_8), EtagHeader.ANY, "text/plain", "user1");
         Mockito.doReturn(stale).when(resourceService).getResourceMetadata(source);
-        Mockito.doReturn(MANIFEST.getBytes(StandardCharsets.UTF_8)).when(resourceService).getResourceBytes(source, EtagHeader.ANY, false);
         String before = complexResourceService.getMarker(resource).getCurrentVersion();
         try (LockService.Lock sourceLock = resourceService.lockResource(source);
                 LockService.Lock markerLock = resourceService.lockResource(ComplexResourceService.markerDescriptor(resource))) {

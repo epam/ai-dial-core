@@ -90,6 +90,9 @@ public class ComplexResourceService {
     private static final Set<String> RESERVED_SEGMENTS = Set.of(VERSION_PREFIX, MARKER_NAME, FOLDER_MARKER_NAME);
     // A DIAL resource or DIAL folder must not be named after a structural token.
     private static final Set<String> RESERVED_NAMES = Set.of(VERSION_PREFIX, MARKER_NAME, FOLDER_MARKER_NAME, FILES_SEGMENT);
+    private static final Map<ResourceType, ComplexResourceHandler> HANDLERS = Map.of(
+            ResourceTypes.SKILL, new SkillHandler(),
+            ResourceTypes.PROJECT, new ProjectHandler());
 
     private final ResourceService resourceService;
     private final LockService lockService;
@@ -110,6 +113,11 @@ public class ComplexResourceService {
         this.blobStorage = blobStorage;
         this.settings = settings;
         this.pathCheck = pathCheck;
+    }
+
+    /** The handler of a complex resource type (skill or project). */
+    public static ComplexResourceHandler handler(ResourceType type) {
+        return HANDLERS.get(type);
     }
 
     public long getMaxFileSizeBytes(ResourceType type) {
@@ -316,17 +324,10 @@ public class ComplexResourceService {
         }
         long totalBytes = 0;
         for (Map.Entry<String, byte[]> entry : files.entrySet()) {
-            long size = entry.getValue().length;
-            if (size > limits.getMaxFileSizeBytes()) {
-                throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE,
-                        "File '%s' size %d exceeds max file size of %d".formatted(entry.getKey(), size, limits.getMaxFileSizeBytes()));
-            }
-            totalBytes += size;
+            validateFileSize(limits, entry.getKey(), entry.getValue().length);
+            totalBytes += entry.getValue().length;
         }
-        if (totalBytes > limits.getMaxTotalBytes()) {
-            throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE,
-                    "Resource size %d exceeds max total size of %d".formatted(totalBytes, limits.getMaxTotalBytes()));
-        }
+        validateTotalSize(limits, totalBytes);
     }
 
     public record FileReadResult(ResourceService.ResourceStream stream, String resourceEtag) {
@@ -347,28 +348,17 @@ public class ComplexResourceService {
         return result == null ? null : result.stream();
     }
 
-    /**
-     * Streams a file of the current version with the aggregate ETag of that version, without the marker lock.
-     * A writer can replace the version between the cached marker read and the stream open; then the file of the
-     * read version is gone, so the marker is re-read once and the stream is opened from the new version.
-     */
+    /** Streams a file of the current version with the aggregate ETag of that version, without the marker lock. */
     @SneakyThrows
     public FileReadResult getFileStream(ResourceDescriptor resource, String relativePath, EtagHeader etag) {
         String normalized = normalizePath(relativePath);
         FolderResourceMarker marker = getMarker(resource);
-        for (int attempt = 0; marker != null && hasFile(marker, normalized); attempt++) {
-            ResourceService.ResourceStream stream = resourceService.getResourceStream(
-                    versionFile(resource, marker.getCurrentVersion(), normalized), etag);
-            if (stream != null) {
-                return new FileReadResult(stream, marker.getEtag());
-            }
-            FolderResourceMarker reread = attempt == 0 ? getMarker(resource) : null;
-            if (reread != null && reread.getCurrentVersion().equals(marker.getCurrentVersion())) {
-                return null;
-            }
-            marker = reread;
+        if (marker == null || !hasFile(marker, normalized)) {
+            return null;
         }
-        return null;
+        ResourceService.ResourceStream stream = resourceService.getResourceStream(
+                versionFile(resource, marker.getCurrentVersion(), normalized), etag);
+        return stream == null ? null : new FileReadResult(stream, marker.getEtag());
     }
 
     private static boolean hasFile(FolderResourceMarker marker, String normalized) {
@@ -448,7 +438,7 @@ public class ComplexResourceService {
                 (versionId, after) -> {
                     ResourceDescriptor destination = versionFile(resource, versionId, normalized);
                     FileMetadata copied = copyPhysicalFile(source, destination, sourceMetadata, author);
-                    after.put(normalized, new FolderResourceMarker.ResourceFileMetadata(copied.getContentLength(), copied.getEtag()));
+                    putCopiedFile(resource, after, normalized, copied);
                     return new MutationResult(refreshed, copied);
                 });
     }
@@ -486,10 +476,10 @@ public class ComplexResourceService {
         return copyOnWriteLocked(resource, current, author, true, move ? Set.of(from, to) : Set.of(to), ignored -> { },
                 (versionId, after) -> {
                     FileMetadata copied = copyPhysicalFile(source, versionFile(resource, versionId, to), sourceMetadata, author);
-                    after.put(to, new FolderResourceMarker.ResourceFileMetadata(copied.getContentLength(), copied.getEtag()));
                     if (move) {
                         after.remove(from);
                     }
+                    putCopiedFile(resource, after, to, copied);
                     return new MutationResult(refreshed, copied);
                 }).resourceEtag();
     }
@@ -511,7 +501,24 @@ public class ComplexResourceService {
             after.remove(removed);
         }
         after.put(path, new FolderResourceMarker.ResourceFileMetadata(size, ""));
-        validateFileMetadataLimits(resource, after);
+        Limits limits = settings.resolveLimits(resource.getType());
+        if (after.size() > files.size() && after.size() > limits.getMaxFiles()) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, "Resource would contain more than %d files".formatted(limits.getMaxFiles()));
+        }
+        validateSizes(limits, after, path);
+    }
+
+    /** Adds the copied file to the version's file map; its copied size, not the source snapshot's, is checked. */
+    private void putCopiedFile(ResourceDescriptor resource, Map<String, FolderResourceMarker.ResourceFileMetadata> files,
+                               String path, FileMetadata copied) {
+        files.put(path, new FolderResourceMarker.ResourceFileMetadata(copied.getContentLength(), copied.getEtag()));
+        validateSizes(settings.resolveLimits(resource.getType()), files, path);
+    }
+
+    /** Checks the changed file's own size and the total; other files' sizes were accepted when they were written. */
+    private static void validateSizes(Limits limits, Map<String, FolderResourceMarker.ResourceFileMetadata> files, String path) {
+        validateFileSize(limits, path, files.get(path).getSize());
+        validateTotalSize(limits, files.values().stream().mapToLong(FolderResourceMarker.ResourceFileMetadata::getSize).sum());
     }
 
     @Nullable
@@ -552,20 +559,14 @@ public class ComplexResourceService {
         }
     }
 
-    private void validateFileMetadataLimits(ResourceDescriptor resource, Map<String, FolderResourceMarker.ResourceFileMetadata> files) {
-        Limits limits = settings.resolveLimits(resource.getType());
-        if (files.size() > limits.getMaxFiles()) {
-            throw new HttpException(HttpStatus.BAD_REQUEST, "Resource would contain more than %d files".formatted(limits.getMaxFiles()));
+    private static void validateFileSize(Limits limits, String path, long size) {
+        if (size > limits.getMaxFileSizeBytes()) {
+            throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE,
+                    "File '%s' size %d exceeds max file size of %d".formatted(path, size, limits.getMaxFileSizeBytes()));
         }
-        long total = 0;
-        for (Map.Entry<String, FolderResourceMarker.ResourceFileMetadata> entry : files.entrySet()) {
-            long size = entry.getValue().getSize();
-            if (size > limits.getMaxFileSizeBytes()) {
-                throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE,
-                        "File '%s' size %d exceeds max file size of %d".formatted(entry.getKey(), size, limits.getMaxFileSizeBytes()));
-            }
-            total += size;
-        }
+    }
+
+    private static void validateTotalSize(Limits limits, long total) {
         if (total > limits.getMaxTotalBytes()) {
             throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE,
                     "Resource size %d exceeds max total size of %d".formatted(total, limits.getMaxTotalBytes()));
@@ -688,9 +689,6 @@ public class ComplexResourceService {
                 }
             }
             changed = mutation.apply(newVersionId, fileMetadata);
-            if (masterReads) {
-                validateFileMetadataLimits(resource, fileMetadata);
-            }
             Map<String, Object> metadata = changed.metadata() != null ? changed.metadata() : current.getMetadata();
             String prospectiveEtag = aggregateEtag(fileMetadata);
             commitAttempted = true;
@@ -1061,11 +1059,7 @@ public class ComplexResourceService {
         return new ResourceFolderMetadata(groupingFolder, items, raw.getNextToken());
     }
 
-    /**
-     * Returns a file's metadata, or a page of an in-resource folder, from the cached marker without the marker lock.
-     * A writer can replace the version while the page is read; then a listed file is gone from the read version, so
-     * the page is read once more from the new marker.
-     */
+    /** Returns a file's metadata, or a page of an in-resource folder, from the cached marker without the marker lock. */
     public MetadataBase getFileMetadata(ResourceDescriptor resource, String relativePath, String token, int limit, boolean recursive) {
         FolderResourceMarker current = getMarker(resource);
         if (current == null) {
@@ -1074,26 +1068,11 @@ public class ComplexResourceService {
         if (!relativePath.isEmpty() && !relativePath.endsWith(ResourceDescriptor.PATH_SEPARATOR)) {
             return readFileMetadata(resource, current, normalizePath(relativePath), false);
         }
-        try {
-            return listFileNodes(resource, current, relativePath, token, limit, recursive);
-        } catch (StaleVersionException e) {
-            FolderResourceMarker reread = getMarker(resource);
-            if (reread == null) {
-                return null;
-            }
-            if (reread.getCurrentVersion().equals(current.getCurrentVersion())) {
-                throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
-            }
-            try {
-                return listFileNodes(resource, reread, relativePath, token, limit, recursive);
-            } catch (StaleVersionException again) {
-                throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, again.getMessage());
-            }
-        }
+        return listFileNodes(resource, current, relativePath, token, limit, recursive);
     }
 
     private MetadataBase listFileNodes(ResourceDescriptor resource, FolderResourceMarker current, String relativePath,
-                                       String token, int limit, boolean recursive) throws StaleVersionException {
+                                       String token, int limit, boolean recursive) {
         boolean rootFolder = relativePath.isEmpty();
         Map<String, FolderResourceMarker.ResourceFileMetadata> files = currentFileMetadata(resource, current);
         TreeMap<String, Boolean> nodesByPath = new TreeMap<>();
@@ -1126,7 +1105,9 @@ public class ComplexResourceService {
             } else {
                 FileMetadata file = readFileMetadata(resource, current, path, false);
                 if (file == null) {
-                    throw new StaleVersionException("Metadata unavailable for resource file: " + displayFileDescriptor(resource, path, false).getUrl());
+                    // The marker lists the file but its metadata is gone, e.g. a writer replaced the read version.
+                    throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
+                            "Metadata unavailable for resource file: " + displayFileDescriptor(resource, path, false).getUrl());
                 }
                 items.add(file);
             }
@@ -1148,13 +1129,6 @@ public class ComplexResourceService {
             throw new HttpException(HttpStatus.BAD_REQUEST, "Invalid file listing token");
         }
         return cursor.substring(binding.length());
-    }
-
-    /** A listed file of the read version is missing: a writer has replaced the version. */
-    private static class StaleVersionException extends Exception {
-        StaleVersionException(String message) {
-            super(message, null, false, false);
-        }
     }
 
     private static FileMetadata projectFileMetadata(ResourceDescriptor resource, String resourceEtag, FileMetadata source) {

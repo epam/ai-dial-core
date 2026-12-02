@@ -692,12 +692,7 @@ public class ResourceService implements AutoCloseable {
 
     @Nullable
     public byte[] getResourceBytes(ResourceDescriptor descriptor) {
-        return getResourceBytes(descriptor, EtagHeader.ANY, true);
-    }
-
-    @Nullable
-    public byte[] getResourceBytes(ResourceDescriptor descriptor, EtagHeader etag, boolean lock) {
-        Pair<ResourceItemMetadata, byte[]> result = getResourceBytesWithMetadata(descriptor, etag, lock);
+        Pair<ResourceItemMetadata, byte[]> result = getResourceBytesWithMetadata(descriptor, EtagHeader.ANY, true);
         return (result == null) ? null : result.getRight();
     }
 
@@ -1341,13 +1336,13 @@ public class ResourceService implements AutoCloseable {
     }
 
     private boolean copyResourceInternally(ResourceDescriptor from, ResourceDescriptor to, UserMetadata userMetadata,
-                                          boolean overwrite, boolean invalidateDestination) {
-        ResourceItemMetadata fromMetadata = invalidateDestination ? getResourceMetadataLocked(from) : getResourceMetadata(from);
+                                          boolean overwrite, boolean locked) {
+        ResourceItemMetadata fromMetadata = locked ? getResourceMetadataLocked(from) : getResourceMetadata(from);
         if (fromMetadata == null) {
             return false;
         }
 
-        ResourceItemMetadata toMetadata = invalidateDestination ? getResourceMetadataLocked(to) : getResourceMetadata(to);
+        ResourceItemMetadata toMetadata = locked ? getResourceMetadataLocked(to) : getResourceMetadata(to);
         if (toMetadata != null && !overwrite) {
             return false;
         }
@@ -1357,9 +1352,6 @@ public class ResourceService implements AutoCloseable {
         flushToBlobStore(fromRedisKey);
         flushToBlobStore(toRedisKey);
         blobStore.copy(blobKey(from), blobKey(to), toUserMetaData(userMetadata));
-        if (invalidateDestination) {
-            redis.getMap(toRedisKey, REDIS_MAP_CODEC).delete();
-        }
 
         ResourceEvent.Action action = toMetadata == null
                 ? ResourceEvent.Action.CREATE

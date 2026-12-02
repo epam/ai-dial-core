@@ -2,7 +2,8 @@
 
 Additive v1 content and metadata routes for skill/project files, per-file conditions, explicit upload MIME, owning-resource
 metadata and X-Resource-ETag. Copy/move supports complex file URLs across files/skills/projects, atomic same-resource
-rename, destination-first moves, validated source restoration after deletion failures, root permissions and existing events.
+rename, destination-first moves without compensation (a failed source deletion is retried by the client), root permissions
+and existing events.
 Existing plain/whole-resource paths remain. Controller annotations, generated OpenAPI, universal-file documentation,
 README limits and org-unit/storage documentation are updated. Windows test cleanup is active and failures are not suppressed.
 
@@ -18,7 +19,7 @@ README limits and org-unit/storage documentation are updated. Windows test clean
 - Passed affected OpenAPI classes: EndpointValidatorTest, EndpointMetadataTest and DtoSchemaGeneratorTest.
   Passed `./gradlew replaceSpec -Plint`; schema generation and checkstyle were verified against the latest development updates.
 - Passed OpenSpec change/all strict validation and diff whitespace checks. Independent production verification confirmed
-  the corrected stale-read, rename-collision and uncertain-marker-commit scenarios, and source compensation.
+  the corrected stale-read, rename-collision and uncertain-marker-commit scenarios.
 - Passed the opt-in HTTP latency measurement: OpenJDK 25.0.2, Windows 11, embedded Redis, real JClouds transient backing
   store behind the filesystem wrapper; four files per resource, 1024-byte text/plain target, three warmups and ten samples.
   Cache expiry/sync period/sync delay were 1000ms. Cold setup persisted the exact marker and invalidated cache outside the
@@ -48,9 +49,8 @@ commit and no source/marker lock reentry. Upload receiving is bounded; no second
   COW copies marker members rather than raw ghosts. Existing v2 metadata remains unchanged.
 - New locked reads use master-consistent helpers; a master lock alone did not prevent a stale replica snapshot. Actual
   copied sizes are revalidated. Removed/replaced copy paths are omitted from fresh-version preparation for valid renames.
-- Uncertain marker acknowledgements retain the potentially committed version; existing GC checks the master. Error-only
-  compensation restores source files from the committed destination. Filesystem plain deletion verifies actual absence;
-  no cloud HEAD or production GC was added.
+- Uncertain marker acknowledgements retain the potentially committed version; existing GC checks the master. A failed
+  source deletion keeps the committed destination; a plain source is tombstoned in Redis before its blob is deleted.
 - Approved Windows folder-separator normalization and bounded test-only filesystem retries were needed. Retained payloads
   are released before cleanup. Windows-invalid timestamp staging tests and the latency run use a real transient backend,
   without changing production staging names, retrying HTTP assertions or removing cleanup. Decisions are updated in place.
@@ -58,6 +58,6 @@ commit and no source/marker lock reentry. Upload receiving is bounded; no second
 ## Not done
 
 The full suite is left to CI as requested. No live S3/GCS/Azure or real Redis replica-cluster benchmark was run; stale-read
-and lost-ack windows use deterministic fault tests. Persistent infrastructure outages can prevent reads or compensation;
+and lost-ack windows use deterministic fault tests. Persistent infrastructure outages can prevent reads or source deletion;
 Core retains the committed destination and propagates recovery errors. Local transient latency does not establish cloud
 latency or filesystem persistence performance. Existing Windows colon-containing staging paths are not changed by this PR.

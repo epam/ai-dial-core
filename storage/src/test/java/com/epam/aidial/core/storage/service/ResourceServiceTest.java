@@ -444,7 +444,7 @@ public class ResourceServiceTest {
         try (var sourceLock = service.lockResource(source); var destinationLock = service.lockResource(destination)) {
             assertFalse(service.copyResourceLocked(source, destination, null, false));
             assertTrue(service.copyResourceLocked(source, destination, null, true));
-            assertEquals("source", new String(service.getResourceBytes(destination, EtagHeader.ANY, false)));
+            assertEquals("source", service.getResource(destination, EtagHeader.ANY, false));
             FileMetadata copied = (FileMetadata) service.getResourceMetadata(destination);
             assertEquals(original.getEtag(), copied.getEtag());
             assertEquals(original.getAuthor(), copied.getAuthor());
@@ -478,27 +478,6 @@ public class ResourceServiceTest {
     }
 
     @Test
-    void testCopyResourceLockedInvalidatesDestinationCacheAfterBlobCopy() {
-        ResourceDescriptor source = fileResource("cache-source");
-        ResourceDescriptor destination = fileResource("cache-destination");
-        service.putFile(source, "new".getBytes(), EtagHeader.ANY, "application/x-new", "author");
-        service.putFile(destination, "old".getBytes(), EtagHeader.ANY, "application/x-old", "author");
-        BlobStorage spy = createStorageSpy(realStorage);
-        ResourceService target = serviceWithBlobStorage(spy, "copy-cache");
-        Mockito.doAnswer(invocation -> {
-            // A reader can fill a cache record while a provider-side copy is in flight.
-            assertEquals("old", new String(target.getResourceBytes(destination, EtagHeader.ANY, false)));
-            return FileUtil.retryFilesystemCall(() -> callRealStorage(invocation));
-        }).when(spy).copy(Mockito.eq(source.getAbsoluteFilePath()), Mockito.eq(destination.getAbsoluteFilePath()), Mockito.isNull());
-        service.copyResource(source, fileResource("sync-source"));
-        service.copyResource(destination, fileResource("sync-destination"));
-        assertEquals("old", new String(target.getResourceBytes(destination)));
-        assertTrue(target.copyResourceLocked(source, destination, null, true));
-        assertEquals("new", new String(target.getResourceBytes(destination)));
-        assertEquals("application/x-new", ((FileMetadata) target.getResourceMetadata(destination)).getContentType());
-    }
-
-    @Test
     @Timeout(10)
     void testDeleteResourceLockedProviderFailureLeavesBlobToSync() {
         ResourceDescriptor source = fileResource("delete-failed-source");
@@ -513,9 +492,9 @@ public class ResourceServiceTest {
             assertTrue(target.copyResourceLocked(source, destination, null, true));
             assertThrows(IllegalStateException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
             // The Redis tombstone committed the deletion; the sync deletes the remaining blob.
-            assertNull(target.getResourceBytes(source, EtagHeader.ANY, false));
+            assertNull(target.getResource(source, EtagHeader.ANY, false));
             assertFalse(target.deleteResourceLocked(source, EtagHeader.ANY));
-            assertEquals("source", new String(target.getResourceBytes(destination, EtagHeader.ANY, false)));
+            assertEquals("source", target.getResource(destination, EtagHeader.ANY, false));
             assertNotNull(failingStorage.load(source.getAbsoluteFilePath()));
         }
     }
@@ -551,7 +530,7 @@ public class ResourceServiceTest {
                     new LockService(client, null), settings, null);
             try (var ignored = target.lockResource(source)) {
                 assertThrows(RedisException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
-                assertNull(target.getResourceBytes(source, EtagHeader.ANY, false));
+                assertNull(target.getResource(source, EtagHeader.ANY, false));
                 // A failed tombstone acknowledgement stops before the provider deletion, left to the sync.
                 assertEquals(!failSync, storage.meta(source.getAbsoluteFilePath()) != null);
             }
@@ -569,7 +548,7 @@ public class ResourceServiceTest {
         field.set(service.getTopic(), topic);
         try (var ignored = service.lockResource(source)) {
             assertThrows(RedisException.class, () -> service.deleteResourceLocked(source, EtagHeader.ANY));
-            assertNull(service.getResourceBytes(source, EtagHeader.ANY, false));
+            assertNull(service.getResource(source, EtagHeader.ANY, false));
             assertNull(storage.meta(source.getAbsoluteFilePath()));
         }
     }
@@ -593,9 +572,9 @@ public class ResourceServiceTest {
         FileMetadata metadata = service.putFile(source, "body".getBytes(), EtagHeader.ANY, "text/plain", "author");
         service.copyResource(source, fileResource("flush-read"));
         try (var ignored = service.lockResource(source)) {
-            assertEquals("body", new String(service.getResourceBytes(source, EtagHeader.fromHeader(metadata.getEtag(), null, "GET"), false)));
-            assertThrows(HttpException.class, () -> service.getResourceBytes(source, EtagHeader.fromHeader("wrong", null, "GET"), false));
-            assertNull(service.getResourceBytes(fileResource("absent-read"), EtagHeader.ANY, false));
+            assertEquals("body", service.getResource(source, EtagHeader.fromHeader(metadata.getEtag(), null, "GET"), false));
+            assertThrows(HttpException.class, () -> service.getResource(source, EtagHeader.fromHeader("wrong", null, "GET"), false));
+            assertNull(service.getResource(fileResource("absent-read"), EtagHeader.ANY, false));
         }
     }
 

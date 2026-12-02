@@ -64,9 +64,9 @@ small result records carrying file metadata plus the committed aggregate ETag. C
 under the marker lock; use existing EtagHeader semantics and the legacy-marker map fallback. Capture storage-returned
 FileMetadata before unlocking, then project its descriptor fields onto the logical URL, so concurrent writes cannot make
 the response body and headers refer to different versions. Downloads and metadata read one marker through the
-ResourceService cache, without the marker lock, and use it for the stream or items and the aggregate header. A writer can
-replace that version and clean it up before the stream or a listed file's metadata is read; then the read version lacks
-the file, so the marker is re-read once and, if its version changed, the read is repeated from it. A captured non-null
+ResourceService cache, without the marker lock, and use it for the stream or items and the aggregate header, as the v2
+file GET does. A writer can replace that version and clean it up before the stream or a listed file's metadata is read;
+then the download answers 404 and the listing 500, with no retry, as v2 has none. A captured non-null
 file map also excludes physical ghosts before conditions or reads; GET retains physical fallback for legacy null-map
 markers without reconstructing that map. Marker, metadata and content reads under a lock use master-consistent storage
 helpers: acquiring a master lock does not make a replica read current. Validate final copied file sizes before
@@ -179,7 +179,7 @@ These are code-based expectations, not measured latency results. Counts depend o
 
 | Request | Today | After | Measurement |
 |---|---|---|---|
-| Complex GET | One root marker read through ResourceService, mapped file stream; one controller/worker path; no body parse/copy | Same cached marker read and stream path without the marker lock; a second marker read only when a writer replaced the version; file-condition check and aggregate header; no ancestor walk or extra body copy | Compare warm/cold v1/v2 HTTP latency and spy marker/blob calls |
+| Complex GET | One root marker read through ResourceService, mapped file stream; one controller/worker path; no body parse/copy | Same cached marker read and stream path without the marker lock; file-condition check and aggregate header; no ancestor walk or extra body copy | Compare warm/cold v1/v2 HTTP latency and spy marker/blob calls |
 | Complex PUT | One buffered multipart part and byte-array handoff; marker lock/read; current-version copy; file write; marker commit and events | Same mutation cost, explicit MIME and file precondition; return write-result metadata without re-reading current marker | Compare v1/v2 latency with identical file sets, MIME and sizes; inspect allocation boundary and storage calls |
 | Complex metadata | Marker read, current-version folder listing | Cached marker members, read without the marker lock, define logical pages; selected files use full storage metadata; zero native-map folder scans and root permissions once | Assert native pages never call provider listing; count metadata and permission lookups |
 | Same-resource file copy/move | Unsupported | One marker lock/read and one new version; provider-side file copy, final-set validation and one marker commit | Assert one commit/resource update and storage operation counts |
@@ -192,7 +192,7 @@ cost; an entrypoint copied from another resource may need a content read before 
 ## Risks / Trade-offs
 
 - Non-atomic cross-resource move can leave a duplicate → return an error, retain both copies, document overwrite=true retry.
-- Marker/stream or metadata snapshots can drift → capture one marker per read, re-read it once if its version is gone, and capture mutation-result metadata before unlocking.
+- Marker/stream or metadata snapshots can drift → capture one marker per read and capture mutation-result metadata before unlocking; a read racing a version replacement fails, as in v2.
 - Mixed locks can deadlock or miss ordinary writes → retain bucket-before-record ordering and protect plain record locks; test reverse operations and concurrent replacement.
 - Failed cleanup after commit can erase data → keep rollback before the marker commit boundary and test injected cleanup failure.
 - Buffering chunked multipart can consume unbounded memory → enforce receiving limits, retain existing per-resource file limits and avoid a second buffer.

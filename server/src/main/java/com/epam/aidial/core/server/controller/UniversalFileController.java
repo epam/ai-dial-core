@@ -9,10 +9,7 @@ import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.FileTarget;
-import com.epam.aidial.core.server.service.resource.ComplexResourceHandler;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
-import com.epam.aidial.core.server.service.resource.ProjectHandler;
-import com.epam.aidial.core.server.service.resource.SkillHandler;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.stream.InputStreamReader;
@@ -20,8 +17,6 @@ import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.epam.aidial.core.storage.resource.ResourceType;
-import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
@@ -33,13 +28,10 @@ import io.vertx.core.http.impl.HttpUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.mutable.MutableObject;
 
-import java.util.Map;
 
 @Slf4j
 public class UniversalFileController extends AccessControlBaseController {
     public static final String RESOURCE_ETAG_HEADER = "X-Resource-ETag";
-    private static final Map<ResourceType, ComplexResourceHandler> HANDLERS = Map.of(
-            ResourceTypes.SKILL, new SkillHandler(), ResourceTypes.PROJECT, new ProjectHandler());
 
     private final ComplexResourceService complexResourceService;
     private final String encodedFilePath;
@@ -207,7 +199,7 @@ public class UniversalFileController extends AccessControlBaseController {
         received.future().compose(ignore -> {
             UploadedFile file = fileRef.getValue();
             byte[] bytes = file.buffer().getBytes();
-            return proxy.getTaskExecutor().submit(() -> complexResourceService.putFile(target.resource(), HANDLERS.get(target.resource().getType()),
+            return proxy.getTaskExecutor().submit(() -> complexResourceService.putFile(target.resource(), ComplexResourceService.handler(target.resource().getType()),
                     target.filePath(), bytes, etag, file.contentType(), author));
         }).compose(result -> context.putHeader(HttpHeaders.ETAG, result.metadata().getEtag())
                 .putHeader(RESOURCE_ETAG_HEADER, result.resourceEtag()).exposeHeaders().respond(HttpStatus.OK, result.metadata()))
@@ -251,7 +243,7 @@ public class UniversalFileController extends AccessControlBaseController {
         EtagHeader etag = ProxyUtil.etag(context.getRequest());
         String author = context.getUserDisplayName();
         proxy.getTaskExecutor().submit(() -> complexResourceService.deleteFileWithFileEtag(target.resource(),
-                HANDLERS.get(target.resource().getType()), target.filePath(), etag, author))
+                ComplexResourceService.handler(target.resource().getType()), target.filePath(), etag, author))
                 .compose(resourceEtag -> context.putHeader(RESOURCE_ETAG_HEADER, resourceEtag).exposeHeaders().respond(HttpStatus.OK))
                 .onFailure(error -> handleError(error, target));
         return Future.succeededFuture();
