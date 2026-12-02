@@ -8,9 +8,9 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * What a budget covers and how much it allows. {@code subject} and {@code costObject} are pinned here
- * or by each {@link PolicyAssignment} that references the policy, never by both: a policy pinning both
- * applies by itself.
+ * What a budget or a cap covers and how much it allows. {@code subject} and {@code costObject} are pinned here
+ * or by each {@link PolicyAssignment} that references the policy, never by both: a budget pinning both
+ * applies by itself, and so does a cap pinning its subject.
  */
 @Data
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -36,8 +36,12 @@ public class Policy {
     private JsonNode broker;
     private JsonNode packages;
 
+    /**
+     * A budget applies by itself when it pins both subject and cost object; a cap, when it pins its subject, with or
+     * without a cost object.
+     */
     @JsonIgnore
     public boolean isSelfApplying() {
-        return subject != null && costObject != null;
+        return subject != null && (costObject != null || kind == PolicyKind.CAP);
     }
 }

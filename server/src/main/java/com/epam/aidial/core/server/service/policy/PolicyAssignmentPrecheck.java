@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.policy;
 
+import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyPackage;
@@ -29,6 +30,13 @@ public class PolicyAssignmentPrecheck {
      */
     public void stagePackage(String name, PolicyPackage policyPackage) {
         staged.stage(name, policyPackage);
+    }
+
+    /**
+     * Checks a key's binding against the stored policies and those of the batch.
+     */
+    public void checkBinding(String keyId, KeyBudget budget) {
+        service.checkBinding(keyId, budget);
     }
 
     public void checkAssignment(String path, PolicyAssignment assignment) {

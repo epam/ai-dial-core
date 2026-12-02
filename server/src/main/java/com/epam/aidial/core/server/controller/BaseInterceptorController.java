@@ -74,6 +74,8 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
             return respond(HttpStatus.NOT_FOUND, "Interceptor is not found");
         }
         context.setTraceOperation("Send request to %s interceptor".formatted(interceptorName));
+        // read while the pass still holds what the client called: once it serves the interceptor, the interceptor comes first
+        String rootDeployment = ApiKeyData.resolveRootDeployment(context);
         context.setDeployment(interceptor);
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);
@@ -81,6 +83,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         proxyApiKeyData.setInitialDeployment(context.getInitialDeployment());
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
+        proxyApiKeyData.setRootDeployment(rootDeployment);
 
         log.info("Received request from client. Deployment: {}. Headers: {}",
                 context.getDeployment().getName(),
@@ -100,6 +103,11 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
                     }).onFailure(this::handleError));
             return null;
         });
+    }
+
+    @Override
+    protected boolean isErrorRowAllowed() {
+        return false;
     }
 
     private void handleError(Throwable error) {

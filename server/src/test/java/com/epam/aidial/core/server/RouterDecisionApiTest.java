@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -35,13 +36,17 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static com.google.common.collect.MoreCollectors.onlyElement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -371,6 +376,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("r3", router.getDecision().router());
         assertEquals("openaiResponses", router.getDecision().api());
         assertEquals("gpt-4", router.getDecision().deployment());
+        // analytics-log "Root deployment in the analytics row", scenario "Decided background job"
+        assertEquals("r3", row.getRootDeployment());
+        assertEquals("r3", router.getRootDeployment());
     }
 
     @Test
@@ -1216,6 +1224,97 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("private-model", "m-int"), decision.candidates());
         assertEquals("m-int", decision.deployment());
         assertEquals(List.of(new RouterDecision.Attempt("private-model", 403, "forbidden")), decision.attempts());
+        // analytics-log "Root deployment in the analytics row", scenario "Decided request behind an interceptor"
+        assertEquals("r1", row.getRootDeployment());
+        assertEquals("r1", routerRow(rows).getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Deployment with its own interceptor"
+    @Test
+    @DialConfigLocation(CONFIG)
+    void rootOfDeploymentWithItsOwnInterceptor() {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i2/chat/completions", this::passOn);
+            verify(sendChat("m-int"), 200, COMPLETION);
+        }
+        AnalyticsLogContext row = awaitRows(rows, 1).getFirst();
+        assertEquals(List.of("i2", "m-int"), row.getExecutionPath());
+        assertEquals("m-int", row.getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Global interceptor"; app-to-model-accounting
+    // "Root deployment in the key", scenario "Interceptor key"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfCallBehindGlobalInterceptor() {
+        List<AnalyticsLogContext> rows = captureRows();
+        AtomicReference<ApiKeyData> interceptorKey = new AtomicReference<>();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> {
+                interceptorKey.set(readKey(request.getHeader("api-key")));
+                return passOn(request);
+            });
+            verify(sendChat("gpt-4"), 200);
+        }
+        assertEquals("gpt-4", interceptorKey.get().getRootDeployment());
+        AnalyticsLogContext row = awaitRows(rows, 1).getFirst();
+        assertEquals(List.of("i1", "gpt-4"), row.getExecutionPath());
+        assertEquals("gpt-4", row.getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Interceptor calling another model"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfInterceptorsOwnCall() {
+        List<AnalyticsLogContext> rows = captureRows();
+        AtomicInteger guardStatus = new AtomicInteger();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> {
+                // the global interceptor also wraps its own call, which it passes on at once
+                if ("gpt-4".equals(request.getHeader(DEPLOYMENT_ID))) {
+                    guardStatus.set(send(HttpMethod.POST, "/openai/deployments/guard/chat/completions", null, CHAT_BODY,
+                            "api-key", request.getHeader("api-key"), "content-type", "application/json").status());
+                }
+                return passOn(request);
+            });
+            verify(sendChat("gpt-4"), 200);
+        }
+        assertEquals(200, guardStatus.get());
+        awaitRows(rows, 2);
+        AnalyticsLogContext guard = row(rows, "guard");
+        assertEquals(List.of("i1", "i1", "guard"), guard.getExecutionPath());
+        assertEquals("i1", guard.getParentDeployment());
+        assertEquals("gpt-4", guard.getRootDeployment());
+        assertEquals("gpt-4", row(rows, "gpt-4").getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Router in decision mode behind an alias"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfAliasOverRouterOverAlias() {
+        verdict.set("{\"candidates\": [\"alias-gpt\"]}");
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", this::passOn);
+            verify(sendChat("strong"), 200);
+        }
+        awaitRows(rows, 4);
+        // one row per deployment of the chain, the router row included; a second row for one of them fails toMap, and a
+        // row without a root shows as "none" in the diff
+        Map<String, String> roots = rows.stream().collect(Collectors.toMap(AnalyticsLogContext::getDeploymentName,
+                row -> Objects.toString(row.getRootDeployment(), "none")));
+        assertEquals(Map.of("strong", "strong", "r-tier", "strong", "alias-gpt", "strong", "gpt-4", "strong"), roots);
+    }
+
+    /**
+     * An interceptor that hands the request on to the next one in its chain, or to the deployment.
+     */
+    private MockResponse passOn(RecordedRequest request) {
+        received.add(request);
+        Response callback = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,
+                request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "content-type", "application/json");
+        return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
     }
 
     @Test
@@ -1702,8 +1801,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         }
         // the decision runs behind the interceptor, whose name is last in the path; the answer still names the alias
         assertEquals("strong", ProxyUtil.MAPPER.readTree(response.body()).get("model").asText());
-        // the alias lends the router to its pass and the interceptor in front of it, not to the deployment it chose
-        assertNull(modelKey.get().getLentDeployment());
+        // the alias grants the router to its pass and the interceptor in front of it, not to the deployment it chose
+        assertTrue(modelKey.get().getPerRequestSharedResources().isEmpty(), modelKey.get().getPerRequestSharedResources().toString());
+        assertNull(modelKey.get().getAliasName());
     }
 
     @Test
@@ -1717,6 +1817,546 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("i1", "r1"), router.getExecutionPath());
         assertNull(router.getParentDeployment());
         assertEquals(router.getSpanId(), row(rows, "gpt-4").getParentSpanId());
+    }
+
+    // ---- router-deployment "Granted candidates" ----
+
+    private static final String HIDDEN_MODEL_PATH = "/openai/deployments/hidden-model/chat/completions";
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedHiddenModelServed() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("r-grant"), 200);
+            verify(sendChat("hidden-model"), 403);
+        }
+        single(request -> request.getPath().equals(HIDDEN_MODEL_PATH));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedHiddenModelServedByTheBodyModel() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/v1/chat/completions", null,
+                    "{\"model\":\"r-grant\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "content-type", "application/json"), 200);
+        }
+        assertEquals(1, received.stream().filter(request -> !isDecide(request)).count());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedEmbeddingModelServed() {
+        verdict.set("{\"candidates\": [\"hidden-embed\"]}");
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/deployments/r-grant/embeddings", null, "{\"input\":\"hi\"}",
+                    "content-type", "application/json"), 200);
+        }
+        single(request -> request.getPath().equals("/openai/deployments/hidden-embed/embeddings"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void candidateWithoutLinkStillForbidden() {
+        verdict.set("{\"candidates\": [\"private-model\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("r-grant"), 403);
+        }
+        assertTrue(received.stream().allMatch(this::isDecide));
+        assertTrue(received.getLast().getHeader("X-DIAL-ROUTER-ATTEMPTS").contains("\"reason\":\"forbidden\""));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void fallbackPastGrantedCandidateStillForbidden() {
+        verdict.set("{\"candidates\": [\"hidden-model\", \"private-model\"]}");
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            return request.getPath().equals(HIDDEN_MODEL_PATH) ? TestWebServer.createResponse(503, "{}") : answer(request);
+        })) {
+            sendChat("r-grant");
+        }
+        assertTrue(received.stream().noneMatch(request -> request.getPath().contains("private-model")));
+        String attempts = received.stream().filter(this::isDecide).toList().getLast().getHeader("X-DIAL-ROUTER-ATTEMPTS");
+        assertTrue(attempts.contains("\"private-model\"") && attempts.contains("\"reason\":\"forbidden\""), attempts);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedHiddenAliasServesItsTarget() {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        AtomicReference<ApiKeyData> modelKey = new AtomicReference<>();
+        try (TestWebServer server = keepingTheModelKey(modelKey)) {
+            verify(sendChat("r-grant"), 200);
+            verify(sendChat("hidden-alias"), 403);
+        }
+        assertEquals(List.of("r-grant", "hidden-alias", "hidden-model"), modelKey.get().getExecutionPath());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedStoredAliasServed() {
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/hidden-v1", null,
+                "{\"userRoles\": [], \"target\": {\"path\": \"models/hidden-model\"}}", "authorization", "admin"), 200);
+        verdict.set("{\"candidates\": [\"aliases/public/hidden-v1\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("r-grant"), 200);
+            verify(sendChat("aliases/public/hidden-v1"), 403);
+        }
+        single(request -> request.getPath().equals(HIDDEN_MODEL_PATH));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedAliasWithoutUserRolesServed() {
+        verdict.set("{\"candidates\": [\"open-as-target\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("r-grant"), 200);
+            verify(sendChat("open-as-target"), 403);
+        }
+        single(request -> request.getPath().equals(HIDDEN_MODEL_PATH));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void onlyTheFirstNameOfTheChainIsOpen() {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        AtomicReference<ApiKeyData> modelKey = new AtomicReference<>();
+        try (TestWebServer server = keepingTheModelKey(modelKey)) {
+            verify(sendChat("front", "default-key"), 200);
+            for (String hidden : List.of("r-hidden", "hidden-alias", "hidden-model")) {
+                verify(sendChat(hidden, "default-key"), 403);
+            }
+        }
+        assertEquals(List.of("front", "r-hidden", "hidden-alias", "hidden-model"), modelKey.get().getExecutionPath());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateClosedToPerRequestKeysServed() {
+        verdict.set("{\"candidates\": [\"closed-model\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("front", "default-key"), 200);
+        }
+        single(request -> request.getPath().equals("/openai/deployments/closed-model/chat/completions"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void steeredChoiceAmongTheLinksServed() {
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (isDecide(request)) {
+                String pick = "b".equals(request.getHeader("X-Pick")) ? "hidden-b" : "hidden-model";
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"" + pick + "\"]}", "content-type", "application/json");
+            }
+            return answer(request);
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/front/chat/completions", null, CHAT_BODY,
+                    "api-key", "default-key", "X-Pick", "b", "content-type", "application/json"), 200);
+        }
+        single(request -> request.getPath().equals("/openai/deployments/hidden-b/chat/completions"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void tokenCountThroughTheChain() {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        Response response;
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/anthropic/v1/messages/count_tokens", recording("{\"input_tokens\":5}"));
+            response = send(HttpMethod.POST, "/anthropic/v1/messages/count_tokens", null,
+                    "{\"model\":\"front\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", "default-key",
+                    "content-type", "application/json");
+        }
+        verify(response, 200, "{\"input_tokens\":5}");
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void linkedRouterNamedAsCandidateStillRefused() {
+        verdict.set("{\"candidates\": [\"r-hidden\"]}");
+        try (TestWebServer server = server()) {
+            verify(sendChat("r-grant"), 502);
+        }
+        assertEquals(1, received.size());
+        assertTrue(isDecide(received.getFirst()));
+    }
+
+    // ---- router-deployment "Grant of a candidate in the per-request key" ----
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedModelKeyHoldsTheGrant() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        AtomicReference<ApiKeyData> modelKey = new AtomicReference<>();
+        try (TestWebServer server = keepingTheModelKey(modelKey)) {
+            verify(sendChat("r-grant"), 200);
+        }
+        assertEquals(Set.of("models/platform/hidden-model"), modelKey.get().getPerRequestSharedResources().keySet());
+        assertEquals(Set.of(ResourceAccessType.READ),
+                modelKey.get().getPerRequestSharedResources().get("models/platform/hidden-model").permissions());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateKeyNamesNoAlias() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        AtomicReference<ApiKeyData> modelKey = new AtomicReference<>();
+        try (TestWebServer server = keepingTheModelKey(modelKey)) {
+            verify(sendChat("front", "default-key"), 200);
+        }
+        assertEquals(Set.of("models/platform/hidden-model"), modelKey.get().getPerRequestSharedResources().keySet());
+        assertEquals("front", modelKey.get().getRootDeployment());
+        assertNull(modelKey.get().getAliasName());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interceptorOfGrantedCandidateCallsBack() {
+        verdict.set("{\"candidates\": [\"hidden-int\"]}");
+        AtomicInteger callback = new AtomicInteger();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i2/chat/completions", request -> {
+                received.add(request);
+                Response answer = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,
+                        request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "content-type", "application/json");
+                callback.set(answer.status());
+                return TestWebServer.createResponse(answer.status(), answer.body(), "content-type", "application/json");
+            });
+            verify(sendChat("r-grant"), 200);
+        }
+        assertEquals(200, callback.get());
+        single(request -> request.getPath().equals("/openai/deployments/hidden-int/chat/completions"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void translatorOfGrantedCandidateCallsBack() {
+        verdict.set("{\"candidates\": [\"hidden-translated\"]}");
+        AtomicInteger callback = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (request.getPath().startsWith("/translator")) {
+                Response answer = send(HttpMethod.POST, "/openai/deployments/hidden-translated/chat/completions", null, CHAT_BODY,
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json");
+                callback.set(answer.status());
+                return TestWebServer.createResponse(answer.status(), MESSAGE, "content-type", "application/json");
+            }
+            return answer(request);
+        })) {
+            verify(sendMessages("r-grant"), 200);
+        }
+        assertEquals(200, callback.get());
+        single(request -> request.getPath().equals("/openai/deployments/hidden-translated/chat/completions"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void keyHandedOnByGrantedCandidateDoesNotCarryTheGrant() {
+        verdict.set("{\"candidates\": [\"relay-app\"]}");
+        AtomicInteger handedOn = new AtomicInteger();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/relay-app/chat/completions", request -> {
+                received.add(request);
+                handedOn.set(send(HttpMethod.POST, HIDDEN_MODEL_PATH, null, CHAT_BODY,
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json").status());
+                return TestWebServer.createResponse(200, COMPLETION, "content-type", "application/json");
+            });
+            verify(sendChat("r-grant"), 200);
+        }
+        assertEquals(403, handedOn.get());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void fallbackCandidateKeyHoldsNoGrant() {
+        verdict.set("{\"candidates\": [\"hidden-model\", \"gpt-4\"]}");
+        AtomicReference<ApiKeyData> gptKey = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (request.getPath().equals(HIDDEN_MODEL_PATH)) {
+                return TestWebServer.createResponse(503, "{}");
+            }
+            if (request.getPath().startsWith("/openai/deployments/gpt-4-real/")) {
+                gptKey.set(readKey(request.getHeader("api-key")));
+            }
+            return answer(request);
+        })) {
+            verify(sendChat("r-grant"), 200);
+        }
+        assertTrue(gptKey.get().getPerRequestSharedResources().isEmpty(), gptKey.get().getPerRequestSharedResources().toString());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void decideKeysHoldNoCandidateGrant() {
+        List<Integer> statuses = new CopyOnWriteArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (isDecide(request)) {
+                statuses.add(send(HttpMethod.POST, HIDDEN_MODEL_PATH, null, CHAT_BODY,
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json").status());
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"hidden-model\"]}", "content-type", "application/json");
+            }
+            // a failed granted candidate makes Core decide again, with a new decide request key
+            return TestWebServer.createResponse(503, "{}");
+        })) {
+            sendChat("r-grant");
+            sendChat("front", "default-key");
+        }
+        assertTrue(statuses.size() >= 4, statuses.toString());
+        assertTrue(statuses.stream().allMatch(status -> status == 403), statuses.toString());
+    }
+
+    // ---- router-deployment "Limits of a granted candidate" (mixed-key: default-user and limited-user) ----
+
+    /** limited-user's day limit of 1 token for hidden-model is used up by a call of r-grant, which counts every role. */
+    @SneakyThrows
+    private void useUpTheLimitOfLimitedUser() {
+        String before = verdict.get();
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        verify(sendChat("r-grant", "mixed-key"), 200);
+        Thread.sleep(1000); // usage is saved after the answer
+        verdict.set(before);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedModelTakesTheRolesOfTheAliasTheClientCalled() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = server()) {
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat("front", "mixed-key"), 200);
+            verify(sendChat("front-both", "mixed-key"), 429);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void targetOfGrantedAliasTakesTheRolesOfTheAliasTheClientCalled() {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        AtomicReference<ApiKeyData> modelKey = new AtomicReference<>();
+        try (TestWebServer server = keepingTheModelKey(modelKey)) {
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat("front", "mixed-key"), 200);
+            assertEquals("front", modelKey.get().getRootDeployment());
+            assertEquals("hidden-alias", modelKey.get().getAliasName());
+            verify(sendChat("front-both", "mixed-key"), 429);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateOfRouterWithoutUserRolesTakesAllRoles() {
+        try (TestWebServer server = server()) {
+            useUpTheLimitOfLimitedUser();
+            verdict.set("{\"candidates\": [\"hidden-model\"]}");
+            verify(sendChat("r-grant", "mixed-key"), 429);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateOfRouterWithUserRolesTakesItsRoles() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = server()) {
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat("r-default", "mixed-key"), 200);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedAliasBehindAliasWithoutUserRolesTakesAllRoles() {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        try (TestWebServer server = server()) {
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat("plain-front", "mixed-key"), 429);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedModelBehindAliasWithoutUserRolesTakesAllRoles() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = server()) {
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat("plain-front", "mixed-key"), 429);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateTakesTheRolesOfTheAliasInFrontOfTheCallingApplication() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        assertEquals(200, callThroughRelayApp("relay-alias", "r-grant"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void grantedCandidateBehindAnAliasCalledByAnOpenApplicationTakesAllRoles() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        assertEquals(429, callThroughRelayApp("relay-app", "front"));
+    }
+
+    // ---- router-deployment "Stored response of a granted candidate" ----
+
+    private static final String STORED_ANSWER = "{\"id\":\"resp_1\",\"object\":\"response\",\"model\":\"hidden-real\",\"status\":\"completed\","
+            + "\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
+
+    /** Creates a stored response through {@code model} and answers the status of the read back, both as {@code key}. */
+    @SneakyThrows
+    private Response createAndReadBack(String model, String key) {
+        Response created = send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"" + model + "\",\"store\":true,\"input\":\"hi\"}",
+                "api-key", key, "content-type", "application/json");
+        verify(created, 200);
+        String id = ProxyUtil.MAPPER.readTree(created.body()).get("id").asText();
+        return send(HttpMethod.GET, "/openai/v1/responses/" + id, null, null, "api-key", key);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void storedResponseOfUngrantedCandidateReadBackAsBefore() {
+        verdict.set("{\"candidates\": [\"gpt-4\"]}");
+        try (TestWebServer server = upstreamAnswering(STORED_ANSWER, "application/json")) {
+            verify(createAndReadBack("r-grant", "proxyKey1"), 200);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void storedResponseOfGrantedCandidateReadBack() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = upstreamAnswering(STORED_ANSWER, "application/json")) {
+            verify(createAndReadBack("r-grant", "proxyKey1"), 200);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void storedResponseOfGrantedAliasReadBackThroughTheChain() throws Exception {
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        Response stored;
+        try (TestWebServer server = upstreamAnswering(STORED_ANSWER, "application/json")) {
+            stored = createAndReadBack("front", "default-key");
+        }
+        verify(stored, 200);
+        assertEquals("front", ProxyUtil.MAPPER.readTree(stored.body()).get("model").asText());
+    }
+
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void storedResponseOfGrantedCandidateReadBackBehindGlobalInterceptor() {
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        List<Integer> callbacks = new CopyOnWriteArrayList<>();
+        Response stored;
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (isDecide(request)) {
+                return answer(request);
+            }
+            if (!request.getPath().startsWith("/i1/")) {
+                return TestWebServer.createResponse(200, STORED_ANSWER, "content-type", "application/json");
+            }
+            // the global interceptor calls Core back for the same request
+            String path = request.getPath().substring("/i1".length());
+            String body = request.getBody().readUtf8();
+            Response callback = send(HttpMethod.valueOf(request.getMethod()), path, null, body.isEmpty() ? null : body,
+                    "api-key", request.getHeader("api-key"), "content-type", "application/json");
+            callbacks.add(callback.status());
+            return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
+        })) {
+            stored = createAndReadBack("r-grant", "proxyKey1");
+        }
+        verify(stored, 200);
+        assertEquals(List.of(200, 200), callbacks);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void backgroundResponseThroughTheChain() {
+        List<AnalyticsLogContext> rows = captureRows();
+        verdict.set("{\"candidates\": [\"hidden-alias\"]}");
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"front\",\"background\":true,\"input\":\"hi\"}",
+                    "api-key", "default-key", "content-type", "application/json"), 200);
+            // every pass's job ends through Core's own poll
+            awaitRows(rows, 4);
+        }
+        assertTrue(rows.stream().allMatch(row -> row.getResponseStatusCode() == 200),
+                () -> rows.stream().map(row -> row.getDeploymentName() + ":" + row.getResponseStatusCode()).toList().toString());
+        assertNotNull(row(rows, "hidden-model").getTokenUsage());
+        row(rows, "front");
+        row(rows, "hidden-alias");
+        assertEquals("r-hidden", routerRow(rows).getDeploymentName());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed() {
+        verdict.set("{\"candidates\": [\"hidden-int\"]}");
+        Response stored;
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            if (isDecide(request)) {
+                return answer(request);
+            }
+            if (request.getPath().startsWith("/i2/")) {
+                Response callback = send(HttpMethod.POST, request.getPath().substring("/i2".length()), null, request.getBody().readUtf8(),
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json");
+                return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
+            }
+            return TestWebServer.createResponse(200, STORED_ANSWER, "content-type", "application/json");
+        })) {
+            stored = createAndReadBack("r-grant", "proxyKey1");
+        }
+        verify(stored, 403);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void storedResponseOfCandidateNoLongerGranted() {
+        String router = "{\"baseUrl\": \"http://localhost:4848\", \"mode\": \"decision\", \"interfaces\": {\"openaiResponses\": {}}%s}";
+        String link = ", \"resourceDependencies\": [{\"kind\": \"dial.resourceLink\", \"linkId\": \"l1\","
+                + " \"target\": {\"url\": \"models/platform/hidden-model\"}, \"delegate\": true, \"access\": [\"read\"]}]";
+        verify(send(HttpMethod.PUT, "/v1/routers/platform/r-plt", null, router.formatted(link), "authorization", "admin"), 200);
+        verdict.set("{\"candidates\": [\"hidden-model\"]}");
+        try (TestWebServer server = upstreamAnswering(STORED_ANSWER, "application/json")) {
+            Response created = send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"r-plt\",\"store\":true,\"input\":\"hi\"}",
+                    "content-type", "application/json");
+            verify(created, 200);
+            verify(send(HttpMethod.PUT, "/v1/routers/platform/r-plt", null, router.formatted(""), "authorization", "admin"), 200);
+            String id = new JsonObject(created.body()).getString("id");
+            verify(send(HttpMethod.GET, "/openai/v1/responses/" + id, null, null), 403);
+        }
+    }
+
+    /** The status of the call {@code relay-app} makes to {@code callee} with its key, the caller having called {@code entry}. */
+    private int callThroughRelayApp(String entry, String callee) {
+        AtomicInteger status = new AtomicInteger();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/relay-app/chat/completions", request -> {
+                received.add(request);
+                status.set(send(HttpMethod.POST, "/openai/deployments/" + callee + "/chat/completions", null, CHAT_BODY,
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json").status());
+                return TestWebServer.createResponse(200, COMPLETION, "content-type", "application/json");
+            });
+            useUpTheLimitOfLimitedUser();
+            verify(sendChat(entry, "mixed-key"), 200);
+        }
+        return status.get();
+    }
+
+    private TestWebServer keepingTheModelKey(AtomicReference<ApiKeyData> modelKey) {
+        return new TestWebServer(4848, request -> {
+            received.add(request);
+            if (request.getPath().equals(HIDDEN_MODEL_PATH)) {
+                modelKey.set(readKey(request.getHeader("api-key")));
+            }
+            return answer(request);
+        });
     }
 
     private void assertDecidedAfterTheInterceptor(String path, String body, String callbackPath, String modelPath) {
@@ -1748,6 +2388,11 @@ class RouterDecisionApiTest extends ResourceBaseTest {
     private Response sendChat(String deployment) {
         return send(HttpMethod.POST, "/openai/deployments/" + deployment + "/chat/completions", null, CHAT_BODY,
                 "content-type", "application/json");
+    }
+
+    private Response sendChat(String deployment, String key) {
+        return send(HttpMethod.POST, "/openai/deployments/" + deployment + "/chat/completions", null, CHAT_BODY,
+                "api-key", key, "content-type", "application/json");
     }
 
     private Response sendMessages(String model) {

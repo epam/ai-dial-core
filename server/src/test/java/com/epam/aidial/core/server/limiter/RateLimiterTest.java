@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Pricing;
@@ -458,6 +459,44 @@ public class RateLimiterTest {
         assertNotNull(checkLimitFuture.result());
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, checkLimitFuture.result().status());
 
+    }
+
+    @Test
+    public void testLimit_GrantedDeploymentThatAdmitsNoneTakesTheEntryRoles() {
+        Config config = new Config();
+        Role limited = new Role();
+        Limit limit = new Limit();
+        limit.setDay(100);
+        limited.setLimits(Map.of("model", limit));
+        config.getRoles().put("limited-user", limited);
+        config.getRoles().put("default-user", new Role());
+        ProxyContext proxyContext = new ProxyContext(mockProxy(config), request, new ApiKeyData(),
+                new ExtractedClaims("sub", List.of("default-user", "limited-user"), "user-hash",
+                        ProxyUtil.MAPPER.createObjectNode(), null, null, null),
+                "trace-id", "span-id", "01");
+        Model model = new Model();
+        model.setName("model");
+        model.setUserRoles(Set.of());
+        proxyContext.setDeployment(model);
+        when(taskExecutor.submit(any(Callable.class))).thenAnswer(invocation -> {
+            Callable<?> callable = invocation.getArgument(0);
+            return Future.succeededFuture(callable.call());
+        });
+
+        // the rule as before leaves the caller no role: the default role's limits, as before
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // a granted deployment: the roles the entry deployment admits
+        proxyContext.setEntryLimitRoles(List.of("default-user", "limited-user"));
+        assertEquals(100, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        proxyContext.setEntryLimitRoles(List.of("default-user"));
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // an entry deployment that admits none of the caller's roles either: the default role's limits
+        proxyContext.setEntryLimitRoles(List.of());
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // a deployment that admits a role of the caller keeps its own rule
+        model.setUserRoles(Set.of("default-user"));
+        proxyContext.setEntryLimitRoles(List.of("limited-user"));
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
     }
 
     @Test
@@ -1609,9 +1648,12 @@ public class RateLimiterTest {
         assertEquals(1, count(shadow, "blob.list"));
         assertEquals(1, count(enforce, "listResources"));
         assertEquals(1, count(enforce, "blob.list"));
+        // a call that indicates no budget reads the caller's default budget record in shadow and enforce: one read,
+        // counted twice as the service calls its own overload
+        long defaultRead = 2;
         // shadow still reads the role cost record; enforce does not
-        assertEquals(count(off, "getResource"), count(shadow, "getResource"));
-        assertTrue(count(enforce, "getResource") < count(off, "getResource"), checks.toString());
+        assertEquals(count(off, "getResource") + defaultRead, count(shadow, "getResource"), checks.toString());
+        assertTrue(count(enforce, "getResource") - defaultRead < count(off, "getResource"), checks.toString());
         assertEquals(count(off, "computeResource"), count(enforce, "computeResource"));
         // the request counter, written without the lock, in every mode
         assertEquals(1, count(off, "computeResourceWithoutLock"), checks.toString());
@@ -1636,6 +1678,109 @@ public class RateLimiterTest {
         clearInvocations(resourceSpy, blobSpy);
         assertNull(limiter.readSpendCaps(twoBudgets).cause());
         assertEquals(Map.of(), countRoundTrips(resourceSpy, blobSpy));
+    }
+
+    /**
+     * The storage round trips of an API key's call (design "Effect per request" of api-key-budgets): none for budgets
+     * in off; one budget load before the call and one budget row after it for a bound key in shadow and enforce, and
+     * for an unbound key walked in shadow; the role cost record read in off and shadow, not in enforce.
+     */
+    @Test
+    public void testRoundTripsOfKeyCalls() {
+        stubInlineExecutor();
+        BlobStorage blobSpy = spy(blobStorage);
+        ResourceService resourceSpy = spy(new ResourceService(mock(TimerService.class), redissonClient, blobSpy,
+                new LockService(redissonClient, null), new ResourceService.Settings(64 * 1048576, 1048576, 60000, 120000, 4096, 300000, 256),
+                null));
+        ConfigStore configStore = mock(ConfigStore.class);
+        lenient().when(configStore.get()).thenReturn(new Config());
+        RateLimiter limiter = new RateLimiter(taskExecutor, resourceSpy, configStore, BlockingCallTracer.NOOP);
+
+        Map<String, Map<String, Long>> checks = new HashMap<>();
+        Map<String, Map<String, Long>> charges = new HashMap<>();
+        for (SpendingLimitMode mode : SpendingLimitMode.values()) {
+            measureKeyCall(limiter, resourceSpy, blobSpy, mode.toValue(), keyContext(mode, true, "bound-" + mode.toValue()), checks, charges);
+        }
+        measureKeyCall(limiter, resourceSpy, blobSpy, "unbound-shadow", keyContext(SpendingLimitMode.SHADOW, false, "unbound"), checks, charges);
+        // a JWT caller charged to one budget, for the same writes; counts include the service's calls to its own
+        // overloads, so runs are compared with each other rather than with 1
+        measureKeyCall(limiter, resourceSpy, blobSpy, "jwt-enforce",
+                userContext(budgetConfig(SpendingLimitMode.ENFORCE, "ORG/a"), List.of("role"), "jwt-user"), checks, charges);
+
+        Map<String, Long> off = checks.get("off");
+        // before the call: no budget load in off, one (a listing, so one blob list) otherwise; no default budget record
+        // is read for a key
+        assertEquals(0, count(off, "listResources") + count(off, "blob.list"), checks.toString());
+        for (String run : List.of("shadow", "enforce", "unbound-shadow")) {
+            assertEquals(1, count(checks.get(run), "listResources"), checks.toString());
+            assertEquals(1, count(checks.get(run), "blob.list"), checks.toString());
+        }
+        // the role cost record: read in off and shadow, not in enforce
+        assertEquals(count(off, "getResource"), count(checks.get("shadow"), "getResource"), checks.toString());
+        assertEquals(count(off, "getResource"), count(checks.get("unbound-shadow"), "getResource"), checks.toString());
+        assertTrue(count(checks.get("enforce"), "getResource") < count(off, "getResource"), checks.toString());
+        // after the call: the role counters in every run, and the one budget row besides them with budgets on, written
+        // as a JWT caller's is
+        long budgetCharge = count(charges.get("jwt-enforce"), "computeResource");
+        assertTrue(budgetCharge > count(charges.get("off"), "computeResource"), charges.toString());
+        for (String run : List.of("shadow", "enforce", "unbound-shadow")) {
+            assertEquals(count(charges.get("off"), "computeResourceWithoutLock"), count(charges.get(run), "computeResourceWithoutLock"),
+                    charges.toString());
+            assertEquals(budgetCharge, count(charges.get(run), "computeResource"), charges.toString());
+        }
+        // the budget load before the call matches a JWT caller's too
+        assertEquals(count(checks.get("jwt-enforce"), "listResources"), count(checks.get("enforce"), "listResources"), checks.toString());
+    }
+
+    private static void measureKeyCall(RateLimiter limiter, ResourceService resourceSpy, BlobStorage blobSpy, String run,
+                                       ProxyContext context, Map<String, Map<String, Long>> checks, Map<String, Map<String, Long>> charges) {
+        Model model = context.getConfig().getModels().get("model");
+        context.setDeployment(model);
+        clearInvocations(resourceSpy, blobSpy);
+        assertEquals(HttpStatus.OK, limiter.limit(context, model).result().status());
+        checks.put(run, countRoundTrips(resourceSpy, blobSpy));
+        clearInvocations(resourceSpy, blobSpy);
+        assertNull(limiter.increase(model, BucketBuilder.buildInitiatorBucket(context), pricedUsage(), null, null,
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null, context.getBudgetPayer()).cause());
+        charges.put(run, countRoundTrips(resourceSpy, blobSpy));
+    }
+
+    /**
+     * A call of the key {@code keys/platform/<name>} of project {@code ORG} and role {@code role}: bound to the global
+     * policy {@code key-policy} in {@code ORG}, or unbound, reached by the {@code roles} assignment {@code ORG/a}.
+     */
+    private ProxyContext keyContext(SpendingLimitMode mode, boolean isBound, String name) {
+        Config config = budgetConfig(mode, "ORG/a");
+        Key key = new Key();
+        key.setKey(name + "-secret");
+        key.setId("keys/platform/" + name);
+        key.setProject("ORG");
+        key.setRole("role");
+        Map<String, Policy> policies = new HashMap<>();
+        if (isBound) {
+            KeyBudget budget = new KeyBudget();
+            budget.setPolicy("key-policy");
+            budget.setCostObject("ORG");
+            key.setBudget(budget);
+            Policy policy = new Policy();
+            policy.setPriority(5);
+            policy.setKind(PolicyKind.BUDGET);
+            policy.setQuantity(PolicyQuantity.COST);
+            policy.setObject(PolicyObjectSet.all());
+            policy.setPer(List.of("subject"));
+            PolicyAmounts cost = new PolicyAmounts();
+            cost.setDay(new BigDecimal("1000"));
+            policy.setCost(cost);
+            policies.put("key-policy", policy);
+        }
+        config.setKeys(Map.of(key.getId(), key));
+        config.setCostObjectIndex(CostObjectIndex.build(policies, Map.of(), Map.of(), List.of(key)));
+        if (!isBound) {
+            config.setCostObjectIndex(budgetConfig(mode, "ORG/a").getCostObjectIndex());
+        }
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setOriginalKey(key);
+        return new ProxyContext(mockProxy(config), request, apiKeyData, null, "trace-id", "span-id", "01");
     }
 
     private static long count(Map<String, Long> calls, String name) {

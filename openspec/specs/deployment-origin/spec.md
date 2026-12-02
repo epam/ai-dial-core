@@ -233,7 +233,7 @@ hold for deployments-POST, `/openai/v1/chat/completions`, `/openai/v1/responses`
 
 #### Scenario: Chat completion handed to the plugin
 - **WHEN** application `app` declares `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`,
-  `plugins.p1` is of type `test-origin`, and a client sends `POST /openai/deployments/app/chat/completions?api-version=1`
+  `plugins.p1` is of id `test-origin`, and a client sends `POST /openai/deployments/app/chat/completions?api-version=1`
 - **THEN** the plugin receives `POST /openai/deployments/app/chat/completions?api-version=1` with the body Core would
   send, `X-DIAL-DEPLOYMENT-FEATURES`, and an `API-KEY` holding a per-request key, not the client's key
 
@@ -307,7 +307,7 @@ the response headers.
   answer of "Connect failure"
 
 #### Scenario: Provider that does not serve requests
-- **WHEN** the interface names `plugins.p2` of type `test-echo`, whose provider only validates settings
+- **WHEN** the interface names `plugins.p2` of id `test-echo`, whose provider only validates settings
 - **THEN** the client gets `502` with the same body
 
 #### Scenario: Plugin call fails
@@ -341,7 +341,7 @@ authenticated by the key of the request the plugin answers, and SHALL hand the p
 first, then the body as it arrives.
 
 #### Scenario: Call reaches a model
-- **WHEN** application `app` is served by plugin `p1` of type `test-origin`, a client sends a chat completion to
+- **WHEN** application `app` is served by plugin `p1` of id `test-origin`, a client sends a chat completion to
   `app` with `X-Test-Call: /openai/deployments/<model>/chat/completions`, and `<model>` is served by plugin `p2`
 - **THEN** `p2` receives `POST /openai/deployments/<model>/chat/completions` with the body `p1` passed, and the client
   gets `p2`'s answer
@@ -484,7 +484,7 @@ any origin plugin's are.
 #### Scenario: Messages request handed to the translator plugin
 - **WHEN** model `m` declares `baseUrl: http://adapter`, `interfaces.openaiChatCompletions: {}` and
   `interfaces.anthropicMessages: {"mode": "translator", "translator": {"out": "openaiChatCompletions", "baseUrl":
-  "dial-plugin://p1"}}`, `plugins.p1` is of type `test-origin`, and a client sends `POST /anthropic/v1/messages` with
+  "dial-plugin://p1"}}`, `plugins.p1` is of id `test-origin`, and a client sends `POST /anthropic/v1/messages` with
   `"model": "m"`
 - **THEN** the plugin receives `POST /anthropic/v1/messages` with an `API-KEY` holding a per-request key, and
   `http://adapter` receives no request until the plugin calls

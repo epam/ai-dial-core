@@ -3488,6 +3488,26 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/admin/plugin-providers:
+    get:
+      tags:
+      - Admin
+      summary: /v1/admin/plugin-providers
+      operationId: listPluginProviders
+      responses:
+        "200":
+          description: "The plugin providers loaded at start, ordered by id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPluginProviderItem"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/admin/system-export:
     post:
       tags:
@@ -15705,6 +15725,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/user/budgets:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets
+      operationId: getUserBudgets
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBudgets"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/user/budgets/default:
     get:
       tags:
@@ -17659,6 +17704,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Application
         name:
           type: string
         spec:
@@ -17704,6 +17751,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - CatalogSchema
         name:
           type: string
         spec:
@@ -17733,6 +17782,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Interceptor
         name:
           type: string
         spec:
@@ -17742,6 +17793,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Key
         name:
           type: string
         spec:
@@ -17790,6 +17843,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Model
         name:
           type: string
         spec:
@@ -17799,6 +17854,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Package
         name:
           type: string
         spec:
@@ -17808,6 +17865,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Plugin
         name:
           type: string
         spec:
@@ -17817,6 +17876,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - PolicyAssignment
         name:
           type: string
         spec:
@@ -17826,6 +17887,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Policy
         name:
           type: string
         spec:
@@ -17835,6 +17898,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Role
         name:
           type: string
         spec:
@@ -17844,6 +17909,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Route
         name:
           type: string
         spec:
@@ -17853,6 +17920,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Router
         name:
           type: string
         spec:
@@ -17862,6 +17931,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Schema
         name:
           type: string
         spec:
@@ -17871,6 +17942,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Settings
         name:
           type: string
         spec:
@@ -17880,6 +17953,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - ToolSet
         name:
           type: string
         spec:
@@ -17889,6 +17964,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Translator
         name:
           type: string
         spec:
@@ -18235,6 +18312,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - application
         owner:
           type: string
         reference:
@@ -18363,6 +18442,16 @@ components:
           type: string
         object:
           $ref: "#/components/schemas/PolicyObjectSet"
+        per:
+          type: array
+          items:
+            type: string
+        slice:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
     CacheBreakpoint:
       type: object
       properties:
@@ -18387,6 +18476,10 @@ components:
           type: array
           items:
             type: string
+        moderation:
+          type: boolean
+        transcription:
+          type: boolean
     CatalogSchema:
       required:
       - $id
@@ -19384,10 +19477,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -20177,10 +20272,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -20451,6 +20548,18 @@ components:
             type: string
         secured:
           type: boolean
+        budget:
+          $ref: "#/components/schemas/KeyBudget"
+        id:
+          type: string
+          writeOnly: true
+    KeyBudget:
+      type: object
+      properties:
+        costObject:
+          type: string
+        policy:
+          type: string
     Limit:
       type: object
       properties:
@@ -20560,6 +20669,10 @@ components:
       enum:
       - ME
       - OTHERS
+    ListPluginProviderItem:
+      type: array
+      items:
+        $ref: "#/components/schemas/PluginProviderItem"
     ListPublication:
       type: array
       items:
@@ -20876,6 +20989,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - model
         owner:
           type: string
         pricing:
@@ -20911,6 +21026,8 @@ components:
       - CHAT
       - COMPLETION
       - EMBEDDING
+      - MODERATION
+      - TRANSCRIPTION
     MoveResourcesRequest:
       type: object
       properties:
@@ -21100,7 +21217,24 @@ components:
       properties:
         settings:
           $ref: "#/components/schemas/ObjectNode"
-        type:
+        pluginId:
+          type: string
+    PluginProviderItem:
+      type: object
+      properties:
+        description:
+          type: string
+        directory:
+          type: string
+        id:
+          type: string
+        settingsSchema:
+          $ref: "#/components/schemas/ObjectNode"
+        targets:
+          type: array
+          items:
+            type: string
+        version:
           type: string
     Policy:
       type: object
@@ -21165,10 +21299,15 @@ components:
             $ref: "#/components/schemas/PolicySubjectRule"
         ticket:
           type: string
+        attachedTo:
+          type: string
+        displayName:
+          type: string
     PolicyKind:
       type: string
       enum:
       - budget
+      - cap
     PolicyObjectSet:
       type: object
       oneOf:
@@ -21258,9 +21397,13 @@ components:
       type: object
       properties:
         ifFalse:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         ifTrue:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         rate:
           type: string
         test:
@@ -21511,6 +21654,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -21548,14 +21693,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MetadataBase"
+          nullable: true
         name:
           type: string
+          nullable: true
         nextToken:
           type: string
         nodeType:
-          $ref: "#/components/schemas/NodeType"
+          type: string
+          enum:
+          - FOLDER
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21585,10 +21735,14 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
-          $ref: "#/components/schemas/NodeType"
+          type: string
+          enum:
+          - ITEM
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21968,6 +22122,10 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
     RouterData:
       type: object
       properties:
@@ -22018,6 +22176,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - router
         owner:
           type: string
         reference:
@@ -22169,6 +22329,10 @@ components:
           type: string
         mode:
           $ref: "#/components/schemas/SpendingLimitMode"
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
     SubjectAny-1:
       type: object
     SubjectAny-2:
@@ -22463,6 +22627,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - toolset
         owner:
           type: string
         reference:
@@ -22523,15 +22689,12 @@ components:
           $ref: "#/components/schemas/InterfaceType"
         out:
           $ref: "#/components/schemas/InterfaceType"
+      required:
+      - out
     TranslatorRef:
-      type: object
-      properties:
-        definition:
-          $ref: "#/components/schemas/Translator"
-        name:
-          type: string
-        inline:
-          $ref: "#/components/schemas/Translator"
+      oneOf:
+      - type: string
+      - $ref: "#/components/schemas/Translator"
     TruncatePromptError:
       required:
       - error
@@ -22639,6 +22802,85 @@ components:
         secretExtraData:
           type: string
           writeOnly: true
+    UserBudgets:
+      type: object
+      properties:
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
+        budgets:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsBudget"
+        defaultBudget:
+          type: string
+    UserBudgetsBudget:
+      type: object
+      properties:
+        budget:
+          type: string
+        caps:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsCap"
+        costObject:
+          type: string
+        default:
+          type: boolean
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsCap:
+      type: object
+      properties:
+        attached:
+          type: boolean
+        cap:
+          type: string
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsSlice:
+      type: object
+      properties:
+        slice:
+          type: string
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsWindows:
+      type: object
+      properties:
+        day:
+          $ref: "#/components/schemas/CostItemLimitStats"
+        month:
+          $ref: "#/components/schemas/CostItemLimitStats"
     UserInfoResponse:
       type: object
       properties:
