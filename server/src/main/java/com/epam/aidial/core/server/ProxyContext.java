@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AnalyticsConfig;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -94,6 +95,17 @@ public class ProxyContext {
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
     private String claimCostObject;
+    // the root request's X-DIAL-BUDGET, <costObject>/<id>, checked; null when it indicates none
+    private String budgetIndication;
+    // the cost object the root request's headers named where the identity provider has no costObjectPath: the
+    // indicated budget's, else X-DIAL-COST-OBJECT; null when they name none or the default
+    private String headerCostObject;
+    /**
+     * The id of the API key that started the chain: the root key's own on a root call, the one the per-request key
+     * carries on a later call; null for a JWT chain and for a key without an id.
+     */
+    @Setter(AccessLevel.NONE)
+    private String keyId;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -129,7 +141,10 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
-    // read from the log layout, which AsyncTaskExecutor may run on a virtual thread sharing this Vert.x context
+    // set once the job record of a streamed background request is being saved: from then on its poller writes the terminal row
+    private boolean backgroundJobRecorded;
+    // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread
+    // sharing this Vert.x context
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
     // the merged chat completions body, or the terminal Responses frame - whichever surface streamed
     private String assembledStreamingResponse;
@@ -141,6 +156,12 @@ public class ProxyContext {
      * current span, the alias pass's, which an origin plugin's call does not.
      */
     private boolean aliasTargetPass;
+    /**
+     * The alias whose target pass this request is, named by the per-request key and found when the deployment is looked
+     * up to be called ({@code DeploymentService.findCallableDeployment}); the rate limits of the target come from the
+     * roles it admits.
+     */
+    private Alias callingAlias;
     // the tree the chain serialised into requestBody, kept for the plugin of an embedded interface until it is called
     private ObjectNode requestTree;
     // the hosts of the in-process calls this pass's plugin makes, one per attempt
@@ -178,12 +199,16 @@ public class ProxyContext {
         this.key = apiKeyData.getOriginalKey();
         if (apiKeyData.getPerRequestKey() != null) {
             initExtractedClaims(apiKeyData.getExtractedClaims(), apiKeyData.getOriginalKey());
+            this.budgetIndication = apiKeyData.getBudgetIndication();
+            this.headerCostObject = apiKeyData.getHeaderCostObject();
+            this.keyId = apiKeyData.getKeyId();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
+            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;
@@ -285,8 +310,8 @@ public class ProxyContext {
     }
 
     /**
-     * The cost object the root caller's calls are charged to: the token's claim, the API key's project, or
-     * {@code spendingLimits.defaultCostObject} of the current config.
+     * The cost object the root caller's calls are charged to: the cost object the root request's budget headers named,
+     * the token's claim, the API key's project, or {@code spendingLimits.defaultCostObject} of the current config.
      */
     public String getCostObject() {
         return resolveCostObject().id();
@@ -297,7 +322,7 @@ public class ProxyContext {
     }
 
     private CostObject resolveCostObject() {
-        return CostObject.resolve(claimCostObject, key, () -> getConfig().getSpendingLimits());
+        return CostObject.resolve(headerCostObject, claimCostObject, key, () -> getConfig().getSpendingLimits());
     }
 
     /**

@@ -16,8 +16,9 @@ These are static settings, so they are read once at startup: changing them needs
 
 ## tracing
 
-* `genAiSpanAttributes`: Defaults to `true`. When `true`, Core adds `gen_ai.*` and `dial.*`
-  attributes to the request span and to OTel log records. See [Attributes](#attributes).
+* `genAiSpanAttributes`: Defaults to `true`. When `true`, Core adds the `gen_ai.*` and `dial.*`
+  [attributes](#attributes) to the request span and to every log line of the request. The other
+  [request attributes on log lines](#request-attributes-on-log-lines), `dial.route.*` included, do not depend on it.
 * `responseTraceHeaders`: Defaults to `true`. When `true`, every response carries the W3C
   `traceparent` of Core's own root span, plus `X-DIAL-TRACE-ID` and `X-DIAL-SPAN-ID` for existing
   consumers. All three are listed in `Access-Control-Expose-Headers`, so a browser client can read
@@ -97,13 +98,31 @@ Which request attributes apply depends on the API surface: `stop_sequences`, `ch
 `frequency_penalty`, `presence_penalty` and `seed` come from Chat Completions,
 `previous_response.id` from Responses, `encoding_formats` from Embeddings.
 
+## Request attributes on log lines
+
+Core writes each log line twice: as console JSON on stdout, and as an OTLP log record when a logs exporter is set
+(`OTEL_LOGS_EXPORTER`, `none` by default). Every line written while a request is served carries the same request
+attributes on both:
+
+* `user.project`, `user.cost_object`, `user.cost_object.source`, `user.id`
+* `request.method`, `request.uri`
+* `response.status`, `response.status.code`, once the response has ended
+* `dial.route.name`, `dial.route.type` (see [Route on log lines and analytics](#route-on-log-lines-and-analytics))
+* the `gen_ai.*` and `dial.*` [attributes](#attributes) collected for the request so far, `gen_ai.conversation.id`
+  included, so a log index can find every line of a session
+
+An unknown `user.project`, `user.cost_object` or `user.id` is written as `null` in the console JSON and left out of
+the OTLP record; the other attributes are left out of both while they do not apply. The OTLP record keeps the
+JSON types of the console line (numbers as numbers, lists as lists); the request span holds the request attributes
+as text. An origin plugin's key-value fields go to the console JSON only.
+
 ## Route on log lines and analytics
 
 A request served by a global route or by an application route records which route handled it:
 
 | Where                                           | Fields                                      |
 |-------------------------------------------------|---------------------------------------------|
-| Request span and console JSON log lines         | `dial.route.name`, `dial.route.type`        |
+| Request span and log lines (console and OTLP)   | `dial.route.name`, `dial.route.type`        |
 | Analytics log entry (flat fields)               | `route_name`, `route_type`                  |
 
 `dial.route.type` and `route_type` are `global` (a route from `routes`) or `application` (a route from
@@ -111,6 +130,82 @@ A request served by a global route or by an application route records which rout
 
 The route is published regardless of `genAiSpanAttributes`. Metric labels, `http.route` and trace/span ids
 are unchanged.
+
+## Error rows in the analytics log
+
+Core writes an analytics row when it relays an answer. With `analytics.collectFailedRequests` (env `aidial.analytics.collectFailedRequests`,
+default `true`) it also writes one row for each failure it logs at WARN:
+
+- **An error answer Core gives itself** (`Responding with error`): no upstream left, an origin it cannot reach, its own
+  rate limit, a refusal such as `403`, `404` or `415`, or a body it cannot parse (`400` on `/openai/deployments/...`,
+  `422` on the other surfaces). This covers the LLM interfaces, applications, a deployment's feature calls (tokenize,
+  truncate, rate), the MCP proxy and routes.
+- **A stream that breaks after its headers** (`Can't send response to client`) on the LLM interfaces: the origin closes
+  the connection, or an application's relay breaks or its client leaves.
+
+With `false`, Core writes no error rows.
+
+An error row has the usual fields and no new ones:
+
+| Field                          | In an error row                                                                                     |
+|--------------------------------|-----------------------------------------------------------------------------------------------------|
+| `response.status`              | What the client got. With no upstream left, Core answers `503` if every upstream of the model is at `429`, and `502` otherwise. A broken stream keeps the `200` Core had set. |
+| `token_usage`                  | Absent. A broken Messages stream keeps the usage of the events already relayed; it is not priced or charged. |
+| `request.body`                 | Kept only for a `400`, `422` or `500`, the answers the body may have caused, and never for a spending-limit refusal. A broken stream keeps it. |
+| `response.body`                | Empty or absent: the text of Core's answer is in the WARN line.                                     |
+| `deployment`, `execution_path` | Absent when Core answered before it resolved the deployment or created the per-request key, as for an unknown deployment. |
+| `root_deployment`              | Absent with `deployment` on a client's own call; an application's call keeps the application.       |
+
+So a broken stream looks like a delivered answer except that it has no tokens.
+
+These still write no row: `401` and `413` (not logged at WARN), the call to an interceptor, a router in decision mode
+that fails before it decides or picks a deployment that does not exist, a stream that breaks on a feature call, MCP or
+a route, WebSocket, a background Responses job once it is recorded (the job writes its row when it ends), and a request
+that is not a POST. An origin's error that Core relays keeps the one row it always had.
+
+A consumer that counts requests from the rows now counts the failed ones too. During an outage that is one row per
+request. Refusals carry no bodies, and `analytics.maxPendingBodyHeapPercent` (10% of the heap by default) bounds the
+bodies waiting to be written.
+
+## Upstream in analytics
+
+The analytics log entry names the model upstream Core chose for the request in its `response` object:
+
+| Field          | Value                                                                                          |
+|----------------|------------------------------------------------------------------------------------------------|
+| `upstream_uri` | The upstream's `endpoint`; omitted when the upstream has none                                  |
+| `upstream_id`  | The upstream's `id`; written only for an entry of a model's `upstreams` with a non-blank `id`  |
+
+A deployment without `upstreams`, a router in `proxy` mode included, writes `upstream_uri` (its serving endpoint) and
+no `upstream_id`. The router's own entry of a decided request and a `rate`, `tokenize`, `truncate_prompt` or
+`configuration` call carry neither field; a Messages `count_tokens` call names its upstream as a generation call does. Give each upstream an `id` when a model's
+upstreams have no `endpoint`, or differ only in `extraData`, so their entries can be told apart.
+
+A request for an interface the model serves in `translator` mode names the upstream Core chose for it, although the
+translator, not that upstream, answers it. The translator calls Core back, and the entry of that call back names the
+upstream that answered: it is the child entry, whose `trace.core_parent_span_id` is the translator pass's
+`trace.core_span_id`. Count that one when counting requests per upstream, and leave out an entry whose
+`trace.core_span_id` is the `trace.core_parent_span_id` of an entry with the same `deployment`.
+
+This field puts the upstream id in the analytics log only; spans do not carry it.
+
+## Root deployment in analytics
+
+Every analytics log entry of a request carries `root_deployment`, after `deployment` and `parent_deployment` and
+before `execution_path`: the deployment or route the client called. To show cost under what the user
+called, an alias, a router, an application or a model, sum `token_usage.deployment_price` over the entries with one
+`root_deployment`. Do not sum `token_usage.price`: an alias, router or application entry already includes the calls
+below it, so that sum counts a model call more than once.
+
+- Every entry of one request has the same value: an alias's target, a router's choice, an application's calls, an
+  interceptor's own calls and the calls below them, and a background Responses job's entry when the job ends.
+- Interceptors never count as the root, global ones included.
+- A config route the client called is the root of its entries. An application's route has the application as its root.
+- An entry has none when Core answered the client's own call before it resolved the deployment, as for an unknown
+  deployment or a role or consent refusal (the entry has no `deployment` then either), and when the call's per-request
+  key was minted by a Core version without the field.
+
+DIAL Core carries the value down the chain on the per-request key and in the background job record.
 
 ## Storage and rate-limit spans
 
@@ -150,7 +245,7 @@ These metrics show where Core waits rather than works. The timers have buckets f
 Locks and async tasks each have queue-size gauges and timers for the wait and the work; the event loops have a
 queue-size gauge only. The event-loop gauges are only registered when a Prometheus or OTLP registry is enabled. The
 analytics log writer has a gauge of the bodies its queue holds and a counter of rows written without them; the counter
-stays at 0 unless `analytics.maxPendingBodyHeapPercent` is set.
+stays at 0 while `analytics.maxPendingBodyHeapPercent` is 0 or below.
 
 | Metric                                | Type  | Measures                                                                                                       |
 |---------------------------------------|-------|----------------------------------------------------------------------------------------------------------------|

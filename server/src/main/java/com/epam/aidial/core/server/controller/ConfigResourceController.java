@@ -15,6 +15,8 @@ import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.CostObjectIndex;
+import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsService;
@@ -85,6 +87,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
 
@@ -102,6 +105,7 @@ import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_
 public class ConfigResourceController implements Controller {
 
     private static final String SETTINGS_SINGLETON_NAME = "global";
+    private static final String COPY_COUNTERS_PARAM = "copyCounters";
     private static final String ALLOW_HEADER = "GET, PUT, DELETE";
 
     private final ProxyContext context;
@@ -1726,6 +1730,10 @@ public class ConfigResourceController implements Controller {
                 // layer doesn't re-validate against a stale snapshot.
                 ResourceItemMetadata existing = resourceService.getResourceMetadata(descriptor);
                 etag.validate(existing == null ? null : existing.getEtag());
+                String enforceBlocker = mergedConfigStore.findEnforceBlocker(settings);
+                if (enforceBlocker != null) {
+                    throw new HttpException(HttpStatus.CONFLICT, enforceBlocker);
+                }
                 ResourceItemMetadata meta = resourceService.putResource(
                         descriptor, blobBody, EtagHeader.ANY, author, false);
                 mergedConfigStore.applySettingsWrite(settings);
@@ -2111,6 +2119,9 @@ public class ConfigResourceController implements Controller {
                     if (spec.isKey()) {
                         keyEntity = (Key) entity;
                         validateKeyForApiWrite(keyEntity);
+                        rejectForeignKeyId(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        Policy boundPolicy = rejectInvalidBinding(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        rejectInvalidCounterCopy(boundPolicy);
                         rejectDuplicateKeySecret(keyEntity, oldSecret, requestNode, descriptor);
                     }
                     if (spec.hasEncryptedFields()) {
@@ -2144,8 +2155,11 @@ public class ConfigResourceController implements Controller {
                 String mapKey = putEventMetadata != null
                         ? putEventMetadata.get("$id")
                         : MergedConfigStore.resolveMapKeyFor(descriptor);
-                mergedConfigStore.applyEntityWrite(writeType, mapKey,
+                Config written = mergedConfigStore.applyEntityWrite(writeType, mapKey,
                         entity != null ? entity : requestNode);
+                if (keyEntity != null && isCounterCopyRequested()) {
+                    copyKeyCounters(keyEntity, written);
+                }
                 return meta;
             }));
         }).onSuccess(meta -> context.putHeader(HttpHeaders.ETAG, meta.getEtag())
@@ -2320,6 +2334,67 @@ public class ConfigResourceController implements Controller {
         }
     }
 
+    /**
+     * A body naming another id gets 400; an id a file key declares gets 409. The secret compared with the file key's
+     * is the plaintext one: a create carries it, and an update of an existing blob key never meets a file key holding
+     * its id, since the rebuild gave that id to the blob key.
+     */
+    private void rejectForeignKeyId(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBodyId(canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        Config snapshot = mergedConfigStore.get();
+        error = snapshot == null ? null : KeyValidator.validateIdNotHeldByFileKey(snapshot, canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.CONFLICT, error);
+        }
+    }
+
+    /**
+     * A malformed binding, or none while spending limits are on, gets 400; one naming a policy that cannot be bound
+     * gets 422.
+     */
+    @Nullable
+    private Policy rejectInvalidBinding(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBudgetShape(keyEntity.getBudget());
+        if (error == null) {
+            error = KeyValidator.validateBudgetRequired(keyEntity, mergedConfigStore.get().getSpendingLimits().getMode());
+        }
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        return keyEntity.getBudget() == null ? null : new PolicyService(resourceService).checkBinding(canonicalId, keyEntity.getBudget());
+    }
+
+    private boolean isCounterCopyRequested() {
+        return "true".equals(context.getRequest().getParam(COPY_COUNTERS_PARAM));
+    }
+
+    /**
+     * The counter copy needs a binding, and a budget kept per user or as a pool: a role cost record knows the model of
+     * each charge, not the matched object.
+     */
+    private void rejectInvalidCounterCopy(@Nullable Policy boundPolicy) {
+        if (!isCounterCopyRequested()) {
+            return;
+        }
+        if (boundPolicy == null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget on the key");
+        }
+        if (boundPolicy.getPer() != null && boundPolicy.getPer().contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget kept per user or as a pool, not per object");
+        }
+    }
+
+    private void copyKeyCounters(Key keyEntity, Config written) {
+        String instanceId = CostObjectIndex.resolveKeyInstanceId(keyEntity);
+        written.getCostObjectIndex().getInstances(keyEntity.getBudget().getCostObject()).stream()
+                .filter(instance -> instance.id().equals(instanceId))
+                .findFirst()
+                .ifPresent(instance -> context.getProxy().getRateLimiter().copyKeyCostsToBudget(keyEntity, instance, written));
+    }
+
     private static ApiKeyData apiKeyData(Key key) {
         ApiKeyData data = new ApiKeyData();
         data.setOriginalKey(key);
@@ -2441,10 +2516,10 @@ public class ConfigResourceController implements Controller {
     }
 
     /**
-     * Check for plugin writes against the provider of the plugin type, the one the rebuild makes
+     * Check for plugin writes against the provider the plugin id names, the one the rebuild makes
      * ({@link ConfigPostProcessor#validatePlugin}). Settings the provider rejects are refused whatever the mode; an
-     * unknown type only in strict mode, the allowance {@link #checkModel} makes for a dangling interceptor, so a
-     * declaration can be written before the jar of its type is rolled out.
+     * unknown id only in strict mode, the allowance {@link #checkModel} makes for a dangling interceptor, so a
+     * declaration can be written before the jar of its provider is rolled out.
      */
     private void checkPlugin(Plugin entity) {
         List<ValidationWarning> warnings = new ArrayList<>();
@@ -2602,6 +2677,11 @@ public class ConfigResourceController implements Controller {
             node.setAll(payload);
         }
         ResourceTypes type = resourceType();
+        if (type == ResourceTypes.PLUGIN && node.has("type") && !node.has("pluginId")) {
+            // The deprecated alias, as Plugin binds it: Core shows pluginId only. A body with both did not bind and is
+            // shown as stored
+            node.set("pluginId", node.remove("type"));
+        }
         if (type == ResourceTypes.TOOL_SET) {
             redactAuthSettingsSecrets(node, false);
         } else if (type == ResourceTypes.APPLICATION) {

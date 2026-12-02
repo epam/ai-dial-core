@@ -35,6 +35,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static com.google.common.collect.MoreCollectors.onlyElement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -371,6 +374,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("r3", router.getDecision().router());
         assertEquals("openaiResponses", router.getDecision().api());
         assertEquals("gpt-4", router.getDecision().deployment());
+        // analytics-log "Root deployment in the analytics row", scenario "Decided background job"
+        assertEquals("r3", row.getRootDeployment());
+        assertEquals("r3", router.getRootDeployment());
     }
 
     @Test
@@ -1230,6 +1236,97 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("private-model", "m-int"), decision.candidates());
         assertEquals("m-int", decision.deployment());
         assertEquals(List.of(new RouterDecision.Attempt("private-model", 403, "forbidden")), decision.attempts());
+        // analytics-log "Root deployment in the analytics row", scenario "Decided request behind an interceptor"
+        assertEquals("r1", row.getRootDeployment());
+        assertEquals("r1", routerRow(rows).getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Deployment with its own interceptor"
+    @Test
+    @DialConfigLocation(CONFIG)
+    void rootOfDeploymentWithItsOwnInterceptor() {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i2/chat/completions", this::passOn);
+            verify(sendChat("m-int"), 200, COMPLETION);
+        }
+        AnalyticsLogContext row = awaitRows(rows, 1).getFirst();
+        assertEquals(List.of("i2", "m-int"), row.getExecutionPath());
+        assertEquals("m-int", row.getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Global interceptor"; app-to-model-accounting
+    // "Root deployment in the key", scenario "Interceptor key"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfCallBehindGlobalInterceptor() {
+        List<AnalyticsLogContext> rows = captureRows();
+        AtomicReference<ApiKeyData> interceptorKey = new AtomicReference<>();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> {
+                interceptorKey.set(readKey(request.getHeader("api-key")));
+                return passOn(request);
+            });
+            verify(sendChat("gpt-4"), 200);
+        }
+        assertEquals("gpt-4", interceptorKey.get().getRootDeployment());
+        AnalyticsLogContext row = awaitRows(rows, 1).getFirst();
+        assertEquals(List.of("i1", "gpt-4"), row.getExecutionPath());
+        assertEquals("gpt-4", row.getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Interceptor calling another model"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfInterceptorsOwnCall() {
+        List<AnalyticsLogContext> rows = captureRows();
+        AtomicInteger guardStatus = new AtomicInteger();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> {
+                // the global interceptor also wraps its own call, which it passes on at once
+                if ("gpt-4".equals(request.getHeader(DEPLOYMENT_ID))) {
+                    guardStatus.set(send(HttpMethod.POST, "/openai/deployments/guard/chat/completions", null, CHAT_BODY,
+                            "api-key", request.getHeader("api-key"), "content-type", "application/json").status());
+                }
+                return passOn(request);
+            });
+            verify(sendChat("gpt-4"), 200);
+        }
+        assertEquals(200, guardStatus.get());
+        awaitRows(rows, 2);
+        AnalyticsLogContext guard = row(rows, "guard");
+        assertEquals(List.of("i1", "i1", "guard"), guard.getExecutionPath());
+        assertEquals("i1", guard.getParentDeployment());
+        assertEquals("gpt-4", guard.getRootDeployment());
+        assertEquals("gpt-4", row(rows, "gpt-4").getRootDeployment());
+    }
+
+    // analytics-log "Root deployment in the analytics row", scenario "Router in decision mode behind an alias"
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void rootOfAliasOverRouterOverAlias() {
+        verdict.set("{\"candidates\": [\"alias-gpt\"]}");
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", this::passOn);
+            verify(sendChat("strong"), 200);
+        }
+        awaitRows(rows, 4);
+        // one row per deployment of the chain, the router row included; a second row for one of them fails toMap, and a
+        // row without a root shows as "none" in the diff
+        Map<String, String> roots = rows.stream().collect(Collectors.toMap(AnalyticsLogContext::getDeploymentName,
+                row -> Objects.toString(row.getRootDeployment(), "none")));
+        assertEquals(Map.of("strong", "strong", "r-tier", "strong", "alias-gpt", "strong", "gpt-4", "strong"), roots);
+    }
+
+    /**
+     * An interceptor that hands the request on to the next one in its chain, or to the deployment.
+     */
+    private MockResponse passOn(RecordedRequest request) {
+        received.add(request);
+        Response callback = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,
+                request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "content-type", "application/json");
+        return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
     }
 
     @Test
@@ -1716,8 +1813,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         }
         // the decision runs behind the interceptor, whose name is last in the path; the answer still names the alias
         assertEquals("strong", ProxyUtil.MAPPER.readTree(response.body()).get("model").asText());
-        // the alias lends the router to its pass and the interceptor in front of it, not to the deployment it chose
-        assertNull(modelKey.get().getLentDeployment());
+        // the alias grants the router to its pass and the interceptor in front of it, not to the deployment it chose
+        assertTrue(modelKey.get().getPerRequestSharedResources().isEmpty(), modelKey.get().getPerRequestSharedResources().toString());
+        assertNull(modelKey.get().getAliasName());
     }
 
     @Test

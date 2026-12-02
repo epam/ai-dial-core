@@ -24,6 +24,11 @@
       "type": "chat",
       "baseUrl": "http://localhost:4848",
       "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+    },
+    "guard": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}}
     }
   },
   "aliases": {

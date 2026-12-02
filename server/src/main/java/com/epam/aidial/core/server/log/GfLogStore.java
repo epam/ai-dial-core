@@ -104,6 +104,11 @@ public class GfLogStore implements LogStore {
     }
 
     @Override
+    public boolean isErrorRowsEnabled() {
+        return settings.collectFailedRequests();
+    }
+
+    @Override
     public void save(AnalyticsLogContext logContext) {
         if (!LOGGER.isInfoEnabled() || !"POST".equals(logContext.getRequestMethod())) {
             return;
@@ -295,6 +300,12 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
         }
 
+        if (logContext.getRootDeployment() != null) {
+            append(entry, ",\"root_deployment\":\"", false);
+            append(entry, logContext.getRootDeployment(), true);
+            append(entry, "\"", false);
+        }
+
         List<String> executionPath = logContext.getExecutionPath();
         if (executionPath != null) {
             append(entry, ",\"execution_path\":", false);
@@ -357,6 +368,11 @@ public class GfLogStore implements LogStore {
         if (logContext.getUpstreamEndpoint() != null) {
             append(entry, "\",\"upstream_uri\":\"", false);
             append(entry, logContext.getUpstreamEndpoint(), true);
+        }
+
+        if (logContext.getUpstreamId() != null) {
+            append(entry, "\",\"upstream_id\":\"", false);
+            append(entry, logContext.getUpstreamId(), true);
         }
 
         if (withBodies) {

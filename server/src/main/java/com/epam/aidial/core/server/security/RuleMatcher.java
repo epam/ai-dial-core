@@ -76,7 +76,7 @@ public class RuleMatcher {
         return subject.stream().map(RuleMatcher::toRule).toList();
     }
 
-    private Rule toRule(PolicySubjectRule subjectRule) {
+    public Rule toRule(PolicySubjectRule subjectRule) {
         Rule rule = new Rule();
         rule.setSource(subjectRule.getSource());
         rule.setFunction(Rule.Function.valueOf(subjectRule.getFunction().name()));

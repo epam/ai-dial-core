@@ -26,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EffectiveBudgetsTest {
@@ -296,6 +298,66 @@ class EffectiveBudgetsTest {
         assertTrue(EffectiveBudgets.resolveInCostObject(index, "projZ", user("alice"), NOW).isEmpty());
     }
 
+    @Test
+    void testKeyCallerIsReachedByKeyRules() {
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/edu-app"), false);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.CONTAIN, "imf"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.REGEX, "keys/platform/imf-.*"), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.TRUE), true);
+        assertKeyMatched(rule("key", PolicySubjectRule.Function.FALSE), false);
+    }
+
+    @Test
+    void testKeyCallerIsReachedByItsRoles() {
+        assertKeyMatched(rule("roles", PolicySubjectRule.Function.CONTAIN, "imf-apps"), true);
+        assertKeyMatched(rule("roles", PolicySubjectRule.Function.EQUAL, "staff"), false);
+    }
+
+    @Test
+    void testKeyCallerIsNotReachedByClaimRules() {
+        assertKeyMatched(rule("sub", PolicySubjectRule.Function.TRUE), false);
+        assertKeyMatched(rule("email", PolicySubjectRule.Function.TRUE), false);
+        assertKeyMatched(rule("project", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"), false);
+    }
+
+    @Test
+    void testJwtCallerIsNotReachedByKeyRules() {
+        ObjectNode claims = ProxyUtil.MAPPER.createObjectNode().put("sub", "alice").put("key", "keys/platform/imf-app");
+        ExtractedClaims alice = new ExtractedClaims("alice", List.of("staff"), "hash", claims, COST_OBJECT, "alice", null);
+        Map<String, Policy> policies = Map.of("p", policy(1, PolicyObjectSet.all()));
+
+        for (PolicySubjectRule keyRule : List.of(rule("key", PolicySubjectRule.Function.EQUAL, "keys/platform/imf-app"),
+                rule("key", PolicySubjectRule.Function.TRUE))) {
+            Map<String, PolicyAssignment> assignments = Map.of("projA/g1", assignment("p", null, List.of(keyRule)));
+            assertTrue(resolve(policies, assignments, alice, "gpt").isEmpty(), keyRule.toString());
+        }
+    }
+
+    @Test
+    void testKeyCallerFindsItsHeldBudget() {
+        Map<String, Policy> policies = Map.of("p", costPolicy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/key:imf-app", assignment("p", null, equal("key", "keys/platform/imf-app")));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertEquals("projA/key:imf-app", EffectiveBudgets.findHeldByCaller(index, COST_OBJECT, "projA/key:imf-app", imfKey(), NOW, true).id());
+        assertNull(EffectiveBudgets.findHeldByCaller(index, COST_OBJECT, "projA/key:imf-app",
+                BudgetCaller.ofKey("keys/platform/edu-app", List.of()), NOW, true));
+    }
+
+    private void assertKeyMatched(PolicySubjectRule rule, boolean expected) {
+        Map<String, Policy> policies = Map.of("p", policy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of("projA/g1", assignment("p", null, List.of(rule)));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertEquals(expected, !EffectiveBudgets.resolveForCaller(index, COST_OBJECT, imfKey(), List.of("gpt"), NOW, true).isEmpty(), rule.toString());
+    }
+
+    private static BudgetCaller imfKey() {
+        return BudgetCaller.ofKey("keys/platform/imf-app", List.of("imf-apps"));
+    }
+
     private void assertMatched(PolicySubjectRule rule, boolean expected) {
         assertMatchedAny(List.of(rule), expected);
     }
@@ -392,6 +454,81 @@ class EffectiveBudgetsTest {
         return (System.nanoTime() - start) / measured;
     }
 
+    @Test
+    void testHeldBudgetIsFoundWhateverItCovers() {
+        Policy claude = costPolicy(1, PolicyObjectSet.of(List.of("claude")));
+        CostObjectIndex index = CostObjectIndex.build(Map.of("p", claude), Map.of("projA/t1", assignment("p", null, equal("sub", "alice"))), Map.of());
+
+        BudgetInstance held = EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/t1", user("alice"), NOW, true);
+
+        assertEquals("projA/t1", held.id());
+        assertFalse(EffectiveBudgets.isCovered(held, List.of("gpt")));
+        assertTrue(EffectiveBudgets.isCovered(held, List.of("claude")));
+    }
+
+    @Test
+    void testBudgetNotHeld() {
+        Map<String, Policy> policies = Map.of("p", costPolicy(1, PolicyObjectSet.all()), "tokens", policy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/bob", assignment("p", null, equal("sub", "bob")),
+                "projA/old", assignment("p", "2026-11-01T00:00:00Z", anyone()),
+                "projA/tok", assignment("tokens", null, anyone()));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/bob", user("alice"), NOW, true));
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/old", user("alice"), NOW, true));
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/tok", user("alice"), NOW, true));
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/missing", user("alice"), NOW, true));
+    }
+
+    @Test
+    void testUnattestedCostObjectSkipsTrueRules() {
+        Map<String, Policy> policies = Map.of("p", costPolicy(1, PolicyObjectSet.all()));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/team", assignment("p", null, anyone()),
+                "projA/open", assignment("p", null, List.of()),
+                "projA/mixed", assignment("p", null, List.of(rule("sub", PolicySubjectRule.Function.TRUE),
+                        rule("sub", PolicySubjectRule.Function.EQUAL, "alice"))));
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/team", user("alice"), NOW, false));
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/open", user("alice"), NOW, false));
+        assertEquals("projA/mixed", EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/mixed", user("alice"), NOW, false).id());
+        assertNull(EffectiveBudgets.findHeld(index, COST_OBJECT, "projA/mixed", user("dave"), NOW, false));
+        assertEquals(List.of("projA/mixed"), ids(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("gpt"), NOW, false)));
+        assertEquals(3, EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("gpt"), NOW, true).size());
+    }
+
+    @Test
+    void testMatchedObjectIsTheAliasForTierPackages() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("weak", "medium", "strong")));
+
+        assertEquals("strong", EffectiveBudgets.resolveMatchedObject(instance, ROUTED));
+    }
+
+    @Test
+    void testMatchedObjectIsTheModelForModelLists() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("m", "m2")));
+
+        assertEquals("m", EffectiveBudgets.resolveMatchedObject(instance, List.of("m")));
+    }
+
+    @Test
+    void testMatchedObjectIsTheModelForEveryDeployment() {
+        assertEquals("m", EffectiveBudgets.resolveMatchedObject(instanceCovering(PolicyObjectSet.all()), ROUTED));
+    }
+
+    @Test
+    void testMatchedObjectIsTheEarliestNameOfTheChain() {
+        BudgetInstance instance = instanceCovering(PolicyObjectSet.of(List.of("strong", "m")));
+
+        assertEquals("strong", EffectiveBudgets.resolveMatchedObject(instance, ROUTED));
+    }
+
+    private static BudgetInstance instanceCovering(PolicyObjectSet object) {
+        return new BudgetInstance("projA/a", "p", policy(10, object), null, List.of(), object);
+    }
+
     private static PolicyPackage engineering() {
         PolicyPackage engineering = new PolicyPackage();
         engineering.setDeployments(List.of("weak", "medium", "strong"));
@@ -449,5 +586,98 @@ class EffectiveBudgetsTest {
         ObjectNode claims = ProxyUtil.MAPPER.createObjectNode();
         claims.put("sub", sub);
         return new ExtractedClaims(sub, List.of("staff"), "hash", claims, COST_OBJECT, sub, null);
+    }
+
+    private static Policy capPolicy(PolicyObjectSet object, List<PolicySubjectRule> subject, String costObject) {
+        Policy policy = new Policy();
+        policy.setKind(PolicyKind.CAP);
+        policy.setQuantity(PolicyQuantity.COST);
+        policy.setObject(object);
+        policy.setSubject(subject);
+        policy.setCostObject(costObject);
+        return policy;
+    }
+
+    private static List<String> capIds(List<EffectiveCap> caps) {
+        return caps.stream().map(cap -> cap.cap().id()).toList();
+    }
+
+    @Test
+    void testStandaloneCapsOfTheCostObjectAndOfNoneAreEffective() {
+        Map<String, Policy> policies = Map.of(
+                "projA/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), COST_OBJECT),
+                "projB/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), "projB"),
+                "company", capPolicy(PolicyObjectSet.all(), anyone(), null));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, Map.of(), Map.of()), COST_OBJECT,
+                BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW);
+
+        assertEquals(List.of("company", "projA/ceiling"), capIds(caps));
+        assertEquals("m", caps.get(0).object());
+    }
+
+    @Test
+    void testCapReachesKeyCallerByTrueOrByRoles() {
+        PolicySubjectRule roles = rule("roles", PolicySubjectRule.Function.EQUAL, "imf-apps");
+        Map<String, Policy> policies = Map.of(
+                "company", capPolicy(PolicyObjectSet.all(), anyone(), null),
+                "projA/by-role", capPolicy(PolicyObjectSet.all(), List.of(roles), COST_OBJECT),
+                "projA/by-claim", capPolicy(PolicyObjectSet.all(), equal("sub", "alice"), COST_OBJECT));
+        BudgetCaller key = BudgetCaller.ofKey("keys/platform/imf-app", List.of("imf-apps"));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, Map.of(), Map.of()), COST_OBJECT, key,
+                List.of("m"), NOW);
+
+        assertEquals(List.of("company", "projA/by-role"), capIds(caps));
+    }
+
+    @Test
+    void testCapSubjectTrueReachesCallWhoseCostObjectCameByHeader() {
+        Map<String, Policy> policies = Map.of("projA/ceiling", capPolicy(PolicyObjectSet.all(), anyone(), COST_OBJECT));
+        CostObjectIndex index = CostObjectIndex.build(policies, Map.of(), Map.of());
+
+        assertEquals(1, EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).size());
+        assertTrue(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("m"), NOW, false).isEmpty());
+    }
+
+    @Test
+    void testCapIsEffectiveOnlyWhereItsObjectCoversTheChain() {
+        Map<String, Policy> policies = Map.of("projA/opus", capPolicy(PolicyObjectSet.of(List.of("claude-opus-vertex")), anyone(), COST_OBJECT));
+        CostObjectIndex index = CostObjectIndex.build(policies, Map.of(), Map.of());
+
+        assertEquals("claude-opus-vertex", EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), ROUTED, NOW).get(0).object());
+        assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+    }
+
+    @Test
+    void testCapOfAnotherSubjectOrExpiredIsNotEffective() {
+        Map<String, Policy> policies = Map.of("cap", capPolicy(PolicyObjectSet.all(), null, null));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/for-bob", assignment("cap", null, equal("sub", "bob")),
+                "projA/expired", assignment("cap", "2026-11-03T09:00:00Z", anyone()),
+                "projA/for-alice", assignment("cap", null, equal("sub", "alice")));
+        assignments.values().forEach(assignment -> assignment.setCostObject(COST_OBJECT));
+
+        List<EffectiveCap> caps = EffectiveBudgets.resolveStandaloneCaps(CostObjectIndex.build(policies, assignments, Map.of()), COST_OBJECT,
+                BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW);
+
+        assertEquals(List.of("projA/for-alice"), capIds(caps));
+    }
+
+    @Test
+    void testAttachedCapsAreEffectiveOnlyForTheirHost() {
+        Map<String, Policy> policies = Map.of("pool", policy(10, PolicyObjectSet.all()), "opus", capPolicy(PolicyObjectSet.all(), null, null));
+        PolicyAssignment attached = assignment("opus", null, anyone());
+        attached.setAttachedTo("projA/host");
+        Map<String, PolicyAssignment> assignments = Map.of("projA/host", assignment("pool", null, anyone()),
+                "projA/other", assignment("pool", null, anyone()), "projA/opus-cap", attached);
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+        BudgetInstance host = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/host")).findFirst().orElseThrow();
+        BudgetInstance other = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/other")).findFirst().orElseThrow();
+
+        assertEquals(List.of("projA/opus-cap"), capIds(EffectiveBudgets.resolveAttachedCaps(index, host, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW)));
+        assertTrue(EffectiveBudgets.resolveAttachedCaps(index, other, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+        assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
+        assertEquals(List.of("projA/host", "projA/other"), ids(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("m"), NOW)).stream().sorted().toList());
     }
 }

@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -332,10 +333,13 @@ public class ApiKeyStoreTest {
 
         rebuilder.start();
         writer.start();
-        writer.join(5000);
+        // the rebuilder holds the lock most of the time, so on a slow runner the writes take seconds;
+        // checking while the writer still runs would report its pending keys as lost
+        writer.join(60_000);
         writerDone.countDown();
         rebuilder.join(5000);
 
+        assertFalse(writer.isAlive(), "The writer did not finish its writes");
         assertNull(failure.get());
 
         List<Integer> lost = new ArrayList<>();

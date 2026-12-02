@@ -223,7 +223,7 @@ public class ConfigFileMigrateController {
                 manifests.add(pending.manifest());
                 pendingByCanonicalId.put(pending.manifest().name(), pending);
             }
-            List<ConfigApplyService.EntityResult> appliedEntriesResults = applyService.applyEntries(manifests, scratch);
+            List<ConfigApplyService.EntityResult> appliedEntriesResults = applyService.applyEntries(manifests, scratch, false);
             for (ConfigApplyService.EntityResult result : appliedEntriesResults) {
                 results.add(toMigrateResult(result, pendingByCanonicalId.get(result.entityId())));
             }
@@ -310,9 +310,15 @@ public class ConfigFileMigrateController {
             Key fileKey = entry.getValue();
             String hash = HashUtil.sha256Hex(secret).substring(0, KEY_HASH_LENGTH);
             String project = fileKey.getProject();
-            String shortName = (project != null && ConfigPostProcessor.ENTITY_NAME_PATTERN.matcher(project).matches())
-                    ? project.toLowerCase(Locale.ROOT) + "-" + hash
-                    : hash;
+            // a key with an id keeps it, so that its budget binding and counters follow it to the API
+            String shortName;
+            if (fileKey.getId() != null) {
+                shortName = fileKey.getId().substring(Key.ID_PREFIX.length());
+            } else if (project != null && ConfigPostProcessor.ENTITY_NAME_PATTERN.matcher(project).matches()) {
+                shortName = project.toLowerCase(Locale.ROOT) + "-" + hash;
+            } else {
+                shortName = hash;
+            }
             String canonicalId = MergedConfigStore.canonicalId(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET, shortName);
             // A matching secret may already live under an unrelated, admin-chosen blob name (e.g.
             // created directly via the API) — a canonicalId/name check alone would miss that and
@@ -473,7 +479,7 @@ public class ConfigFileMigrateController {
             toApply.add(new PendingEntry(manifest, fileId));
             return;
         }
-        ValidationResult validation = validationService.validateOnly(manifest, scratch);
+        ValidationResult validation = validationService.validateMigrationOnly(manifest, scratch);
         if (ValidationStatus.VALID.equals(validation.status())) {
             results.add(new ConfigFileMigrateResult(manifest.kind(), resourceUrl(manifest.name()), fileId,
                     ConfigFileMigrateStatus.WOULD_MIGRATE, null));

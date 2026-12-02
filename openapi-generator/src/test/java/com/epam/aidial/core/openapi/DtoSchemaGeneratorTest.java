@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
 import com.epam.aidial.core.openapi.annotations.ApiSchemaType;
 import com.epam.aidial.core.openapi.annotations.ApiSubType;
@@ -109,6 +110,29 @@ class DtoSchemaGeneratorTest {
             assertFalse(node.has("plainValue"), "plainValue must not be exposed as a property");
             assertFalse(node.has("localeMap"), "localeMap must not be exposed as a property");
         }
+    }
+
+    @Test
+    void translatorRefSchemaIsOneOfStringAndTranslator() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(TranslatorRef.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        ObjectNode schema = schemas.get("TranslatorRef");
+        assertNotNull(schema, "TranslatorRef schema should be generated");
+        assertFalse(schema.has("type"), "A name is not an object");
+        assertFalse(schema.has("properties"), "Should not expose reflected fields");
+
+        ArrayNode oneOf = (ArrayNode) schema.get("oneOf");
+        assertEquals(2, oneOf.size());
+        assertEquals("string", oneOf.get(0).get("type").asText());
+        assertEquals("#/components/schemas/Translator", oneOf.get(1).get("$ref").asText());
+
+        // Core refuses an inline translator without out, so the schema has to as well; baseUrl stays optional in the
+        // schema because Core also reads it as base_url
+        List<String> required = new ArrayList<>();
+        schemas.get("Translator").get("required").forEach(name -> required.add(name.asText()));
+        assertEquals(List.of("out"), required);
     }
 
     @Test
@@ -274,6 +298,12 @@ class DtoSchemaGeneratorTest {
         assertNotNull(required);
         assertEquals("kind", required.get(0).asText());
 
+        assertEquals("Model", schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText(),
+                "each subtype must accept only its own discriminator value, or oneOf is ambiguous");
+        assertEquals("Schema", schemas.get(generator.resolveTypeName(SampleSchemaTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+
         ObjectNode modelManifest = schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class));
         assertNotNull(modelManifest, "model manifest schema should be generated");
         assertEquals("#/components/schemas/Model",
@@ -284,6 +314,21 @@ class DtoSchemaGeneratorTest {
         assertNotNull(schemaManifest, "schema manifest schema should be generated");
         assertEquals("#/components/schemas/ApplicationTypeSchema",
                 schemaManifest.get("properties").get("spec").get("$ref").asText());
+    }
+
+    @Test
+    void discriminatorIsPinnedWhenPolymorphicTypeIsReachedOnlyThroughField() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(SampleApplyRequest.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        assertEquals("Model", schemas.get(generator.resolveTypeName(SampleModelTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+        assertEquals("Settings", schemas.get(generator.resolveTypeName(SampleSettingsTypedManifest.class))
+                .get("properties").get("kind").get("enum").get(0).asText());
+    }
+
+    private record SampleApplyRequest(List<SampleAdminManifest> manifests) {
     }
 
     @Test
