@@ -397,7 +397,7 @@ public class DeploymentController {
                     plan.useModels = true;
                     plan.useApplications = true;
                     plan.appFilters.add(app -> DeploymentEndpointUtil.isInterfaceDeclared(app, InterfaceType.OPENAI_CHAT_COMPLETIONS));
-                    plan.modelFilters.add(model -> model.getType() == ModelType.CHAT);
+                    plan.modelFilters.add(model -> ModelType.isServedAsChat(model.getType()));
                     plan.useRouters = true;
                     plan.routerFilters.add(router -> DeploymentEndpointUtil.isInterfaceDeclared(router, InterfaceType.OPENAI_CHAT_COMPLETIONS));
                     break;
@@ -563,7 +563,7 @@ public class DeploymentController {
     private static DeploymentData to(Model model) {
         DeploymentData deployment = createModel(model);
         List<String> interfaces = new ArrayList<>();
-        if (model.getType() == ModelType.CHAT) {
+        if (ModelType.isServedAsChat(model.getType())) {
             interfaces.add(CHAT_IFACE);
         } else {
             interfaces.add(EMBEDDING_IFACE);
