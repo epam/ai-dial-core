@@ -270,6 +270,30 @@ public class DeploymentPostControllerTest {
         assertEquals(expected, res);
     }
 
+    @SuppressWarnings("checkstyle:LineLength")
+    @Test
+    public void testAssembleStreamingResponseWithComments() {
+        String streamingResponse = """
+                : heartbeat
+
+                data: {"choices":[{"index":0,"finish_reason":null,"delta":{"role":"assistant","content":"A"}}],"id":"chatcmpl-1","created":1724242846,"object":"chat.completion.chunk"}
+
+                : heartbeat
+
+                data: {"choices":[{"index":0,"finish_reason":"stop","delta":{"content":" B"}}],"id":"chatcmpl-1","created":1724242846,"object":"chat.completion.chunk"}
+
+                data: [DONE]
+
+                """;
+
+        String res = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(Buffer.buffer(streamingResponse));
+        String withoutComments = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(Buffer.buffer(streamingResponse.replace(": heartbeat\n\n", "")));
+        String expected = """
+                {"id":"chatcmpl-1","object":"chat.completion","created":1724242846,"model":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A B"}}]}""";
+        assertEquals(expected, withoutComments);
+        assertEquals(withoutComments, res);
+    }
+
     @Test
     public void testUnsupportedContentType() {
         when(context.getRequest()).thenReturn(request);

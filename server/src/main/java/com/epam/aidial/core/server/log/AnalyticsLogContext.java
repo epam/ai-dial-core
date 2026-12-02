@@ -35,12 +35,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Scanner;
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 @Slf4j
 @Getter
 @Builder(toBuilder = true)
 public class AnalyticsLogContext {
+
+    private static final Pattern SSE_COMMENT_LINE = Pattern.compile("^:.*$", Pattern.MULTILINE);
 
     private final String traceId;
     private final String spanId;
@@ -330,7 +333,10 @@ public class AnalyticsLogContext {
             // chunks may contain `data:` inside chunk data, which may lead to incorrect parsing
             scanner.useDelimiter("(^data: *|\n+data: *)");
             while (scanner.hasNext()) {
-                String chunk = scanner.next();
+                String chunk = SSE_COMMENT_LINE.matcher(scanner.next()).replaceAll("");
+                if (chunk.isBlank()) {
+                    continue;
+                }
                 if (chunk.startsWith("[DONE]")) {
                     break;
                 }
