@@ -49,6 +49,7 @@ import com.epam.aidial.core.server.service.policy.PolicyService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.util.UpstreamExtraDataMerger;
 import com.epam.aidial.core.server.validation.ValidationUtil;
+import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -113,6 +114,14 @@ public class ConfigApplyService {
      * shadowed file entries already removed) before calling this.
      */
     public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch) {
+        return applyEntries(entries, scratch, true);
+    }
+
+    /**
+     * @param isBudgetRequiredByMode whether a key needs a budget while spending limits are on; a file migration moves
+     *                               a key as it is, so it passes {@code false}
+     */
+    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, boolean isBudgetRequiredByMode) {
         List<EntityResult> results = new ArrayList<>();
         // Collect partial-update changes per applied entity; flush as one applyBatch
         // after the apply loop so the merged Config swap happens once, after all blobs are written.
@@ -124,7 +133,7 @@ public class ConfigApplyService {
             ConfigManifestSupport.ParsedManifest parsed = null;
             try {
                 parsed = ConfigManifestSupport.parseManifest(entry);
-                result = applySingle(parsed, scratch, pendingChanges);
+                result = applySingle(parsed, scratch, pendingChanges, isBudgetRequiredByMode);
             } catch (Exception ex) {
                 result = new EntityResult(entry.name(), AdminApplyStatus.FAILED, ex.getMessage());
             }
@@ -158,7 +167,8 @@ public class ConfigApplyService {
         return results;
     }
 
-    private EntityResult applySingle(ConfigManifestSupport.ParsedManifest parsed, Config scratch, List<EntityChange> pending) {
+    private EntityResult applySingle(ConfigManifestSupport.ParsedManifest parsed, Config scratch, List<EntityChange> pending,
+                                     boolean isBudgetRequiredByMode) {
         String id = parsed.manifest().name();
         return switch (parsed.manifest()) {
             case AdminSettingsManifest settings -> applySettings(settings.spec(), id, parsed.name());
@@ -177,7 +187,7 @@ public class ConfigApplyService {
                     applyManagedEntity(role.spec(), id, parsed.name(), ResourceTypes.ROLE, scratch, pending);
             case AdminRouteManifest route ->
                     applyManagedEntity(route.spec(), id, parsed.name(), ResourceTypes.ROUTE, scratch, pending);
-            case AdminKeyManifest key -> applyKey(key.spec(), id, parsed.name(), scratch, pending);
+            case AdminKeyManifest key -> applyKey(key.spec(), id, parsed.name(), scratch, pending, isBudgetRequiredByMode);
             case AdminModelManifest model -> applyModel(model.spec(), id, parsed.name(), scratch, pending);
             case AdminToolSetManifest toolSet -> applyToolSet(toolSet.spec(), id, parsed.name(), scratch, pending);
             case AdminApplicationManifest application ->
@@ -212,6 +222,10 @@ public class ConfigApplyService {
             return new EntityResult(id, AdminApplyStatus.FAILED, "Settings name must be 'global'");
         }
         ValidationUtil.validate(settings);
+        String enforceBlocker = mergedConfigStore.findEnforceBlocker(settings);
+        if (enforceBlocker != null) {
+            return new EntityResult(id, AdminApplyStatus.FAILED, enforceBlocker);
+        }
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
                 ResourceTypes.GLOBAL_SETTINGS, parsed.bucket(), parsed.location(), parsed.name());
         String blobBody = ConfigEntityCodec.serializeForBlob(settings);
@@ -302,8 +316,8 @@ public class ConfigApplyService {
     private EntityResult applyPlugin(Plugin plugin, String id, ParsedName parsed, List<EntityChange> pending) {
         List<ValidationWarning> warnings = new ArrayList<>();
         ConfigPostProcessor.validatePlugin(id, plugin, mergedConfigStore.getPluginRegistry(), true, warnings);
-        // Without a provider the unknown type is the only warning: a dangling reference, soft-tolerable as a model's
-        boolean softFailure = mergedConfigStore.getPluginRegistry().get(plugin.getType()) == null;
+        // Without a provider the unknown id is the only warning: a dangling reference, soft-tolerable as a model's
+        boolean softFailure = mergedConfigStore.getPluginRegistry().get(plugin.getPluginId()) == null;
         if (!warnings.isEmpty() && !(softFailure && softValidation)) {
             return new EntityResult(id, AdminApplyStatus.FAILED, ConfigManifestSupport.joinWarnings(warnings));
         }
@@ -314,7 +328,8 @@ public class ConfigApplyService {
         return new EntityResult(id, softFailure ? AdminApplyStatus.APPLIED_INVALID : AdminApplyStatus.APPLIED, null);
     }
 
-    private EntityResult applyKey(Key key, String id, ParsedName parsed, Config scratch, List<EntityChange> pending) {
+    private EntityResult applyKey(Key key, String id, ParsedName parsed, Config scratch, List<EntityChange> pending,
+                                  boolean isBudgetRequiredByMode) {
         String validationError = KeyValidator.validateRequiredFields(key);
         if (validationError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, validationError);
@@ -327,7 +342,26 @@ public class ConfigApplyService {
         // mutateScratch) so a rotation can revoke the old auth bearer below.
         Key prior = scratch.getKeys().get(canonicalId);
         String oldSecret = prior == null ? null : prior.getKey();
-        validationError = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+        validationError = KeyValidator.validateBodyId(canonicalId, key);
+        if (validationError == null) {
+            validationError = KeyValidator.validateIdNotHeldByFileKey(scratch, canonicalId, key);
+        }
+        if (validationError == null) {
+            validationError = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+        }
+        if (validationError == null) {
+            validationError = KeyValidator.validateBudgetShape(key.getBudget());
+        }
+        if (validationError == null && isBudgetRequiredByMode) {
+            validationError = KeyValidator.validateBudgetRequired(key, scratch.getSpendingLimits().getMode());
+        }
+        if (validationError == null && key.getBudget() != null) {
+            try {
+                policyService.checkBinding(canonicalId, key.getBudget());
+            } catch (HttpException e) {
+                validationError = e.getMessage();
+            }
+        }
         if (validationError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, validationError);
         }

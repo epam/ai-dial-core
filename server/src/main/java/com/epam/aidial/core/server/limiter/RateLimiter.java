@@ -1,22 +1,28 @@
 package com.epam.aidial.core.server.limiter;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.SpendingLimitMode;
+import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
 import com.epam.aidial.core.server.data.ItemLimitStats;
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.data.UserLimitStats;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
 import com.epam.aidial.core.server.limiter.budget.BudgetEnforcer;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
+import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.util.BucketBuilder;
@@ -77,7 +83,8 @@ public class RateLimiter {
         this.resourceService = resourceService;
         this.configStore = configStore;
         this.blockingCallTracer = blockingCallTracer;
-        this.budgetEnforcer = new BudgetEnforcer(new BudgetCounterStore(taskExecutor, resourceService));
+        this.budgetEnforcer = new BudgetEnforcer(new BudgetCounterStore(taskExecutor, resourceService), new DefaultBudgetService(resourceService),
+                taskExecutor);
     }
 
     public Future<Void> increase(
@@ -150,7 +157,16 @@ public class RateLimiter {
     }
 
     public Future<RateLimitResult> limit(ProxyContext context, RoleBasedEntity roleBasedEntity) {
-        return checkLimits(context, roleBasedEntity, false);
+        return checkLimits(context, roleBasedEntity, false, false);
+    }
+
+    /**
+     * Checks the caller's token and request limits like {@link #limit(ProxyContext, RoleBasedEntity)}, but never the
+     * account-wide cost limit. For a call that spends nothing itself, such as a toolset call over MCP: whatever it
+     * spends is charged, and checked, by the request for a model that it makes.
+     */
+    public Future<RateLimitResult> limitWithoutCost(ProxyContext context, RoleBasedEntity roleBasedEntity) {
+        return checkLimits(context, roleBasedEntity, false, true);
     }
 
     /**
@@ -162,10 +178,11 @@ public class RateLimiter {
      * with the unwrapped failure otherwise.
      */
     public Future<RateLimitResult> limitWithSpendCaps(ProxyContext context, RoleBasedEntity roleBasedEntity) {
-        return checkLimits(context, roleBasedEntity, true);
+        return checkLimits(context, roleBasedEntity, true, false);
     }
 
-    private Future<RateLimitResult> checkLimits(ProxyContext context, RoleBasedEntity roleBasedEntity, boolean withSpendCaps) {
+    private Future<RateLimitResult> checkLimits(ProxyContext context, RoleBasedEntity roleBasedEntity, boolean withSpendCaps,
+                                                    boolean skipCostLimit) {
         try {
             // skip checking limits if redis is not available
             if (resourceService == null) {
@@ -193,7 +210,7 @@ public class RateLimiter {
             if (withSpendCaps && isEnforced) {
                 return checkBudgetsWithSpendCaps(context, (Model) roleBasedEntity, limit);
             }
-            boolean isRoleCostLimitSkipped = BudgetEnforcer.isRoleCostLimitSkipped(context);
+            boolean isRoleCostLimitSkipped = skipCostLimit || BudgetEnforcer.isRoleCostLimitSkipped(context);
             // in shadow the budget is checked and its payer charged on every route, while the legacy cost limit,
             // and the spend caps read from it, still decide
             boolean isBudgetCheck = isBudgetApplicable && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF;
@@ -382,6 +399,18 @@ public class RateLimiter {
         }
     }
 
+    /**
+     * The budgets the caller can indicate with {@code X-DIAL-BUDGET}, for {@code GET /v1/user/budgets}.
+     */
+    public Future<UserBudgets> listUserBudgets(ProxyContext context) {
+        try {
+            return taskExecutor.submit(() -> budgetEnforcer.listHeldBudgets(context, System.currentTimeMillis(),
+                    context.getConfig().getRateLimitSchedule()));
+        } catch (Throwable e) {
+            return Future.failedFuture(e);
+        }
+    }
+
     private UserLimitStats collectUserStats(
             ProxyContext context, List<? extends RoleBasedEntity> deployments, boolean dropEmpty) {
         String bucketLocation = BucketBuilder.buildInitiatorBucket(context);
@@ -431,6 +460,35 @@ public class RateLimiter {
         }
 
         return userLimitStats;
+    }
+
+    /**
+     * Copies the current day and month spend of the key's role cost records, one per model, into the key's slice of its
+     * bound budget, raising each row to at least that much. The records are the key's project's, which every key of the
+     * project shares. Blocking.
+     *
+     * @param boundInstance the instance the key's binding derives
+     */
+    public void copyKeyCostsToBudget(Key key, BudgetInstance boundInstance, Config config) {
+        String bucketLocation = BucketBuilder.API_KEY_BUCKET_PATTERN.formatted(key.getProject());
+        RateLimitSchedule schedule = config.getRateLimitSchedule();
+        long timestamp = System.currentTimeMillis();
+        Map<String, String> modelByRecordPath = new HashMap<>();
+        for (String model : config.getModels().keySet()) {
+            modelByRecordPath.put(getLimitAbsolutePath(bucketLocation, getPathToDeploymentCosts(model)), model);
+        }
+        for (Pair<ResourceItemMetadata, String> record : loadLimitRecords(bucketLocation, modelByRecordPath.keySet())) {
+            CostRateLimit costs = ProxyUtil.convertToObject(record.getValue(), CostRateLimit.class);
+            if (costs == null) {
+                continue;
+            }
+            BigDecimal day = costs.getDay().reconcile(timestamp, CalendarPeriod.DAY, schedule);
+            BigDecimal month = costs.getMonth().reconcile(timestamp, CalendarPeriod.MONTH, schedule);
+            if (day.signum() > 0 || month.signum() > 0) {
+                String model = modelByRecordPath.get(record.getKey().getDescriptor().getAbsoluteFilePath());
+                budgetEnforcer.raiseKeyRowBlocking(boundInstance, key.getId(), model, day, month, timestamp, schedule);
+            }
+        }
     }
 
     /**
@@ -834,14 +892,18 @@ public class RateLimiter {
 
     private Limit getLimitByUser(ProxyContext context, RoleBasedEntity roleBasedEntity) {
         String name = roleBasedEntity.getName();
+        // the target pass of an alias call: the caller reaches the target through the alias, so the limits are those of
+        // the roles the alias admits; an alias without userRoles takes the target's, as a direct call does
+        Alias alias = context.getCallingAlias();
+        Set<String> requiredRoles = alias != null && alias.getUserRoles() != null && DeploymentService.isGranted(context, roleBasedEntity)
+                ? alias.getUserRoles() : roleBasedEntity.getUserRoles();
         List<String> userRoles;
-        // the target pass of an alias call: the caller reaches the target through the alias, not through its roles
-        if (roleBasedEntity.getUserRoles() == null || DeploymentService.isLent(context, roleBasedEntity)) {
+        if (requiredRoles == null) {
             // find limits for all user roles
             userRoles = context.getUserRoles();
         } else {
             // find limits for user roles which match to required roles
-            userRoles = context.getUserRoles().stream().filter(role -> roleBasedEntity.getUserRoles().contains(role)).toList();
+            userRoles = context.getUserRoles().stream().filter(requiredRoles::contains).toList();
         }
         Map<String, Role> roles = context.getConfig().getRoles();
         Limit defaultUserLimit = getLimit(roles, DEFAULT_USER_ROLE, name, DEFAULT_LIMIT);

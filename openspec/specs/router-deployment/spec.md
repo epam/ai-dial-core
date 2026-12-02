@@ -344,9 +344,9 @@ record across decisions).
 - **THEN** Core writes both rows, and the router row carries the `decision` object
 
 #### Scenario: Router row when every candidate fails
-- **WHEN** the router `r-two`, with `decision: {"maxDecisions": 2}`, answers `{"candidates": ["m1"]}` to both decide requests and
-  `m1` answers `503` each time
-- **THEN** the client receives `502` and Core writes only the router row, with `response.status: "502"`,
+- **WHEN** the router `r-two`, with `decision: {"maxDecisions": 2}`, answers `{"candidates": ["m1"]}` to both decide
+  requests and `m1` answers `503` each time
+- **THEN** the client receives `502` and Core writes the router row, with `response.status: "502"`,
   `decision.decisions: 2`, `decision.deployment: "m1"` and `decision.attempts: [{"deployment": "m1", "status": 502,
   "reason": "upstream"}]`, the last try being the one `deployment` names
 
@@ -767,7 +767,7 @@ and records.
 
 ### Requirement: Embedded decision failures
 Core SHALL answer `502` for the first decide request when the plugin's answer fails, or when the plugin cannot be
-called (no `plugins` entry by that name, or a type no loaded provider serves), as for an unreachable router. Core SHALL
+called (no `plugins` entry by that name, or an id no loaded provider serves), as for an unreachable router. Core SHALL
 answer `504` when the plugin has not finished its answer, the status and the whole body, within `decision.timeoutMs`,
 and only then SHALL it tell the plugin the request is cancelled. A plugin's `4xx` answer SHALL be relayed as a router's.
 

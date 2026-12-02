@@ -33,12 +33,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class HttpServerInstancesApiTest extends ResourceBaseTest {
 
     private static final int CLIENTS = 32;
+    // no usage: gpt-3-turbo allows the user 100 tokens a minute, so counted responses would 429 the later requests
     private static final String STREAM = """
             data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1687780896,"model":"gpt-35-turbo","choices":[{"index":0,"finish_reason":null,"delta":{"content":"first"}}],"usage":null}
 
             data: {"id":"chatcmpl-2","object":"chat.completion.chunk","created":1687780896,"model":"gpt-35-turbo","choices":[{"index":0,"finish_reason":null,"delta":{"content":"second"}}],"usage":null}
 
-            data: {"id":"chatcmpl-3","object":"chat.completion.chunk","created":1687780896,"model":"gpt-35-turbo","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":{"completion_tokens":20,"prompt_tokens":20,"total_tokens":40}}
+            data: {"id":"chatcmpl-3","object":"chat.completion.chunk","created":1687780896,"model":"gpt-35-turbo","choices":[{"index":0,"finish_reason":"stop","delta":{}}],"usage":null}
 
             data: [DONE]
 
