@@ -459,6 +459,39 @@ class BudgetCounterStoreTest {
     }
 
     @Test
+    void testBlockingCapLoadReadsTheSliceOfTheCaller() {
+        BudgetInstance cap = cap("projA/ceiling", null, List.of("subject"));
+        chargeCap(cap, "alice", null, "0.5", DAY1);
+
+        assertEquals(new BigDecimal("0.5"), store.loadCapBlocking(cap, "alice", null, DAY1, SCHEDULE).day());
+        assertEquals(BigDecimal.ZERO, store.loadCapBlocking(cap, "bob", null, DAY1, SCHEDULE).day());
+    }
+
+    @Test
+    void testCapSlicesListEveryNamedObjectAndEverySpentOne() {
+        BudgetInstance cap = cap("projA/tier-cap", null, List.of("object"));
+        chargeCap(cap, "alice", "strong", "1", DAY1);
+        chargeCap(cap, "alice", "weak", "2", DAY1);
+
+        Map<String, BudgetUsage> named = store.loadCapSlicesBlocking(cap, "alice", List.of("strong", "medium"), DAY1, SCHEDULE);
+        Map<String, BudgetUsage> all = store.loadCapSlicesBlocking(cap, "alice", null, DAY1, SCHEDULE);
+
+        assertEquals(List.of("medium", "strong"), List.copyOf(named.keySet()));
+        assertEquals(new BigDecimal("1"), named.get("strong").day());
+        assertEquals(BigDecimal.ZERO, named.get("medium").day());
+        assertEquals(List.of("strong", "weak"), List.copyOf(all.keySet()));
+    }
+
+    @Test
+    void testCapSlicesOfOneSubjectDoNotIncludeAnother() {
+        BudgetInstance cap = cap("projA/user-tier", null, List.of("subject", "object"));
+        chargeCap(cap, "alice", "strong", "1", DAY1);
+        chargeCap(cap, "bob", "strong", "5", DAY1);
+
+        assertEquals(new BigDecimal("1"), store.loadCapSlicesBlocking(cap, "alice", null, DAY1, SCHEDULE).get("strong").day());
+    }
+
+    @Test
     void testStandaloneCapRowsFollowTheCostObjectAndTheShape() {
         chargeCap(cap("projA/ceiling", null, List.of()), "alice", null, "1", DAY1);
         chargeCap(cap("projA/tier-cap", null, List.of("object")), "alice", "strong", "1", DAY1);

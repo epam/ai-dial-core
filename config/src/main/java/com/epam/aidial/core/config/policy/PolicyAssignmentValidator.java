@@ -54,7 +54,7 @@ public class PolicyAssignmentValidator {
      * "unrecognized field".
      */
     private static final List<String> POLICY_ONLY_FIELDS = List.of(
-            "displayName", "priority", "kind", "quantity", "object", "per", "cost", "harness", "broker", "packages");
+            "priority", "kind", "quantity", "object", "per", "cost", "harness", "broker", "packages");
 
     public static String rejectPolicyFieldsOn(JsonNode assignment) {
         for (String field : POLICY_ONLY_FIELDS) {
