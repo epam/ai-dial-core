@@ -23,23 +23,14 @@ def matchesEntry = { String entry, String className ->
 }
 
 configurations {
-    // Core's run-time graph, resolved with Core's resolution rules: the versions a plugin's shared classes come from
-    coreRuntime {
-        canBeConsumed = false // other modules can't depend on this configuration. It exists only to be resolved here
-        attributes {
-            // picks the run-time variant, so implementation dependencies are included: what Core really ships, not only its compile-time API
-            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+    /* Holds a dependency on :server, so resolving it lists every jar Core runs with, at the version Core ships: the
+       root build's forced versions apply to it, as to every configuration declared in a project. The BOM scans these
+       jars for shared classes and pins the ones it finds.
+       A dependency on another project through a configuration of one's own is Gradle's documented way for one project
+       to consume another.
 
-            // asks for ordinary jars, not platforms or documentation
-            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
-
-            // asks for packaged jars, which the scan opens as zip files, rather than class directories
-            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
-
-            // asks for normal jars with their dependencies separate, not shaded or fat variants
-            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling, Bundling.EXTERNAL))
-        }
-    }
+       No attributes: with none requested, Gradle's JVM defaults pick the run-time jars, as for a runtime classpath. */
+    coreRuntime
 }
 
 dependencies {
@@ -47,6 +38,7 @@ dependencies {
 
     // Jackson modules a plugin bundles itself (datatypes, formats) must match Core's databind
     api platform("com.fasterxml.jackson:jackson-bom:${jackson_core_version}")
+
     constraints {
         api project(':aidial-core-plugin-api')
     }
