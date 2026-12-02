@@ -541,7 +541,7 @@ recorded.
   same deployments. A missing link shows only as a candidate skipped with `forbidden` in the decision record, and
   the next candidate serves.
 - **The section is long.** It has one entry per deployment the holder may reach, until a folder can be a target.
-  An application's section keeps its cap of 100 entries, links included.
+  An application's section keeps its cap of 100 entries, links included, and a router's section has the same cap.
 - **A broken link is not reported.** A link of a config-file application that breaks the entry rules grants nothing
   (D10).
 - **Consent.** A deployment that asks for the user's consent cannot be served as a hidden deployment: the consent

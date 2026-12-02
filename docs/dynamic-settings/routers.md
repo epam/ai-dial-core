@@ -253,7 +253,7 @@ A delegated link lets a router reach a deployment that its callers may not call 
 }
 ```
 
-* A target is `<models|applications|routers|aliases>/platform/<name>` for a config deployment, or `aliases/public/<name>` for a stored alias. Every entry must have `delegate: true`, `access: ["read"]` and no `required`; any other entry is rejected (`Invalid resource dependencies`). DIAL Core does not check that the target exists.
+* A target is `<models|applications|routers|aliases>/platform/<name>` for a config deployment, or `aliases/public/<name>` for a stored alias. Every entry must have `delegate: true`, `access: ["read"]` and no `required`, with at most 100 entries; any other entry is rejected (`Invalid resource dependencies`). DIAL Core does not check that the target exists.
 * **Decision mode**: a candidate the router has a link to is served without the caller's checks: its `userRoles`, what an alias without `userRoles` takes from its target, and `accessibleByPerRequestKey`. A candidate without a link is checked as before. A link to a router does nothing here: a router is never a candidate.
 * **Proxy mode**: the links grant the calls the router makes back to DIAL Core with the key it received, for the deployment the call names.
 * **Trust**: DIAL Core does not ask why the router chose a linked deployment. A client's header wins over the router's `defaultHeaders` on the decide request, so a router that reads headers can be steered by the caller. Where the choice must depend on who calls, take it from something the caller cannot set, or give each audience its own router.

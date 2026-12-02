@@ -77,14 +77,15 @@ checked as before.
 ### Requirement: Delegated links of a router
 A router MAY declare `resourceDependencies` (`resource_dependencies`): entries of the resource-dependencies shape
 with `delegate: true`, `read` as the only access, no `required`, and as `target.url` the encoded url of a config
-model, application, router or alias (`<models|applications|routers|aliases>/platform/<name>`) or of a stored alias
-(`aliases/public/<name>`). Core SHALL reject, with `Invalid resource dependencies`, a router with another entry, and
-SHALL NOT check that a target exists.
+deployment (`<models|applications|routers|aliases>/platform/<name>`) or a stored alias (`aliases/public/<name>`).
+Core SHALL reject, with `Invalid resource dependencies`, a router with another entry or over 100 entries, and SHALL
+NOT check that a target exists.
 
 #### Scenario: Entry that is not a delegated link
 - **WHEN** the config declares `routers.r1` with `mode: decision` and an entry of `resourceDependencies` without
   `delegate`, with `delegate: false`, with `access: ["read", "write"]`, with `required: true`, without `linkId`, with
-  a `linkId` another entry has, with a `kind` other than `dial.resourceLink`, or a `null` entry
+  a `linkId` another entry has, with a `kind` other than `dial.resourceLink`, or a `null` entry, or with 101
+  delegated links
 - **THEN** each config is rejected with a message containing `Invalid resource dependencies`
 
 #### Scenario: Target a router may not link

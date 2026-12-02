@@ -359,6 +359,20 @@ public class DeploymentServiceTest {
     }
 
     @Test
+    public void testFindCallableDeployment_EntryThatAdmitsNoneGivesNoRole() {
+        callableModel().setUserRoles(Set.of());
+        Alias front = new Alias().setTarget(new AliasTarget().setPath("routers/r-hidden"));
+        front.setUserRoles(Set.of("admin"));
+        when(config.getAliases()).thenReturn(Map.of("front", front));
+        grantedCall("front", "default-user", "limited-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        // the default role's limits apply, as today: no role outside the entry's audience lends its limits
+        verify(context).setEntryLimitRoles(List.of());
+    }
+
+    @Test
     public void testFindCallableDeployment_EntryNotFoundGivesAllRoles() {
         callableModel().setUserRoles(Set.of());
         when(config.getAliases()).thenReturn(Map.of());

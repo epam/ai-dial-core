@@ -115,7 +115,7 @@ public class ResourceDependencyValidator {
         if (section == null || section.isEmpty()) {
             return issues;
         }
-        if (!router && section.size() > MAX_DECLARED_DEPENDENCIES) {
+        if (section.size() > MAX_DECLARED_DEPENDENCIES) {
             return List.of("resourceDependencies: the section exceeds " + MAX_DECLARED_DEPENDENCIES + " entries");
         }
         Set<String> seenLinkIds = new HashSet<>();

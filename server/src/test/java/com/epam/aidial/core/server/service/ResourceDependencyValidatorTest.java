@@ -238,6 +238,15 @@ public class ResourceDependencyValidatorTest {
         assertEquals("Invalid resource dependencies: resourceDependencies: the section exceeds "
                 + ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + " entries",
                 findShapeError(application));
+
+        // a router's section has the same cap
+        List<ResourceDependency> links = IntStream.rangeClosed(1, ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + 1)
+                .mapToObj(i -> link("models/platform/m" + i).setLinkId("lnk_" + i))
+                .toList();
+        assertEquals("Invalid resource dependencies: resourceDependencies: the section exceeds "
+                + ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + " entries",
+                ResourceDependencyValidator.findRouterError(links));
+        assertNull(ResourceDependencyValidator.findRouterError(links.subList(0, ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES)));
     }
 
     @Test

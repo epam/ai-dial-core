@@ -490,6 +490,9 @@ public class RateLimiterTest {
         assertEquals(100, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
         proxyContext.setEntryLimitRoles(List.of("default-user"));
         assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // an entry deployment that admits none of the caller's roles either: the default role's limits
+        proxyContext.setEntryLimitRoles(List.of());
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
         // a deployment that admits a role of the caller keeps its own rule
         model.setUserRoles(Set.of("default-user"));
         proxyContext.setEntryLimitRoles(List.of("limited-user"));
