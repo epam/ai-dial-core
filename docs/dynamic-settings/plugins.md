@@ -168,7 +168,7 @@ DIAL Core does not open a plugin directory it does not load, so excluding a brok
 
 ### Building a plugin
 
-The plugin API and its BOM are published to the GitHub Packages Maven registry of this repository, with DIAL Core's version, as `com.epam.aidial:aidial-core-plugin-api` and `com.epam.aidial:aidial-core-plugin-bom`. Compiling against the plugin API sees every shared package. The BOM pins the plugin API and every artifact that holds shared classes to the exact versions DIAL Core runs with, Netty included, so a plugin compiles and tests against what it gets at run time; it also imports the Jackson BOM, so the Jackson modules a plugin bundles match DIAL Core's databind. Name the DIAL Core version once, on the BOM.
+The plugin API and its BOM are published to the GitHub Packages Maven registry of this repository, with DIAL Core's version, as `com.epam.aidial:aidial-core-plugin-api` and `com.epam.aidial:aidial-core-plugin-bom`. Compiling against the plugin API gives Vert.x core and Jackson, the types its interfaces use. A plugin that uses another shared library, such as SLF4J or the OpenTelemetry API, declares it `compileOnly` with no version: the BOM sets it. The BOM pins the plugin API and every artifact that holds shared classes to the exact versions DIAL Core runs with, Netty included, so a plugin compiles and tests against what it gets at run time; it also imports the Jackson BOM, so the Jackson modules a plugin bundles match DIAL Core's databind. Name the DIAL Core version once, on the BOM.
 
 Gradle:
 

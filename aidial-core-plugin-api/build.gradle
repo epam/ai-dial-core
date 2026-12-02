@@ -12,11 +12,6 @@ dependencies {
     api("com.fasterxml.jackson.core:jackson-databind:${jackson_core_version}")
     // An origin plugin answers in Vert.x types (Future, Buffer, ReadStream), so Core relays the answer with no wrapping
     api("io.vertx:vertx-core:${vertx_version}")
-    // The rest of what Core shares (SharedPackages): compiling against the plugin API sees every shared class.
-    // aidial-core-plugin-bom pins all of them to the versions Core runs with
-    api("org.slf4j:slf4j-api:${slf4j_version}")
-    api("io.opentelemetry:opentelemetry-api:${opentelemetry_version}")
-    api("io.opentelemetry:opentelemetry-context:${opentelemetry_version}")
 }
 
 publishing {
