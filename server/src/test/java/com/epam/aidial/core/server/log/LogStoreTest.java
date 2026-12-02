@@ -1,8 +1,11 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.SpendingLimitMode;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import io.vertx.core.http.HttpMethod;
@@ -156,10 +159,15 @@ class LogStoreTest {
     private static ProxyContext context(int responseStatus, HttpMethod method) {
         ApiKeyData apiKeyData = new ApiKeyData();
         Key key = new Key();
-        // a key with a project names the cost object, so building the row needs no config
+        // a key with a project names the cost object
         key.setProject("p");
         apiKeyData.setOriginalKey(key);
-        ProxyContext context = new ProxyContext(null, mock(HttpServerRequest.class, RETURNS_DEEP_STUBS), apiKeyData, null,
+        // the row asks the config whether the caller is secured; an empty config secures nobody
+        ConfigStore configStore = mock(ConfigStore.class);
+        when(configStore.get()).thenReturn(new Config());
+        Proxy proxy = mock(Proxy.class);
+        when(proxy.getConfigStore()).thenReturn(configStore);
+        ProxyContext context = new ProxyContext(proxy, mock(HttpServerRequest.class, RETURNS_DEEP_STUBS), apiKeyData, null,
                 "11111111111111111111111111111111", "3333333333333333", "01");
         HttpServerRequest request = context.getRequest();
         when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
