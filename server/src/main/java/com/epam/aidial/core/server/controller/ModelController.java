@@ -126,8 +126,10 @@ public class ModelController {
             data.getCapabilities().setEmbeddings(true);
         } else if (model.getType() == ModelType.COMPLETION) {
             data.getCapabilities().setCompletion(true);
-        } else if (model.getType() == ModelType.CHAT) {
+        } else if (ModelType.isServedAsChat(model.getType())) {
             data.getCapabilities().setChatCompletion(true);
+            data.getCapabilities().setModeration(model.getType() == ModelType.MODERATION);
+            data.getCapabilities().setTranscription(model.getType() == ModelType.TRANSCRIPTION);
         }
 
         data.setTokenizerModel(model.getTokenizerModel());

@@ -23,14 +23,15 @@ SHALL be `false`, and `moderation` and `transcription` SHALL be present on every
 
 ### Requirement: Moderation and transcription models are served as chat models
 Core SHALL serve a model of type `moderation` or `transcription` as it serves a `chat` model: through chat
-completions, with the same per-character cost, and under the `chat` interface of `GET /openai/deployments`.
+completions, with the same per-character cost, and under the `chat` interface of `GET /v1/deployments`.
 
 #### Scenario: Chat interface lists the new types
 - **WHEN** the config has models `gpt-4` (`chat`), `guard` (`moderation`), `whisper` (`transcription`) and `ada`
-  (`embedding`), and a user calls `GET /openai/deployments?interfaces=chat`
+  (`embedding`), and a user calls `GET /v1/deployments?interface_type=chat`
 - **THEN** the answer has `gpt-4`, `guard` and `whisper`, each with `chat` in `interfaces`, and not `ada`
 
-#### Scenario: Chat completions call to a moderation model
-- **WHEN** a user calls `POST /openai/deployments/guard/chat/completions` and `guard` has `"type": "moderation"`
-- **THEN** Core forwards the request to `guard`'s endpoint as it does for a `chat` model, and when `guard` is priced
-  per character the cost counts the characters of the request's `messages`, as for a `chat` model
+#### Scenario: Per-character cost of a moderation model
+- **WHEN** `guard` has `"type": "moderation"`, is priced per character without whitespace, and serves a chat
+  completions request
+- **THEN** the cost counts the characters of the request's `messages` and of the answer's message, as for a `chat`
+  model
