@@ -94,6 +94,7 @@ class DeploymentServiceGrantTest {
         assertNull(DeploymentGrants.linkGrant(config, links, "private-model"));
         assertNull(DeploymentGrants.linkGrant(config, links, "broken"), "a link that breaks the rules grants nothing");
         assertNull(DeploymentGrants.linkGrant(config, null, "hidden-model"));
+        assertNull(DeploymentGrants.linkGrant(config, links, "bad%zz"), "a name with a broken percent sequence");
 
         // a link may encode a name otherwise than Core does: lowercase hex, or a character Core leaves as it is
         Config named = context(new ApiKeyData(), model("café"), model("v1:0")).getConfig();

@@ -5,9 +5,7 @@ import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
-import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.RoleBasedEntity;
-import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
@@ -177,24 +175,16 @@ public class DeploymentService {
      */
     @Nullable
     public static String holderLinkGrant(ProxyContext context, String id) {
-        ApiKeyData apiKeyData = context.getApiKeyData();
-        String holder = apiKeyData.getPerRequestKey() == null ? null : apiKeyData.getSourceDeployment();
-        Config config = context.getConfig();
-        if (holder == null || config.getRoutes().containsKey(holder)) {
+        String holder = context.getApiKeyData().getSourceDeployment();
+        if (holder == null || !isKeyIssuedTo(context, holder)) {
             return null;
         }
-        Application application = config.getApplications().get(holder);
-        Router router = config.getRouters().get(holder);
-        List<ResourceDependency> links = application != null ? application.getResourceDependencies()
-                : router != null && router.getMode() != Router.Mode.DECISION ? router.getResourceDependencies() : null;
-        return DeploymentGrants.linkGrant(config, links, id);
+        return DeploymentGrants.linkGrant(context.getConfig(), DeploymentGrants.holderLinks(context.getConfig(), holder), id);
     }
 
     /**
-     * For a request for a stored response that the alias {@code name} created: the url of the alias when the request's
-     * key was issued to a pass of it, as the key of Core's poll of a background job is; Core sends that key to itself
-     * only. Null otherwise. Compared by name, nothing read. A name a config route also has does not count: the key of
-     * a route names the route.
+     * The url of the alias {@code name} that created a stored response, when the key was issued to a pass of it, as the
+     * key of Core's poll is: Core sends that key to itself only. Null otherwise; nothing is read.
      */
     @Nullable
     public static String aliasPassGrant(ProxyContext context, String name) {

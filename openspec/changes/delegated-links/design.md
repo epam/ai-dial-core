@@ -295,6 +295,8 @@ analytics-root-deployment, and a root request knows it itself.
 
 - A deployment that is not granted is reached by the caller's own roles, and its own rule applies as today.
 - When the entry deployment admits none of the caller's roles either, the `default` role's limits apply, as today.
+- A failed read of the entry deployment (a stored alias, or its target) fails the call. All the caller's roles would
+  loosen the limits on a storage error.
   That happens only when its `userRoles` change while the request runs, or when a route shares its name.
 - The alias in front of a deployment is the alias the key names when that key itself holds the deployment's grant:
   an alias pass wrote both. A link names no alias.

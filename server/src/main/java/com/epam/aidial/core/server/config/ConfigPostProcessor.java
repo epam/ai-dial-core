@@ -40,6 +40,7 @@ import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.alias.AliasTargets;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.ExternalServiceValidation;
 import com.epam.aidial.core.server.service.OrgUnitRoles;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
@@ -1397,10 +1398,7 @@ public final class ConfigPostProcessor {
      */
     private static void warnOnRoutesNamedLikeHolders(Config config) {
         for (String route : config.getRoutes().keySet()) {
-            Application application = config.getApplications().get(route);
-            Router router = config.getRouters().get(route);
-            List<ResourceDependency> links = application != null ? application.getResourceDependencies()
-                    : router != null && router.getMode() != Router.Mode.DECISION ? router.getResourceDependencies() : null;
+            List<ResourceDependency> links = DeploymentGrants.holderLinks(config, route);
             if (links != null && links.stream().anyMatch(ResourceDependencyValidator::isValidLink)) {
                 log.warn("Route {} has the name of a deployment with delegated links: those links grant nothing while the route"
                         + " has its name", route);
