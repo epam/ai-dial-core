@@ -135,8 +135,12 @@
       "userRoles": ["default-user"],
       "target": {"path": "models/missing-model"}
     },
-    "inherited-alias": {
+    "open-alias": {
       "target": {"path": "models/gpt-4-internal"}
+    },
+    "open-resource-alias": {
+      "presentAs": "application",
+      "target": {"path": "applications/3R4ac3QT6AZjujjrzHhd8M/res-app"}
     },
     "gone-resource-alias": {
       "presentAs": "application",
@@ -147,6 +151,9 @@
       "userRoles": ["default-user"],
       "target": {"path": "toolsets/secured-search"}
     },
+    "open-secured-tools": {
+      "target": {"path": "toolsets/secured-search"}
+    },
     "featured-alias": {
       "presentAs": "model",
       "userRoles": ["default-user"],
@@ -155,6 +162,10 @@
     "consent-alias": {
       "presentAs": "model",
       "userRoles": ["default-user"],
+      "target": {"path": "models/consent-model"}
+    },
+    "open-consent-alias": {
+      "presentAs": "model",
       "target": {"path": "models/consent-model"}
     }
   },

@@ -10,6 +10,8 @@ import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.OutputStream;
 import java.net.Socket;
@@ -96,21 +98,37 @@ class AliasApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void aliasWithoutUserRolesTakesTheTargetRoles() {
+    void aliasWithoutUserRolesIsOpenToAnyone() {
+        // gpt-4-internal is for power-user only; res-app is in the bucket of proxyKey1, which default-key cannot read
+        verify(send(HttpMethod.PUT, "/v1/applications/" + bucket + "/res-app", null,
+                "{\"endpoint\": \"http://localhost:4848/res-app/chat/completions\"}"), 200);
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/gpt-4/chat/completions", 200, CHAT_RESPONSE,
                     "Content-Type", "application/json");
 
-            assertEquals(403, chat("inherited-alias", "default-key").status());
-            Response allowed = chat("inherited-alias", "power-key");
+            Response allowed = chat("open-alias", "default-key");
             assertEquals(200, allowed.status(), allowed.body());
+            assertEquals(403, chat("gpt-4-internal", "default-key").status());
+            assertEquals(403, chat("open-resource-alias", "default-key").status());
         }
+        // proxyKey1 reads res-app, so it may use the alias over it
+        assertTrue(ids(send(HttpMethod.GET, "/openai/applications", null, "", "api-key", "proxyKey1")).contains("open-resource-alias"));
 
-        assertFalse(ids(send(HttpMethod.GET, "/openai/models", null, "", "api-key", "default-key")).contains("inherited-alias"));
-        assertTrue(ids(send(HttpMethod.GET, "/openai/models", null, "", "api-key", "power-key")).contains("inherited-alias"));
-        assertEquals(403, send(HttpMethod.GET, "/openai/models/inherited-alias", null, "", "api-key", "default-key").status());
+        assertTrue(ids(send(HttpMethod.GET, "/openai/models", null, "", "api-key", "default-key")).contains("open-alias"));
+        assertEquals(200, send(HttpMethod.GET, "/openai/models/open-alias", null, "", "api-key", "default-key").status());
         Response names = send(HttpMethod.GET, "/v1/deployment-names", null, null, "api-key", "default-key");
-        assertFalse(names.body().contains("\"inherited-alias\""), names.body());
+        assertTrue(names.body().contains("\"open-alias\""), names.body());
+        Response applications = send(HttpMethod.GET, "/openai/applications", null, "", "api-key", "default-key");
+        assertEquals(200, applications.status(), applications.body());
+        assertFalse(ids(applications).contains("open-resource-alias"), applications.body());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void callerSignsInToTheToolsetThroughAliasWithoutUserRoles() {
+        // open to anyone, as a call through it is, though the caller has no rights on the target toolset
+        verify(send(HttpMethod.POST, "/v1/ops/toolset/signin", null, signIn("open-secured-tools", "Bearer user-secret"),
+                "api-key", "default-key"), 200, "true");
     }
 
     @Test
@@ -307,29 +325,30 @@ class AliasApiTest extends ResourceBaseTest {
         assertTrue(rating.get() != null && rating.get().contains("r1"), String.valueOf(rating.get()));
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"consent-alias", "open-consent-alias"})
     @DialConfigLocation(CONFIG)
-    void consentToTheAliasCoversItsTarget() {
+    void consentToTheAliasCoversItsTarget(String alias) {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/consent/chat/completions", 200, CHAT_RESPONSE,
                     "Content-Type", "application/json");
 
-            assertEquals(403, chat("consent-alias", "default-key").status());
+            assertEquals(403, chat(alias, "default-key").status());
 
-            Response review = send(HttpMethod.GET, "/v1/consent/consent-alias", null, null, "api-key", "default-key");
+            Response review = send(HttpMethod.GET, "/v1/consent/" + alias, null, null, "api-key", "default-key");
             assertEquals(200, review.status(), review.body());
             JsonObject consent = new JsonObject(review.body());
             assertFalse(consent.getBoolean("accepted"));
             JsonObject deployments = consent.getJsonObject("consent").getJsonObject("deployments");
-            assertTrue(deployments.getJsonObject("consent-alias").getBoolean("consentRequired"), review.body());
+            assertTrue(deployments.getJsonObject(alias).getBoolean("consentRequired"), review.body());
             assertTrue(deployments.getJsonObject("consent-model").getBoolean("consentRequired"), review.body());
 
             consent.remove("accepted");
-            Response accept = send(HttpMethod.POST, "/v1/consent/consent-alias", null, consent.encode(),
+            Response accept = send(HttpMethod.POST, "/v1/consent/" + alias, null, consent.encode(),
                     "api-key", "default-key", "Content-Type", "application/json");
             assertEquals(200, accept.status(), accept.body());
 
-            Response call = chat("consent-alias", "default-key");
+            Response call = chat(alias, "default-key");
             assertEquals(200, call.status(), call.body());
         }
     }
