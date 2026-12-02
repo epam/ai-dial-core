@@ -124,6 +124,27 @@ public class ResolveResourceDependenciesFnTest {
     }
 
     @Test
+    void apply_doesNotResolveDelegatedLink() {
+        when(context.getDeployment()).thenReturn(application);
+        ResourceDependency link = new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l1")
+                .setTarget(new ResourceDependency.Target().setUrl("models/platform/hidden-model"))
+                .setAccess(Set.of(ResourceAccessType.READ)).setDelegate(true);
+        application.setResourceDependencies(List.of(link));
+
+        assertFalse(fn.apply(request));
+        verify(consentService, never()).isAdminConsented(anyString(), any());
+
+        // next to a request, the approval is checked against the request alone
+        ResourceDependency optional = dependency("skills/{current-user}/", false);
+        application.setResourceDependencies(List.of(optional, link));
+        when(consentService.isAdminConsented(anyString(), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+        verify(consentService).isAdminConsented("app", List.of(optional));
+        assertTrue(proxyApiKeyData.getPerRequestSharedResources().isEmpty());
+    }
+
+    @Test
     void apply_isNoOpWithoutProxyApiKeyDataToBakeInto() {
         // forwardPerRequestKey=false: no key to deliver grants into; an optional record neither grants nor fails
         when(context.getDeployment()).thenReturn(application);

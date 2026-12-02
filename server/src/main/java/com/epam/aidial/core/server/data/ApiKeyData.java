@@ -234,6 +234,14 @@ public class ApiKeyData {
                 proxyApiKeyData.setAliasName(apiKeyData.getAliasName());
             }
         }
+        if (context.getLinkGrant() != null && !(context.getDeployment() instanceof AliasPass)) {
+            // the deployment a delegated link granted this pass, for its interceptors and its own callbacks; only the
+            // deployment the key is minted for, and with no alias name: a link has no alias in front
+            String url = DeploymentGrants.urlOf(context.getConfig(), servedDeployment(context, receiver));
+            if (context.getLinkGrant().equals(url)) {
+                proxyApiKeyData.grant(url, ResourceAccessType.READ_ONLY);
+            }
+        }
         proxyApiKeyData.setExecutionPath(pathOf(context));
         proxyApiKeyData.setRootDeployment(resolveRootDeployment(context));
         proxyApiKeyData.setSpanId(context.getSpanId());

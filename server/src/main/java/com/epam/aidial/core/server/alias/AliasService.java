@@ -175,6 +175,11 @@ public class AliasService {
      * than by the bucket-level ACL.
      */
     private boolean hasAccess(ProxyContext context, Alias alias, Target target) {
+        // a delegated link's grant of the pass opens the alias whole; a READ entry of the key never does, as the
+        // per-request permission API can write one for a stored alias
+        if (DeploymentGrants.isGrantedByLink(context, alias)) {
+            return true;
+        }
         if (alias.getUserRoles() != null) {
             return alias.hasAccess(context.getUserRoles());
         }
@@ -311,7 +316,7 @@ public class AliasService {
         if (target == null || !AliasTargets.fits(presentation, target.deployment())) {
             return null;
         }
-        if (alias.getUserRoles() == null && target.isResource()) {
+        if (alias.getUserRoles() == null && target.isResource() && !DeploymentGrants.isGrantedByLink(context, alias)) {
             boolean isPlatformTarget = ResourceDescriptor.PLATFORM_BUCKET.equals(target.resource().getBucketName());
             if (isPlatformTarget) {
                 if (!target.deployment().hasAccess(context.getUserRoles())) {

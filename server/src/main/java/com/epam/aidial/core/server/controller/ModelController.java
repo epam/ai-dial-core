@@ -19,6 +19,7 @@ import com.epam.aidial.core.server.data.ListData;
 import com.epam.aidial.core.server.data.ModelData;
 import com.epam.aidial.core.server.data.PricingData;
 import com.epam.aidial.core.server.data.TokenLimitsData;
+import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import io.vertx.core.Future;
 import lombok.RequiredArgsConstructor;
@@ -58,7 +59,7 @@ public class ModelController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles())) {
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentService.isViewGranted(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 

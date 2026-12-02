@@ -1,7 +1,12 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -10,6 +15,7 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
 import lombok.experimental.UtilityClass;
 
+import java.util.List;
 import javax.annotation.Nullable;
 
 /**
@@ -45,6 +51,35 @@ public final class DeploymentGrants {
     public boolean isGranted(ApiKeyData key, String url) {
         PerRequestSharedData data = key.getPerRequestSharedResources().get(url);
         return data != null && data.permissions().contains(ResourceAccessType.READ);
+    }
+
+    /**
+     * The url of the deployment {@code name} when {@code links} hold a delegated link to it that passes the link rules
+     * ({@link ResourceDependencyValidator#isValidLink}), for {@link ProxyContext#setLinkGrant}; null otherwise.
+     */
+    @Nullable
+    public String linkGrant(Config config, @Nullable List<ResourceDependency> links, @Nullable String name) {
+        if (links == null || links.isEmpty() || name == null) {
+            return null;
+        }
+        String url = urlOf(config, name);
+        for (ResourceDependency link : links) {
+            if (ResourceDependencyValidator.isValidLink(link) && link.getTarget().getUrl().equals(url)) {
+                return url;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether a delegated link grants this pass {@code deployment} ({@link ProxyContext#getLinkGrant}). A link to an
+     * alias of type toolset grants nothing: a toolset is not a target of a link, and the alias may be retargeted after
+     * the holder is written.
+     */
+    public boolean isGrantedByLink(ProxyContext context, RoleBasedEntity deployment) {
+        String granted = context.getLinkGrant();
+        return granted != null && !(deployment instanceof Alias alias && alias.getEffectivePresentation() == AliasPresentation.TOOLSET)
+                && granted.equals(urlOf(context.getConfig(), deployment.getName()));
     }
 
     @Nullable

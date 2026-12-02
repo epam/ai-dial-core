@@ -10,6 +10,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -49,6 +50,13 @@ public class Router extends Deployment {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private Decision decision;
+
+    /**
+     * The deployments the router may reach whatever the caller's rights on them: delegated links only.
+     */
+    @JsonAlias({"resourceDependencies", "resource_dependencies"})
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<ResourceDependency> resourceDependencies = List.of();
 
     @Getter
     @AllArgsConstructor

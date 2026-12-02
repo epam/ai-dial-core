@@ -117,7 +117,7 @@ public class DeploymentController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles())) {
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentService.isViewGranted(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 
@@ -328,7 +328,7 @@ public class DeploymentController {
     )
     public Future<?> getDeploymentInfo(String deploymentId) {
         proxy.getTaskExecutor()
-                .submit(() -> toDeploymentData(deploymentService.findDeployment(context, deploymentId)))
+                .submit(() -> toDeploymentData(deploymentService.findViewedDeployment(context, deploymentId)))
                 .onSuccess(deployment -> context.respond(HttpStatus.OK, deployment))
                 .onFailure(error -> respondError(deploymentId, error));
 

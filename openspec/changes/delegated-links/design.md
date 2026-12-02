@@ -486,6 +486,8 @@ recorded.
 | Limits of an alias's target that admits none of the caller's roles, after the alias is deleted while the call runs | the `default` role's | the fallback above: the roles the entry deployment admits, or all the caller's roles when the deleted alias was the entry | resource-dependencies "Limits of a granted deployment" |
 | Limits of a linked deployment that admits one of the caller's roles | its own rule | unchanged | resource-dependencies "Limits of a granted deployment" |
 | Requests for a stored response of a granted candidate | `403` for a caller without rights on the candidate | served while the router is reached as a call reaches it and has the link | router-deployment "Stored response of a granted candidate" |
+| A request for a stored response whose deployment the caller may not call and no link grants | `500` `Failed to process response operation` | `403` | router-deployment "Stored response of a granted candidate" |
+| A request to a route of an application the caller may not call | `500` `Error occurred on processing route request` | `403` | resource-dependencies "Call through a delegated link" ("Requests a link does not cover") |
 | A deployment without a link, a holder without links | - | unchanged | - |
 
 ## Effect per request
@@ -672,6 +674,8 @@ rolling back.
   then reads a stored alias once, as on a call. The mapping and the key take the name from the same place, the deployment of the
   pass (`ReplaceResponseIdFn.java:saveIdMapping`, `ApiKeyData.java:initFromContext`).
   `BackgroundJobService.java:processResult` looks the deployment up in the config without an access check.
+  `ResponseItemController.java:handleError` answers a refused lookup `403`: it answered `500`, because the
+  permission error was not mapped, and Core's poll then kept polling instead of giving up.
 - Not touched: `AutoShareDeploymentFn.java:apply` and `DeploymentService.java:toResourceDescriptor`, which check the
   read access to a resource (D10); `ConsentService.java:buildConsent`.
 - Tests: `RouterDecisionApiTest` with `dial-config/router-decision.json` and `router-decision-interceptors.json`

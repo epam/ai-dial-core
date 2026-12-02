@@ -8,6 +8,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
@@ -235,6 +236,77 @@ class ApiKeyDataTest {
         // a key without a root keeps the stored shape an older Core reads
         assertFalse(ProxyUtil.convertToString(perRequestKey()).contains("rootDeployment"));
         assertNull(ProxyUtil.convertToObject("{\"perRequestKey\":\"prk\"}", ApiKeyData.class).getRootDeployment());
+    }
+
+    // ---- the grant of a delegated link (delegated-links D7) ----
+
+    @Test
+    void keyOfLinkGrantedDeploymentGetsTheGrantAndNoAliasName() {
+        // the incoming key names the alias in front of the holder, not of the deployment the link granted
+        ApiKeyData incoming = perRequestKey();
+        incoming.setAliasName("front");
+        Model target = new Model();
+        target.setName("gpt-4");
+        ProxyContext origin = context(incoming, target, null);
+        when(origin.getLinkGrant()).thenReturn(MODEL_URL);
+
+        ApiKeyData outgoing = new ApiKeyData();
+        ApiKeyData.initFromContext(outgoing, origin);
+        assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(outgoing));
+        assertNull(outgoing.getAliasName());
+
+        Interceptor interceptor = new Interceptor();
+        interceptor.setName("i2");
+        ProxyContext hop = context(new ApiKeyData(), interceptor, "gpt-4");
+        when(hop.getLinkGrant()).thenReturn(MODEL_URL);
+        ApiKeyData interceptorKey = new ApiKeyData();
+        ApiKeyData.initFromContext(interceptorKey, hop);
+        assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(interceptorKey), "a root request too");
+    }
+
+    @Test
+    void keyOfAnotherDeploymentGetsNoLinkGrant() {
+        Model other = new Model();
+        other.setName("other");
+        ProxyContext context = context(perRequestKey(), other, null);
+        when(context.getLinkGrant()).thenReturn(MODEL_URL);
+
+        ApiKeyData outgoing = new ApiKeyData();
+        ApiKeyData.initFromContext(outgoing, context);
+        assertTrue(outgoing.getPerRequestSharedResources().isEmpty());
+    }
+
+    @Test
+    void decideKeyGetsNoCandidateGrant() {
+        // the decide request key is minted for the router while the pass holds its candidate's grant
+        Router router = new Router();
+        router.setName("r1");
+        ProxyContext context = context(perRequestKey(), router, null);
+        when(context.getLinkGrant()).thenReturn(MODEL_URL);
+
+        ApiKeyData decideKey = new ApiKeyData();
+        ApiKeyData.initFromContext(decideKey, context);
+        assertTrue(decideKey.getPerRequestSharedResources().isEmpty());
+
+        // a holder's link granted the router before its decision: the decide request key holds the router's grant
+        context.getConfig().setRouters(Map.of("r1", router));
+        when(context.getLinkGrant()).thenReturn("routers/platform/r1");
+        ApiKeyData grantedRouterKey = new ApiKeyData();
+        ApiKeyData.initFromContext(grantedRouterKey, context);
+        assertEquals(Map.of("routers/platform/r1", ResourceAccessType.READ_ONLY), permissions(grantedRouterKey));
+        assertNull(grantedRouterKey.getAliasName());
+    }
+
+    @Test
+    void aliasPassGrantedByRouterRecordsItsNameAndMintsTheTargetGrantOnly() {
+        ProxyContext context = context(perRequestKey(), aliasPass("hidden-alias", MODEL_URL), null);
+        // the url the alias pass would get, were the branch of a link grant not kept out of it
+        when(context.getLinkGrant()).thenReturn("hidden-alias");
+
+        ApiKeyData outgoing = new ApiKeyData();
+        ApiKeyData.initFromContext(outgoing, context);
+        assertEquals(Map.of(MODEL_URL, ResourceAccessType.READ_ONLY), permissions(outgoing));
+        assertEquals("hidden-alias", outgoing.getAliasName());
     }
 
     private static String rootOfKeyMintedBy(ProxyContext context) {

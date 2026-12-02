@@ -877,20 +877,30 @@ public class RateLimiter {
         return ProxyUtil.convertToString(rateLimit);
     }
 
-    private Limit getLimitByUser(ProxyContext context, RoleBasedEntity roleBasedEntity) {
-        String name = roleBasedEntity.getName();
+    /**
+     * The caller's roles whose limits a call of {@code roleBasedEntity} counts by its own rule: those the alias in front
+     * of it admits, or else those in its own {@code userRoles}, or all of them when it has none.
+     */
+    public static List<String> limitRoles(ProxyContext context, RoleBasedEntity roleBasedEntity) {
         // the target pass of an alias call: the caller reaches the target through the alias, so the limits are those of
         // the roles the alias admits; an alias without userRoles takes the target's, as a direct call does
         Alias alias = context.getCallingAlias();
-        Set<String> requiredRoles = alias != null && alias.getUserRoles() != null && DeploymentService.isGranted(context, roleBasedEntity)
+        Set<String> requiredRoles = alias != null && alias.getUserRoles() != null && DeploymentService.isGrantedByKey(context, roleBasedEntity)
                 ? alias.getUserRoles() : roleBasedEntity.getUserRoles();
-        List<String> userRoles;
         if (requiredRoles == null) {
             // find limits for all user roles
-            userRoles = context.getUserRoles();
-        } else {
-            // find limits for user roles which match to required roles
-            userRoles = context.getUserRoles().stream().filter(requiredRoles::contains).toList();
+            return context.getUserRoles();
+        }
+        // find limits for user roles which match to required roles
+        return context.getUserRoles().stream().filter(requiredRoles::contains).toList();
+    }
+
+    private Limit getLimitByUser(ProxyContext context, RoleBasedEntity roleBasedEntity) {
+        String name = roleBasedEntity.getName();
+        List<String> userRoles = limitRoles(context, roleBasedEntity);
+        if (userRoles.isEmpty() && context.getEntryLimitRoles() != null) {
+            // a granted deployment that admits none of the caller's roles: the roles the caller entered the request with
+            userRoles = context.getEntryLimitRoles();
         }
         Map<String, Role> roles = context.getConfig().getRoles();
         Limit defaultUserLimit = getLimit(roles, DEFAULT_USER_ROLE, name, DEFAULT_LIMIT);

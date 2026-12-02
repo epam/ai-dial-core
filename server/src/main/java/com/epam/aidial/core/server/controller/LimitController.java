@@ -46,6 +46,16 @@ public class LimitController {
         this.applicationService = proxy.getApplicationService();
     }
 
+    /**
+     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with the roles
+     * a call of it is checked against when it admits none of the caller's: the two views report the limits of a call.
+     */
+    private RoleBasedEntity findViewedDeployment(String deploymentId) {
+        RoleBasedEntity deployment = deploymentService.findViewedDeployment(context, deploymentId);
+        context.setEntryLimitRoles(deploymentService.findEntryLimitRoles(context, deployment));
+        return deployment;
+    }
+
     @ApiOperation(
             method = "GET",
             path = "/v1/deployments/{deployment_name}/limits",
@@ -63,7 +73,7 @@ public class LimitController {
             }
     )
     public Future<?> getDeploymentLimits(String deploymentId) {
-        proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findDeployment(context, deploymentId))
+        proxy.getTaskExecutor().submit(() -> findViewedDeployment(deploymentId))
                 .compose(dep -> proxy.getRateLimiter().getLimitStats(dep, context))
                 .onSuccess(limitStats -> {
                     if (limitStats == null) {
@@ -93,7 +103,7 @@ public class LimitController {
             }
     )
     public Future<?> getDeploymentUsage(String deploymentId) {
-        proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findDeployment(context, deploymentId))
+        proxy.getTaskExecutor().submit(() -> findViewedDeployment(deploymentId))
                 .compose(dep -> proxy.getRateLimiter().getDeploymentUsage(dep, context))
                 .onSuccess(limitStats -> {
                     if (limitStats == null) {

@@ -13,6 +13,7 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ListData;
 import com.epam.aidial.core.server.data.RouterData;
+import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import io.vertx.core.Future;
 import lombok.RequiredArgsConstructor;
@@ -44,7 +45,7 @@ public class RouterController {
         if (router == null) {
             return getRouterAlias(routerId);
         }
-        if (!router.hasAccess(context.getUserRoles())) {
+        if (!router.hasAccess(context.getUserRoles()) && !DeploymentService.isViewGranted(context, router)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
         return context.respond(HttpStatus.OK, RouterData.toData(router));
@@ -86,7 +87,7 @@ public class RouterController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
         AliasService aliasService = context.getProxy().getDeploymentService().getAliasService();
-        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias))) {
+        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !DeploymentService.isViewGranted(context, alias)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
         Deployment view = aliasService.toView(context, alias);

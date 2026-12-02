@@ -131,6 +131,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
      */
     private Future<Void> serveCandidate(ChatCompletionRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);

@@ -1,10 +1,16 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -47,6 +53,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -500,6 +507,61 @@ public class ResponseItemControllerTest {
                         && "Cannot delete response while background job is in progress".equals(e.getMessage())),
                 anyString());
         verify(proxy.getResponseMappingService(), never()).deleteMapping(anyString());
+    }
+
+    @Test
+    public void keyOfStoredAliasPassReachesTheRouterBehindIt(Vertx vertx, VertxTestContext testContext) throws Throwable {
+        readBackThroughTierFront(vertx, testContext, false);
+        verify(context).setLinkGrant("models/platform/hidden-model");
+    }
+
+    @Test
+    public void keyOfRouteWithTheStoredNameDoesNotReachTheRouter(Vertx vertx, VertxTestContext testContext) throws Throwable {
+        // the key of a config route names the route: it is not a key of a pass of the alias with that name
+        readBackThroughTierFront(vertx, testContext, true);
+        verify(context, never()).setLinkGrant(any());
+    }
+
+    /**
+     * A request for a response hidden-model created in the pass of r-linked, which tier-front targets, with a key issued
+     * to tier-front, which admits nobody.
+     */
+    private void readBackThroughTierFront(Vertx vertx, VertxTestContext testContext, boolean routeNamedLikeTheAlias) throws Throwable {
+        ResponseMapping mapping = ResponseMapping.builder()
+                .upstreamResponseId("upstream-id").upstreamKey("endpoint").deploymentName("hidden-model")
+                .initiatorBucket("Users/test-user/").router("tier-front").build();
+        Model deployment = new Model();
+        deployment.setName("hidden-model");
+        Router router = new Router();
+        router.setResourceDependencies(List.of(new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l1").setDelegate(true)
+                .setTarget(new ResourceDependency.Target().setUrl("models/platform/hidden-model")).setAccess(ResourceAccessType.READ_ONLY)));
+        Alias alias = new Alias().setTarget(new AliasTarget().setPath("routers/r-linked"));
+        alias.setUserRoles(Set.of());
+        Config config = new Config();
+        config.setModels(Map.of("hidden-model", deployment));
+        config.setRouters(Map.of("r-linked", router));
+        config.setAliases(Map.of("tier-front", alias));
+        if (routeNamedLikeTheAlias) {
+            config.getRoutes().put("tier-front", new Route());
+        }
+        ApiKeyData key = new ApiKeyData();
+        key.setPerRequestKey("prk");
+        key.setSourceDeployment("tier-front");
+
+        when(context.getConfig()).thenReturn(config);
+        when(context.getApiKeyData()).thenReturn(key);
+        when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
+        when(proxy.getDeploymentService().findCallableDeployment(context, "hidden-model")).thenReturn(deployment);
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
+        when(context.getUserId()).thenReturn("test-user");
+        when(context.getResponse()).thenReturn(response);
+        when(response.ended()).thenReturn(false);
+        // the model declares no Responses endpoint, so the request ends right after the lookup
+        when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
+
+        controller("dial_hidden-model_x", GET).handle();
+
+        await(testContext);
     }
 
     @Test

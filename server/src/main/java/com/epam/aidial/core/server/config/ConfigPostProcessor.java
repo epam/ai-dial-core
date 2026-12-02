@@ -17,6 +17,7 @@ import com.epam.aidial.core.config.Plugin;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.ResourceAuthSettings;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.Route;
@@ -41,6 +42,7 @@ import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ExternalServiceValidation;
 import com.epam.aidial.core.server.service.OrgUnitRoles;
+import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.PathTemplateUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -153,6 +155,7 @@ public final class ConfigPostProcessor {
             log.warn("Org unit roles {} grant more than the admin role, so unit admins get 403 giving or removing them;"
                     + " add those grants to admin to let them", beyondAdmin);
         }
+        warnOnRoutesNamedLikeHolders(config);
 
         if (apiKeyStore != null) {
             apiKeyStore.addProjectKeys(fileKeysBySecret, apiKeysByCanonicalId);
@@ -1220,6 +1223,10 @@ public final class ConfigPostProcessor {
         }
         validateDecision(name, router, warnings);
         validateDeploymentInterfaces(router, translators, warnings);
+        String linkError = ResourceDependencyValidator.findRouterError(router.getResourceDependencies());
+        if (linkError != null) {
+            warnings.add(new ValidationWarning("resourceDependencies", messageWithEntityPrefix("Router", name, linkError)));
+        }
     }
 
     /**
@@ -1382,6 +1389,23 @@ public final class ConfigPostProcessor {
         }
         warnOnLimitsUnderAliasName(config, name);
         return true;
+    }
+
+    /**
+     * A per-request key names the deployment or the config route it was issued to, and nothing tells the two apart.
+     * So the delegated links of an application or a proxy router whose name a config route also has grant nothing.
+     */
+    private static void warnOnRoutesNamedLikeHolders(Config config) {
+        for (String route : config.getRoutes().keySet()) {
+            Application application = config.getApplications().get(route);
+            Router router = config.getRouters().get(route);
+            List<ResourceDependency> links = application != null ? application.getResourceDependencies()
+                    : router != null && router.getMode() != Router.Mode.DECISION ? router.getResourceDependencies() : null;
+            if (links != null && links.stream().anyMatch(ResourceDependencyValidator::isValidLink)) {
+                log.warn("Route {} has the name of a deployment with delegated links: those links grant nothing while the route"
+                        + " has its name", route);
+            }
+        }
     }
 
     /**

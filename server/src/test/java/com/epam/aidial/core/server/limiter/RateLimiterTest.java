@@ -462,6 +462,41 @@ public class RateLimiterTest {
     }
 
     @Test
+    public void testLimit_GrantedDeploymentThatAdmitsNoneTakesTheEntryRoles() {
+        Config config = new Config();
+        Role limited = new Role();
+        Limit limit = new Limit();
+        limit.setDay(100);
+        limited.setLimits(Map.of("model", limit));
+        config.getRoles().put("limited-user", limited);
+        config.getRoles().put("default-user", new Role());
+        ProxyContext proxyContext = new ProxyContext(mockProxy(config), request, new ApiKeyData(),
+                new ExtractedClaims("sub", List.of("default-user", "limited-user"), "user-hash",
+                        ProxyUtil.MAPPER.createObjectNode(), null, null, null),
+                "trace-id", "span-id", "01");
+        Model model = new Model();
+        model.setName("model");
+        model.setUserRoles(Set.of());
+        proxyContext.setDeployment(model);
+        when(taskExecutor.submit(any(Callable.class))).thenAnswer(invocation -> {
+            Callable<?> callable = invocation.getArgument(0);
+            return Future.succeededFuture(callable.call());
+        });
+
+        // the rule as before leaves the caller no role: the default role's limits, as before
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // a granted deployment: the roles the entry deployment admits
+        proxyContext.setEntryLimitRoles(List.of("default-user", "limited-user"));
+        assertEquals(100, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        proxyContext.setEntryLimitRoles(List.of("default-user"));
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+        // a deployment that admits a role of the caller keeps its own rule
+        model.setUserRoles(Set.of("default-user"));
+        proxyContext.setEntryLimitRoles(List.of("limited-user"));
+        assertEquals(Long.MAX_VALUE, rateLimiter.getLimitStats(model, proxyContext).result().getDayTokenStats().getTotal());
+    }
+
+    @Test
     public void testLimit_User_DefaultLimit() {
         Config config = new Config();
 

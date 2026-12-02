@@ -177,7 +177,7 @@ in decision mode SHALL get nothing.
 #### Scenario: Requests a link does not cover
 - **WHEN** `linked-app` has a delegated link to the application `hidden-app`, which has `userRoles: []`, and sends
   `POST /v1/deployments/hidden-app/mcp` and a request to a route of `hidden-app`, each with the key it received
-- **THEN** both answer `403`, as today
+- **THEN** both answer `403`, as the caller's own requests do
 
 ### Requirement: Views of a linked deployment
 Under the condition of "Call through a delegated link", Core SHALL answer a request for a view of the linked
