@@ -87,7 +87,7 @@ truncate) bypass interceptors the same way.
 | `POST /anthropic/v1/messages` to a deployment with an interceptor that declares `interfaces.anthropicMessages` | sent to the deployment | sent to the interceptor first | Interceptors on the Anthropic Messages route |
 | The same with an interceptor that declares no Anthropic interface | sent to the deployment | unchanged | Interceptors on the Anthropic Messages route |
 | Chat completion, embedding or Responses request through an interceptor that declares `anthropicMessages` and no URL for the route | the request fails (`500` for a chat completion) | the interceptor is skipped | Anthropic interceptors on the other routes |
-| `POST /anthropic/v1/messages` with an interceptor's per-request key and body `model` naming the chain's deployment | that deployment, its interceptors ignored | the next interceptor of the chain, or the deployment after the last | Interceptor state in the key |
+| `POST /anthropic/v1/messages` with an interceptor's per-request key and body `model` naming the chain's deployment | that deployment, its interceptors ignored | the next interceptor of the chain, or the deployment after the last | Interceptor call back on the Anthropic Messages route |
 
 ## Effect per request
 

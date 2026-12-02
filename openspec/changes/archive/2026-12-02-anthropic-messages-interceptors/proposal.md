@@ -39,8 +39,7 @@ None.
 
 - `deployment-interfaces-config`: adds the requirements "Interceptors on the Anthropic Messages route" and
   "Anthropic interceptors on the other routes".
-- `app-to-model-accounting`: modifies the requirement "Interceptor state in the key" for the callback on
-  `POST /anthropic/v1/messages`.
+- `app-to-model-accounting`: adds the requirement "Interceptor call back on the Anthropic Messages route".
 
 ## Impact
 
