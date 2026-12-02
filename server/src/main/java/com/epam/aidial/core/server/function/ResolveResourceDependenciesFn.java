@@ -43,8 +43,9 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         if (!(context.getDeployment() instanceof Application application)) {
             return false;
         }
-        List<ResourceDependency> declaration = application.getResourceDependencies();
-        if (declaration == null || declaration.isEmpty()) {
+        // a delegated link is never resolved as a request
+        List<ResourceDependency> declaration = ResourceDependencyValidator.requestsOf(application);
+        if (declaration.isEmpty()) {
             return false;
         }
         try {

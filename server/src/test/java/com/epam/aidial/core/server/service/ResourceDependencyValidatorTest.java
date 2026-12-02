@@ -14,6 +14,9 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,25 +42,25 @@ public class ResourceDependencyValidatorTest {
 
     @Test
     void acceptsConcreteGlobalViewFolderTarget() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(
+        assertDoesNotThrow(() -> validateShape(
                 appWith(dependency("files/public/policies/").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)))));
     }
 
     @Test
     void acceptsCurrentUserPlaceholderTarget() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("skills/{current-user}/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("skills/{current-user}/"))));
     }
 
     @Test
     void acceptsProjectTargets() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("projects/{current-user}/")
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("projects/{current-user}/")
                 .setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)))));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("projects/public/team-project/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("projects/public/team-project/"))));
     }
 
     @Test
     void acceptsFileTargetWithoutTrailingSlash() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("prompts/public/my-prompt"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("prompts/public/my-prompt"))));
     }
 
     // ---- shape: record fields ----
@@ -66,7 +69,7 @@ public class ResourceDependencyValidatorTest {
     void rejectsWrongKind() {
         Application application = appWith(dependency("files/public/folder/").setKind("dial.resource"));
 
-        HttpException error = assertThrows(HttpException.class, () -> ResourceDependencyValidator.validateShape(application));
+        HttpException error = assertThrows(HttpException.class, () -> validateShape(application));
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
         assertTrue(error.getMessage().contains("kind"));
     }
@@ -104,9 +107,9 @@ public class ResourceDependencyValidatorTest {
                 .contains("WRITE is not a dependency right on applications"));
         assertTrue(validatorShapeMessage(appWith(dependency("toolsets/public/x/").setAccess(Set.of(ResourceAccessType.WRITE))))
                 .contains("WRITE is not a dependency right on toolsets"));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("applications/{current-user}/"), dependency("toolsets/public/x/")
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("applications/{current-user}/"), dependency("toolsets/public/x/")
                 .setLinkId("lnk_2"))));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("files/{current-user}/").setAccess(readWrite))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("files/{current-user}/").setAccess(readWrite))));
     }
 
     @Test
@@ -152,8 +155,8 @@ public class ResourceDependencyValidatorTest {
                 .contains("declarable resource type"));
 
         // a bare "current-user" is an ordinary folder name, only the braced token is reserved
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("files/current-user/folder/"))));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("files/public/current-user/x/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("files/current-user/folder/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("files/public/current-user/x/"))));
     }
 
     @Test
@@ -216,12 +219,12 @@ public class ResourceDependencyValidatorTest {
 
     @Test
     void acceptsPercentEncodedPlaceholder() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("skills/%7Bcurrent-user%7D/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("skills/%7Bcurrent-user%7D/"))));
     }
 
     @Test
     void acceptsLegitimatelyEncodedSegments() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("files/public/my%20folder/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("files/public/my%20folder/"))));
     }
 
     @Test
@@ -234,7 +237,16 @@ public class ResourceDependencyValidatorTest {
         // the entries are invalid too, but over the cap none of them is inspected
         assertEquals("Invalid resource dependencies: resourceDependencies: the section exceeds "
                 + ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + " entries",
-                ResourceDependencyValidator.findShapeError(application));
+                findShapeError(application));
+
+        // a router's section has the same cap
+        List<ResourceDependency> links = IntStream.rangeClosed(1, ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + 1)
+                .mapToObj(i -> link("models/platform/m" + i).setLinkId("lnk_" + i))
+                .toList();
+        assertEquals("Invalid resource dependencies: resourceDependencies: the section exceeds "
+                + ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES + " entries",
+                ResourceDependencyValidator.findRouterError(links));
+        assertNull(ResourceDependencyValidator.findRouterError(links.subList(0, ResourceDependencyValidator.MAX_DECLARED_DEPENDENCIES)));
     }
 
     @Test
@@ -246,8 +258,8 @@ public class ResourceDependencyValidatorTest {
         assertTrue(validatorShapeMessage(appWith(dependency("public/"))).contains("declarable resource type"));
 
         // type + bucket: one bucket's whole folder of that type
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("skills/{current-user}/"))));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(appWith(dependency("files/public/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("skills/{current-user}/"))));
+        assertDoesNotThrow(() -> validateShape(appWith(dependency("files/public/"))));
     }
 
     @Test
@@ -271,8 +283,8 @@ public class ResourceDependencyValidatorTest {
 
     @Test
     void emptyAndAbsentSectionsPassShape() {
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(new Application()));
-        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(new Application().setResourceDependencies(List.of())));
+        assertDoesNotThrow(() -> validateShape(new Application()));
+        assertDoesNotThrow(() -> validateShape(new Application().setResourceDependencies(List.of())));
     }
 
     @Test
@@ -292,7 +304,7 @@ public class ResourceDependencyValidatorTest {
                 dependency("files/public/*/").setKind("wrong").setAccess(Set.of()),
                 dependency("users/x/y/"));
 
-        String error = ResourceDependencyValidator.findShapeError(application);
+        String error = findShapeError(application);
 
         assertTrue(error.contains("[0]: kind must be"), error);
         assertTrue(error.contains("[0]: wildcards are not allowed"), error);
@@ -302,7 +314,7 @@ public class ResourceDependencyValidatorTest {
 
     @Test
     void findShapeErrorIsNullForValidSection() {
-        assertEquals(null, ResourceDependencyValidator.findShapeError(appWith(dependency("skills/{current-user}/"))));
+        assertEquals(null, findShapeError(appWith(dependency("skills/{current-user}/"))));
     }
 
     @Test
@@ -312,8 +324,75 @@ public class ResourceDependencyValidatorTest {
         assertTrue(validatorShapeMessage(appWith(dependency("\tskills/{current-user}/"))).contains("surrounding whitespace"));
     }
 
+    // ---- delegated links ----
+
+    @Test
+    void delegatedLinkOnlyInThePlatformBucket() {
+        Application application = appWith(link("models/platform/hidden-model"));
+
+        assertDoesNotThrow(() -> ResourceDependencyValidator.validateShape(application, true));
+        assertTrue(validatorShapeMessage(application).contains("allowed only in an application of the platform bucket"));
+    }
+
+    @Test
+    void delegatedLinkTargetsOneDeploymentByUrl() {
+        for (String url : List.of("models/platform/m", "applications/platform/a", "routers/platform/r", "aliases/platform/a",
+                "aliases/public/a-v1")) {
+            assertNull(ResourceDependencyValidator.findShapeError(appWith(link(url)), true), url);
+        }
+        for (String url : List.of("files/public/policies/", "toolsets/platform/search", "applications/public/some-app",
+                "aliases/platform/", "models/platform", "models/public/m", "interceptors/platform/i", "models/platform/a//b",
+                "aliases/public/team/x", "aliases/platform/a/b")) {
+            String error = ResourceDependencyValidator.findShapeError(appWith(link(url)), true);
+            assertNotNull(error, url);
+            assertTrue(error.startsWith("Invalid resource dependencies: "), error);
+        }
+    }
+
+    @Test
+    void delegatedLinkHasReadAccessOnlyAndIsNeverRequired() {
+        String required = ResourceDependencyValidator.findShapeError(appWith(link("models/platform/m").setRequired(true)), true);
+        assertTrue(required.contains("never required"), required);
+        String write = ResourceDependencyValidator.findShapeError(
+                appWith(link("models/platform/m").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))), true);
+        assertTrue(write.contains("read access only"), write);
+    }
+
+    @Test
+    void routerSectionHoldsDelegatedLinksOnly() {
+        assertNull(ResourceDependencyValidator.findRouterError(List.of(link("models/platform/m"))));
+        assertNull(ResourceDependencyValidator.findRouterError(null));
+        String request = ResourceDependencyValidator.findRouterError(List.of(dependency("files/public/policies/")));
+        assertTrue(request.contains("a router declares delegated links only"), request);
+    }
+
+    @Test
+    void validLinkAndRequests() {
+        ResourceDependency link = link("models/platform/m");
+        ResourceDependency request = dependency("files/public/policies/");
+
+        assertTrue(ResourceDependencyValidator.isValidLink(link));
+        assertFalse(ResourceDependencyValidator.isValidLink(link("models/platform/m").setRequired(true)));
+        assertFalse(ResourceDependencyValidator.isValidLink(link("files/public/policies/")));
+        assertFalse(ResourceDependencyValidator.isValidLink(request));
+        assertFalse(ResourceDependencyValidator.isValidLink(null));
+        assertEquals(List.of(request), ResourceDependencyValidator.requestsOf(appWith(link, request)));
+    }
+
+    private static ResourceDependency link(String url) {
+        return dependency(url).setDelegate(true);
+    }
+
+    private static void validateShape(Application application) {
+        ResourceDependencyValidator.validateShape(application, false);
+    }
+
+    private static String findShapeError(Application application) {
+        return ResourceDependencyValidator.findShapeError(application, false);
+    }
+
     private static String validatorShapeMessage(Application application) {
-        HttpException error = assertThrows(HttpException.class, () -> ResourceDependencyValidator.validateShape(application));
+        HttpException error = assertThrows(HttpException.class, () -> validateShape(application));
         assertEquals(HttpStatus.BAD_REQUEST, error.getStatus());
         return error.getMessage();
     }

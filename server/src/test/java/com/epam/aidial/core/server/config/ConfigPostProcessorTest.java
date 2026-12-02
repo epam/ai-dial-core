@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.config;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Condition;
 import com.epam.aidial.core.config.Config;
@@ -13,6 +16,8 @@ import com.epam.aidial.core.config.OrgUnitRole;
 import com.epam.aidial.core.config.Plugin;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.PricingRate;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
@@ -34,6 +39,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -1209,6 +1215,116 @@ public class ConfigPostProcessorTest {
         ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
 
         assertTrue(config.getRouters().containsKey("r1"));
+    }
+
+    @Test
+    void routerEntryThatIsNotDelegatedLinkRejected() {
+        List<List<ResourceDependency>> sections = new ArrayList<>();
+        sections.add(List.of(link("models/platform/m").setDelegate(false)));
+        sections.add(List.of(link("models/platform/m").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        sections.add(List.of(link("models/platform/m").setRequired(true)));
+        sections.add(List.of(link("models/platform/m").setLinkId(null)));
+        sections.add(List.of(link("models/platform/m").setLinkId("same"), link("models/platform/n").setLinkId("same")));
+        sections.add(List.of(link("models/platform/m").setKind("other")));
+        List<ResourceDependency> withNull = new ArrayList<>();
+        withNull.add(null);
+        sections.add(withNull);
+        for (List<ResourceDependency> section : sections) {
+            assertRouterRejected(section);
+        }
+    }
+
+    @Test
+    void routerLinkToTargetRouterMayNotLinkRejected() {
+        for (String url : List.of("toolsets/platform/search", "applications/public/app", "aliases/platform/", "files/public/f")) {
+            assertRouterRejected(List.of(link(url)));
+        }
+    }
+
+    @Test
+    void routerLinkToAnUnknownTargetAccepted() {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(List.of(link("models/platform/no-such-model")));
+        config.getRouters().put("r1", router);
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getRouters().containsKey("r1"));
+    }
+
+    @Test
+    void proxyRouterWithLinksLoads() {
+        Config config = newMutableConfig();
+        Router router = router("http://router", "openaiChatCompletions", new DeploymentInterface());
+        router.setResourceDependencies(List.of(link("models/platform/hidden-model")));
+        config.getRouters().put("r1", router);
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getRouters().containsKey("r1"));
+    }
+
+    @Test
+    void routerLinkToRouterAccepted() {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(List.of(link("routers/platform/r2"), link("aliases/public/a-v1"), link("aliases/platform/a")));
+        config.getRouters().put("r1", router);
+        config.getRouters().put("r2", decisionRouter("http://router", null));
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertEquals(Set.of("r1", "r2"), config.getRouters().keySet());
+    }
+
+    private static void assertRouterRejected(List<ResourceDependency> section) {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(section);
+        config.getRouters().put("r1", router);
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null), section::toString);
+        assertTrue(error.getMessage().contains("Invalid resource dependencies"), error.getMessage());
+    }
+
+    private static ResourceDependency link(String url) {
+        return new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l-" + url)
+                .setTarget(new ResourceDependency.Target().setUrl(url)).setAccess(Set.of(ResourceAccessType.READ)).setDelegate(true);
+    }
+
+    @Test
+    void routeWithTheNameOfHolderIsWarnedAbout() {
+        Config config = newMutableConfig();
+        Application holder = new Application();
+        holder.setEndpoint("http://app");
+        holder.setResourceDependencies(List.of(link("models/platform/m")));
+        config.getApplications().put("shared", holder);
+        Application plain = new Application();
+        plain.setEndpoint("http://app");
+        config.getApplications().put("plain", plain);
+        Router proxyRouter = router("http://router", "openaiChatCompletions", new DeploymentInterface());
+        proxyRouter.setResourceDependencies(List.of(link("models/platform/m")));
+        config.getRouters().put("shared-router", proxyRouter);
+        for (String name : List.of("shared", "plain", "shared-router")) {
+            Route route = new Route();
+            route.setResponse(new Route.Response());
+            config.getRoutes().put(name, route);
+        }
+        Logger logger = (Logger) LoggerFactory.getLogger(ConfigPostProcessor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        List<String> warnings = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains("delegated links")).toList();
+        assertEquals(List.of("shared", "shared-router"), warnings.stream().map(message -> message.split(" ")[1]).sorted().toList(), warnings::toString);
     }
 
     @Test

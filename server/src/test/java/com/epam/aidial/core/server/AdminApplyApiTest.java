@@ -533,6 +533,39 @@ public class AdminApplyApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
+    void applicationManifestWithBrokenLinkFails() {
+        String body = """
+                {"precheck": true, "manifests": [{"kind": "Application", "name": "applications/platform/apply-broken-link",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true,
+                     "access": ["read", "write"]}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 422);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), response::body);
+        assertTrue(result.get("error").asText().startsWith("Invalid resource dependencies"), response::body);
+    }
+
+    @Test
+    @SneakyThrows
+    void routerManifestWithAnEntryThatIsNotDelegatedLinkFails() {
+        String body = """
+                {"precheck": false, "manifests": [{"kind": "Router", "name": "routers/platform/r-request",
+                  "spec": {"baseUrl": "http://router", "mode": "decision", "interfaces": {"openaiChatCompletions": {}},
+                    "resourceDependencies": [{"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "files/public/f/"},
+                      "access": ["read"]}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 200);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), response::body);
+        assertTrue(result.get("error").asText().contains("Invalid resource dependencies"), response::body);
+        verify(send(HttpMethod.GET, "/v1/routers/platform/r-request", null, "", "authorization", "admin"), 404);
+    }
+
+    @Test
+    @SneakyThrows
     void testApplyRouteUpstreamWithoutKeyFails() {
         String body = """
                 {
