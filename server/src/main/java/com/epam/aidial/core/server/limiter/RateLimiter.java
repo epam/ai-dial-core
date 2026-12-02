@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
 import com.epam.aidial.core.server.data.ItemLimitStats;
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.data.UserLimitStats;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
 import com.epam.aidial.core.server.limiter.budget.BudgetEnforcer;
@@ -393,6 +394,18 @@ public class RateLimiter {
             ProxyContext context, List<? extends RoleBasedEntity> deployments, boolean dropEmpty) {
         try {
             return taskExecutor.submit(() -> collectUserStats(context, deployments, dropEmpty));
+        } catch (Throwable e) {
+            return Future.failedFuture(e);
+        }
+    }
+
+    /**
+     * The budgets the caller can indicate with {@code X-DIAL-BUDGET}, for {@code GET /v1/user/budgets}.
+     */
+    public Future<UserBudgets> listUserBudgets(ProxyContext context) {
+        try {
+            return taskExecutor.submit(() -> budgetEnforcer.listHeldBudgets(context, System.currentTimeMillis(),
+                    context.getConfig().getRateLimitSchedule()));
         } catch (Throwable e) {
             return Future.failedFuture(e);
         }

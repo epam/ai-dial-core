@@ -20,15 +20,17 @@ not loaded from the dynamic configuration JSON files. For example, an admin can 
 ```
 
 The policy still needs an assignment matching the user, unless it pins both `subject` and `costObject` and
-applies by itself. The name belongs to the policy; assignments do not accept a `displayName` override.
-GET of a stored policy retains its configured name. An omitted or null name is omitted from policy reads;
+applies by itself. An assignment accepts an optional `displayName` too, and its name wins over the policy's, so that
+two people granted the same policy can have differently named budgets. GET of a stored policy retains its configured name. An omitted or null name is omitted from policy reads;
 an empty or whitespace-only string is accepted and retained.
 
 ## User budget responses
 
 `GET /v1/user/limits` and `GET /v1/user/usage` include a `displayName` in each entry of `budgets[]`.
-The value is the policy's non-blank name, unchanged, or its **full policy path** when the name is absent, null,
-empty or whitespace-only. Assigned and self-applying policies follow the same rule.
+The value is the assignment's non-blank name, else the policy's non-blank name, each unchanged, else the **budget
+value** `<costObject>/<id>`, the one `X-DIAL-BUDGET` takes. A name that is absent, null, empty or whitespace-only
+counts as not set. Assigned and self-applying policies follow the same rule. Before this rule the last fallback was
+the policy path; a client that matched on it must use `policy` instead.
 
 An illustrative budget entry:
 
@@ -38,10 +40,15 @@ An illustrative budget entry:
   "policy": "engineering-pro",
   "displayName": "Engineering Pro",
   "priority": 10,
+  "packages": ["*"],
   "day": { "total": 10, "used": 4.25, "resetsAt": "2026-11-14T00:00:00Z" },
   "month": { "total": 200, "used": 4.25, "resetsAt": "2026-12-01T00:00:00Z" }
 }
 ```
+
+`packages` is the policy's `object` as a sorted list: `@<package>` for a package, a deployment name, or `*`. It
+never lists the deployments inside a package. An older instance rejects an assignment with `displayName`, so write one
+only after every instance runs this version.
 
 Budget visibility is unchanged: the user's claims must match, the assignment must not have expired, and
 `spendingLimits.mode` must be `shadow` or `enforce`. API-key callers receive no budget entries.
@@ -49,6 +56,54 @@ Budget visibility is unchanged: the user's claims must match, the assignment mus
 The label is not unique and must not be used as a budget identifier. Multiple assignments of the same policy
 share its name. Updating only the display name at the same policy path changes subsequent responses without
 resetting spend or changing limits, priority order or enforcement. No locale selection is performed.
+
+## Discovering the budgets a caller can indicate
+
+`GET /v1/user/budgets` lists the budgets the caller can name in `X-DIAL-BUDGET` before a session starts, in every
+cost object, one entry each. It is read-only, takes no parameter, is not paginated and is not part of any call's
+budget check. It works in every `spendingLimits.mode`; with `off` the list is empty.
+
+```json
+{
+  "autoBudgetSelection": true,
+  "budgetMandatory": false,
+  "defaultBudget": "projA/eng-alice",
+  "budgets": [
+    {
+      "budget": "projA/eng-alice",
+      "displayName": "Engineering Pro",
+      "costObject": "projA",
+      "packages": ["@engineering", "gpt-6-luna"],
+      "default": true,
+      "per": ["subject"],
+      "windows": {
+        "day": { "total": 10, "used": 4.25, "resetsAt": "2026-11-14T00:00:00Z" },
+        "month": { "total": 200, "used": 4.25, "resetsAt": "2026-12-01T00:00:00Z" }
+      },
+      "caps": [
+        { "cap": "projA/opus-cap", "displayName": "projA/opus-cap", "attached": true, "packages": ["opus"], "per": ["subject"],
+          "windows": { "day": { "total": 5, "used": 0, "resetsAt": "2026-11-14T00:00:00Z" },
+                       "month": { "total": 50, "used": 0, "resetsAt": "2026-12-01T00:00:00Z" } } }
+      ]
+    }
+  ]
+}
+```
+
+- `budget` is the exact `X-DIAL-BUDGET` value. `displayName` follows the rule above.
+- `packages` is the policy's `object` as written, sorted: `@<package>` for a package, a deployment name, or `*`. The
+  models inside a package are never listed.
+- `default` is `true` on the caller's own default budget (see below); `defaultBudget` repeats its id, or is `null`.
+  An API key, and an application calling with a per-request key, have no default.
+- `windows` is the spend of the slice the caller draws on, as in `GET /v1/user/limits`. A budget whose `per` has
+  `object` has `slices` instead, one `{slice, windows}` for each object.
+- `caps` holds the standalone caps that reach the caller in the entry's cost object and the caps attached to the
+  budget; `attached` tells them apart. A cap is listed whatever the model.
+- `autoBudgetSelection` and `budgetMandatory` are the `spendingLimits` settings.
+- An API key sees its bound budget, `<costObject>/key:<name>`, and a key without a binding sees none. An application
+  calling with a per-request key sees the budgets of the caller that started the chain.
+- A budget whose assignment has expired, or whose policy can no longer be resolved, is not listed. If a counter cannot
+  be read the answer is 500, not a partial list.
 
 ## Default budget
 
