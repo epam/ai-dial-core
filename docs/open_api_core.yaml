@@ -21397,9 +21397,13 @@ components:
       type: object
       properties:
         ifFalse:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         ifTrue:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         rate:
           type: string
         test:
@@ -21694,7 +21698,6 @@ components:
         nextToken:
           type: string
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - FOLDER
@@ -21732,7 +21735,6 @@ components:
           type: string
           nullable: true
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - ITEM
