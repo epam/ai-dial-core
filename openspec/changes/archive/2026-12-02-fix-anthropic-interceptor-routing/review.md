@@ -15,4 +15,4 @@ None.
 
 ## Not done
 Repeated interception across translation and chat callbacks remains, documented. `Authorization` on the chat
-completions and Responses interceptor hops is a separate change. Configuration rejection and archive are not performed.
+completions and Responses interceptor hops is a separate change. Configuration rejection is not performed.
