@@ -39,6 +39,7 @@ import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.SpendCap;
 import com.epam.aidial.core.server.limiter.SpendCaps;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
@@ -241,6 +242,7 @@ public class ResponsesController extends BaseDeploymentPostController {
      */
     private Future<Void> serveCandidate(ResponsesApiRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
@@ -278,13 +280,14 @@ public class ResponsesController extends BaseDeploymentPostController {
     }
 
     private Void setupDeployment(String model) {
+        BudgetHeaders.verifyRootCall(context);
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
         proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.OPENAI_RESPONSES);
 
         Features features = deployment.resolveFeatures(InterfaceType.OPENAI_RESPONSES);
         boolean isPerRequestKey = !context.isOriginalRequest();
         if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                && !DeploymentService.isLent(context, deployment)) {
+                && !DeploymentService.isGranted(context, deployment)) {
             throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", model, context.getApiKeyData().getSourceDeployment()));
         }
 
@@ -552,13 +555,17 @@ public class ResponsesController extends BaseDeploymentPostController {
                     response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(rewritten.length()));
                     putUpstreamAttempts(response, context.getUpstreamRoute().getAttemptCount());
 
+                    // the answer is relayed whatever happens here, so a failure must not reach the error answer after it
                     if (context.isBackgroundJob() && dialId != null) {
                         return proxy.getBackgroundJobService().saveJob(dialId, context)
-                                .onComplete(result -> {
+                                .transform(result -> {
+                                    response.end(rewritten);
                                     if (result.failed()) {
                                         log.warn("Failed to save background job record", result.cause());
+                                        // no job was recorded, so no poller ends this pass
+                                        finalizeRequest();
                                     }
-                                    response.end(rewritten);
+                                    return Future.<Void>succeededFuture();
                                 });
                     } else {
                         return collectTokenUsage(rewritten, dialId)
@@ -568,12 +575,13 @@ public class ResponsesController extends BaseDeploymentPostController {
                                     }
                                     return collectResponseAttachments(rewritten, new CollectResponsesApiOutputAttachmentsFn(proxy, context));
                                 })
-                                .onComplete(result -> {
+                                .transform(result -> {
                                     if (result.failed()) {
                                         log.warn("Failed to collect attachments from response", result.cause());
                                     }
                                     response.end(rewritten);
                                     completeProxyResponse(null);
+                                    return Future.<Void>succeededFuture();
                                 });
                     }
                 });

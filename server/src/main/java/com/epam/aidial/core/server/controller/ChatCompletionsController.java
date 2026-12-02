@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
@@ -130,6 +131,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
      */
     private Future<Void> serveCandidate(ChatCompletionRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
@@ -166,13 +168,14 @@ public class ChatCompletionsController extends BaseChatCompletionController {
     }
 
     private Void setupDeployment(String model) {
+        BudgetHeaders.verifyRootCall(context);
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
         proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.OPENAI_CHAT_COMPLETIONS);
 
         Features features = deployment.resolveFeatures(InterfaceType.OPENAI_CHAT_COMPLETIONS);
         boolean isPerRequestKey = !context.isOriginalRequest();
         if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                && !DeploymentService.isLent(context, deployment)) {
+                && !DeploymentService.isGranted(context, deployment)) {
             throw new PermissionDeniedException(
                     String.format("Deployment %s is not accessible by %s", model, context.getApiKeyData().getSourceDeployment()));
         }

@@ -14,6 +14,7 @@ import com.epam.aidial.core.server.function.FilterAllowedToolsFn;
 import com.epam.aidial.core.server.function.RewriteMcpUiDomainFn;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.RateLimiter;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.mcp.McpClientUtils;
@@ -120,7 +121,9 @@ public class McpProxyController implements Controller {
             if (!useAllowedTools && !accessService.hasAdminAccess(context)) {
                 throw new HttpException(HttpStatus.FORBIDDEN, "Only admin is allowed to view all tools");
             }
-            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId);
+            BudgetHeaders.verifyRootCall(context);
+            // a delegated link does not cover the MCP endpoint: it keeps checking the caller's own rights
+            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId, false);
             consentService.verifyUserConsent(context, deployment);
             validateDeployment(deployment);
             return deployment;
@@ -550,6 +553,7 @@ public class McpProxyController implements Controller {
         finalizeRequest();
     }
 
+    // relays the origin's answer, whatever its status, and its callers save the row after it: no row is written here
     private void respond(int status, Buffer result) {
         finalizeRequest();
         context.respond(status, result);
@@ -558,11 +562,13 @@ public class McpProxyController implements Controller {
     private void respond(HttpStatus status, String result) {
         finalizeRequest();
         context.respond(status, result);
+        logStore.saveErrorResponse(context);
     }
 
     private void respond(HttpException exception) {
         finalizeRequest();
         context.respond(exception);
+        logStore.saveErrorResponse(context);
     }
 
     protected void finalizeRequest() {
@@ -580,9 +586,10 @@ public class McpProxyController implements Controller {
 
     /**
      * The limits of an alias call are checked by the target pass, under the target's name; the alias pass itself is
-     * not limited, so a limit under the alias's name has no effect, as for the other interfaces.
+     * not limited, so a limit under the alias's name has no effect, as for the other interfaces. The cost limit is not
+     * checked: a toolset call spends nothing, and the model request a tool makes is checked and charged on its own.
      */
     private Future<RateLimitResult> limit(Deployment deployment) {
-        return deployment instanceof AliasPass ? Future.succeededFuture(RateLimitResult.SUCCESS) : rateLimiter.limit(context, deployment);
+        return deployment instanceof AliasPass ? Future.succeededFuture(RateLimitResult.SUCCESS) : rateLimiter.limitWithoutCost(context, deployment);
     }
 }

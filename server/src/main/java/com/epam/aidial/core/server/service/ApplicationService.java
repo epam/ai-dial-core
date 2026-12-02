@@ -133,7 +133,7 @@ public class ApplicationService {
         this.checkDelay = settings.getLong("checkDelay", 300000L);
         this.checkSize = settings.getInteger("checkSize", 64);
         this.includeCustomApps = settings.getBoolean("includeCustomApps", false);
-        this.allowUserAuthoredDependencies = settings.getBoolean("allowUserAuthoredDependencies", false);
+        this.allowUserAuthoredDependencies = settings.getBoolean("allowUserAuthoredDependencies", true);
 
         if (controller.isActive()) {
             long checkPeriod = settings.getLong("checkPeriod", 300000L);
@@ -669,7 +669,8 @@ public class ApplicationService {
     }
 
     private static boolean declaresDependencies(Application application) {
-        return application != null && application.getResourceDependencies() != null && !application.getResourceDependencies().isEmpty();
+        // a delegated link needs no approval: an application with links only declares nothing an approval binds
+        return application != null && !ResourceDependencyValidator.requestsOf(application).isEmpty();
     }
 
     private void copyResourceFiles(List<ResourceDescriptor> sourceFiles, List<ResourceDescriptor> destFiles) {
