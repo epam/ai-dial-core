@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -387,5 +388,97 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         assertTrue(grant.contains("user_id=user"), grant);
         assertTrue(grant.contains("source_deployment=root"), grant);
         assertTrue(grant.contains("trace_id=") && !grant.contains("trace_id=null"), grant);
+    }
+
+    private static final String LINK = """
+            {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}""";
+
+    private Response putApp(String url, String dependenciesJson, String... headers) {
+        return send(HttpMethod.PUT, "/v1/applications/" + url, null, """
+                {"endpoint": "http://localhost:4849/chat/completions", "display_name": "Linked App", "resource_dependencies": [%s]}
+                """.formatted(dependenciesJson), headers);
+    }
+
+    @Test
+    void delegatedLinkInPublicApplicationRefused() {
+        Response response = putApp("public/resource-dependency-app", LINK, "authorization", "admin");
+
+        verify(response, 400);
+        assertTrue(response.body().startsWith("Invalid resource dependencies"), response.body());
+    }
+
+    @Test
+    void entryWithoutDelegateReadAsBefore() {
+        verify(putApp("public/resource-dependency-app", """
+                {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "files/public/a/"}, "access": ["read"]},
+                {"kind": "dial.resourceLink", "link_id": "l2", "target": {"url": "files/public/b/"}, "delegate": false, "access": ["read"]}""",
+                "authorization", "admin"), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/public/resource-dependency-app", null, "", "authorization", "admin");
+        verify(app, 200);
+        assertEquals(2, new JsonObject(app.body()).getJsonArray("resource_dependencies").size(), app.body());
+        assertFalse(app.body().contains("delegate"), app.body());
+    }
+
+    @Test
+    void platformApplicationKeepsItsDelegatedLink() {
+        verify(putApp("platform/linked-plt", LINK, "authorization", "admin"), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/platform/linked-plt", null, "", "authorization", "admin");
+        verify(app, 200);
+        JsonObject entry = new JsonObject(app.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals(true, entry.getBoolean("delegate"), app.body());
+    }
+
+    @Test
+    void entryShapeWithDelegateStoredAndReturned() {
+        verify(putApp("platform/linked-plt", LINK, "authorization", "admin"), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/platform/linked-plt", null, "", "authorization", "admin");
+        JsonObject entry = new JsonObject(app.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals(new JsonObject("""
+                {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "access": ["READ"], "delegate": true}"""),
+                entry);
+    }
+
+    @Test
+    void delegatedLinkInUserApplicationRefused() {
+        verify(putApp(bucket + "/app", LINK), 400);
+    }
+
+    @Test
+    void platformApplicationLinkThatBreaksTheRulesRefused() {
+        List<String> links = List.of(
+                LINK.replace("[\"read\"]", "[\"read\", \"write\"]"),
+                LINK.replace("\"delegate\": true", "\"delegate\": true, \"required\": true"),
+                LINK.replace("models/platform/hidden-model", "files/public/policies/"),
+                LINK.replace("models/platform/hidden-model", "toolsets/platform/search"),
+                LINK.replace("models/platform/hidden-model", "applications/public/some-app"));
+        for (String link : links) {
+            Response response = putApp("platform/linked-plt", link, "authorization", "admin");
+            assertEquals(400, response.status(), () -> link + ": " + response.body());
+        }
+    }
+
+    @Test
+    void requestAndLinkInOneSection() {
+        verify(upload(HttpMethod.PUT, "/v1/files/public/policies/some.txt", null, "policy", "authorization", "admin"), 200);
+        verify(putApp("platform/linked-plt", """
+                {"kind": "dial.resourceLink", "link_id": "l0", "target": {"url": "files/public/policies/"}, "access": ["read"]},
+                """ + LINK, "authorization", "admin"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/linked-plt", null,
+                "{\"resources\": [{\"url\": \"files/public/policies/\", \"access\": [\"READ\"]}]}", "authorization", "admin"), 200);
+
+        AtomicReference<Integer> read = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4849)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                read.set(send(HttpMethod.GET, "/v1/files/public/policies/some.txt", null, "", "api-key", request.getHeader("Api-Key")).status());
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/linked-plt/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        assertEquals(200, read.get());
     }
 }

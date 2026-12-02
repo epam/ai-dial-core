@@ -25,6 +25,15 @@ public class PolicyAssignment {
     private String source;
     private String ticket;
     /**
+     * Optional label for user-facing budget stats; wins over the policy's {@code displayName}. Does not identify the
+     * assignment.
+     */
+    private String displayName;
+    /**
+     * For an assignment of a cap policy: the id of the budget instance the cap hangs on, {@code <costObject>/<id>}.
+     */
+    private String attachedTo;
+    /**
      * ISO-8601 date-time with an offset.
      */
     private String expiresAt;

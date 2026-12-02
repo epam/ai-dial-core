@@ -206,6 +206,8 @@ public class ControllerSelector {
                     context, authService, (MergedConfigStore) proxy.getConfigStore());
             return controller::handle;
         });
+        get(RouteTemplate.ADMIN_PLUGIN_PROVIDERS, (proxy, context, pathMatcher) -> new AdminPluginProvidersController(
+                context, new AdminRoleAuthorizationService(proxy.getAccessService()), (MergedConfigStore) proxy.getConfigStore()));
         ControllerRoute.Initializer fileConfigInitializer = (proxy, context, pathMatcher) -> {
             ConfigAuthorizationService authService = new AdminRoleAuthorizationService(proxy.getAccessService());
             MergedConfigStore mergedConfigStore = (MergedConfigStore) proxy.getConfigStore();
@@ -265,6 +267,10 @@ public class ControllerSelector {
         get(RouteTemplate.USER_USAGE, (proxy, context, pathMatcher) -> {
             LimitController controller = new LimitController(proxy, context);
             return controller::getUserUsage;
+        });
+        get(RouteTemplate.USER_BUDGETS, (proxy, context, pathMatcher) -> {
+            LimitController controller = new LimitController(proxy, context);
+            return controller::getUserBudgets;
         });
         get(RouteTemplate.USER_DEFAULT_BUDGET, (proxy, context, pathMatcher) -> {
             DefaultBudgetController controller = new DefaultBudgetController(proxy, context);

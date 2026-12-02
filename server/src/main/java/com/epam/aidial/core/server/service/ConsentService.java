@@ -137,7 +137,8 @@ public class ConsentService {
     }
 
     private static List<Consent.ResourceEntry> resourceEntriesOf(Deployment deployment) {
-        return deployment instanceof Application application ? Consent.toResourceEntries(application.getResourceDependencies()) : List.of();
+        return deployment instanceof Application application
+                ? Consent.toResourceEntries(ResourceDependencyValidator.requestsOf(application)) : List.of();
     }
 
     private String getRootDeploymentId(ProxyContext context, Deployment current) {

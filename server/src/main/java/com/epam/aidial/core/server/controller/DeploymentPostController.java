@@ -20,6 +20,7 @@ import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
@@ -151,7 +152,12 @@ public class DeploymentPostController extends BaseChatCompletionController {
     }
 
     private Future<?> handleDeployment(String deploymentId) {
+        if (context.getDecision() != null) {
+            // the path of embeddings re-enters here per candidate
+            decisions.grantCurrentCandidate();
+        }
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
+            BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
             proxy.getConsentService().verifyUserConsent(context, dep, requestedInterface());
             return dep;
@@ -160,7 +166,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     Features features = dep.resolveFeatures(requestedInterface());
                     boolean isPerRequestKey = context.getApiKeyData().getPerRequestKey() != null;
                     if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                            && !DeploymentService.isLent(context, dep)) {
+                            && !DeploymentService.isGranted(context, dep)) {
                         throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", deploymentId, context.getApiKeyData().getSourceDeployment()));
                     }
 

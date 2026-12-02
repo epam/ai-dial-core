@@ -88,6 +88,8 @@ Approved, but the list has changed since — the application receives nothing un
 
 Approves the application's `resource_dependencies` for every user. The request body lists the resources the administrator reviewed, one entry per declared dependency, in declaration order: `url` is the entry's `target.url`, `access` its `access`. DIAL Core stores the approval only when this list equals the application's current list; if the list changed after the administrator read it, the call fails with `409` and nothing is stored, so an approval always covers exactly what the administrator saw. Read the application's current list right before approving it — from `GET /v1/applications/{bucket}/{path}` or, for an application from a config file, from `GET /v1/admin/config/file/applications/{name}`.
 
+[Delegated links](./applications.md#delegated-links) (`delegate: true`) are not part of an approval: list only the other entries. An application that declares delegated links only is answered `400`, as one that declares nothing, and its links work without an approval. Adding or removing a link needs no new approval; an administrator's write that leaves only links withdraws the approval.
+
 Approving again replaces the previous approval.
 
 #### **Request Body**

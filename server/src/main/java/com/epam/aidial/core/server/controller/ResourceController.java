@@ -680,7 +680,7 @@ public class ResourceController extends AccessControlBaseController {
 
     private void validateCustomApplication(Application application) {
         try {
-            ResourceDependencyValidator.validateShape(application);
+            ResourceDependencyValidator.validateShape(application, false);
             checkCreateCodeApp(application);
             validateSchemaBasedApplication(application);
             for (String dependency : application.getDependencies()) {

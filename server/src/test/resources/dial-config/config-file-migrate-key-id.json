@@ -1,0 +1,25 @@
+{
+  "spendingLimits": {
+    "mode": "shadow"
+  },
+  "roles": {
+    "default": {
+      "limits": {}
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "test",
+      "role": "default"
+    },
+    "imf-file-secret": {
+      "id": "keys/platform/imf-app",
+      "project": "IMF",
+      "role": "default",
+      "budget": {
+        "policy": "IMF/apps",
+        "costObject": "IMF"
+      }
+    }
+  }
+}

@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -34,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -264,5 +267,158 @@ public class DeploymentServiceTest {
         List<String> result = service.getInterceptors(context, application);
 
         assertEquals(List.of("i1", "i2", "i3", "i4"), result);
+    }
+
+    @Test
+    public void testFindCallableDeployment_TargetPassOfConfigAliasGetsTheAlias() {
+        Model model = callableModel();
+        Alias alias = new Alias().setTarget(new AliasTarget().setPath("models/gpt-4"));
+        alias.setUserRoles(Set.of("default-user"));
+        when(config.getAliases()).thenReturn(Map.of("assistant", alias));
+        when(context.getApiKeyData()).thenReturn(aliasCallKey("assistant", "models/platform/gpt-4"));
+
+        assertSame(model, service.findCallableDeployment(context, "gpt-4"));
+
+        verify(context).setCallingAlias(alias);
+    }
+
+    @Test
+    public void testFindCallableDeployment_TargetPassOfStoredAliasGetsTheAlias() {
+        callableModel();
+        Alias alias = new Alias().setTarget(new AliasTarget().setPath("models/gpt-4"));
+        when(aliasService.findStoredAlias(any())).thenReturn(alias);
+        when(context.getApiKeyData()).thenReturn(aliasCallKey("aliases/public/assistant", "models/platform/gpt-4"));
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setCallingAlias(alias);
+    }
+
+    @Test
+    public void testFindCallableDeployment_NoCallingAliasWithoutTheGrantOnTheDeployment() {
+        callableModel();
+        // the key names an alias, but holds no right to call this deployment: it was handed to another one
+        when(context.getApiKeyData()).thenReturn(aliasCallKey("assistant", "models/platform/other"));
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setCallingAlias(null);
+        verifyNoInteractions(aliasService);
+    }
+
+    @Test
+    public void testFindCallableDeployment_NoCallingAliasWhenTheAliasIsGone() {
+        callableModel();
+        when(config.getAliases()).thenReturn(Map.of());
+        when(context.getApiKeyData()).thenReturn(aliasCallKey("assistant", "models/platform/gpt-4"));
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setCallingAlias(null);
+    }
+
+    @Test
+    public void testFindCallableDeployment_LinkGrantedDeploymentHasNoCallingAlias() {
+        callableModel().setUserRoles(Set.of());
+        // the pass holds a link's grant of gpt-4; the key grants the holder and names the alias in front of it
+        when(context.getApiKeyData()).thenReturn(aliasCallKey("app-front", "applications/platform/linked-app"));
+        when(context.getLinkGrant()).thenReturn("models/platform/gpt-4");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setCallingAlias(null);
+        verifyNoInteractions(aliasService);
+    }
+
+    @Test
+    public void testFindCallableDeployment_GrantedDeploymentThatAdmitsNoneTakesTheRolesOfTheEntry() {
+        callableModel().setUserRoles(Set.of());
+        Alias front = new Alias().setTarget(new AliasTarget().setPath("routers/r-hidden"));
+        front.setUserRoles(Set.of("default-user"));
+        when(config.getAliases()).thenReturn(Map.of("front", front));
+        grantedCall("front", "default-user", "limited-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setEntryLimitRoles(List.of("default-user"));
+    }
+
+    @Test
+    public void testFindCallableDeployment_EntryAliasWithoutUserRolesCountsAsItsTarget() {
+        callableModel().setUserRoles(Set.of());
+        Alias open = new Alias().setTarget(new AliasTarget().setPath("models/tier"));
+        Model tier = new Model();
+        tier.setUserRoles(Set.of("limited-user"));
+        when(config.getAliases()).thenReturn(Map.of("open", open));
+        when(aliasService.findTarget(config, open)).thenReturn(tier);
+        grantedCall("open", "default-user", "limited-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setEntryLimitRoles(List.of("limited-user"));
+    }
+
+    @Test
+    public void testFindCallableDeployment_EntryThatAdmitsNoneGivesNoRole() {
+        callableModel().setUserRoles(Set.of());
+        Alias front = new Alias().setTarget(new AliasTarget().setPath("routers/r-hidden"));
+        front.setUserRoles(Set.of("admin"));
+        when(config.getAliases()).thenReturn(Map.of("front", front));
+        grantedCall("front", "default-user", "limited-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        // the default role's limits apply, as today: no role outside the entry's audience lends its limits
+        verify(context).setEntryLimitRoles(List.of());
+    }
+
+    @Test
+    public void testFindCallableDeployment_EntryNotFoundGivesAllRoles() {
+        callableModel().setUserRoles(Set.of());
+        when(config.getAliases()).thenReturn(Map.of());
+        grantedCall("gone", "default-user", "limited-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context).setEntryLimitRoles(List.of("default-user", "limited-user"));
+    }
+
+    @Test
+    public void testFindCallableDeployment_NoEntryLookupWhenTheDeploymentAdmitsTheCaller() {
+        callableModel();
+        grantedCall("front", "default-user");
+
+        service.findCallableDeployment(context, "gpt-4");
+
+        verify(context, times(2)).setEntryLimitRoles(null);
+        verify(config, never()).getAliases();
+    }
+
+    /** A call the pass was granted gpt-4 for by a link, by a caller with {@code roles} who called {@code entry} first. */
+    private void grantedCall(String entry, String... roles) {
+        ApiKeyData key = new ApiKeyData();
+        key.setPerRequestKey("prk");
+        key.setRootDeployment(entry);
+        when(context.getApiKeyData()).thenReturn(key);
+        // not read when the deployment admits the caller
+        lenient().when(context.getLinkGrant()).thenReturn("models/platform/gpt-4");
+        when(context.getUserRoles()).thenReturn(List.of(roles));
+    }
+
+    private Model callableModel() {
+        Model model = new Model();
+        model.setName("gpt-4");
+        when(config.selectDeployment("gpt-4")).thenReturn(model);
+        // read for its url only when a grant is looked at
+        lenient().when(config.getModels()).thenReturn(Map.of("gpt-4", model));
+        return model;
+    }
+
+    private static ApiKeyData aliasCallKey(String aliasName, String grantedUrl) {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        apiKeyData.setAliasName(aliasName);
+        apiKeyData.grant(grantedUrl, ResourceAccessType.READ_ONLY);
+        return apiKeyData;
     }
 }
