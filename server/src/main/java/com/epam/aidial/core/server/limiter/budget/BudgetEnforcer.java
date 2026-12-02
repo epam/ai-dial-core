@@ -11,12 +11,14 @@ import com.epam.aidial.core.config.SpendingLimits;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.PolicyAmounts;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.BudgetStats;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.SpendCap;
@@ -481,6 +483,96 @@ public class BudgetEnforcer {
     }
 
     /**
+     * The budgets the caller can indicate: every budget instance they hold in any cost object, with the spend of the slice
+     * they draw on and the caps that reach them, for {@code GET /v1/user/budgets}. A key caller holds its bound budget; a
+     * per-request key reads as the caller that started the chain. Blocks, so it is for a caller that is already on the
+     * task executor.
+     */
+    public UserBudgets listHeldBudgets(ProxyContext context, long timestamp, RateLimitSchedule schedule) {
+        SpendingLimits settings = context.getConfig().getSpendingLimits();
+        BudgetCaller caller = context.getExtractedClaims() != null || context.getKeyId() != null ? resolveCaller(context) : null;
+        if (settings.getMode() == SpendingLimitMode.OFF || caller == null) {
+            return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(), null, List.of());
+        }
+        Instant now = Instant.ofEpochMilli(timestamp);
+        CostObjectIndex index = context.getConfig().getCostObjectIndex();
+        List<BudgetInstance> held = new ArrayList<>();
+        if (caller.isKey()) {
+            Key boundKey = resolveBoundKey(context);
+            BudgetInstance bound = boundKey == null ? null : EffectiveBudgets.findHeldByCaller(index, boundKey.getBudget().getCostObject(),
+                    CostObjectIndex.resolveKeyInstanceId(boundKey), caller, now, true);
+            if (bound != null) {
+                held.add(bound);
+            }
+        } else {
+            index.getCostObjects().stream().sorted()
+                    .forEach(costObject -> held.addAll(EffectiveBudgets.resolveInCostObjectForCaller(index, costObject, caller, now)));
+        }
+        // the default of a key, and of an application acting for a user, is not theirs to choose or to read
+        BudgetInstance defaultBudget = caller.isKey() || context.getApiKeyData().getPerRequestKey() != null ? null
+                : defaultBudgets.findDefault(context);
+        String subjectId = caller.resolveSubjectId();
+        List<UserBudgets.Budget> budgets = new ArrayList<>();
+        for (BudgetInstance instance : held) {
+            String costObject = instance.id().substring(0, instance.id().indexOf('/'));
+            List<UserBudgets.Cap> caps = new ArrayList<>();
+            EffectiveBudgets.listStandaloneCaps(index, costObject, caller, now)
+                    .forEach(cap -> caps.add(toDiscoveredCap(cap, false, subjectId, timestamp, schedule)));
+            EffectiveBudgets.listAttachedCaps(index, instance, caller, now)
+                    .forEach(cap -> caps.add(toDiscoveredCap(cap, true, subjectId, timestamp, schedule)));
+            UserBudgets.Budget budget = toDiscoveredBudget(costObject, instance, defaultBudget != null && defaultBudget.id().equals(instance.id()),
+                    subjectId, caps, timestamp, schedule);
+            budgets.add(budget);
+        }
+        return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(),
+                defaultBudget == null || held.stream().noneMatch(instance -> instance.id().equals(defaultBudget.id())) ? null : defaultBudget.id(),
+                budgets);
+    }
+
+    private UserBudgets.Budget toDiscoveredBudget(String costObject, BudgetInstance instance, boolean isDefault, String subjectId,
+                                                  List<UserBudgets.Cap> caps, long timestamp, RateLimitSchedule schedule) {
+        UserBudgets.Windows windows = null;
+        List<UserBudgets.Slice> slices = null;
+        if (instance.isPerObject()) {
+            slices = new ArrayList<>();
+            for (var entry : store.loadSlicesBlocking(costObject, instance, subjectId, instance.covered().names(), timestamp, schedule)
+                    .entrySet()) {
+                slices.add(new UserBudgets.Slice(entry.getKey(), toWindows(instance, entry.getValue(), schedule)));
+            }
+        } else {
+            windows = toWindows(instance, store.loadBlocking(costObject, instance, subjectId, null, timestamp, schedule), schedule);
+        }
+        return new UserBudgets.Budget(instance.id(), instance.displayName(), costObject, instance.packages(), isDefault,
+                resolvePer(instance), windows, slices, caps);
+    }
+
+    private UserBudgets.Cap toDiscoveredCap(BudgetInstance cap, boolean isAttached, String subjectId, long timestamp, RateLimitSchedule schedule) {
+        UserBudgets.Windows windows = null;
+        List<UserBudgets.Slice> slices = null;
+        if (cap.isPerObject()) {
+            slices = new ArrayList<>();
+            for (var entry : store.loadCapSlicesBlocking(cap, subjectId, cap.covered().names(), timestamp, schedule).entrySet()) {
+                slices.add(new UserBudgets.Slice(entry.getKey(), toWindows(cap, entry.getValue(), schedule)));
+            }
+        } else {
+            windows = toWindows(cap, store.loadCapBlocking(cap, subjectId, null, timestamp, schedule), schedule);
+        }
+        return new UserBudgets.Cap(cap.id(), cap.displayName(), isAttached, cap.packages(), resolvePer(cap), windows, slices);
+    }
+
+    private static UserBudgets.Windows toWindows(BudgetInstance instance, BudgetUsage usage, RateLimitSchedule schedule) {
+        return new UserBudgets.Windows(toStats(instance.policy().getCost().getDay(), usage.day(), usage.dayResetsAt(), schedule),
+                toStats(instance.policy().getCost().getMonth(), usage.month(), usage.monthResetsAt(), schedule));
+    }
+
+    /**
+     * The policy's {@code per}, which a policy without one reads as {@code ["subject"]}.
+     */
+    private static List<String> resolvePer(BudgetInstance instance) {
+        return instance.policy().getPer() == null ? List.of(PolicyAssignmentValidator.SUBJECT_PER) : instance.policy().getPer();
+    }
+
+    /**
      * @param slice the object of the slice of a budget kept per object, {@code null} for the other shapes
      */
     private static BudgetStats toBudgetStats(String costObject, BudgetInstance instance, @Nullable String slice, BudgetUsage usage,
@@ -488,10 +580,10 @@ public class BudgetEnforcer {
         BudgetStats budget = new BudgetStats();
         budget.setCostObject(costObject);
         budget.setPolicy(instance.policyPath());
-        String displayName = instance.policy().getDisplayName();
-        budget.setDisplayName(displayName == null || displayName.isBlank() ? instance.policyPath() : displayName);
+        budget.setDisplayName(instance.displayName());
         budget.setPriority(instance.policy().getPriority());
         budget.setObject(instance.policy().getObject());
+        budget.setPackages(instance.packages());
         if (slice != null) {
             budget.setPer(instance.policy().getPer());
             budget.setSlice(slice);

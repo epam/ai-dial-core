@@ -15725,6 +15725,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/user/budgets:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets
+      operationId: getUserBudgets
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBudgets"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/user/budgets/default:
     get:
       tags:
@@ -18423,6 +18448,10 @@ components:
             type: string
         slice:
           type: string
+        packages:
+          type: array
+          items:
+            type: string
     CacheBreakpoint:
       type: object
       properties:
@@ -21262,6 +21291,8 @@ components:
           type: string
         attachedTo:
           type: string
+        displayName:
+          type: string
     PolicyKind:
       type: string
       enum:
@@ -22748,6 +22779,85 @@ components:
         secretExtraData:
           type: string
           writeOnly: true
+    UserBudgets:
+      type: object
+      properties:
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
+        budgets:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsBudget"
+        defaultBudget:
+          type: string
+    UserBudgetsBudget:
+      type: object
+      properties:
+        budget:
+          type: string
+        caps:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsCap"
+        costObject:
+          type: string
+        default:
+          type: boolean
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsCap:
+      type: object
+      properties:
+        attached:
+          type: boolean
+        cap:
+          type: string
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsSlice:
+      type: object
+      properties:
+        slice:
+          type: string
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsWindows:
+      type: object
+      properties:
+        day:
+          $ref: "#/components/schemas/CostItemLimitStats"
+        month:
+          $ref: "#/components/schemas/CostItemLimitStats"
     UserInfoResponse:
       type: object
       properties:

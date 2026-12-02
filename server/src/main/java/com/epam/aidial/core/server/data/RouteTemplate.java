@@ -390,6 +390,10 @@ public enum RouteTemplate {
             "^/v1/user/usage$",
             "/v1/user/usage"
     ),
+    USER_BUDGETS(
+            "^/v1/user/budgets$",
+            "/v1/user/budgets"
+    ),
     USER_DEFAULT_BUDGET(
             "^/v1/user/budgets/default$",
             "/v1/user/budgets/default"
