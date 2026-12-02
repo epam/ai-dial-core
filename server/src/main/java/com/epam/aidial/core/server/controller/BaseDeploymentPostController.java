@@ -461,6 +461,7 @@ public class BaseDeploymentPostController {
             }
             TokenStatsTracker.UsageStats stats = result.result();
             context.setUsagePerModel(stats.usagePerModel());
+            context.setSecuredBelow(stats.securedBelow());
             if (context.getDecision() != null) {
                 context.setSpanUsageStats(stats);
             }

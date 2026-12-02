@@ -314,14 +314,17 @@ public class ApplicationService {
         }
     }
 
-    // app_identity and allow_user_external_services are admin-managed: a field the mode does not honor is
-    // inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
+    // app_identity, allow_user_external_services and analyticsSecured are admin-managed: a field the mode does not honor
+    // is inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
     private static void prepareAdminManagedFields(Application application, Application existing, AdminManagedFieldsWriteMode mode) {
         if (!mode.honorAppIdentity()) {
             application.setAppIdentity(existing != null ? existing.getAppIdentity() : null);
         }
         if (!mode.honorAllowUserExternalServices()) {
             application.setAllowUserExternalServices(existing != null && existing.isAllowUserExternalServices());
+        }
+        if (!mode.honorAnalyticsSecured()) {
+            application.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
         }
     }
 

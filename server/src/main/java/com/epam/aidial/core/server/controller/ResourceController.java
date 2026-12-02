@@ -800,9 +800,11 @@ public class ResourceController extends AccessControlBaseController {
                 if (toolSet == null) {
                     throw new HttpException(BAD_REQUEST, "ToolSet can't be empty");
                 }
+                AdminManagedFieldsWriteMode adminManagedFieldsWriteMode =
+                        AdminManagedFieldsWriteMode.of(adminPublicWrite, ProxyUtil.parseTree(pair.getValue()));
                 return taskExecutor.submit(() -> isUnitRoleWrite(descriptor, adminPublicWrite)
                         ? toolSetService.putToolSetByUnitRole(descriptor, etag, author, toolSet).getKey()
-                        : toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite).getKey());
+                        : toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite, adminManagedFieldsWriteMode).getKey());
             });
         } else {
             responseFuture = requestFuture.compose(pair -> {

@@ -448,7 +448,7 @@ public class ConfigApplyService {
                 return new EntityResult(id, AdminApplyStatus.FAILED, dupError);
             }
         }
-        toolSetService.putToolSet(descriptor, EtagHeader.ANY, null, toolSet, true);
+        toolSetService.putToolSet(descriptor, EtagHeader.ANY, null, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
         if (platform) {
             ToolSet decrypted = toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
             pending.add(new EntityChange(ResourceTypes.TOOL_SET, MergedConfigStore.resolveMapKeyFor(descriptor), decrypted));

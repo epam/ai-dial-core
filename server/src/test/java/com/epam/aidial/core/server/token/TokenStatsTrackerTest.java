@@ -37,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -414,6 +415,58 @@ public class TokenStatsTrackerTest {
         assertEquals(1, secondStats.aggregatedCosts().size());
         assertEquals("router-app", secondStats.aggregatedCosts().get(0).deploymentName());
         assertEquals(new BigDecimal("0.10"), secondStats.aggregatedCosts().get(0).cost());
+    }
+
+    @Test
+    public void testSecuredSpanMarksItselfAndEveryAncestor() {
+        final String traceId = "trace-id-secured";
+        tracker.startSpan(span(traceId, "chat", null, false));
+        tracker.startSpan(span(traceId, "app", "chat", false));
+        tracker.startSpan(span(traceId, "model", "app", true));
+        // a sibling started after the secured call is not below it
+        tracker.startSpan(span(traceId, "model-2", "app", false));
+
+        assertTrue(tracker.getUsageStats(traceId, "model").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "app").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "chat").result().securedBelow());
+        assertFalse(tracker.getUsageStats(traceId, "model-2").result().securedBelow());
+
+        TokenUsage usage = new TokenUsage();
+        usage.setTotalTokens(10);
+        assertTrue(tracker.updateDeploymentStats(traceId, "app", "app", usage).result().securedBelow());
+        assertFalse(tracker.updateDeploymentStats(traceId, "model-2", "m2", usage).result().securedBelow());
+    }
+
+    @Test
+    public void testSpanWithoutSecuredDescendantIsNotMarked() {
+        final String traceId = "trace-id-not-secured";
+        tracker.startSpan(span(traceId, "chat", null, false));
+        tracker.startSpan(span(traceId, "model", "chat", false));
+
+        assertFalse(tracker.getUsageStats(traceId, "chat").result().securedBelow());
+        assertFalse(tracker.getUsageStats(traceId, "model").result().securedBelow());
+    }
+
+    @Test
+    public void testSecuredMarkStopsAtSpanThatIsItsOwnAncestor() {
+        final String traceId = "trace-id-secured-cycle";
+        tracker.startSpan(span(traceId, "a", "b", false));
+        tracker.startSpan(span(traceId, "b", "a", false));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> tracker.startSpan(span(traceId, "c", "a", true)));
+
+        assertTrue(tracker.getUsageStats(traceId, "a").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "b").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "c").result().securedBelow());
+    }
+
+    private static ProxyContext span(String traceId, String spanId, String parentSpanId, boolean analyticsSecured) {
+        ProxyContext context = mock(ProxyContext.class);
+        when(context.getTraceId()).thenReturn(traceId);
+        when(context.getSpanId()).thenReturn(spanId);
+        when(context.getParentSpanId()).thenReturn(parentSpanId);
+        when(context.isAnalyticsSecured()).thenReturn(analyticsSecured);
+        return context;
     }
 
     @Test

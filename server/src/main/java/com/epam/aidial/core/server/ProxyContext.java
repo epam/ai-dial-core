@@ -90,7 +90,14 @@ public class ProxyContext {
     private final String sourceDeployment;
     private final String decodedSourceDeployment;
 
+    @Setter(AccessLevel.NONE)
     private Deployment deployment;
+    // the pass has served an analyticsSecured deployment: the interceptor or router candidate it switches to stays secured
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean servedAnalyticsSecured;
+    // the usage read before the row found this pass's span marked by a secured pass at or below it
+    private boolean securedBelow;
     private String userId;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
@@ -347,6 +354,25 @@ public class ProxyContext {
         AnalyticsConfig analytics = getConfig().getAnalytics();
         List<PolicySubjectRule> subject = analytics == null ? null : analytics.getSecuredSubject();
         return subject != null && !subject.isEmpty() && RuleMatcher.match(this, RuleMatcher.toRules(subject));
+    }
+
+    /**
+     * Sets the deployment the pass serves. Once the pass has served a deployment with {@code analyticsSecured}, it stays
+     * secured when it switches to an interceptor or a router's candidate.
+     */
+    public void setDeployment(Deployment deployment) {
+        this.deployment = deployment;
+        if (deployment != null && deployment.isAnalyticsSecured()) {
+            servedAnalyticsSecured = true;
+        }
+    }
+
+    /**
+     * Whether this is a secured pass: it served a deployment with {@code analyticsSecured} in the config in force when
+     * it ran, or its incoming per-request key was minted at or below such a pass.
+     */
+    public boolean isAnalyticsSecured() {
+        return servedAnalyticsSecured || apiKeyData.isAnalyticsSecured();
     }
 
     /**

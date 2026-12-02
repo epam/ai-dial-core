@@ -6,7 +6,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.AnalyticsConfig;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
@@ -198,6 +200,42 @@ public class ProxyContextTest {
 
         assertTrue(context(config, List.of("legal")).isSecured());
         assertFalse(context(config, List.of("dev")).isSecured());
+    }
+
+    @Test
+    public void testAnalyticsSecuredStaysWhenThePassSwitchesDeployment() {
+        ProxyContext context = context(null);
+        Model model = new Model();
+        model.setAnalyticsSecured(true);
+        assertFalse(context.isAnalyticsSecured());
+
+        context.setDeployment(model);
+        // the pass enters the model's interceptor chain
+        context.setDeployment(new Interceptor());
+
+        assertTrue(context.isAnalyticsSecured());
+    }
+
+    @Test
+    public void testAnalyticsSecuredFromTheIncomingKey() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setOriginalKey(new Key());
+        apiKeyData.setPerRequestKey("per-request-key");
+        apiKeyData.setAnalyticsSecured(true);
+        ProxyContext context = new ProxyContext(mock(Proxy.class), mock(HttpServerRequest.class, RETURNS_DEEP_STUBS), apiKeyData,
+                null, "trace-id", "span-id", "01");
+        context.setDeployment(new Model());
+
+        assertTrue(context.isAnalyticsSecured());
+    }
+
+    @Test
+    public void testKeyWithoutAnalyticsSecuredIsStoredWithoutTheField() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        assertFalse(ProxyUtil.convertToString(apiKeyData).contains("analyticsSecured"));
+
+        apiKeyData.setAnalyticsSecured(true);
+        assertTrue(ProxyUtil.convertToString(apiKeyData).contains("\"analyticsSecured\":true"));
     }
 
     @Test

@@ -363,6 +363,23 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         assertTrue(app.getResponseBody().toString().contains("[DONE]"));
     }
 
+    // analytics-log "Secured deployments", scenario "Secured application served by an origin plugin"
+
+    @Test
+    void testCallFromSecuredApplicationServedByOriginPlugin() {
+        plugin("p1", "{}");
+        String body = interfaces("p1");
+        verify(adminPut("/v1/applications/platform/app", "{\"analyticsSecured\": true, " + body.substring(body.indexOf('{') + 1)), 200);
+        servedModel(LIMITED_MODEL);
+
+        verify(chat("/openai/deployments/app/chat/completions", STREAM_BODY,
+                "X-Test-Call", "/openai/deployments/" + LIMITED_MODEL + "/chat/completions"), 200);
+
+        List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
+        assertTrue(rowOf(rows, "app").isSecured());
+        assertTrue(rowOf(rows, LIMITED_MODEL).isSecured());
+    }
+
     // deployment-origin "Client gone before the plugin answers"
 
     @Test

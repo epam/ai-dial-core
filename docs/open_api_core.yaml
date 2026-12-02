@@ -18032,6 +18032,8 @@ components:
           type: array
           items:
             type: string
+        analyticsSecured:
+          type: boolean
     AliasPresentation:
       type: string
       enum:
@@ -18242,6 +18244,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceDependency"
+        analyticsSecured:
+          type: boolean
     ApplicationData:
       type: object
       properties:
@@ -20416,6 +20420,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     InterfaceConfigData:
       type: object
       properties:
@@ -20910,6 +20916,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ModelData:
       type: object
       properties:
@@ -22083,6 +22091,8 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     RouterData:
       type: object
       properties:
@@ -22537,6 +22547,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ToolSetData:
       type: object
       properties:

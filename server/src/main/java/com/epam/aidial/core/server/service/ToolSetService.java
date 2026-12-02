@@ -162,8 +162,8 @@ public class ToolSetService {
     }
 
     public Pair<ResourceItemMetadata, ToolSet> putToolSet(ResourceDescriptor resource, EtagHeader etag, String author, ToolSet toolSet,
-                                                          boolean preserveForwardAuthToken) {
-        return writeToolSet(resource, etag, author, toolSet, preserveForwardAuthToken, false);
+                                                          boolean preserveForwardAuthToken, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode) {
+        return writeToolSet(resource, etag, author, toolSet, preserveForwardAuthToken, false, adminManagedFieldsWriteMode);
     }
 
     /**
@@ -171,11 +171,12 @@ public class ToolSetService {
      */
     public Pair<ResourceItemMetadata, ToolSet> putToolSetByUnitRole(ResourceDescriptor resource, EtagHeader etag, String author,
                                                                     ToolSet toolSet) {
-        return writeToolSet(resource, etag, author, toolSet, true, true);
+        return writeToolSet(resource, etag, author, toolSet, true, true, AdminManagedFieldsWriteMode.INHERIT_ONLY);
     }
 
     private Pair<ResourceItemMetadata, ToolSet> writeToolSet(ResourceDescriptor resource, EtagHeader etag, String author, ToolSet toolSet,
-                                                             boolean preserveForwardAuthToken, boolean inheritForwardAuthToken) {
+                                                             boolean preserveForwardAuthToken, boolean inheritForwardAuthToken,
+                                                             AdminManagedFieldsWriteMode adminManagedFieldsWriteMode) {
         validateCatalogProperties(toolSet);
         if (!preserveForwardAuthToken) {
             toolSet.setForwardAuthToken(false);
@@ -189,6 +190,9 @@ public class ToolSetService {
             ToolSet existing = ProxyUtil.convertToObject(json, ToolSet.class);
             if (inheritForwardAuthToken) {
                 toolSet.setForwardAuthToken(existing != null && existing.isForwardAuthToken());
+            }
+            if (!adminManagedFieldsWriteMode.honorAnalyticsSecured()) {
+                inheritAnalyticsSecured(toolSet, existing);
             }
             boolean existingSecretUnreadable = existing != null
                     && !resourceAuthSettingsEncryptionService.tryDecryptOrDropSecrets(resource.getUrl(), bucketInfo,
@@ -260,8 +264,11 @@ public class ToolSetService {
             toolSet.setCatalogProperties(CatalogPropertiesLinkRewriter.rewrite(toolSet.getCatalogProperties(), fileReplacementLinks));
         }
 
-        String json = ProxyUtil.convertToString(toolSet);
-        resourceService.putResource(destination, json, etag, author);
+        // the source's analyticsSecured never travels through a copy, as on any write but an admin's
+        resourceService.computeResource(destination, etag, author, json -> {
+            inheritAnalyticsSecured(toolSet, ProxyUtil.convertToObject(json, ToolSet.class));
+            return ProxyUtil.convertToString(toolSet);
+        });
 
         for (int i = 0; i < sourceCatalogFiles.size(); i++) {
             ResourceDescriptor sourceFile = sourceCatalogFiles.get(i);
@@ -285,6 +292,13 @@ public class ToolSetService {
                         .formatted(source.getUrl()));
             }
         }
+    }
+
+    /**
+     * {@code analyticsSecured} is admin-managed: a write that does not set it keeps the stored value, and a new toolset has none.
+     */
+    private static void inheritAnalyticsSecured(ToolSet toolSet, @Nullable ToolSet existing) {
+        toolSet.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
     }
 
     private boolean copyCredentials(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,

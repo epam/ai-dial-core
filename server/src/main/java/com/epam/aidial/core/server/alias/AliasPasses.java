@@ -45,6 +45,7 @@ public class AliasPasses {
         if (presentation == AliasPresentation.TOOLSET) {
             AliasToolSetPass pass = new AliasToolSetPass(alias, targetName, resourceTarget, targetDependencies);
             pass.setName(alias.getName());
+            pass.setAnalyticsSecured(alias.isAnalyticsSecured());
             pass.setForwardPerRequestKey(true);
             if (target instanceof ToolSet toolSet) {
                 pass.setEndpoint(base + "/v1/toolset/" + targetSegment + "/mcp");
@@ -59,6 +60,8 @@ public class AliasPasses {
 
         AliasApplicationPass pass = new AliasApplicationPass(alias, targetName, resourceTarget, targetDependencies);
         pass.setName(alias.getName());
+        // the calls made through the alias are secured, not the target's own
+        pass.setAnalyticsSecured(alias.isAnalyticsSecured());
         // set on the request where the client sent none, so the target pass reads them as the client's
         pass.setDefaultHeaders(alias.getDefaultHeaders());
         // the target is named in the body of a Responses or Messages request, which EnhanceDeploymentRequestFn sets to

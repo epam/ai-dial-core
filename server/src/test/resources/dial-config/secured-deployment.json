@@ -1,0 +1,78 @@
+{
+  "models": {
+    "m": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m/chat/completions"
+    },
+    "m2": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m2/chat/completions"
+    },
+    "sm": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/sm/chat/completions",
+      "analyticsSecured": true
+    },
+    "im": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/im/chat/completions",
+      "interceptors": ["i"],
+      "analytics_secured": true
+    },
+    "sim1": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/sim1/chat/completions",
+      "interceptors": ["si"]
+    },
+    "sim2": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/sim2/chat/completions",
+      "interceptors": ["si"]
+    }
+  },
+  "interceptors": {
+    "i": {
+      "endpoint": "http://localhost:4848/interceptors/i/chat/completions"
+    },
+    "si": {
+      "endpoint": "http://localhost:4848/interceptors/si/chat/completions",
+      "analyticsSecured": true
+    }
+  },
+  "applications": {
+    "app": {
+      "endpoint": "http://localhost:4848/openai/deployments/app/chat/completions"
+    },
+    "sapp": {
+      "endpoint": "http://localhost:4848/openai/deployments/sapp/chat/completions",
+      "analyticsSecured": true
+    },
+    "a": {
+      "endpoint": "http://localhost:4848/openai/deployments/a/chat/completions"
+    },
+    "b": {
+      "endpoint": "http://localhost:4848/openai/deployments/b/chat/completions"
+    }
+  },
+  "routers": {
+    "sr": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}},
+      "analyticsSecured": true
+    }
+  },
+  "aliases": {
+    "sa": {
+      "presentAs": "model",
+      "target": {"path": "models/m"},
+      "analyticsSecured": true
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "p1",
+      "role": "default"
+    }
+  }
+}

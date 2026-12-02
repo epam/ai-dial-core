@@ -256,10 +256,9 @@ public class BackgroundJobService {
                             return Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY);
                         }
                         if (!hasUsage) {
-                            // the router row's cost is what the job's span rolled up
-                            return jobRecord.routerHop() == null
-                                    ? Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY)
-                                    : tokenStatsTracker.getUsageStats(traceId, spanId).otherwise(TokenStatsTracker.UsageStats.EMPTY);
+                            // the router row's cost is what the job's span rolled up, and a secured pass below the
+                            // job's span hides the job row's bodies
+                            return tokenStatsTracker.getUsageStats(traceId, spanId).otherwise(TokenStatsTracker.UsageStats.EMPTY);
                         }
                         // a job started by a child usually ends after its root, whose endSpan deletes the record
                         boolean rootMayHaveEnded = !Boolean.TRUE.equals(jobRecord.isRootSpan());
@@ -279,7 +278,7 @@ public class BackgroundJobService {
                                         ? finalStatsFuture.result() : TokenStatsTracker.UsageStats.EMPTY;
                                 // without usage of its own, the span was only read for the router row
                                 AnalyticsLogContext serving = AnalyticsLogContext.from(jobRecord, result,
-                                        hasUsage ? stats.usagePerModel() : List.of());
+                                        hasUsage ? stats.usagePerModel() : List.of(), stats.securedBelow());
                                 logStore.save(serving);
                                 if (jobRecord.routerHop() != null) {
                                     logStore.save(AnalyticsLogContext.routerRow(serving, jobRecord.decision(), jobRecord.routerHop(), stats));

@@ -44,3 +44,56 @@ background Responses API job keeps the decision made when it was submitted.
   ]
 }
 ```
+
+## Secured deployments
+
+A deployment with `analyticsSecured: true` (or `analytics_secured`) has the conversations it serves kept out of the
+analytics log, whoever calls it, while the log still records that the call happened. Its rows have no request body,
+response body or assembled streamed response, as the rows of a [secured key](keys.md#keyscore_key) do. Every other
+field is still written: user, deployment, execution path, token usage and cost.
+
+Every deployment type takes the field: [models](models.md), [applications](applications.md),
+[toolsets](toolsets.md), [interceptors](interceptors.md), [routers](routers.md) and [aliases](aliases.md). The config in
+force when a call runs decides, so turning the flag off takes effect on the next call. On a custom application or
+toolset only a DIAL admin sets it (the config file, an admin apply, or an admin `PUT` to `public`). A user's write
+keeps the stored value, and a new resource or a copy starts without it. To hide a published agent, publish it, then
+set the flag on the `public` copy.
+
+### Down and up the call chain
+
+* Down: the calls the secured deployment's interceptors make, and every call made below it with a per-request key
+  minted at or below it, are written without bodies. An interceptor with the flag secures every deployment it fronts. A
+  router with the flag secures the deployment it picks. An alias with the flag secures the calls made through it, and
+  not the direct calls to its target.
+* Up: the row of every pass above a secured call in the same trace is written without bodies too, when that row is
+  written after the secured call started. An orchestrator that forwards data to a confidential agent and repeats its
+  answer therefore does not log it either.
+* A background Responses API job keeps the decision made when it was submitted, and takes the "up" rule when its row is
+  written.
+
+### Rows the rule does not reach
+
+* A sibling call written before the secured call started, for example a model the application called earlier.
+* A pass that writes its row after its caller's row was written.
+* Requests without a trace: with OpenTelemetry off (all-zero trace ids), only "down" applies.
+* The error rows and MCP rows of a pass above a secured call.
+* Stores other than the analytics log, such as the record of a background job in Redis, and whatever the deployment
+  or its adapter keep themselves.
+
+To hide a whole conversation, set the flag on the deployment the client calls.
+
+### Upgrading
+
+Upgrade every DIAL Core replica before setting `analyticsSecured: true` on any deployment: an older replica can refuse a
+per-request key that carries the flag. To roll back, set it to `false` everywhere, then downgrade.
+
+**Example**:
+
+```json
+"applications": {
+  "hr-assistant": {
+    "endpoint": "http://hr-assistant:5000/openai/deployments/hr-assistant/chat/completions",
+    "analyticsSecured": true
+  }
+}
+```

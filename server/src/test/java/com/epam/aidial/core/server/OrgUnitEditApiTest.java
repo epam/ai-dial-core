@@ -228,6 +228,23 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
         assertFalse(fresh.getBoolean("forward_auth_token", false), fresh.encode());
     }
 
+    // config-store "Admin-managed application fields", scenario "User edit keeps an admin's flag"
+
+    @Test
+    void testUnitWriteKeepsAnalyticsSecured() {
+        assertEquals(200, send(HttpMethod.PUT, "/v1/applications/public/Acme/conf-app", null, """
+                {"endpoint": "http://example.com/v1/completions", "analyticsSecured": true}
+                """, "authorization", "admin").status());
+
+        Response edited = send(HttpMethod.PUT, "/v1/applications/public/Acme/conf-app", null, """
+                {"endpoint": "http://example.com/v2/completions", "analyticsSecured": false}
+                """, "authorization", EDITOR);
+        assertEquals(200, edited.status(), edited.body());
+        JsonObject stored = new JsonObject(send(HttpMethod.GET, "/v1/applications/public/Acme/conf-app", null, null, "authorization", "admin").body());
+        assertEquals("http://example.com/v2/completions", stored.getString("endpoint"));
+        assertEquals(true, stored.getBoolean("analytics_secured"), stored.encode());
+    }
+
     @Test
     void testUnitWritesKeepInterceptors() {
         putApp("app", "[\"interceptor1\"]");

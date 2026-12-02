@@ -8,6 +8,7 @@ import com.epam.aidial.core.storage.blobstore.BlobStorageUtil;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.vertx.core.Future;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -171,7 +172,7 @@ public class TokenStatsTracker {
                 }
                 List<AggregatedCost> aggregatedCosts = traceContext.updateStats(spanId, deploymentName, tokenUsage);
                 UsageStats usageStats = traceContext.getUsageStats(spanId);
-                return new UsageStats(usageStats.total(), usageStats.usagePerModel(), aggregatedCosts);
+                return new UsageStats(usageStats.total(), usageStats.usagePerModel(), aggregatedCosts, usageStats.securedBelow());
             });
             if (result == null) {
                 if (rootMayHaveEnded) {
@@ -199,15 +200,37 @@ public class TokenStatsTracker {
             // a router names no span: it is never charged limits, so what its calls cost goes to no aggregated-cost record
             String deploymentName = context.getDeployment() == null || context.getDeployment() instanceof Router
                     ? null : context.getDeployment().getName();
-            TokenStats existing = spans.get(spanId);
-            if (existing != null) {
+            TokenStats tokenStats = spans.get(spanId);
+            if (tokenStats != null) {
                 // the pass is re-entered with a router's next candidate: what the failed candidate's children
                 // rolled up stays, and later reports credit the new candidate
-                existing.deploymentName = deploymentName;
-                return;
+                tokenStats.deploymentName = deploymentName;
+            } else {
+                tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
+                spans.put(spanId, tokenStats);
             }
-            TokenStats tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
-            spans.put(spanId, tokenStats);
+            if (context.isAnalyticsSecured()) {
+                markSecuredBelow(spanId, tokenStats);
+            }
+        }
+
+        /**
+         * Marks a secured pass's span and every ancestor span: the rows of the passes above it, read after this, are
+         * written without bodies.
+         */
+        private void markSecuredBelow(String spanId, TokenStats tokenStats) {
+            tokenStats.securedBelow = true;
+            Set<String> visitedSpanIds = new HashSet<>();
+            visitedSpanIds.add(spanId);
+            String parentSpanId = tokenStats.parentSpanId;
+            while (parentSpanId != null && visitedSpanIds.add(parentSpanId)) {
+                TokenStats parent = spans.get(parentSpanId);
+                if (parent == null) {
+                    break;
+                }
+                parent.securedBelow = true;
+                parentSpanId = parent.parentSpanId;
+            }
         }
 
         UsageStats getUsageStats(String spanId) {
@@ -215,7 +238,7 @@ public class TokenStatsTracker {
             if (tokenStats == null) {
                 return UsageStats.EMPTY;
             }
-            return new UsageStats(tokenStats.tokenUsage, toUsagePerModelList(tokenStats.usagePerModel), List.of());
+            return new UsageStats(tokenStats.tokenUsage, toUsagePerModelList(tokenStats.usagePerModel), List.of(), tokenStats.securedBelow);
         }
 
         /**
@@ -300,6 +323,9 @@ public class TokenStatsTracker {
         String parentSpanId;
         String deploymentName;
         List<ModelTokenUsage> usagePerModel = new ArrayList<>();
+        // a secured pass runs at or below this span, see TraceContext.markSecuredBelow; left out when false
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        boolean securedBelow;
 
         public TokenStats() {
         }
@@ -325,9 +351,14 @@ public class TokenStatsTracker {
      *                       repeated reports from the same deployment name are not merged.
      * @param aggregatedCosts aggregated-cost increment for every ancestor visited by this report,
      *                         empty for a pure read (nothing new is "known" outside an update).
+     * @param securedBelow a secured pass started at or below the span: its row is written without bodies.
      */
-    public record UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts) {
+    public record UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts, boolean securedBelow) {
         public static final UsageStats EMPTY = new UsageStats(null, List.of(), List.of());
+
+        public UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts) {
+            this(total, usagePerModel, aggregatedCosts, false);
+        }
     }
 
     /**
