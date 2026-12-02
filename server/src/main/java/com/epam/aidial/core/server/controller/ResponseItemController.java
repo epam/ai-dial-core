@@ -1,8 +1,11 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.openapi.annotations.ApiExtension;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
@@ -13,6 +16,7 @@ import com.epam.aidial.core.openapi.annotations.ApiSchema;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasTargets;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.data.ResponseMapping;
@@ -21,6 +25,9 @@ import com.epam.aidial.core.server.function.EncryptedContentWrapFn;
 import com.epam.aidial.core.server.function.ReplaceResponseIdFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.service.DeploymentGrants;
+import com.epam.aidial.core.server.service.DeploymentService;
+import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
@@ -45,6 +52,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.Strings;
 
 import java.util.List;
+import javax.annotation.Nullable;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -123,7 +131,13 @@ public class ResponseItemController implements Controller {
     }
 
     private void handleError(Throwable error) {
-        if (!context.getResponse().ended()) {
+        if (context.getResponse().ended()) {
+            return;
+        }
+        if (error instanceof PermissionDeniedException) {
+            // the caller may not call the deployment that created the response
+            context.respond(HttpStatus.FORBIDDEN, error.getMessage());
+        } else {
             context.respond(error, "Failed to process response operation");
         }
     }
@@ -156,6 +170,14 @@ public class ResponseItemController implements Controller {
         if (operation == Operation.DELETE && proxy.getBackgroundJobService().isJobActive(dialResponseId)) {
             throw new HttpException(HttpStatus.CONFLICT, "Cannot delete response while background job is in progress");
         }
+        // each only adds a grant: a request none opens is checked by the caller's own rights
+        String grant = DeploymentService.aliasPassGrant(context, mapping.getDeploymentName());
+        if (grant == null) {
+            grant = routerGrant(mapping);
+        }
+        if (grant != null) {
+            context.setLinkGrant(grant);
+        }
         // a response stored by an alias is read through its pass, which forwards to the response its target pass stored
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, mapping.getDeploymentName());
         if (DeploymentEndpointUtil.resolveServingEndpoint(deployment, InterfaceType.OPENAI_RESPONSES,
@@ -164,6 +186,50 @@ public class ResponseItemController implements Controller {
         }
         context.setDeployment(deployment);
         return mapping;
+    }
+
+    /**
+     * The grant of the deployment that created the response in a router's pass, when this request reaches the router
+     * as a call would and the router still has a delegated link to that deployment; null otherwise. Nothing about the
+     * grant is stored: the router's links are read as they are now.
+     */
+    @Nullable
+    private String routerGrant(ResponseMapping mapping) {
+        String stored = mapping.getRouter();
+        if (stored == null) {
+            return null;
+        }
+        Config config = context.getConfig();
+        // the router itself, or a config alias over it: a stored alias cannot target a router
+        Alias alias = config.getAliases().get(stored);
+        String path = alias == null ? null : alias.getTarget().getPath();
+        Deployment behind = alias == null ? config.getRouters().get(stored)
+                : AliasTargets.isRouterPath(path) ? AliasTargets.resolve(config, AliasTargets.parse(path)) : null;
+        // a router in proxy mode grants no candidate, also one it chose while it was in decision mode
+        if (!(behind instanceof Router router) || router.getMode() != Router.Mode.DECISION) {
+            return null;
+        }
+        String grant = DeploymentGrants.linkGrant(config, router.getResourceDependencies(), mapping.getDeploymentName());
+        return grant != null && isStoredNameReached(stored, alias, router) ? grant : null;
+    }
+
+    /**
+     * Whether this request reaches the name the router was called by as a call would: the caller's own roles admit it,
+     * a delegated link of the key's holder names it, or it is an alias and the request's key was issued to a pass of
+     * it, as Core's poll of a background job's is. A key that only holds the router's grant does not count, such as a
+     * decide request key: its {@code READ} entry is not read.
+     */
+    private boolean isStoredNameReached(String stored, @Nullable Alias alias, Router router) {
+        if (DeploymentService.holderLinkGrant(context, stored) != null) {
+            return true;
+        }
+        if (alias == null) {
+            return router.hasAccess(context.getUserRoles());
+        }
+        if (Boolean.TRUE.equals(proxy.getDeploymentService().getAliasService().hasConfigAccess(context, alias))) {
+            return true;
+        }
+        return DeploymentService.isKeyIssuedTo(context, stored);
     }
 
     private Future<Void> dispatch(ResponseMapping mapping) {

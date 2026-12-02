@@ -1795,7 +1795,7 @@ public class ConfigResourceController implements Controller {
             Application application = type == ResourceTypes.APPLICATION
                     ? ConfigEntityCodec.treeToEntity(requestNode, Application.class) : null;
             if (application != null) {
-                ResourceDependencyValidator.validateShape(application);
+                ResourceDependencyValidator.validateShape(application, true);
             }
             return taskExecutor.submit(() -> lockService.underBucketLocks(MergedConfigStore.ADMIN_BUCKET_LOCATIONS, () -> {
                 rejectDuplicateDeploymentId(type, path);

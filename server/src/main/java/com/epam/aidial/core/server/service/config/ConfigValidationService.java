@@ -213,7 +213,8 @@ public class ConfigValidationService {
                     if (pluginError != null) {
                         return new ValidationResult(id, ValidationStatus.FAILED, pluginError);
                     }
-                    String dependencyError = ResourceDependencyValidator.findShapeError(applicationManifest.spec());
+                    String dependencyError = ResourceDependencyValidator.findShapeError(applicationManifest.spec(),
+                            ResourceDescriptor.PLATFORM_BUCKET.equals(parsed.name().bucket()));
                     if (dependencyError != null) {
                         return new ValidationResult(id, ValidationStatus.FAILED, dependencyError);
                     }

@@ -1,0 +1,189 @@
+{
+  "routes": {
+    "shared-name": {
+      "paths": ["/v1/shared-name"],
+      "methods": ["POST"],
+      "upstreams": [{"endpoint": "http://localhost:4848/shared-route"}]
+    }
+  },
+  "applications": {
+    "linked-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/linked-app/chat/completions",
+      "mcp": {"endpoint": "http://localhost:4848/linked-app/mcp"},
+      "userRoles": ["default-user"],
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l2", "target": {"url": "aliases/platform/hidden-alias"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l3", "target": {"url": "models/platform/closed-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l4", "target": {"url": "models/platform/hidden-int"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l5", "target": {"url": "models/platform/limited-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l6", "target": {"url": "aliases/platform/tier-front"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l7", "target": {"url": "aliases/platform/tools-alias"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l8", "target": {"url": "routers/platform/r-linked"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l9", "target": {"url": "routers/platform/r-bare"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l10", "target": {"url": "applications/platform/hidden-app"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "router-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/router-app/chat/completions",
+      "userRoles": ["default-user"],
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "routers/platform/r-linked"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "hidden-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/hidden-app/chat/completions",
+      "userRoles": [],
+      "mcp": {"endpoint": "http://localhost:4848/hidden-app/mcp"},
+      "routes": {
+        "search": {
+          "paths": ["/v1/search"],
+          "methods": ["POST"],
+          "upstreams": [{"endpoint": "http://localhost:4848/hidden-app/search"}]
+        }
+      }
+    },
+    "plain-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/plain-app/chat/completions"
+    },
+    "guarded-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/guarded-app/chat/completions",
+      "interceptors": ["i1"],
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "broken-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/broken-app/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true,
+         "access": ["read", "write"], "required": true}
+      ]
+    },
+    "shared-name": {
+      "endpoint": "http://localhost:4848/openai/deployments/shared-name/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  },
+  "routers": {
+    "r-proxy": {
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "r-open": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "r-bare": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "r-linked": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l2", "target": {"url": "aliases/platform/hidden-alias"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  },
+  "models": {
+    "hidden-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "features": {"tokenizeEndpoint": "http://localhost:4848/hidden-model/tokenize"},
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "anthropicMessages": {}}
+    },
+    "closed-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "features": {"accessibleByPerRequestKey": false},
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "private-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": ["nobody"],
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "limited-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": ["limited-user"],
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "hidden-int": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interceptors": ["i2"],
+      "interfaces": {"openaiChatCompletions": {}}
+    }
+  },
+  "toolsets": {
+    "tools": {
+      "endpoint": "http://localhost:4848/tools/mcp"
+    }
+  },
+  "interceptors": {
+    "i1": {
+      "endpoint": "http://localhost:4848/openai/deployments/i1/chat/completions"
+    },
+    "i2": {
+      "endpoint": "http://localhost:4848/openai/deployments/i2/chat/completions"
+    }
+  },
+  "aliases": {
+    "app-front": {
+      "userRoles": ["default-user"],
+      "target": {"path": "applications/linked-app"}
+    },
+    "app-both": {
+      "userRoles": ["default-user", "limited-user"],
+      "target": {"path": "applications/linked-app"}
+    },
+    "app-open": {
+      "target": {"path": "applications/linked-app"}
+    },
+    "tier-front": {
+      "presentAs": "model",
+      "userRoles": [],
+      "target": {"path": "routers/r-linked"}
+    },
+    "tools-alias": {
+      "presentAs": "toolset",
+      "userRoles": [],
+      "target": {"path": "toolsets/tools"}
+    },
+    "hidden-alias": {
+      "presentAs": "model",
+      "userRoles": [],
+      "target": {"path": "models/hidden-model"}
+    }
+  },
+  "roles": {
+    "default-user": {},
+    "limited-user": {
+      "limits": {
+        "hidden-model": {"day": "1"},
+        "limited-model": {"day": "1"}
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {"project": "p1", "role": "default-user"},
+    "default-key": {"project": "p-default", "role": "default-user"},
+    "mixed-key": {"project": "p-mixed", "roles": ["default-user", "limited-user"]}
+  }
+}

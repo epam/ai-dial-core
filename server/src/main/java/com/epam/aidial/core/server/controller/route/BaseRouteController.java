@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -236,6 +237,9 @@ abstract class BaseRouteController implements Controller {
     private void handleError(Throwable error) {
         if (error instanceof HttpException httpException) {
             respond(httpException);
+        } else if (error instanceof PermissionDeniedException) {
+            // the caller may not call the application whose route this is
+            respond(HttpStatus.FORBIDDEN, error.getMessage());
         } else {
             String errorMsg = "Error occurred on processing route request: %s".formatted(context.getRequest().path());
             respond(HttpStatus.INTERNAL_SERVER_ERROR, errorMsg);

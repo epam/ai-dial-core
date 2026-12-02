@@ -29,6 +29,7 @@ import com.epam.aidial.core.server.data.RouterData;
 import com.epam.aidial.core.server.data.ToolSetData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ToolSetService;
@@ -117,7 +118,8 @@ public class DeploymentController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles())) {
+        DeploymentService.grantByHolderLink(context, model.getName());
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentGrants.isGrantedByLink(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 
@@ -328,7 +330,7 @@ public class DeploymentController {
     )
     public Future<?> getDeploymentInfo(String deploymentId) {
         proxy.getTaskExecutor()
-                .submit(() -> toDeploymentData(deploymentService.findDeployment(context, deploymentId)))
+                .submit(() -> toDeploymentData(deploymentService.findViewedDeployment(context, deploymentId)))
                 .onSuccess(deployment -> context.respond(HttpStatus.OK, deployment))
                 .onFailure(error -> respondError(deploymentId, error));
 
