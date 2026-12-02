@@ -50,7 +50,11 @@ public record BackgroundJobRecord(
         String requestUri,
         long requestTimestamp,
         String requestBody,
-        String upstreamEndpoint) {
+        String upstreamEndpoint,
+        // absent from a record an older Core wrote
+        String upstreamId,
+        // absent from a record an older Core wrote
+        String rootDeployment) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -89,6 +93,8 @@ public record BackgroundJobRecord(
                         .map(UpstreamRoute::get)
                         .map(Upstream::getEndpoint)
                         .orElse(null))
+                .upstreamId(AnalyticsLogContext.resolveUpstreamId(context))
+                .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .build();
     }
 }

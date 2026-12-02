@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
+import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -136,29 +137,42 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testEnforceRefusedRequestWritesNoRow() {
+    void testEnforceRefusedRowSaysSo() {
         budget("projA/a1", 10);
         spend("projA/a1", "claude-spend", "10");
+
+        verify(postMessages(USER_A), 429);
+
+        assertCheck(modelRow("claude-spend"), SpendingLimitMode.ENFORCE, "projA", BudgetCheck.Outcome.EXHAUSTED);
+    }
+
+    @Test
+    @DialConfigLocation(OFF_CONFIG)
+    void testApiKeyRowHasNoBudgetWhenOff() {
+        budget("projA/a1", 10);
         try (TestWebServer server = upstreams()) {
-            verify(postMessages(USER_A), 429);
-            // a later call of an API key writes its row after the refused one has been answered
             verify(send(HttpMethod.POST, MESSAGES_PATH, null, messagesBody(),
                     "content-type", "application/json", "api-key", "proxyKey1", "anthropic-version", "2023-06-01"), 200);
 
             assertNull(modelRow("claude-spend").getBudgetCheck());
-            assertEquals(1, List.copyOf(analyticsRows).stream().filter(row -> "claude-spend".equals(row.getDeploymentName())).count());
         }
     }
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testApiKeyRowHasNoBudget() {
-        budget("projA/a1", 10);
+    void testKeyRowNamesItsBoundBudget() {
+        verify(send(HttpMethod.PUT, "/v1/policies/platform/proxy-key-1", null, """
+                { "priority": 10, "kind": "budget", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "day": 10 } }
+                """, "authorization", "admin"), 200);
         try (TestWebServer server = upstreams()) {
             verify(send(HttpMethod.POST, MESSAGES_PATH, null, messagesBody(),
                     "content-type", "application/json", "api-key", "proxyKey1", "anthropic-version", "2023-06-01"), 200);
 
-            assertNull(modelRow("claude-spend").getBudgetCheck());
+            AnalyticsLogContext row = modelRow("claude-spend");
+            assertEquals("spend", row.getBudgetCheck().costObject());
+            assertEquals("spend/key:proxy-key-1", row.getBudgetCheck().payer().instance().id());
+            assertEquals("proxy-key-1", row.getBudgetCheck().payer().instance().policyPath());
+            assertEquals(CostObject.Source.KEY, row.getCostObjectSource());
         }
     }
 
@@ -264,7 +278,7 @@ class BudgetAnalyticsLogApiTest extends ResourceBaseTest {
                 .findFirst()
                 .orElseThrow();
         new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .charge(costObject, instance, "user", model, new BigDecimal(dollars),
+                .charge(costObject, instance, "user", null, model, new BigDecimal(dollars),
                         System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }

@@ -91,12 +91,14 @@ class BudgetResolutionApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testMalformedHeaderFromAnApiKey() {
+    void testMalformedHeaderFromBoundKey() {
+        // proxyKey1 is bound, so any budget it names but its own is refused
         try (TestWebServer server = upstreams(null)) {
             Response response = send(HttpMethod.POST, "/openai/deployments/m/chat/completions", null, CHAT_BODY,
                     "content-type", "application/json", "api-key", "proxyKey1", BUDGET, "x");
 
-            assertEquals(200, response.status(), response.body());
+            assertRefused(response, 400, "budget_mismatch",
+                    "This key is paid by its budget keyProject/key:proxy-key-1; do not send X-DIAL-BUDGET or send that budget");
         }
     }
 
@@ -606,7 +608,7 @@ class BudgetResolutionApiTest extends ResourceBaseTest {
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         BudgetInstance instance = findInstance(config, instanceId);
         new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
-                .charge(costObject, instance, userId, model, new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
+                .charge(costObject, instance, userId, null, model, new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
     }
 
@@ -616,7 +618,7 @@ class BudgetResolutionApiTest extends ResourceBaseTest {
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         BudgetCounterStore store = new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService());
         awaitCondition(() -> {
-            BigDecimal day = store.loadBlocking(costObject, findInstance(config, instanceId), "alice", System.currentTimeMillis(),
+            BigDecimal day = store.loadBlocking(costObject, findInstance(config, instanceId), "alice", null, System.currentTimeMillis(),
                     config.getRateLimitSchedule()).day();
             return day.compareTo(new BigDecimal(dollars)) == 0;
         });

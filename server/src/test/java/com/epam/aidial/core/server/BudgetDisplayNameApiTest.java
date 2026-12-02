@@ -130,7 +130,7 @@ class BudgetDisplayNameApiTest extends ResourceBaseTest {
         var config = proxy.getConfigStore().get();
         var instance = config.getCostObjectIndex().getInstances("projA").get(0);
         new BudgetCounterStore(proxy.getTaskExecutor(), proxy.getResourceService())
-                .charge("projA", instance, "user", "budget-model", new BigDecimal("4.25"),
+                .charge("projA", instance, "user", null, "budget-model", new BigDecimal("4.25"),
                         System.currentTimeMillis(), config.getRateLimitSchedule())
                 .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         ObjectNode before = (ObjectNode) budgets(STATS_PATHS.get(0)).get(0);

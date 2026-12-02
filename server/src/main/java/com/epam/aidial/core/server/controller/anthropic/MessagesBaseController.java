@@ -156,7 +156,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         Features features = deployment.resolveFeatures(InterfaceType.ANTHROPIC_MESSAGES);
         boolean isPerRequestKey = context.getApiKeyData().getPerRequestKey() != null;
         if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                && !DeploymentService.isLent(context, deployment)) {
+                && !DeploymentService.isGranted(context, deployment)) {
             throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", model, context.getApiKeyData().getSourceDeployment()));
         }
 
@@ -283,6 +283,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 finalizeRequest();
                 Buffer body = AnthropicLimitResponses.putNoBudget(context.getResponse().headers(), rejection.getReason());
                 context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED, body);
+                saveErrorResponse();
             });
             log.warn("Deployment error {}", deploymentId, error);
         } else if (error instanceof HttpException httpException) {

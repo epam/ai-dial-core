@@ -1,13 +1,17 @@
 package com.epam.aidial.core.server.limiter;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.SpendingLimitMode;
+import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
@@ -446,6 +450,35 @@ public class RateLimiter {
     }
 
     /**
+     * Copies the current day and month spend of the key's role cost records, one per model, into the key's slice of its
+     * bound budget, raising each row to at least that much. The records are the key's project's, which every key of the
+     * project shares. Blocking.
+     *
+     * @param boundInstance the instance the key's binding derives
+     */
+    public void copyKeyCostsToBudget(Key key, BudgetInstance boundInstance, Config config) {
+        String bucketLocation = BucketBuilder.API_KEY_BUCKET_PATTERN.formatted(key.getProject());
+        RateLimitSchedule schedule = config.getRateLimitSchedule();
+        long timestamp = System.currentTimeMillis();
+        Map<String, String> modelByRecordPath = new HashMap<>();
+        for (String model : config.getModels().keySet()) {
+            modelByRecordPath.put(getLimitAbsolutePath(bucketLocation, getPathToDeploymentCosts(model)), model);
+        }
+        for (Pair<ResourceItemMetadata, String> record : loadLimitRecords(bucketLocation, modelByRecordPath.keySet())) {
+            CostRateLimit costs = ProxyUtil.convertToObject(record.getValue(), CostRateLimit.class);
+            if (costs == null) {
+                continue;
+            }
+            BigDecimal day = costs.getDay().reconcile(timestamp, CalendarPeriod.DAY, schedule);
+            BigDecimal month = costs.getMonth().reconcile(timestamp, CalendarPeriod.MONTH, schedule);
+            if (day.signum() > 0 || month.signum() > 0) {
+                String model = modelByRecordPath.get(record.getKey().getDescriptor().getAbsoluteFilePath());
+                budgetEnforcer.raiseKeyRowBlocking(boundInstance, key.getId(), model, day, month, timestamp, schedule);
+            }
+        }
+    }
+
+    /**
      * Lists the caller's {@code limits/} folder and loads the bodies of the records that belong to the
      * response, ignoring any other name the listing turns up. A record last written before
      * {@link #WIDEST_WINDOW_MILLIS} ago is left unread as a "definitely stale" pre-filter. The age comes
@@ -846,14 +879,18 @@ public class RateLimiter {
 
     private Limit getLimitByUser(ProxyContext context, RoleBasedEntity roleBasedEntity) {
         String name = roleBasedEntity.getName();
+        // the target pass of an alias call: the caller reaches the target through the alias, so the limits are those of
+        // the roles the alias admits; an alias without userRoles takes the target's, as a direct call does
+        Alias alias = context.getCallingAlias();
+        Set<String> requiredRoles = alias != null && alias.getUserRoles() != null && DeploymentService.isGranted(context, roleBasedEntity)
+                ? alias.getUserRoles() : roleBasedEntity.getUserRoles();
         List<String> userRoles;
-        // the target pass of an alias call: the caller reaches the target through the alias, not through its roles
-        if (roleBasedEntity.getUserRoles() == null || DeploymentService.isLent(context, roleBasedEntity)) {
+        if (requiredRoles == null) {
             // find limits for all user roles
             userRoles = context.getUserRoles();
         } else {
             // find limits for user roles which match to required roles
-            userRoles = context.getUserRoles().stream().filter(role -> roleBasedEntity.getUserRoles().contains(role)).toList();
+            userRoles = context.getUserRoles().stream().filter(requiredRoles::contains).toList();
         }
         Map<String, Role> roles = context.getConfig().getRoles();
         Limit defaultUserLimit = getLimit(roles, DEFAULT_USER_ROLE, name, DEFAULT_LIMIT);
