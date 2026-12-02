@@ -21609,6 +21609,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -22072,6 +22074,10 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
     RouterData:
       type: object
       properties:
