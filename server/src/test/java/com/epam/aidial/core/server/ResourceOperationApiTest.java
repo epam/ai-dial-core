@@ -190,7 +190,7 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
             }
             createOperationFile(group, "deleting-" + group, "file");
             ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(group + "/" + bucket + "/deleting-" + group, encryptionService);
-            ResourceDescriptor marker = ComplexResourceService.getMarkerLockDescriptor(resource);
+            ResourceDescriptor marker = ComplexResourceService.markerDescriptor(resource);
             ResourceService resources = dial.getProxy().getResourceService();
             resources.computeResource(marker, body -> new JsonObject(body).put("state", "deleting").encode());
             verify(fileOperation(source, resource.getUrl() + "/files/a.txt", true, true), 404);
@@ -496,7 +496,6 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
         verify(readOperationFile(source), 404);
 
         String plain = createOperationFile("files", "delete-plain", "plain");
-        InvitationLink invitation = acceptOperationShare(plain, "READ");
         ResourceService resources = dial.getProxy().getResourceService();
         ResourceService failing = Mockito.spy(resources);
         BlobStorage failingStorage = createOperationStorageSpy(originalStorage == null ? dial.getProxy().getStorage() : originalStorage);
@@ -505,20 +504,19 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
         replaceResourceBlobStorage(failing, failingStorage);
         replaceProxyService("resourceService", failing);
         try {
+            // The Redis tombstone deletes the source before the provider fails, and the sync deletes the blob.
             verify(fileOperation(plain, destination, true, true), 500);
-            verify(readOperationFile(plain, "api-key", "proxyKey2"), 200, "plain");
-            assertTrue(send(HttpMethod.GET, invitation.invitationLink(), null, null).body().contains(plain));
+            verify(readOperationFile(plain), 404);
             verify(readOperationFile(destination), 200, "plain");
         } finally {
             replaceProxyService("resourceService", resources);
         }
-        verify(fileOperation(plain, destination, true, true), 200);
-        verify(readOperationFile(plain, "api-key", "proxyKey2"), 403);
-        assertFalse(send(HttpMethod.GET, invitation.invitationLink(), null, null).body().contains(plain));
+        verify(fileOperation(plain, destination, true, true), 400);
+        verify(readOperationFile(destination), 200, "plain");
     }
 
     @Test
-    void testComplexFileMoveAppliedMarkerFailureRestoresSource() {
+    void testComplexFileMoveAppliedMarkerFailureKeepsCommittedState() {
         for (String sourceGroup : List.of("skills", "projects")) {
             for (String destinationGroup : List.of("projects", "files")) {
                 String suffix = sourceGroup + "-" + destinationGroup;
@@ -526,15 +524,13 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
                 String destination = createOperationFile(destinationGroup, "applied-destination-" + suffix, "old");
                 String sourceRoot = operationRoot(source);
                 String keep = sourceRoot + "/files/keep.txt";
-                Response originalMetadata = send(HttpMethod.GET, "/v1/metadata/" + source, null, null);
-                verify(originalMetadata, 200);
                 InvitationLink sourceInvitation = acceptOperationShare(sourceRoot, "READ");
                 String sourceInvitationBefore = send(HttpMethod.GET, sourceInvitation.invitationLink(), null, null).body();
                 InvitationLink destinationInvitation = destinationGroup.equals("files") ? null : acceptOperationShare(operationRoot(destination), "READ");
                 String destinationInvitationBefore = destinationInvitation == null ? null
                         : send(HttpMethod.GET, destinationInvitation.invitationLink(), null, null).body();
                 ResourceDescriptor root = ResourceDescriptorFactory.fromAnyUrl(sourceRoot, encryptionService);
-                ResourceDescriptor marker = ComplexResourceService.getMarkerLockDescriptor(root);
+                ResourceDescriptor marker = ComplexResourceService.markerDescriptor(root);
                 ResourceService original = dial.getProxy().getResourceService();
                 ResourceService failing = Mockito.spy(original);
                 ComplexResourceService engine = dial.getProxy().getComplexResourceService();
@@ -555,10 +551,10 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
                 try {
                     verify(fileOperation(source, destination, true, true), 500);
                     assertTrue(applied.get(), "the actual source-removal marker must commit before the injected failure");
-                    verify(readOperationFile(source), 200, "moved content");
+                    // The source deletion committed atomically; no compensation rewrites the source.
+                    verify(readOperationFile(source), 404);
                     verify(readOperationFile(destination), 200, "moved content");
                     verify(readOperationFile(keep), 200, "keep");
-                    verify(readOperationFile(source, "api-key", "proxyKey2"), 200, "moved content");
                     verify(readOperationFile(keep, "api-key", "proxyKey2"), 200, "keep");
                     assertEquals(sourceInvitationBefore, send(HttpMethod.GET, sourceInvitation.invitationLink(), null, null).body());
                     if (destinationInvitation != null) {
@@ -567,50 +563,34 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
                     } else {
                         verify(readOperationFile(destination, "api-key", "proxyKey2"), 403);
                     }
-                    JsonObject saved = new JsonObject(originalMetadata.body());
-                    JsonObject restored = new JsonObject(send(HttpMethod.GET, "/v1/metadata/" + source, null, null).body());
-                    for (String field : List.of("etag", "contentType", "contentLength", "author", "createdAt", "updatedAt")) {
-                        assertEquals(saved.getValue(field), restored.getValue(field), field);
-                    }
                 } finally {
                     replaceEngineResourceService(engine, original);
                     replaceProxyService("resourceService", original);
                 }
-                verify(fileOperation(source, destination, true, true), 200);
-                verify(readOperationFile(source), 404);
+                verify(fileOperation(source, destination, true, true), 400);
                 verify(readOperationFile(keep), 200, "keep");
             }
         }
     }
 
     @Test
-    void testComplexFileMoveRedisFailureRetainsSourceMetadata() {
+    void testComplexFileMoveRedisFailureKeepsCommittedDestination() {
         for (boolean failSync : List.of(false, true)) {
             String source = createOperationFile("files", "redis-source-" + failSync, "source");
             String destination = createOperationFile("projects", "redis-destination-" + failSync, "old");
-            InvitationLink invitation = acceptOperationShare(source, "READ");
-            Response before = send(HttpMethod.GET, "/v1/metadata/" + source, null, null);
-            verify(before, 200);
             ResourceService original = dial.getProxy().getResourceService();
             ResourceService failing = Mockito.spy(original);
             installOneShotDeleteRedisFailure(failing, source, failSync);
             replaceProxyService("resourceService", failing);
             try {
+                // The Redis tombstone deletes the source before the failure; no compensation rewrites it.
                 verify(fileOperation(source, destination, true, true), 500);
-                verify(readOperationFile(source), 200, "source");
                 verify(readOperationFile(destination), 200, "source");
-                verify(readOperationFile(source, "api-key", "proxyKey2"), 200, "source");
-                assertTrue(send(HttpMethod.GET, invitation.invitationLink(), null, null).body().contains(source));
-                JsonObject previousMetadata = new JsonObject(before.body());
-                JsonObject restoredMetadata = new JsonObject(send(HttpMethod.GET, "/v1/metadata/" + source, null, null).body());
-                for (String field : List.of("etag", "author", "createdAt", "updatedAt", "contentType", "contentLength")) {
-                    assertEquals(previousMetadata.getValue(field), restoredMetadata.getValue(field), field);
-                }
             } finally {
                 replaceProxyService("resourceService", original);
             }
-            verify(fileOperation(source, destination, true, true), 200);
             verify(readOperationFile(source), 404);
+            verify(readOperationFile(destination), 200, "source");
         }
     }
 

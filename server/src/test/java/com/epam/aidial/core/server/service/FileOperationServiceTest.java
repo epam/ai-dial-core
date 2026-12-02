@@ -103,7 +103,7 @@ class FileOperationServiceTest {
         verify(complex, never()).getFileSnapshotLocked(any(), any());
         verify(complex, never()).importFileLocked(any(), any(), any(), any(), any(), anyBoolean(), any());
         verify(complex, never()).deleteFileLocked(any(), any(), any(), any());
-        verify(resources, times(2)).lockResource(ComplexResourceService.getMarkerLockDescriptor(source.resource()));
+        verify(resources, times(2)).lockResource(ComplexResourceService.markerDescriptor(source.resource()));
     }
 
     @Test
@@ -201,45 +201,17 @@ class FileOperationServiceTest {
     @Test
     void testSourceDeleteFailureRetainsDestinationAndShares() {
         FileTarget privateSource = privateTarget();
-        when(resources.getResourceMetadataLocked(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata()).thenReturn(null);
+        when(resources.getResourceMetadataLocked(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata());
         when(resources.deleteResourceLocked(privateSource.descriptor(), EtagHeader.ANY)).thenThrow(new IllegalStateException("delete failed"));
-        assertThrows(IllegalStateException.class, () -> operate(privateSource, destination, true, false));
+        assertEquals("delete failed", assertThrows(IllegalStateException.class, () -> operate(privateSource, destination, true, false)).getMessage());
         verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
                 eq(privateSource.descriptor()), any(), eq(false), eq("author"));
+        // No compensation: the source is never rewritten from the committed destination.
+        verify(resources, never()).copyResourceLocked(any(), eq(privateSource.descriptor()), any(), anyBoolean());
         verifyNoInteractions(invitations, shares);
-        ArgumentCaptor<UserMetadata> metadata = ArgumentCaptor.forClass(UserMetadata.class);
-        verify(resources).copyResourceLocked(eq(destination.descriptor()), eq(privateSource.descriptor()), metadata.capture(), eq(true));
-        assertEquals("file-etag", metadata.getValue().getEtag());
-        assertEquals("original author", metadata.getValue().getAuthor());
-        assertEquals(10L, metadata.getValue().getCreatedAt());
-        assertEquals(20L, metadata.getValue().getUpdatedAt());
         doReturn(true).when(resources).deleteResourceLocked(privateSource.descriptor(), EtagHeader.ANY);
-        doReturn(snapshot(privateSource).metadata()).when(resources).getResourceMetadataLocked(privateSource.descriptor());
         operate(privateSource, destination, true, true);
         verify(shares).revokeSharedResource("bucket", "private/", privateSource.descriptor());
-    }
-
-    @Test
-    void testRestoreFailureIsAttachedToDeleteError() {
-        when(resources.getResourceMetadataLocked(plain.descriptor())).thenReturn(snapshot(plain).metadata()).thenReturn(null);
-        when(resources.deleteResourceLocked(plain.descriptor(), EtagHeader.ANY)).thenThrow(new IllegalStateException("delete failed"));
-        when(resources.copyResourceLocked(eq(destination.descriptor()), eq(plain.descriptor()), any(UserMetadata.class), eq(true)))
-                .thenThrow(new IllegalStateException("restore unavailable"));
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> operate(plain, destination, true, false));
-        assertEquals("delete failed", error.getMessage());
-        assertEquals(1, error.getSuppressed().length);
-        assertEquals("restore unavailable", error.getSuppressed()[0].getMessage());
-        verifyNoInteractions(invitations, shares);
-    }
-
-    @Test
-    void testMissingRestoreBackupIsAttachedToDeleteError() {
-        when(resources.getResourceMetadataLocked(plain.descriptor())).thenReturn(snapshot(plain).metadata()).thenReturn(null);
-        when(resources.deleteResourceLocked(plain.descriptor(), EtagHeader.ANY)).thenThrow(new IllegalStateException("delete failed"));
-        when(resources.copyResourceLocked(eq(destination.descriptor()), eq(plain.descriptor()), any(UserMetadata.class), eq(true))).thenReturn(false);
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> operate(plain, destination, true, false));
-        assertEquals(1, error.getSuppressed().length);
-        verifyNoInteractions(invitations, shares);
     }
 
     @Test
@@ -250,75 +222,22 @@ class FileOperationServiceTest {
     }
 
     @Test
-    void testComplexSourceDeleteFailureDoesNotRollBackDestination() {
-        when(complex.deleteFileLocked(any(), any(), any(), any())).thenThrow(new IllegalStateException("source commit failed"));
-        assertThrows(IllegalStateException.class, () -> operate(source, destination, true, false));
-        verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
-                eq(source.descriptor()), any(), eq(false), eq("author"));
-        verify(complex, never()).restoreFileLocked(any(), any(), any(), any(), any());
-        verifyNoInteractions(shares, invitations);
-    }
-
-    @Test
-    void testComplexSourceAppliedDeleteRestoresFromComplexOrPlainDestination() {
-        for (FileTarget backup : List.of(destination, plain)) {
-            when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(snapshot(source)).thenReturn(null);
-            doThrow(new IllegalStateException("source marker acknowledgement lost")).when(complex).deleteFileLocked(any(), any(), any(), any());
-            assertThrows(IllegalStateException.class, () -> operate(source, backup, true, true));
-            verify(complex).restoreFileLocked(eq(source.resource()), any(), eq(source.filePath()), eq(backup.descriptor()), any(FileMetadata.class));
+    void testComplexSourceDeleteFailureRetainsDestination() {
+        for (FileTarget target : List.of(destination, plain)) {
+            doThrow(new IllegalStateException("source commit failed")).when(complex).deleteFileLocked(any(), any(), any(), any());
+            assertEquals("source commit failed", assertThrows(IllegalStateException.class, () -> operate(source, target, true, true)).getMessage());
         }
-        verifyNoInteractions(shares, invitations);
-    }
-
-    @Test
-    void testChangedComplexSourceSnapshotIsRestoredWithSavedMetadata() {
-        ComplexResourceService.LockedFileSnapshot saved = snapshot(source);
-        ComplexResourceService.LockedFileSnapshot changed = snapshot(source);
-        changed.metadata().setEtag("changed-etag");
-        when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(saved).thenReturn(changed);
-        doThrow(new IllegalStateException("source marker acknowledgement lost")).when(complex).deleteFileLocked(any(), any(), any(), any());
-        assertThrows(IllegalStateException.class, () -> operate(source, destination, true, true));
-        ArgumentCaptor<FileMetadata> metadata = ArgumentCaptor.forClass(FileMetadata.class);
-        verify(complex).restoreFileLocked(eq(source.resource()), any(), eq(source.filePath()), eq(destination.descriptor()), metadata.capture());
-        assertEquals("file-etag", metadata.getValue().getEtag());
-        assertEquals("original author", metadata.getValue().getAuthor());
-        verifyNoInteractions(shares, invitations);
-    }
-
-    @Test
-    void testComplexSourceRestoreFailureIsAttachedToOriginalDeleteError() {
-        when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(snapshot(source)).thenReturn(null);
-        doThrow(new IllegalStateException("source marker acknowledgement lost")).when(complex).deleteFileLocked(any(), any(), any(), any());
-        doThrow(new IllegalStateException("source restore unavailable")).when(complex).restoreFileLocked(any(), any(), any(), any(), any());
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> operate(source, destination, true, true));
-        assertEquals("source marker acknowledgement lost", error.getMessage());
-        assertEquals(1, error.getSuppressed().length);
-        assertEquals("source restore unavailable", error.getSuppressed()[0].getMessage());
-        verifyNoInteractions(shares, invitations);
-    }
-
-    @Test
-    void testPlainSourceFailureRestoresDurabilityRatherThanTrustingCacheMetadata() {
-        doThrow(new IllegalStateException("source provider delete failed")).when(resources).deleteResourceLocked(plain.descriptor(), EtagHeader.ANY);
-        assertThrows(IllegalStateException.class, () -> operate(plain, destination, true, true));
-        verify(resources).copyResourceLocked(eq(destination.descriptor()), eq(plain.descriptor()), any(UserMetadata.class), eq(true));
-        verifyNoInteractions(shares, invitations);
-    }
-
-    @Test
-    void testMissingCommittedBackupIsAttachedToOriginalDeleteError() {
-        when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(snapshot(source)).thenReturn(null);
-        when(complex.getFileSnapshotLocked(destination.resource(), destination.filePath())).thenReturn(null);
-        doThrow(new IllegalStateException("source marker acknowledgement lost")).when(complex).deleteFileLocked(any(), any(), any(), any());
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> operate(source, destination, true, true));
-        assertEquals(1, error.getSuppressed().length);
+        verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
+                eq(source.descriptor()), any(), eq(true), eq("author"));
+        verify(resources).copyResourceLocked(eq(source.descriptor()), eq(plain.descriptor()), any(UserMetadata.class), eq(true));
+        verify(resources, never()).copyResourceLocked(any(), eq(source.descriptor()), any(), anyBoolean());
         verifyNoInteractions(shares, invitations);
     }
 
     @Test
     void testRecordLockOrderIsDescendingAndBucketsComeFirst() {
-        ResourceDescriptor sourceLock = ComplexResourceService.getMarkerLockDescriptor(source.resource());
-        ResourceDescriptor destinationLock = ComplexResourceService.getMarkerLockDescriptor(destination.resource());
+        ResourceDescriptor sourceLock = ComplexResourceService.markerDescriptor(source.resource());
+        ResourceDescriptor destinationLock = ComplexResourceService.markerDescriptor(destination.resource());
         LockService.Lock first = mock(LockService.Lock.class);
         LockService.Lock second = mock(LockService.Lock.class);
         when(resources.lockResource(destinationLock)).thenReturn(first);
@@ -337,8 +256,8 @@ class FileOperationServiceTest {
 
     @Test
     void testAcquisitionFailureClosesEarlierRecordLocks() {
-        ResourceDescriptor firstRecord = ComplexResourceService.getMarkerLockDescriptor(destination.resource());
-        ResourceDescriptor secondRecord = ComplexResourceService.getMarkerLockDescriptor(source.resource());
+        ResourceDescriptor firstRecord = ComplexResourceService.markerDescriptor(destination.resource());
+        ResourceDescriptor secondRecord = ComplexResourceService.markerDescriptor(source.resource());
         LockService.Lock first = mock(LockService.Lock.class);
         when(resources.lockResource(firstRecord)).thenReturn(first);
         when(resources.lockResource(secondRecord)).thenThrow(new IllegalStateException("lock failed"));

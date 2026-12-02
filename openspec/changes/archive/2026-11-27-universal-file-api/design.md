@@ -63,12 +63,17 @@ Keep existing aggregate-conditional putFile/deleteFile entry points. Add scoped 
 small result records carrying file metadata plus the committed aggregate ETag. Conditions run on the current file map
 under the marker lock; use existing EtagHeader semantics and the legacy-marker map fallback. Capture storage-returned
 FileMetadata before unlocking, then project its descriptor fields onto the logical URL, so concurrent writes cannot make
-the response body and headers refer to different versions. Downloads capture one marker and use it for both the stream
-and aggregate header. Reads briefly hold the marker lock while capturing the version and opening a stream or metadata
-snapshot. A captured non-null file map also excludes physical ghosts before conditions or reads; GET retains physical
-fallback for legacy null-map markers without reconstructing that map. New locked marker, metadata and content reads use
-master-consistent storage helpers: acquiring a master lock does not make a replica read current. Validate final copied
-file sizes before committing, not only the source snapshot used for preflight.
+the response body and headers refer to different versions. Downloads and metadata read one marker through the
+ResourceService cache, without the marker lock, and use it for the stream or items and the aggregate header. A writer can
+replace that version and clean it up before the stream or a listed file's metadata is read; then the read version lacks
+the file, so the marker is re-read once and, if its version changed, the read is repeated from it. A captured non-null
+file map also excludes physical ghosts before conditions or reads; GET retains physical fallback for legacy null-map
+markers without reconstructing that map. Marker, metadata and content reads under a lock use master-consistent storage
+helpers: acquiring a master lock does not make a replica read current. Validate final copied file sizes before
+committing, not only the source snapshot used for preflight.
+
+**Rejected: Hold the marker lock for reads** - a GET or listing would wait behind writers and serialize concurrent reads
+of one resource, and a large listing would block writers for its per-item metadata reads.
 
 **Rejected: Check a file ETag before calling aggregate putFile** - a concurrent mutation can invalidate that check.
 **Rejected: Read the current marker again to build the response** - it can describe another writer's commit.
@@ -113,14 +118,15 @@ bucket locks. Add narrowly scoped already-locked storage/engine helpers rather t
 
 After locking, re-read both sides, preflight source deletion and destination validation, then commit the destination and
 remove the source. Use ResourceService copies for provider-side blob copy and cache invalidation; read bytes when an
-entrypoint must be parsed. Propagate a failed source delete while retaining the committed destination. Plain-source deletion
-checks actual filesystem absence before tombstoning Redis, without adding a cloud HEAD. Transient provider/Redis failures
-restore the saved source metadata from the still-locked destination on the error path, for either source kind. An unchanged
-complex source needs no restoration; an applied deletion is compensated with a validated new source version, retaining
-other files and root grants. The resource version/updatedAt can advance while the original file metadata is restored.
-Persistent infrastructure failure
-can also prevent recovery; retain the destination and attach recovery failures to the original error. Source shares are
-cleaned only after successful source deletion. Keep org-unit ownership checks on root descriptors.
+entrypoint must be parsed. Propagate a failed source delete while retaining the committed destination. The source
+deletion is one atomic step: a complex source's single copy-on-write marker commit, or a plain source's Redis tombstone,
+written before the blob delete as for any plain deletion, with the sync deleting a blob left behind. After a failure the
+source is either intact or deleted; no compensation rewrites it. The client retries with overwrite=true. With
+overwrite=true the replaced destination content is gone once the destination commits and cannot be recovered. Source
+shares are cleaned only after successful source deletion.
+
+**Rejected: Restore the source from the committed destination after a failed delete** - the deletion either applied or
+did not, so the restore only adds a write, an UPDATE event and a second failure mode.
 
 The shared mutation commit boundary must distinguish pre-commit rollback from uncertain or completed commit. Once a marker
 write is attempted, retain that version even if the acknowledgement fails; existing GC can reclaim it if it was not
@@ -137,10 +143,14 @@ Branch only when at least one target is a complex file. Plain-to-plain and whole
 code paths, SHARE requirement on move, destination-conflict status and share relocation. In the new branch require
 source READ for copy, source READ/WRITE for move and destination WRITE. Use 409 for overwrite=false destination conflicts,
 400 for missing source, folders, equal canonical URLs or file/whole mixtures, and 404 for missing complex destinations.
-The public-space move ownership restriction still applies, even across groups.
+A move calls `OrgUnitService.requireSameUnit` on the source and destination roots under the bucket locks, before any
+read or write: the legacy shared-space rule that a move cannot change the owning org unit now also covers skill and
+project roots, so a public move into, out of or between unit owners returns 409. Private moves and copies are unaffected.
 
-Complex root shares and publications never follow an individual file. Plain-to-complex moves revoke the deleted source's
-shares/invitations and never manufacture a complex file grant; complex-to-plain destinations receive no copied grants.
+Complex root shares and publications never follow an individual file. A plain-to-complex move revokes the deleted source's
+shares and invitations after the source is deleted, as deleting a plain file and a cross-bucket legacy move do. A
+same-bucket legacy move relocates them instead, which is impossible here because a complex file has no per-file grant;
+none is manufactured. Complex-to-plain destinations receive no copied grants.
 
 **Rejected: Apply the new same-type exception or 409 to every operation** - successful legacy contracts must not change.
 **Rejected: Move a complex file's root shares with it** - this would change access to all the other files of that resource.
@@ -169,9 +179,9 @@ These are code-based expectations, not measured latency results. Counts depend o
 
 | Request | Today | After | Measurement |
 |---|---|---|---|
-| Complex GET | One root marker read through ResourceService, mapped file stream; one controller/worker path; no body parse/copy | Same marker and stream path; file-condition check and aggregate header; no ancestor walk or extra body copy | Compare warm/cold v1/v2 HTTP latency and spy marker/blob calls |
+| Complex GET | One root marker read through ResourceService, mapped file stream; one controller/worker path; no body parse/copy | Same cached marker read and stream path without the marker lock; a second marker read only when a writer replaced the version; file-condition check and aggregate header; no ancestor walk or extra body copy | Compare warm/cold v1/v2 HTTP latency and spy marker/blob calls |
 | Complex PUT | One buffered multipart part and byte-array handoff; marker lock/read; current-version copy; file write; marker commit and events | Same mutation cost, explicit MIME and file precondition; return write-result metadata without re-reading current marker | Compare v1/v2 latency with identical file sets, MIME and sizes; inspect allocation boundary and storage calls |
-| Complex metadata | Marker read, current-version folder listing | Captured marker members define logical pages; selected files use full storage metadata; zero native-map folder scans and root permissions once | Assert native pages never call provider listing; count metadata and permission lookups |
+| Complex metadata | Marker read, current-version folder listing | Cached marker members, read without the marker lock, define logical pages; selected files use full storage metadata; zero native-map folder scans and root permissions once | Assert native pages never call provider listing; count metadata and permission lookups |
 | Same-resource file copy/move | Unsupported | One marker lock/read and one new version; provider-side file copy, final-set validation and one marker commit | Assert one commit/resource update and storage operation counts |
 | Cross-resource file copy/move | Unsupported | Ordered locks; source read plus destination version copy/commit; move adds source delete commit | Failure/concurrency tests and spy storage/lock calls |
 | Ordinary files and whole resources | Existing controllers and ops | Unchanged paths and storage work; optional DTO field omitted | Targeted plain/whole-resource regression tests |
@@ -182,7 +192,7 @@ cost; an entrypoint copied from another resource may need a content read before 
 ## Risks / Trade-offs
 
 - Non-atomic cross-resource move can leave a duplicate → return an error, retain both copies, document overwrite=true retry.
-- Marker/stream or metadata snapshots can drift → capture one marker per read and mutation-result metadata before unlocking.
+- Marker/stream or metadata snapshots can drift → capture one marker per read, re-read it once if its version is gone, and capture mutation-result metadata before unlocking.
 - Mixed locks can deadlock or miss ordinary writes → retain bucket-before-record ordering and protect plain record locks; test reverse operations and concurrent replacement.
 - Failed cleanup after commit can erase data → keep rollback before the marker commit boundary and test injected cleanup failure.
 - Buffering chunked multipart can consume unbounded memory → enforce receiving limits, retain existing per-resource file limits and avoid a second buffer.
@@ -215,6 +225,6 @@ Paths are under `server/src/main/java/com/epam/aidial/core/server/` unless a mod
 - `service/ResourceOperationService.java:moveResource, moveResourceLocked, copyResource, hasResource` - preserve whole/plain behavior and keep file coordination separate from whole-resource share relocation.
 - `service/OrgUnitService.java:requireSameUnit` - retain public move ownership checks on root descriptors.
 - `storage/.../service/LockService.java:underBucketLocks, bucketKeys, lock` and `storage/.../service/ResourceService.java:lockResource, copyResource, deleteResource` - ordered lock hierarchy and scoped already-locked helpers with cache/event semantics.
-- `storage/.../service/ResourceService.java:getResourceMetadata, getFolderMetadata, getResourceStream, putFile` - unchanged ordinary storage APIs; new `getResourceLocked, getResourceMetadataLocked, getResourceBytesLocked, getResourceStreamLocked` provide master-consistent reads for the new locked paths.
+- `storage/.../service/ResourceService.java:getResourceMetadata, getFolderMetadata, getResourceStream, putFile` - unchanged ordinary storage APIs; new `getResourceLocked, getResourceMetadataLocked, getResourceBytesLocked` provide master-consistent reads for the new locked paths.
 - `storage/.../data/FileMetadata.java` and `MetadataBase.java` - optional owning-root reference and logical response projection; `storage/.../util/EtagHeader.java:fromHeader, validate` - existing conditions.
 - `.github/workflows/pr.yml:generate_openai_spec` - generate the OpenAPI document through replaceSpec; do not hand-edit it.

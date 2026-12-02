@@ -22,7 +22,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /** Coordinates files only; callers authorize both roots before entering this blocking service. */
 @RequiredArgsConstructor
@@ -107,44 +106,14 @@ public class FileOperationService {
         }
 
         if (move) {
-            try {
-                if (source.isComplexFile()) {
-                    complexResourceService.deleteFileLocked(source.resource(), HANDLERS.get(source.resource().getType()), source.filePath(), author);
-                } else if (!resourceService.deleteResourceLocked(source.descriptor(), EtagHeader.ANY)) {
-                    throw new IllegalStateException("Source file could not be deleted: " + source.descriptor().getUrl());
-                }
-            } catch (RuntimeException e) {
-                try {
-                    // A plain cache record can outlive its blob deletion; only the complex marker proves survival here.
-                    ComplexResourceService.LockedFileSnapshot current = source.isComplexFile()
-                            ? complexResourceService.getFileSnapshotLocked(source.resource(), source.filePath()) : null;
-                    FileMetadata saved = snapshot.metadata();
-                    FileMetadata actual = current == null ? null : current.metadata();
-                    boolean unchanged = actual != null && actual.getContentLength() == saved.getContentLength()
-                            && Objects.equals(actual.getEtag(), saved.getEtag())
-                            && Objects.equals(actual.getContentType(), saved.getContentType())
-                            && Objects.equals(actual.getAuthor(), saved.getAuthor())
-                            && Objects.equals(actual.getCreatedAt(), saved.getCreatedAt())
-                            && Objects.equals(actual.getUpdatedAt(), saved.getUpdatedAt());
-                    if (!unchanged) {
-                        ComplexResourceService.LockedFileSnapshot backup = destination.isComplexFile()
-                                ? complexResourceService.getFileSnapshotLocked(destination.resource(), destination.filePath()) : plainSnapshot(destination);
-                        if (backup == null) {
-                            throw new IllegalStateException("Committed destination could not restore the source: " + source.descriptor().getUrl());
-                        }
-                        if (source.isComplexFile()) {
-                            complexResourceService.restoreFileLocked(source.resource(), HANDLERS.get(source.resource().getType()),
-                                    source.filePath(), backup.descriptor(), saved);
-                        } else if (!resourceService.copyResourceLocked(backup.descriptor(), source.descriptor(),
-                                buildUserMetadata(saved, source.descriptor()), true)) {
-                            throw new IllegalStateException("Committed destination could not restore the source: " + source.descriptor().getUrl());
-                        }
-                    }
-                } catch (RuntimeException restoreFailure) {
-                    e.addSuppressed(restoreFailure);
-                }
-                throw e;
+            // Each deletion is atomic: a complex source commits one new version; a failure leaves the source and the
+            // committed destination in place, and the client retries with overwrite=true.
+            if (source.isComplexFile()) {
+                complexResourceService.deleteFileLocked(source.resource(), HANDLERS.get(source.resource().getType()), source.filePath(), author);
+            } else if (!resourceService.deleteResourceLocked(source.descriptor(), EtagHeader.ANY)) {
+                throw new IllegalStateException("Source file could not be deleted: " + source.descriptor().getUrl());
             }
+            // As when a plain file is deleted: a complex file has no per-file grant to relocate them to.
             if (!source.isComplexFile() && source.resource().isPrivate()) {
                 String bucket = source.resource().getBucketName();
                 String location = source.resource().getBucketLocation();
@@ -170,7 +139,7 @@ public class FileOperationService {
     }
 
     private static ResourceDescriptor lockDescriptor(FileTarget target) {
-        return target.isComplexFile() ? ComplexResourceService.getMarkerLockDescriptor(target.resource()) : target.descriptor();
+        return target.isComplexFile() ? ComplexResourceService.markerDescriptor(target.resource()) : target.descriptor();
     }
 
     private static IllegalArgumentException missingSource(FileTarget source) {

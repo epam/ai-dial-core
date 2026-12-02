@@ -5,6 +5,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -21,11 +22,12 @@ public record FileTarget(ResourceDescriptor descriptor, ResourceDescriptor resou
     }
 
     public void validatePath() {
+        // Only the in-resource path is hidden: the owning resource's folders and name may use these names.
+        if (isComplexFile() && Arrays.stream(filePath.split(ResourceDescriptor.PATH_SEPARATOR)).anyMatch(HIDDEN_SEGMENTS::contains)) {
+            throw new HttpException(HttpStatus.NOT_FOUND, "File not found: " + descriptor.getUrl());
+        }
         for (String segment : Stream.concat(descriptor.getParentFolders().stream(), Stream.of(descriptor.getName()))
                 .filter(Objects::nonNull).toList()) {
-            if (isComplexFile() && HIDDEN_SEGMENTS.contains(segment)) {
-                throw new HttpException(HttpStatus.NOT_FOUND, "File not found: " + descriptor.getUrl());
-            }
             if (segment.contains("\\") || segment.endsWith(".")) {
                 throw new HttpException(HttpStatus.BAD_REQUEST, "Invalid file path: " + descriptor.getUrl());
             }

@@ -4,7 +4,10 @@ import com.epam.aidial.core.storage.FileUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jclouds.blobstore.domain.Blob;
 import org.jclouds.blobstore.domain.BlobMetadata;
+import org.jclouds.blobstore.domain.MutableStorageMetadata;
+import org.jclouds.blobstore.domain.StorageMetadata;
 import org.jclouds.blobstore.domain.StorageType;
+import org.jclouds.blobstore.domain.internal.MutableStorageMetadataImpl;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +81,27 @@ class BlobStorageUploadTest {
                 .filter(meta -> meta.getType() == StorageType.BLOB)
                 .map(meta -> meta.getName()).toList());
         assertTrue(storage.exists("folder/nested/file.txt"));
+    }
+
+    @Test
+    void testListedFolderNamesOnEitherHostSeparator() {
+        StorageMetadata windowsFolder = metadata(StorageType.RELATIVE_PATH, "folder\\nested\\");
+        assertEquals("folder\\nested/", BlobStorage.listedMetadata(windowsFolder, windowsFolder.getName(), '\\').getName());
+        // On a host using '/', or for a blob, the name is kept and the entry is not copied.
+        assertSame(windowsFolder, BlobStorage.listedMetadata(windowsFolder, windowsFolder.getName(), '/'));
+        StorageMetadata blob = metadata(StorageType.BLOB, "folder\\a\\");
+        assertSame(blob, BlobStorage.listedMetadata(blob, blob.getName(), '\\'));
+        StorageMetadata unixFolder = metadata(StorageType.RELATIVE_PATH, "folder/nested/");
+        assertSame(unixFolder, BlobStorage.listedMetadata(unixFolder, unixFolder.getName(), '\\'));
+        // A removed prefix renames the entry.
+        assertEquals("nested/", BlobStorage.listedMetadata(unixFolder, "nested/", '/').getName());
+    }
+
+    private static StorageMetadata metadata(StorageType type, String name) {
+        MutableStorageMetadata metadata = new MutableStorageMetadataImpl();
+        metadata.setType(type);
+        metadata.setName(name);
+        return metadata;
     }
 
     @Test

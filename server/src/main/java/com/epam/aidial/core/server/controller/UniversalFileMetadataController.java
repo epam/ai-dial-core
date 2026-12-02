@@ -97,12 +97,11 @@ public class UniversalFileMetadataController {
             String contentType = accept != null && accept.contains(MetadataBase.MIME_TYPE) ? MetadataBase.MIME_TYPE : "application/json";
             return context.respond(HttpStatus.OK, contentType, metadata).mapEmpty();
         }).onFailure(error -> {
-            log.warn("Failed complex file metadata request: {}", resourceUrl, error);
             if (error instanceof IllegalArgumentException) {
-                String message = "Limit is out of allowed range".equals(error.getMessage())
-                        ? "Limit is out of allowed range: [0, 1000]" : error.getMessage();
-                context.respond(HttpStatus.BAD_REQUEST, message);
+                log.debug("Bad complex file metadata request: {}: {}", resourceUrl, error.getMessage());
+                context.respond(HttpStatus.BAD_REQUEST, error.getMessage());
             } else {
+                UniversalFileController.logFailure(error, "Failed complex file metadata request: " + resourceUrl);
                 context.respond(error, "Failed to list files by path " + resourceUrl);
             }
         });

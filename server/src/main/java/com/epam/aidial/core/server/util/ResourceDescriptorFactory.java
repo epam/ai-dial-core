@@ -124,10 +124,10 @@ public class ResourceDescriptorFactory {
             segments.add(descriptor.getName());
         }
         int delimiter = segments.indexOf("files");
-        if (delimiter < 0) {
+        // Without a resource name before it, "files" names a whole resource or a grouping folder, as before.
+        if (delimiter <= 0) {
             return new FileTarget(descriptor, descriptor, null);
         }
-        verify(delimiter > 0, "Complex file URL must name a resource: " + url);
         ResourceDescriptor root = new ResourceDescriptor(descriptor.getType(), segments.get(delimiter - 1),
                 List.copyOf(segments.subList(0, delimiter - 1)), descriptor.getBucketName(), descriptor.getBucketLocation(), false);
         String filePath = String.join(ResourceDescriptor.PATH_SEPARATOR, segments.subList(delimiter + 1, segments.size()));

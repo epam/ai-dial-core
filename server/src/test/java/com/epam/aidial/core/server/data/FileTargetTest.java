@@ -43,8 +43,13 @@ class FileTargetTest {
                 assertEquals(HttpStatus.NOT_FOUND, assertThrows(HttpException.class, file::validatePath).getStatus());
             }
         }
-        assertEquals(HttpStatus.NOT_FOUND,
-                assertThrows(HttpException.class, target("skills/public/v/s/files/a.txt")::validatePath).getStatus());
+    }
+
+    @Test
+    void testHiddenNamesInOwningResourcePathAreAllowed() {
+        for (String url : List.of("skills/public/v/s/files/a.txt", "skills/public/.dial-folder/s/files/a.txt", "projects/public/g/v/files/a.md")) {
+            assertDoesNotThrow(target(url)::validatePath, url);
+        }
     }
 
     @Test

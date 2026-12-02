@@ -3,7 +3,6 @@ package com.epam.aidial.core.storage.service;
 import com.epam.aidial.core.storage.FileUtil;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.blobstore.Storage;
-import com.epam.aidial.core.storage.blobstore.StorageProvider;
 import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.data.UserMetadata;
@@ -501,7 +500,7 @@ public class ResourceServiceTest {
 
     @Test
     @Timeout(10)
-    void testDeleteResourceLockedProviderFailurePreservesSource() {
+    void testDeleteResourceLockedProviderFailureLeavesBlobToSync() {
         ResourceDescriptor source = fileResource("delete-failed-source");
         ResourceDescriptor destination = fileResource("delete-failed-destination");
         service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "author");
@@ -513,65 +512,21 @@ public class ResourceServiceTest {
         try (var sourceLock = target.lockResource(source); var destinationLock = target.lockResource(destination)) {
             assertTrue(target.copyResourceLocked(source, destination, null, true));
             assertThrows(IllegalStateException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
-            assertEquals("source", new String(target.getResourceBytes(source, EtagHeader.ANY, false)));
+            // The Redis tombstone committed the deletion; the sync deletes the remaining blob.
+            assertNull(target.getResourceBytes(source, EtagHeader.ANY, false));
+            assertFalse(target.deleteResourceLocked(source, EtagHeader.ANY));
             assertEquals("source", new String(target.getResourceBytes(destination, EtagHeader.ANY, false)));
             assertNotNull(failingStorage.load(source.getAbsoluteFilePath()));
         }
-        ResourceService restored = serviceWithBlobStorage(storage, "delete-failure");
-        try (var ignored = restored.lockResource(source)) {
-            assertTrue(restored.deleteResourceLocked(source, EtagHeader.ANY));
-            assertNull(restored.getResourceBytes(source, EtagHeader.ANY, false));
-            assertFalse(restored.deleteResourceLocked(source, EtagHeader.ANY));
-            assertFalse(storage.exists(source.getAbsoluteFilePath()));
-        }
     }
 
     @Test
     @Timeout(10)
-    void testDeleteResourceLockedQuietFilesystemFailureDoesNotTombstoneSource() {
-        ResourceDescriptor source = fileResource("quiet-fs-source");
-        FileMetadata original = service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "author");
-        service.copyResource(source, fileResource("flush-quiet-fs-source"));
-        BlobStorage quietStorage = Mockito.spy(realStorage);
-        // A normally-returning provider delete leaves a real filesystem blob behind.
-        Mockito.doNothing().when(quietStorage).delete(source.getAbsoluteFilePath());
-        ResourceService target = serviceWithBlobStorage(quietStorage, "quiet-fs-source");
-        assertEquals(StorageProvider.FILESYSTEM, quietStorage.getStorageProvider());
-        assertEquals("source", new String(target.getResourceBytes(source)));
-        try (var ignored = target.lockResource(source)) {
-            IllegalStateException failure = assertThrows(IllegalStateException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
-            assertTrue(failure.getMessage().contains(source.getUrl()));
-            assertEquals("source", new String(target.getResourceBytes(source, EtagHeader.ANY, false)));
-            assertEquals(original.getEtag(), target.getResourceMetadata(source).getEtag());
-            assertTrue(realStorage.exists(source.getAbsoluteFilePath()));
-        }
-        Mockito.verify(quietStorage).exists(source.getAbsoluteFilePath());
-    }
-
-    @Test
-    @Timeout(10)
-    void testDeleteResourceLockedDoesNotCheckCloudExistence() {
-        ResourceDescriptor source = fileResource("cloud-delete-source");
-        service.putFile(source, "source".getBytes(), EtagHeader.ANY, "text/plain", "author");
-        BlobStorage cloudStorage = Mockito.spy(realStorage);
-        Mockito.doReturn(StorageProvider.AWS_S3).when(cloudStorage).getStorageProvider();
-        ResourceService target = serviceWithBlobStorage(cloudStorage, null);
-        try (var ignored = target.lockResource(source)) {
-            assertTrue(target.deleteResourceLocked(source, EtagHeader.ANY));
-            assertNull(target.getResourceBytes(source, EtagHeader.ANY, false));
-        }
-        Mockito.verify(cloudStorage, Mockito.never()).exists(Mockito.anyString());
-        assertFalse(realStorage.exists(source.getAbsoluteFilePath()));
-    }
-
-    @Test
-    @Timeout(10)
-    void testDeleteResourceLockedRedisFailureCanRestoreMetadataFromDestination() {
+    void testDeleteResourceLockedRedisFailureAfterTombstoneLeavesSourceDeleted() {
         for (boolean failSync : List.of(false, true)) {
             ResourceDescriptor source = fileResource("redis-delete-source-" + failSync);
-            ResourceDescriptor backup = fileResource("redis-delete-backup-" + failSync);
-            FileMetadata original = service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "original author");
-            assertTrue(service.copyResource(source, backup));
+            service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "original author");
+            service.copyResource(source, fileResource("flush-redis-delete-source-" + failSync));
             RedissonClient failingRedis = Mockito.mock(RedissonClient.class, AdditionalAnswers.delegatesTo(client));
             String sourceKey = "file:" + source.getAbsoluteFilePath();
             AtomicBoolean failed = new AtomicBoolean();
@@ -594,30 +549,17 @@ public class ResourceServiceTest {
             }).when(failingRedis).getMap(Mockito.eq(sourceKey), Mockito.any(Codec.class));
             ResourceService target = new ResourceService(Mockito.mock(TimerService.class), failingRedis, storage,
                     new LockService(client, null), settings, null);
-            try (var sourceLock = target.lockResource(source); var backupLock = target.lockResource(backup)) {
+            try (var ignored = target.lockResource(source)) {
                 assertThrows(RedisException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
-                assertNull(storage.meta(source.getAbsoluteFilePath()), "provider deletion completed before the Redis failure");
-                UserMetadata metadata = new UserMetadata();
-                metadata.setAuthor(original.getAuthor());
-                metadata.setCreatedAt(original.getCreatedAt());
-                metadata.setUpdatedAt(original.getUpdatedAt());
-                metadata.setEtag(original.getEtag());
-                metadata.setResourceType(ResourceTypes.FILE.name());
-                assertTrue(target.copyResourceLocked(backup, source, metadata, true));
-                assertEquals("source", new String(target.getResourceBytes(source, EtagHeader.ANY, false)));
-                assertEquals("source", new String(target.getResourceBytes(backup, EtagHeader.ANY, false)));
-                FileMetadata restored = (FileMetadata) target.getResourceMetadata(source);
-                assertEquals(original.getEtag(), restored.getEtag());
-                assertEquals(original.getAuthor(), restored.getAuthor());
-                assertEquals(original.getCreatedAt(), restored.getCreatedAt());
-                assertEquals(original.getUpdatedAt(), restored.getUpdatedAt());
-                assertEquals(original.getContentType(), restored.getContentType());
+                assertNull(target.getResourceBytes(source, EtagHeader.ANY, false));
+                // A failed tombstone acknowledgement stops before the provider deletion, left to the sync.
+                assertEquals(!failSync, storage.meta(source.getAbsoluteFilePath()) != null);
             }
         }
     }
 
     @Test
-    void testDeleteResourceLockedEventFailureDoesNotUndoCommittedDeletion() throws Exception {
+    void testDeleteResourceLockedEventFailureKeepsCommittedDeletion() throws Exception {
         ResourceDescriptor source = fileResource("event-delete-source");
         service.putFile(source, "source".getBytes(), EtagHeader.ANY, "text/plain", "author");
         Field field = ResourceTopic.class.getDeclaredField("topic");
@@ -626,7 +568,7 @@ public class ResourceServiceTest {
         Mockito.doThrow(new RedisException("event broker unavailable")).when(topic).publish(Mockito.any());
         field.set(service.getTopic(), topic);
         try (var ignored = service.lockResource(source)) {
-            assertTrue(service.deleteResourceLocked(source, EtagHeader.ANY));
+            assertThrows(RedisException.class, () -> service.deleteResourceLocked(source, EtagHeader.ANY));
             assertNull(service.getResourceBytes(source, EtagHeader.ANY, false));
             assertNull(storage.meta(source.getAbsoluteFilePath()));
         }
@@ -674,11 +616,6 @@ public class ResourceServiceTest {
             assertEquals("four", new String(target.getResourceBytesLocked(source, EtagHeader.ANY)));
             assertEquals("four", target.getResourceLocked(source, EtagHeader.ANY));
             assertThrows(HttpException.class, () -> target.getResourceBytesLocked(source, EtagHeader.fromHeader(old.getEtag(), null, "GET")));
-            try (var stream = target.getResourceStreamLocked(source, EtagHeader.ANY)) {
-                assertNotNull(stream);
-                assertEquals(current.getEtag(), stream.etag());
-                assertEquals("four", new String(stream.inputStream().readAllBytes()));
-            }
         }
     }
 
@@ -704,29 +641,17 @@ public class ResourceServiceTest {
 
     @Test
     @Timeout(10)
-    void testLockedReadMissesConditionsAndStreamingBranches() throws Exception {
+    void testLockedReadMissesConditions() {
         ResourceDescriptor absent = fileResource("locked-absent");
         try (var ignored = service.lockResource(absent)) {
             assertNull(service.getResourceMetadataLocked(absent));
             assertNull(service.getResourceBytesLocked(absent, EtagHeader.ANY));
             assertNull(service.getResourceLocked(absent, EtagHeader.ANY));
-            assertNull(service.getResourceStreamLocked(absent, EtagHeader.ANY));
             assertThrows(HttpException.class, () -> service.getResourceBytesLocked(absent, EtagHeader.fromHeader("*", null, "GET")));
         }
         ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, "folder", List.of(), "bucket", "bucket/", true);
         assertThrows(IllegalArgumentException.class, () -> service.getResourceMetadataLocked(folder));
-        assertThrows(IllegalArgumentException.class, () -> service.getResourceStreamLocked(resource("compressed"), EtagHeader.ANY));
-        settings.setMaxSizeToCache(4);
-        ResourceService target = serviceWithBlobStorage(storage, "locked-stream");
-        for (String body : List.of("abc", "abcdefgh")) {
-            ResourceDescriptor descriptor = fileResource("stream-" + body.length());
-            storage.store(descriptor.getAbsoluteFilePath(), "text/plain", null, Map.of("etag", EtagBuilder.generateEtag(body.getBytes())), body.getBytes());
-            try (var ignored = target.lockResource(descriptor); var stream = target.getResourceStreamLocked(descriptor, EtagHeader.ANY)) {
-                assertNotNull(stream);
-                assertEquals(body.length(), stream.contentLength());
-                assertEquals(body, new String(stream.inputStream().readAllBytes()));
-            }
-        }
+        ResourceService target = serviceWithBlobStorage(storage, "locked-bytes");
         ResourceDescriptor bytes = fileResource("locked-byte-miss");
         storage.store(bytes.getAbsoluteFilePath(), "text/plain", null, Map.of(), "body".getBytes());
         try (var ignored = target.lockResource(bytes)) {

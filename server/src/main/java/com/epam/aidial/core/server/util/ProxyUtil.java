@@ -263,7 +263,7 @@ public class ProxyUtil {
         int limit = Integer.parseInt(request.getParam("limit", "100"));
         boolean recursive = Boolean.parseBoolean(request.getParam("recursive", "false"));
         if (limit < 0 || limit > 1000) {
-            throw new IllegalArgumentException("Limit is out of allowed range");
+            throw new IllegalArgumentException("Limit is out of allowed range: [0, 1000]");
         }
         return new MetadataQuery(token, limit, recursive);
     }

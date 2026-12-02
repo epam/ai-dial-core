@@ -2,7 +2,6 @@ package com.epam.aidial.core.storage.service;
 
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.blobstore.BlobStorageUtil;
-import com.epam.aidial.core.storage.blobstore.StorageProvider;
 import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.NodeType;
@@ -800,34 +799,6 @@ public class ResourceService implements AutoCloseable {
         }
     }
 
-    /** Reads the master without reentering the caller's record or owning marker lock. */
-    @Nullable
-    public ResourceStream getResourceStreamLocked(ResourceDescriptor resource, EtagHeader etagHeader) throws IOException {
-        if (resource.getType().requireCompression()) {
-            throw new IllegalArgumentException("Streaming is supported for uncompressed resources only");
-        }
-        String key = redisKey(resource);
-        Result result = redisGetMaster(key, true);
-        if (result != null) {
-            return ResourceStream.fromResult(result, etagHeader);
-        }
-        Blob blob = blobStore.load(resource.getAbsoluteFilePath());
-        if (blob == null) {
-            putIfAbsent(key, Result.DELETED_SYNCED);
-            return null;
-        }
-        BlobMetadata metadata = blob.getMetadata();
-        Long length = metadata.getContentMetadata().getContentLength();
-        if (length == null || length <= maxSizeToCache) {
-            result = blobToResult(blob, metadata);
-            putIfAbsent(key, result);
-            return ResourceStream.fromResult(result, etagHeader);
-        }
-        String etag = extractEtag(metadata);
-        etagHeader.validate(etag);
-        return new ResourceStream(blob.getPayload().openStream(), etag, metadata.getContentMetadata().getContentType(), length);
-    }
-
     public ResourceItemMetadata putResource(
             ResourceDescriptor descriptor, String body, EtagHeader etag, String author) {
         return putResource(descriptor, body, etag, author, true);
@@ -1312,50 +1283,35 @@ public class ResourceService implements AutoCloseable {
         String redisKey = redisKey(descriptor);
 
         try (var ignore = lock ? lockService.lock(redisKey) : null) {
-            ResourceItemMetadata metadata = getResourceMetadata(descriptor);
-
-            etag.validate(metadata == null ? null : metadata.getEtag());
-
-            if (metadata == null) {
-                return false;
-            }
-
-            redisPut(redisKey, Result.DELETED_NOT_SYNCED);
-            blobDelete(blobKey(descriptor));
-            redisSync(redisKey);
-
-            publishEvent(descriptor, ResourceEvent.Action.DELETE, time(), null, eventMetadata);
-            return true;
+            return deleteResourceUnderLock(descriptor, etag, getResourceMetadata(descriptor), eventMetadata);
         }
     }
 
     /**
-     * For destination-first file moves under the source record lock. The caller must restore from the committed
-     * destination if a Redis write fails after provider deletion. Events are best-effort once deletion has committed.
+     * Same as {@link #deleteResource(ResourceDescriptor, EtagHeader, boolean)} for a caller that already holds the
+     * record lock, with the current metadata read from the master as the other locked reads do.
      */
     public boolean deleteResourceLocked(ResourceDescriptor descriptor, EtagHeader etag) {
-        return trace("resource.delete", descriptor, () -> {
-            ResourceItemMetadata metadata = getResourceMetadataLocked(descriptor);
-            etag.validate(metadata == null ? null : metadata.getEtag());
-            if (metadata == null) {
-                return false;
-            }
-            String blobKey = blobKey(descriptor);
-            blobDelete(blobKey);
-            // The filesystem provider can swallow a deletion IOException and leave the blob in place.
-            if (blobStore.getStorageProvider() == StorageProvider.FILESYSTEM && blobExists(blobKey)) {
-                throw new IllegalStateException("Filesystem source file was not deleted: " + descriptor.getUrl());
-            }
-            String redisKey = redisKey(descriptor);
-            redisPut(redisKey, Result.DELETED_NOT_SYNCED);
-            redisSync(redisKey);
-            try {
-                publishEvent(descriptor, ResourceEvent.Action.DELETE, time(), null);
-            } catch (RuntimeException e) {
-                log.warn("Failed to publish committed file deletion: {}", descriptor.getUrl(), e);
-            }
-            return true;
-        });
+        return trace("resource.delete", descriptor,
+                () -> deleteResourceUnderLock(descriptor, etag, getResourceMetadataLocked(descriptor), null));
+    }
+
+    // The Redis tombstone commits the deletion: if it fails nothing changed, and a failed blob delete is left to the sync
+    private boolean deleteResourceUnderLock(ResourceDescriptor descriptor, EtagHeader etag,
+            @Nullable ResourceItemMetadata metadata, @Nullable Map<String, String> eventMetadata) {
+        etag.validate(metadata == null ? null : metadata.getEtag());
+
+        if (metadata == null) {
+            return false;
+        }
+
+        String redisKey = redisKey(descriptor);
+        redisPut(redisKey, Result.DELETED_NOT_SYNCED);
+        blobDelete(blobKey(descriptor));
+        redisSync(redisKey);
+
+        publishEvent(descriptor, ResourceEvent.Action.DELETE, time(), null, eventMetadata);
+        return true;
     }
 
     public boolean copyResource(ResourceDescriptor from, ResourceDescriptor to) {

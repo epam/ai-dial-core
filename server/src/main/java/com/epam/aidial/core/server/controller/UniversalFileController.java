@@ -258,8 +258,17 @@ public class UniversalFileController extends AccessControlBaseController {
     }
 
     private void handleError(Throwable error, FileTarget target) {
-        log.warn("Failed complex file request: {}", target.descriptor().getUrl(), error);
+        logFailure(error, "Failed complex file request: " + target.descriptor().getUrl());
         context.respond(error, "Failed file request: " + target.descriptor().getUrl());
+    }
+
+    /** Logs a server failure with its stack trace; an expected client status (304, 404, 412, ...) only at debug. */
+    static void logFailure(Throwable error, String message) {
+        if (error instanceof HttpException exception && !exception.getStatus().is5xx()) {
+            log.debug("{}: {} {}", message, exception.getStatus().getCode(), exception.getMessage());
+        } else {
+            log.warn(message, error);
+        }
     }
 
     private record UploadedFile(Buffer buffer, String contentType) {

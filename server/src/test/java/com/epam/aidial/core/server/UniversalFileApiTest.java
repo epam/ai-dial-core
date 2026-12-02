@@ -672,6 +672,22 @@ class UniversalFileApiTest extends ResourceBaseTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"skills", "projects"})
+    void testMetadataTokenSurvivesDeletionOfItsFile(String group) {
+        String root = rootUrl(group, "token-deleted");
+        createResource(root, Map.of("refs/a.txt", "a", "refs/b.txt", "b", "refs/c.txt", "c"));
+        String folder = root + "/files/refs/";
+        Response first = fileMetadata(folder, "limit=1");
+        verify(first, 200);
+        assertEquals(Set.of(folder + "a.txt"), itemUrls(json(first)));
+        String token = URLEncoder.encode(json(first).get("nextToken").asText(), StandardCharsets.UTF_8);
+        verify(fileRequest(HttpMethod.DELETE, folder + "a.txt"), 200, "");
+        Response next = fileMetadata(folder, "limit=1000&token=" + token);
+        verify(next, 200);
+        assertEquals(Set.of(folder + "b.txt", folder + "c.txt"), itemUrls(json(next)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
     void testMetadataLimits(String group) {
         String root = rootUrl(group, "listing-limits");
         Map<String, String> files = new LinkedHashMap<>();

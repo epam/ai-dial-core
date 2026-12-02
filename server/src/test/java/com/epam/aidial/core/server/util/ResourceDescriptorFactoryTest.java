@@ -33,13 +33,13 @@ public class ResourceDescriptorFactoryTest {
 
     @Test
     public void testFileTargetsPreserveWholeResourcesAndPlainFiles() {
-        for (String url : List.of("files/public/a.txt", "skills/public/resource", "projects/public/resource", "conversations/public/files/c")) {
+        for (String url : List.of("files/public/a.txt", "skills/public/resource", "projects/public/resource", "conversations/public/files/c",
+                "skills/public/files", "skills/public/files/resource", "projects/public/files/group/resource")) {
             FileTarget target = ResourceDescriptorFactory.fromFileUrl(url, null);
             assertFalse(target.isComplexFile());
             assertNull(target.filePath());
             assertEquals(target.descriptor(), target.resource());
         }
-        assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromFileUrl("skills/public/files/a.txt", null));
     }
 
     @Test

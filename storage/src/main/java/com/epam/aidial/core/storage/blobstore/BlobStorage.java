@@ -374,26 +374,30 @@ public class BlobStorage implements Closeable {
         ListContainerOptions options = buildListContainerOptions(absoluteFilePath, maxResults, recursive, afterMarker);
 
         PageSet<? extends StorageMetadata> originalSet = measure("list", () -> blobStore.list(bucketName, options));
-        boolean normalizeFolders = storageProvider == StorageProvider.FILESYSTEM && File.separatorChar == '\\';
-        if (prefix == null && !normalizeFolders) {
+        // The filesystem provider names folders with the host separator, so on Windows a folder ends in a backslash.
+        char folderSeparator = storageProvider == StorageProvider.FILESYSTEM ? File.separatorChar : '/';
+        if (prefix == null && folderSeparator == '/') {
             return originalSet;
         }
-        String nextMarker = originalSet.getNextMarker();
-        List<MutableStorageMetadata> resultSet = originalSet.stream()
-                .map(metadata -> {
-                    MutableStorageMetadata mutableMetadata = metadata instanceof BlobMetadata blobMetadata
-                            ? new MutableBlobMetadataImpl(blobMetadata)
-                            : new MutableStorageMetadataImpl(metadata);
-                    String name = prefix == null ? metadata.getName() : removePrefix(metadata.getName());
-                    if (normalizeFolders && metadata.getType() != StorageType.BLOB && name.endsWith("\\")) {
-                        name = name.substring(0, name.length() - 1) + ResourceDescriptor.PATH_SEPARATOR;
-                    }
-                    mutableMetadata.setName(name);
-                    return mutableMetadata;
-                })
+        List<StorageMetadata> resultSet = originalSet.stream()
+                .map(metadata -> listedMetadata(metadata, removePrefix(metadata.getName()), folderSeparator))
                 .toList();
+        return new PageSetImpl<>(resultSet, originalSet.getNextMarker());
+    }
 
-        return new PageSetImpl<>(resultSet, nextMarker);
+    /** Renames a listed entry to {@code name}, with a trailing host folder separator as {@code /}; copies it only if the name changes. */
+    static StorageMetadata listedMetadata(StorageMetadata metadata, String name, char folderSeparator) {
+        if (folderSeparator != '/' && metadata.getType() != StorageType.BLOB && name.endsWith(String.valueOf(folderSeparator))) {
+            name = name.substring(0, name.length() - 1) + ResourceDescriptor.PATH_SEPARATOR;
+        }
+        if (name.equals(metadata.getName())) {
+            return metadata;
+        }
+        MutableStorageMetadata renamed = metadata instanceof BlobMetadata blobMetadata
+                ? new MutableBlobMetadataImpl(blobMetadata)
+                : new MutableStorageMetadataImpl(metadata);
+        renamed.setName(name);
+        return renamed;
     }
 
     private <T> T measure(String operation, Callable<T> work) {

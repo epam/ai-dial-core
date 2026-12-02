@@ -107,17 +107,18 @@ A same-resource copy or rename takes one resource lock and commits one version. 
 contains the old or final file set, not an intermediate copy-only state. Limits apply to the final file set.
 
 A cross-resource or cross-group move is **not atomic**. Core validates source deletion before writing, commits the
-destination first, then deletes the source. A failed destination write leaves the source unchanged. A failed source
-deletion leaves the committed destination; transient deletion failures retain or restore the source, so a duplicate
-can remain. The response is an error and the client can retry with `overwrite: true`. Persistent storage or Redis
-failure can prevent recovery or reads; the committed destination is retained and Core does not delete the only copy.
+destination first, then deletes the source. A failed destination write leaves the source unchanged. The source
+deletion is atomic, so after a failed deletion the source is either intact, leaving a duplicate, or deleted; the
+committed destination remains either way. The response is an error and the client can retry with `overwrite: true`. Core does not delete the
+only copy. With `overwrite: true`, the replaced destination content cannot be recovered after the destination commits.
 
 Complex root shares, invitations and publications stay at their roots when an individual file moves. Destination
 access comes from the destination root. A plain file moved into a complex resource has its source shares/invitations
-revoked only after source deletion succeeds; no per-file complex grant is created.
+revoked only after source deletion succeeds, as when a plain file is deleted; no per-file complex grant is created.
 
-Public-space moves retain the org-unit ownership restriction: moves into, out of or between unit owners return 409.
-An authorized copy can enter another unit instead.
+Public-space moves retain the org-unit ownership restriction, checked on the source and destination roots, so it also
+covers skills and projects: moves into, out of or between unit owners return 409. An authorized copy can enter another
+unit instead.
 
 ## Access, events and compatibility
 
