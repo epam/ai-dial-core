@@ -486,7 +486,7 @@ recorded.
 | Limits of an alias's target that admits none of the caller's roles, after the alias is deleted while the call runs | the `default` role's | the fallback above: the roles the entry deployment admits, or all the caller's roles when the deleted alias was the entry | resource-dependencies "Limits of a granted deployment" |
 | Limits of a linked deployment that admits one of the caller's roles | its own rule | unchanged | resource-dependencies "Limits of a granted deployment" |
 | Requests for a stored response of a granted candidate | `403` for a caller without rights on the candidate | served while the router is reached as a call reaches it and has the link | router-deployment "Stored response of a granted candidate" |
-| A request for a stored response whose deployment the caller may not call and no link grants | `500` `Failed to process response operation` | `403` | router-deployment "Stored response of a granted candidate" |
+| A request for a stored response whose deployment the caller may not call and no link grants | `500` `Failed to process response operation`; Core's poll of a background response retried it up to 10 times | `403`; Core's poll gives up at once, as on any `403` | router-deployment "Stored response of a granted candidate" |
 | A request to a route of an application the caller may not call | `500` `Error occurred on processing route request` | `403` | resource-dependencies "Call through a delegated link" ("Requests a link does not cover") |
 | A deployment without a link, a holder without links | - | unchanged | - |
 
@@ -650,9 +650,9 @@ rolling back.
   (`AliasService.java:findTarget` with the config, which reads a resource target from storage). A name they do not
   find, a target that is missing, and a deployment without `userRoles` give all the caller's roles. `findAlias` may read a stored alias, so the lookup runs where `findCallableDeployment` runs, on the
   task executor, and only in this case; its result goes on the context next to the calling alias. `LimitController.java`
-  asks `RateLimiter.java:getLimitStats` and `getDeploymentUsage` after a plain `findDeployment`, without the calling
-  alias, today too; for a granted deployment the same lookup is made there, so that the two views report the limits
-  a call is checked against. A calling alias that is gone since gives the deployment's own roles, as today, and
+  asked `RateLimiter.java:getLimitStats` and `getDeploymentUsage` after a plain `findDeployment`, without the
+  calling alias; it now finds the calling alias and makes the same lookup (`DeploymentService.java:findLimitRolesOfCall`),
+  so that the two views report the limits a call is checked against, for the key of an alias's target too. A calling alias that is gone since gives the deployment's own roles, as today, and
   when they leave the caller none, the same fallback. `RouterDecision.java:answerName` and
   `RouterDecisionFlow.java:aliasCalled` keep their one use, the name in the answer.
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and

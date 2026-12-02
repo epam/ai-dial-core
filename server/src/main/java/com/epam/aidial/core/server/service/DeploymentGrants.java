@@ -63,8 +63,12 @@ public final class DeploymentGrants {
             return null;
         }
         String url = urlOf(config, name);
+        String decoded = UrlUtil.tryDecodePath(url);
         for (ResourceDependency link : links) {
-            if (ResourceDependencyValidator.isValidLink(link) && link.getTarget().getUrl().equals(url)) {
+            // compared decoded: a link may encode a character Core leaves as it is, or in lowercase hex; only the
+            // matching link is checked against the rules
+            String target = link == null || link.getTarget() == null ? null : link.getTarget().getUrl();
+            if (target != null && decoded.equals(UrlUtil.tryDecodePath(target)) && ResourceDependencyValidator.isValidLink(link)) {
                 return url;
             }
         }

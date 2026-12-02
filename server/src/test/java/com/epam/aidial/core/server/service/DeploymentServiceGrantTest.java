@@ -94,6 +94,11 @@ class DeploymentServiceGrantTest {
         assertNull(DeploymentGrants.linkGrant(config, links, "private-model"));
         assertNull(DeploymentGrants.linkGrant(config, links, "broken"), "a link that breaks the rules grants nothing");
         assertNull(DeploymentGrants.linkGrant(config, null, "hidden-model"));
+
+        // a link may encode a name otherwise than Core does: lowercase hex, or a character Core leaves as it is
+        Config named = context(new ApiKeyData(), model("café"), model("v1:0")).getConfig();
+        assertEquals("models/platform/caf%C3%A9", DeploymentGrants.linkGrant(named, List.of(link("models/platform/caf%c3%a9")), "café"));
+        assertEquals("models/platform/v1:0", DeploymentGrants.linkGrant(named, List.of(link("models/platform/v1%3A0")), "v1:0"));
     }
 
     @Test
@@ -151,6 +156,9 @@ class DeploymentServiceGrantTest {
         assertNull(DeploymentService.aliasPassGrant(keyOf(config, "linked-app"), "linked-app"), "an application");
         assertNull(DeploymentService.aliasPassGrant(keyOf(config, "shared-alias"), "shared-alias"), "a name a config route has");
         assertNull(DeploymentService.aliasPassGrant(keyOf(config, "hidden-alias"), "other-alias"), "a mapping of another deployment");
+        ProxyContext root = keyOf(config, "hidden-alias");
+        root.getApiKeyData().setPerRequestKey(null);
+        assertNull(DeploymentService.aliasPassGrant(root, "hidden-alias"), "a key Core did not issue");
     }
 
     /** A request with a per-request key issued to {@code holder}. */

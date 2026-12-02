@@ -369,6 +369,7 @@ A delegated link lets the application call a deployment that its callers may not
 * A link to a router grants a call of the router; the router grants its own candidates by its own links. A link to an alias grants what the alias grants. A link to an alias of type toolset grants nothing.
 * The key acts for the application: anything the application hands it to can use the links while the key lives.
 * A link needs no admin consent and is not part of one.
+* **Upgrade**: a DIAL Core version without links cannot load an application that declares one. Declare links after every node runs this version, and remove them before a downgrade.
 * A config route with the application's name switches its links off, and DIAL Core logs a warning for it.
 
 #### applications.<application_name>.routes

@@ -143,9 +143,18 @@ public class DeploymentService {
         if (deployment instanceof Alias alias) {
             return aliasService.toPass(context, alias);
         }
+        findLimitRolesOfCall(context, deployment);
+        return deployment;
+    }
+
+    /**
+     * Puts on the context what the limits of a call of {@code deployment} are found by: the alias in front of it and,
+     * for a granted deployment that admits none of the caller's roles, the roles of the deployment the client called
+     * first. The limits and usage views read the same. May read a stored alias.
+     */
+    public void findLimitRolesOfCall(ProxyContext context, Deployment deployment) {
         context.setCallingAlias(findCallingAlias(context, deployment));
         context.setEntryLimitRoles(findEntryLimitRoles(context, deployment));
-        return deployment;
     }
 
     /**
@@ -171,7 +180,7 @@ public class DeploymentService {
      * delegated link to it: an application or a router in proxy mode of the config. Not while the pass has a decision:
      * a router's candidates are granted by the router's own links. Sets the field only, so a grant made before stays.
      */
-    public static void grantByHolderLink(ProxyContext context, String id) {
+    static void grantByHolderLink(ProxyContext context, String id) {
         if (context.getDecision() != null) {
             return;
         }
@@ -211,10 +220,17 @@ public class DeploymentService {
     public static String aliasPassGrant(ProxyContext context, String name) {
         Config config = context.getConfig();
         boolean alias = config.getAliases().containsKey(name) || isStoredAliasId(name);
-        if (!alias || !name.equals(context.getApiKeyData().getSourceDeployment()) || config.getRoutes().containsKey(name)) {
-            return null;
-        }
-        return DeploymentGrants.urlOf(config, name);
+        return alias && isKeyIssuedTo(context, name) ? DeploymentGrants.urlOf(config, name) : null;
+    }
+
+    /**
+     * Whether the request's per-request key was issued to the deployment {@code name}. A name a config route also has
+     * does not count: the key of a route names the route.
+     */
+    public static boolean isKeyIssuedTo(ProxyContext context, String name) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        return apiKeyData.getPerRequestKey() != null && name.equals(apiKeyData.getSourceDeployment())
+                && !context.getConfig().getRoutes().containsKey(name);
     }
 
     /**

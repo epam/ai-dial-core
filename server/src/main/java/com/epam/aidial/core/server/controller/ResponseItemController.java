@@ -209,7 +209,7 @@ public class ResponseItemController implements Controller {
             return null;
         }
         String grant = DeploymentGrants.linkGrant(config, router.getResourceDependencies(), mapping.getDeploymentName());
-        return grant != null && reachesStoredName(stored, alias, router) ? grant : null;
+        return grant != null && isStoredNameReached(stored, alias, router) ? grant : null;
     }
 
     /**
@@ -218,7 +218,7 @@ public class ResponseItemController implements Controller {
      * it, as Core's poll of a background job's is. A key that only holds the router's grant does not count, such as a
      * decide request key: its {@code READ} entry is not read.
      */
-    private boolean reachesStoredName(String stored, @Nullable Alias alias, Router router) {
+    private boolean isStoredNameReached(String stored, @Nullable Alias alias, Router router) {
         if (DeploymentService.holderLinkGrant(context, stored) != null) {
             return true;
         }
@@ -228,8 +228,7 @@ public class ResponseItemController implements Controller {
         if (Boolean.TRUE.equals(proxy.getDeploymentService().getAliasService().hasConfigAccess(context, alias))) {
             return true;
         }
-        // the key of a config route names the route, which a name of the deployment namespace may also be
-        return stored.equals(context.getApiKeyData().getSourceDeployment()) && !context.getConfig().getRoutes().containsKey(stored);
+        return DeploymentService.isKeyIssuedTo(context, stored);
     }
 
     private Future<Void> dispatch(ResponseMapping mapping) {

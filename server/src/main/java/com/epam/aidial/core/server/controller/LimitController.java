@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
@@ -47,12 +48,12 @@ public class LimitController {
     }
 
     /**
-     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with the roles
-     * a call of it is checked against when it admits none of the caller's: the two views report the limits of a call.
+     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with what the
+     * limits of a call of it are found by: the two views report the limits a call is checked against.
      */
     private RoleBasedEntity findViewedDeployment(String deploymentId) {
-        RoleBasedEntity deployment = deploymentService.findViewedDeployment(context, deploymentId);
-        context.setEntryLimitRoles(deploymentService.findEntryLimitRoles(context, deployment));
+        Deployment deployment = deploymentService.findViewedDeployment(context, deploymentId);
+        deploymentService.findLimitRolesOfCall(context, deployment);
         return deployment;
     }
 
