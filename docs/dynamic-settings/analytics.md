@@ -31,8 +31,19 @@ a `REGEX` target that does not compile) or with `securedSubject: null` answers `
 
 ### The call chain
 
-The decision follows the call chain: an application called by a secured user writes its own calls without bodies too. A
-background Responses API job keeps the decision made when it was submitted.
+The decision follows the call chain: an application called by a secured user writes its own calls without bodies too,
+to models, applications, toolsets (MCP) and interceptors alike, and so do the rows of calls that fail. A background
+Responses API job keeps the decision made when it was submitted.
+
+The chain is followed through the per-request key only: Core sends it to the deployment, and a call made with it
+carries the roles and claims of the user who started the chain. Core no longer knows that user, and writes the bodies,
+when a deployment of the chain:
+
+* calls another deployment with an API key of its own instead of the per-request key, or
+* calls another service directly, not through DIAL Core. Core writes no row for such a call.
+
+To keep the bodies of such a deployment out of the analytics log whoever calls it, set
+[`analyticsSecured`](#secured-deployments) on it as well.
 
 **Example**:
 
