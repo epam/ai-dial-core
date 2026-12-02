@@ -2,7 +2,19 @@
   "interceptors": {
     "i1": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/i1"}}},
     "i2": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/i2"}}},
-    "chat-only": {"endpoint": "http://localhost:4848/chat-only"}
+    "chat-only": {"endpoint": "http://localhost:4848/chat-only"},
+    "chat-second": {"endpoint": "http://localhost:4848/chat-second"},
+    "translated-guard": {
+      "interfaces": {"anthropicMessages": {"mode": "translator", "translator": "messages-to-chat"}}
+    },
+    "missing-translator-guard": {
+      "interfaces": {"anthropicMessages": {"mode": "translator", "translator": "missing"}}
+    },
+    "unserved-guard": {"interfaces": {"anthropicMessages": {}}},
+    "shared-base-guard": {
+      "baseUrl": "http://localhost:4848/shared-base",
+      "interfaces": {"anthropicMessages": {}}
+    }
   },
   "models": {
     "claude-guarded": {
@@ -25,9 +37,40 @@
       "interfaces": {"openaiChatCompletions": {"base_url": "http://localhost:4848"}},
       "interceptors": ["i1"]
     },
+    "dual-empty-chain": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}},
+      "interceptors": ["chat-only", "chat-second"]
+    },
+    "dual-guarded-chain": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}},
+      "interceptors": ["chat-only", "chat-second", "i1", "i2"]
+    },
+    "claude-unusable-guards": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["translated-guard", "missing-translator-guard", "unserved-guard", "shared-base-guard"]
+    },
     "claude-other": {
       "type": "chat",
       "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/other"}}
+    }
+  },
+  "translators": {
+    "messages-to-chat": {
+      "in": "anthropicMessages",
+      "out": "openaiChatCompletions",
+      "baseUrl": "http://localhost:4848/translator"
+    }
+  },
+  "routers": {
+    "claude-router": {
+      "mode": "decision",
+      "baseUrl": "http://localhost:4848/router",
+      "interfaces": {"anthropicMessages": {}}
     }
   },
   "roles": {

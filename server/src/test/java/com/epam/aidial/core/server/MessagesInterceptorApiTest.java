@@ -2,6 +2,7 @@ package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.data.LimitStats;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.http.HttpMethod;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -151,6 +152,156 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
             assertEquals(0, chatOnly.get());
             assertEquals("claude-chain", second.getFirst().getHeader("x-dial-deployment-id"));
             assertNotEquals(first.getFirst().getHeader("api-key"), second.getFirst().getHeader("api-key"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void chatKeyWithRemainingInterceptorsCallsMessagesWithoutInterceptors() {
+        assertChatKeyUsesMessagesChain("dual-empty-chain", false);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void chatKeyWithRemainingInterceptorsStartsTheMessagesChain() {
+        assertChatKeyUsesMessagesChain("dual-guarded-chain", false);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void lastChatInterceptorKeyStartsTheMessagesChain() {
+        assertChatKeyUsesMessagesChain("dual-guarded-chain", true);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void lastChatInterceptorKeyCallsMessagesWithoutInterceptors() {
+        assertChatKeyUsesMessagesChain("dual-empty-chain", true);
+    }
+
+    private void assertChatKeyUsesMessagesChain(String deployment, boolean fromLastInterceptor) {
+        List<RecordedRequest> first = new CopyOnWriteArrayList<>();
+        List<RecordedRequest> second = new CopyOnWriteArrayList<>();
+        AtomicInteger chatSecond = new AtomicInteger();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            TestWebServer.Handler callMessages = request -> {
+                Response next = send(HttpMethod.POST, MESSAGES_PATH, null, requestBody(deployment, false),
+                        "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                return TestWebServer.createResponse(next.status(), "{}", "Content-Type", "application/json");
+            };
+            server.map(HttpMethod.POST, "/chat-only", request -> {
+                if (!fromLastInterceptor) {
+                    return callMessages.map(request);
+                }
+                Response next = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,
+                        request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                return TestWebServer.createResponse(next.status(), next.body(), "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/chat-second", request -> {
+                chatSecond.incrementAndGet();
+                return callMessages.map(request);
+            });
+            mapInterceptor(server, "i1", first);
+            mapInterceptor(server, "i2", second);
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, MESSAGE, "Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.POST, "/openai/deployments/" + deployment + "/chat/completions", null,
+                    requestBody(deployment, false), "Content-Type", "application/json");
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(fromLastInterceptor ? 1 : 0, chatSecond.get());
+            int expectedMessagesInterceptors = deployment.equals("dual-guarded-chain") ? 1 : 0;
+            assertEquals(expectedMessagesInterceptors, first.size());
+            assertEquals(expectedMessagesInterceptors, second.size());
+            assertEquals(1, origin.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void messagesSkipsTranslatedAndUnservedInterceptors() {
+        AtomicInteger translator = new AtomicInteger();
+        AtomicInteger origin = new AtomicInteger();
+        List<RecordedRequest> received = new CopyOnWriteArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/translator" + MESSAGES_PATH, request -> {
+                translator.incrementAndGet();
+                return TestWebServer.createResponse(500, "An interceptor must not call a translator");
+            });
+            mapInterceptor(server, "shared-base", received);
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, MESSAGE, "Content-Type", "application/json");
+            });
+
+            Response response = postMessages(requestBody("claude-unusable-guards", false));
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(0, translator.get());
+            assertEquals(1, received.size());
+            assertEquals(1, origin.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void escapedApplicationNameContinuesTheChain() throws IOException {
+        assertEscapedApplicationChain(false);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void routerSelectedEscapedApplicationNameContinuesTheChain() throws IOException {
+        assertEscapedApplicationChain(true);
+    }
+
+    private void assertEscapedApplicationChain(boolean throughRouter) throws IOException {
+        String applicationName = "applications/public/guarded app";
+        String application = """
+                {
+                  "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/app"}},
+                  "interceptors": ["i1", "i2"]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/" + UrlUtil.encodePath(applicationName), null, application,
+                "authorization", "admin"), 200);
+
+        List<String> targets = new CopyOnWriteArrayList<>();
+        AtomicInteger origin = new AtomicInteger();
+        AtomicInteger decisions = new AtomicInteger();
+        String verdict = "{\"candidates\":[" + ProxyUtil.MAPPER.writeValueAsString(applicationName) + "]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            for (String name : List.of("i1", "i2")) {
+                server.map(HttpMethod.POST, "/" + name + MESSAGES_PATH, request -> {
+                    targets.add(request.getHeader("x-dial-deployment-id"));
+                    // Bound a broken callback loop so the regression fails without hanging the test.
+                    if (targets.size() > 2) {
+                        return TestWebServer.createResponse(500, "Interceptor chain restarted");
+                    }
+                    Response next = send(HttpMethod.POST, MESSAGES_PATH, null, request.getBody().readUtf8(),
+                            "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                    return TestWebServer.createResponse(next.status(), next.body(), "Content-Type", "application/json");
+                });
+            }
+            server.map(HttpMethod.POST, "/app" + MESSAGES_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, MESSAGE, "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/router/decide", request -> {
+                decisions.incrementAndGet();
+                return TestWebServer.createResponse(200, verdict, "Content-Type", "application/json");
+            });
+
+            Response response = postMessages(requestBody(throughRouter ? "claude-router" : applicationName, false));
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(List.of(applicationName, applicationName), targets);
+            assertEquals(1, origin.get());
+            assertEquals(throughRouter ? 1 : 0, decisions.get());
         }
     }
 

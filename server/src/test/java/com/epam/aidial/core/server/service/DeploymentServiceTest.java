@@ -8,9 +8,12 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -287,6 +290,33 @@ public class DeploymentServiceTest {
         assertEquals(List.of("chat", "both", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
         // "chat" has no Responses url either and runs as before; "both" declares Anthropic Messages, so it is skipped
         assertEquals(List.of("chat", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    @Test
+    public void testMessagesInterceptorsRequirePassthroughWithUrl() {
+        DeploymentInterface translated = new DeploymentInterface();
+        translated.setMode(InterfaceMode.TRANSLATOR);
+        translated.setTranslator(TranslatorRef.inline(new Translator(InterfaceType.ANTHROPIC_MESSAGES,
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, "http://translator")));
+        Interceptor translatedGuard = interceptor(null, null);
+        translatedGuard.setBaseUrl("http://guard");
+        translatedGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), translated));
+        Interceptor unservedGuard = interceptor(null, null);
+        unservedGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), new DeploymentInterface()));
+        Interceptor sharedBaseGuard = interceptor(null, null);
+        sharedBaseGuard.setBaseUrl("http://shared-guard");
+        DeploymentInterface passthrough = new DeploymentInterface();
+        passthrough.setMode(InterfaceMode.PASSTHROUGH);
+        sharedBaseGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), passthrough));
+        when(config.getInterceptors()).thenReturn(Map.of("translated", translatedGuard, "unserved", unservedGuard,
+                "shared", sharedBaseGuard, "direct", interceptor(null, "http://direct-guard")));
+        Model model = new Model();
+        model.setInterceptors(List.of("translated", "unserved", "shared", "direct"));
+
+        assertEquals(List.of("shared", "direct"), service.getInterceptors(context, model, InterfaceType.ANTHROPIC_MESSAGES));
+        // Eligibility on Anthropic must not change the existing skip rule on other APIs.
+        assertEquals(List.of("unserved"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertEquals(List.of("unserved"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
     }
 
     private Model modelWithMixedInterceptors() {

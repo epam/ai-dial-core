@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.Translator;
@@ -562,19 +563,20 @@ public class DeploymentService {
     }
 
     /**
-     * The Anthropic Messages route runs only an interceptor that declares it, and the other routes skip one that
-     * declares it but has no url for theirs, so an interceptor written for one API never gets a body of the other.
+     * Anthropic interceptor hops require a pass-through URL. Other routes keep their declaration-based skip rule:
+     * an interceptor declaring Anthropic Messages but no URL for their interface is skipped.
      */
     private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
         if (interceptor == null) {
             // its pass answers that the interceptor is not found, as on every route
             return true;
         }
-        boolean servesMessages = DeploymentEndpointUtil.isInterfaceDeclared(interceptor, InterfaceType.ANTHROPIC_MESSAGES);
         if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
-            return servesMessages;
+            return DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH
+                    && DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
         }
-        return !servesMessages || DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
+        boolean declaresMessages = DeploymentEndpointUtil.isInterfaceDeclared(interceptor, InterfaceType.ANTHROPIC_MESSAGES);
+        return !declaresMessages || DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {

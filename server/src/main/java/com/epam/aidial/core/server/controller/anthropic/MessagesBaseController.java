@@ -94,7 +94,8 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
     /**
      * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
-     * leads to goes on along the chain, one naming another deployment calls that deployment, as a path does on
+     * leads to goes on along the chain only when its ordered list matches this route's list. Otherwise it calls the
+     * deployment with this route's interceptors, as a path does on
      * {@code /openai/deployments/{id}/...}.
      */
     private Future<Void> dispatch(MessagesApiRequest request) {
@@ -106,14 +107,14 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         String model = request.getModel();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
                 .compose(ignore -> {
-                    if (fromInterceptor && isChainTarget(apiKeyData)) {
+                    if (fromInterceptor && isChainContinuation(apiKeyData)) {
                         int nextIndex = apiKeyData.getInterceptorIndex() + 1;
                         if (nextIndex < apiKeyData.getInterceptors().size()) {
                             context.setInterceptors(apiKeyData.getInterceptors());
                             return handleInterceptor(nextIndex);
                         }
-                    } else if (isIntercepted() && context.hasNextInterceptor()) {
-                        context.setInitialDeployment(context.getDeployment().getName());
+                    } else if (isIntercepted() && !context.getInterceptors().isEmpty()) {
+                        context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
                     }
                     return decisions.decideIfRouter(InterfaceType.ANTHROPIC_MESSAGES,
@@ -123,9 +124,10 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 .otherwise(error -> handleRequestError(model, error));
     }
 
-    // compared as ProxyContext.hasNextInterceptor compares them: a model's name is plain text, an application's url form
-    private boolean isChainTarget(ApiKeyData apiKeyData) {
-        return UrlUtil.tryDecodePath(context.getDeployment().getName()).equals(apiKeyData.getInitialDeployment());
+    // The chain target is stored decoded, matching ProxyContext.hasNextInterceptor.
+    private boolean isChainContinuation(ApiKeyData apiKeyData) {
+        return UrlUtil.tryDecodePath(context.getDeployment().getName()).equals(apiKeyData.getInitialDeployment())
+                && context.getInterceptors().equals(apiKeyData.getInterceptors());
     }
 
     private Future<Void> handleInterceptor(int interceptorIndex) {
@@ -143,6 +145,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                     request.setModel(candidate);
                     if (isIntercepted() && context.hasNextInterceptor()) {
                         decisions.handOffToInterceptors(request, candidate);
+                        context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
                     }
                     return proceedToDeployment(request);
