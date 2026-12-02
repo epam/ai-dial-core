@@ -168,7 +168,9 @@ DIAL Core does not open a plugin directory it does not load, so excluding a brok
 
 ### Building a plugin
 
-The plugin API is published to the GitHub Packages Maven registry of this repository as `com.epam.aidial:aidial-core-plugin-api`:
+The plugin API and its BOM are published to the GitHub Packages Maven registry of this repository, with DIAL Core's version, as `com.epam.aidial:aidial-core-plugin-api` and `com.epam.aidial:aidial-core-plugin-bom`. Compiling against the plugin API sees every shared package. The BOM pins the plugin API and every artifact that holds shared classes to the exact versions DIAL Core runs with, Netty included, so a plugin compiles and tests against what it gets at run time; it also imports the Jackson BOM, so the Jackson modules a plugin bundles match DIAL Core's databind. Name the DIAL Core version once, on the BOM.
+
+Gradle:
 
 ```groovy
 repositories {
@@ -181,9 +183,51 @@ repositories {
     }
 }
 
+def coreBom = "com.epam.aidial:aidial-core-plugin-bom:<DIAL Core version>"
+
 dependencies {
-    compileOnly("com.epam.aidial:aidial-core-plugin-api:<DIAL Core version>")
+    implementation platform(coreBom)
+    compileOnly "com.epam.aidial:aidial-core-plugin-api"
+    testImplementation "com.epam.aidial:aidial-core-plugin-api"
 }
+```
+
+The BOM marks the shared artifacts `provided`. Gradle has no such scope, so leave them out of what the plugin bundles, for example from `runtimeClasspath` or from a Shadow jar:
+
+```groovy
+def providedByCore = providers.provider {
+    def pom = configurations.detachedConfiguration(dependencies.create("${coreBom}@pom")).singleFile
+    new groovy.xml.XmlSlurper().parse(pom).dependencyManagement.dependencies.dependency
+            .findAll { it.scope.text() == 'provided' }
+            .collect { "${it.groupId.text()}:${it.artifactId.text()}".toString() } as Set
+}
+
+// In a ShadowJar task; filter runtimeClasspath the same way when copying jars into the plugin directory
+dependencies { exclude { "${it.moduleGroup}:${it.moduleName}".toString() in providedByCore.get() } }
+```
+
+Maven applies the BOM's `provided` scope to transitive dependencies too, so importing it is enough:
+
+```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>com.epam.aidial</groupId>
+      <artifactId>aidial-core-plugin-bom</artifactId>
+      <version><!-- DIAL Core version --></version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
+
+<dependencies>
+  <dependency>
+    <groupId>com.epam.aidial</groupId>
+    <artifactId>aidial-core-plugin-api</artifactId>
+    <scope>provided</scope>
+  </dependency>
+</dependencies>
 ```
 
 A provider declares its id by overriding `id()`. A jar built against an earlier version overrides `type()` instead, which is now deprecated: `id()` falls back to it, so such a jar loads unchanged.

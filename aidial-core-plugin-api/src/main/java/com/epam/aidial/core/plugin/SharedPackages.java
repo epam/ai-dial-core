@@ -1,31 +1,54 @@
 package com.epam.aidial.core.plugin;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
  * The packages a plugin gets from Core, never from its own jars. Every other class comes from the plugin's jars only.
+ * The list is {@code shared-packages.txt} beside this class, which aidial-core-plugin-bom reads too.
  */
 public final class SharedPackages {
 
+    private static final String LIST = "shared-packages.txt";
+    private static final String TREE = "*";
+
+    private static final List<String> ENTRIES = readList();
+
     /** Packages shared without their subpackages: a plugin may put its own code in a subpackage. */
-    public static final List<String> PACKAGES = List.of(
-            "com.epam.aidial.core.plugin.");
+    public static final List<String> PACKAGES = ENTRIES.stream()
+            .filter(entry -> !entry.endsWith(TREE))
+            .map(entry -> entry + ".")
+            .toList();
 
     /** Package trees shared with all their subpackages. */
-    public static final List<String> PREFIXES = List.of(
-            "io.vertx.core.",
-            "io.netty.",
-            "com.fasterxml.jackson.core.",
-            "com.fasterxml.jackson.databind.",
-            "com.fasterxml.jackson.annotation.",
-            "org.slf4j.",
-            "io.opentelemetry.api.",
-            "io.opentelemetry.context.");
+    public static final List<String> PREFIXES = ENTRIES.stream()
+            .filter(entry -> entry.endsWith(TREE))
+            .map(entry -> entry.substring(0, entry.length() - TREE.length()))
+            .toList();
 
     private static final List<String> PACKAGE_PATHS = PACKAGES.stream().map(entry -> entry.replace('.', '/')).toList();
     private static final List<String> PREFIX_PATHS = PREFIXES.stream().map(entry -> entry.replace('.', '/')).toList();
 
     private SharedPackages() {
+    }
+
+    private static List<String> readList() {
+        try (InputStream in = SharedPackages.class.getResourceAsStream(LIST)) {
+            if (in == null) {
+                throw new IllegalStateException(LIST + " is missing beside " + SharedPackages.class.getName());
+            }
+            return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8)).lines()
+                    .map(String::strip)
+                    .filter(line -> !line.isEmpty() && !line.startsWith("#"))
+                    .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     public static boolean isSharedClass(String className) {
