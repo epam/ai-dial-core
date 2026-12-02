@@ -18476,6 +18476,10 @@ components:
           type: array
           items:
             type: string
+        moderation:
+          type: boolean
+        transcription:
+          type: boolean
     CatalogSchema:
       required:
       - $id
@@ -21022,6 +21026,8 @@ components:
       - CHAT
       - COMPLETION
       - EMBEDDING
+      - MODERATION
+      - TRANSCRIPTION
     MoveResourcesRequest:
       type: object
       properties:
