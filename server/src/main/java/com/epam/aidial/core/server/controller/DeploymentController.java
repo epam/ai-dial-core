@@ -29,6 +29,7 @@ import com.epam.aidial.core.server.data.RouterData;
 import com.epam.aidial.core.server.data.ToolSetData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ToolSetService;
@@ -117,7 +118,8 @@ public class DeploymentController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles()) && !DeploymentService.isViewGranted(context, model)) {
+        DeploymentService.grantByHolderLink(context, model.getName());
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentGrants.isGrantedByLink(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 

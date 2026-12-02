@@ -332,7 +332,8 @@ public class ResourceDependencyValidatorTest {
             assertNull(ResourceDependencyValidator.findShapeError(appWith(link(url)), true), url);
         }
         for (String url : List.of("files/public/policies/", "toolsets/platform/search", "applications/public/some-app",
-                "aliases/platform/", "models/platform", "models/public/m", "interceptors/platform/i", "models/platform/a//b")) {
+                "aliases/platform/", "models/platform", "models/public/m", "interceptors/platform/i", "models/platform/a//b",
+                "aliases/public/team/x", "aliases/platform/a/b")) {
             String error = ResourceDependencyValidator.findShapeError(appWith(link(url)), true);
             assertNotNull(error, url);
             assertTrue(error.startsWith("Invalid resource dependencies: "), error);

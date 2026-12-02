@@ -511,14 +511,21 @@ public class ResponseItemControllerTest {
 
     @Test
     public void keyOfStoredAliasPassReachesTheRouterBehindIt(Vertx vertx, VertxTestContext testContext) throws Throwable {
-        readBackThroughTierFront(vertx, testContext, false);
+        readBackThroughTierFront(vertx, testContext, false, Router.Mode.DECISION);
         verify(context).setLinkGrant("models/platform/hidden-model");
     }
 
     @Test
     public void keyOfRouteWithTheStoredNameDoesNotReachTheRouter(Vertx vertx, VertxTestContext testContext) throws Throwable {
         // the key of a config route names the route: it is not a key of a pass of the alias with that name
-        readBackThroughTierFront(vertx, testContext, true);
+        readBackThroughTierFront(vertx, testContext, true, Router.Mode.DECISION);
+        verify(context, never()).setLinkGrant(any());
+    }
+
+    @Test
+    public void routerSwitchedToProxyModeOpensNoStoredResponse(Vertx vertx, VertxTestContext testContext) throws Throwable {
+        // in proxy mode the router grants no candidate, also one it chose and stored a response for before
+        readBackThroughTierFront(vertx, testContext, false, Router.Mode.PROXY);
         verify(context, never()).setLinkGrant(any());
     }
 
@@ -526,13 +533,15 @@ public class ResponseItemControllerTest {
      * A request for a response hidden-model created in the pass of r-linked, which tier-front targets, with a key issued
      * to tier-front, which admits nobody.
      */
-    private void readBackThroughTierFront(Vertx vertx, VertxTestContext testContext, boolean routeNamedLikeTheAlias) throws Throwable {
+    private void readBackThroughTierFront(Vertx vertx, VertxTestContext testContext, boolean routeNamedLikeTheAlias, Router.Mode mode)
+            throws Throwable {
         ResponseMapping mapping = ResponseMapping.builder()
                 .upstreamResponseId("upstream-id").upstreamKey("endpoint").deploymentName("hidden-model")
                 .initiatorBucket("Users/test-user/").router("tier-front").build();
         Model deployment = new Model();
         deployment.setName("hidden-model");
         Router router = new Router();
+        router.setMode(mode);
         router.setResourceDependencies(List.of(new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l1").setDelegate(true)
                 .setTarget(new ResourceDependency.Target().setUrl("models/platform/hidden-model")).setAccess(ResourceAccessType.READ_ONLY)));
         Alias alias = new Alias().setTarget(new AliasTarget().setPath("routers/r-linked"));
@@ -549,7 +558,8 @@ public class ResponseItemControllerTest {
         key.setSourceDeployment("tier-front");
 
         when(context.getConfig()).thenReturn(config);
-        when(context.getApiKeyData()).thenReturn(key);
+        // not read for a router in proxy mode
+        lenient().when(context.getApiKeyData()).thenReturn(key);
         when(proxy.getResponseMappingService().getMapping(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "hidden-model")).thenReturn(deployment);
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));

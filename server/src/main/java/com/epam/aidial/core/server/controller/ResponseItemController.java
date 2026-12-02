@@ -205,7 +205,8 @@ public class ResponseItemController implements Controller {
         String path = alias == null ? null : alias.getTarget().getPath();
         Deployment behind = alias == null ? config.getRouters().get(stored)
                 : AliasTargets.isRouterPath(path) ? AliasTargets.resolve(config, AliasTargets.parse(path)) : null;
-        if (!(behind instanceof Router router)) {
+        // a router in proxy mode grants no candidate, also one it chose while it was in decision mode
+        if (!(behind instanceof Router router) || router.getMode() != Router.Mode.DECISION) {
             return null;
         }
         String grant = DeploymentGrants.linkGrant(config, router.getResourceDependencies(), mapping.getDeploymentName());

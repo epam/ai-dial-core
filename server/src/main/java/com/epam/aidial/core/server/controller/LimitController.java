@@ -48,12 +48,12 @@ public class LimitController {
     }
 
     /**
-     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with what the
-     * limits of a call of it are found by: the two views report the limits a call is checked against.
+     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with the roles
+     * of a granted deployment that admits none of the caller's: those the deployment the client called first admits.
      */
     private RoleBasedEntity findViewedDeployment(String deploymentId) {
         Deployment deployment = deploymentService.findViewedDeployment(context, deploymentId);
-        deploymentService.findLimitRolesOfCall(context, deployment);
+        context.setEntryLimitRoles(deploymentService.findEntryLimitRoles(context, deployment));
         return deployment;
     }
 

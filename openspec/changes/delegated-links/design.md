@@ -650,9 +650,10 @@ rolling back.
   (`AliasService.java:findTarget` with the config, which reads a resource target from storage). A name they do not
   find, a target that is missing, and a deployment without `userRoles` give all the caller's roles. `findAlias` may read a stored alias, so the lookup runs where `findCallableDeployment` runs, on the
   task executor, and only in this case; its result goes on the context next to the calling alias. `LimitController.java`
-  asked `RateLimiter.java:getLimitStats` and `getDeploymentUsage` after a plain `findDeployment`, without the
-  calling alias; it now finds the calling alias and makes the same lookup (`DeploymentService.java:findLimitRolesOfCall`),
-  so that the two views report the limits a call is checked against, for the key of an alias's target too. A calling alias that is gone since gives the deployment's own roles, as today, and
+  asks `RateLimiter.java:getLimitStats` and `getDeploymentUsage` after a plain `findDeployment`, without the calling
+  alias, today too; for a granted deployment the same lookup of the entry deployment is made there. So the two views
+  report the limits a call is checked against for a deployment a link grants, which has no alias in front. For the
+  key of an alias's target they still leave the alias out, as today. A calling alias that is gone since gives the deployment's own roles, as today, and
   when they leave the caller none, the same fallback. `RouterDecision.java:answerName` and
   `RouterDecisionFlow.java:aliasCalled` keep their one use, the name in the answer.
 - Stored responses: `ResponseItemController.java:loadMapping`, `ReplaceResponseIdFn.java:saveIdMapping` and

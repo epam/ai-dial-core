@@ -207,8 +207,9 @@ public class ResourceDependencyValidator {
         if (!config && !storedAlias) {
             throw new IllegalArgumentException("a delegated link targets <models|applications|routers|aliases>/platform/<name> or aliases/public/<name>");
         }
-        if (segments.length < 3 || url.endsWith(ResourceDescriptor.PATH_SEPARATOR) || url.contains("//")) {
-            throw new IllegalArgumentException("a delegated link targets a deployment, not a folder");
+        // a config name and a stored alias's name hold no '/': a folder or a nested path names no deployment
+        if (segments.length != 3 || segments[2].isEmpty()) {
+            throw new IllegalArgumentException("a delegated link targets one deployment, not a folder or a path below one");
         }
         parseTarget(() -> ResourceDescriptorFactory.fromAnyUrl(url, null));
     }

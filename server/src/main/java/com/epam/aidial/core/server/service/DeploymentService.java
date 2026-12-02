@@ -143,44 +143,24 @@ public class DeploymentService {
         if (deployment instanceof Alias alias) {
             return aliasService.toPass(context, alias);
         }
-        findLimitRolesOfCall(context, deployment);
+        context.setCallingAlias(findCallingAlias(context, deployment));
+        context.setEntryLimitRoles(findEntryLimitRoles(context, deployment));
         return deployment;
     }
 
-    /**
-     * Puts on the context what the limits of a call of {@code deployment} are found by: the alias in front of it and,
-     * for a granted deployment that admits none of the caller's roles, the roles of the deployment the client called
-     * first. The limits and usage views read the same. May read a stored alias.
-     */
-    public void findLimitRolesOfCall(ProxyContext context, Deployment deployment) {
-        context.setCallingAlias(findCallingAlias(context, deployment));
-        context.setEntryLimitRoles(findEntryLimitRoles(context, deployment));
-    }
-
-    /**
-     * {@link #findDeployment} for a view of the deployment: its description, limits or usage. A delegated link of the
-     * key's holder grants it, as it grants a call ({@link #grantByHolderLink}). Not for a listing.
-     */
+    /** {@link #findDeployment} for a view of the deployment, which a holder's link grants too. Not for a listing. */
     public Deployment findViewedDeployment(ProxyContext context, String id) {
         grantByHolderLink(context, id);
         return findDeployment(context, id);
     }
 
     /**
-     * For a single-item endpoint that checks the caller's roles itself: grants {@code deployment} by a delegated link
-     * of the key's holder, and answers whether a link grants the pass it. Reads the config only.
-     */
-    public static boolean isViewGranted(ProxyContext context, RoleBasedEntity deployment) {
-        grantByHolderLink(context, deployment.getName());
-        return DeploymentGrants.isGrantedByLink(context, deployment);
-    }
-
-    /**
      * Grants the pass the deployment {@code id} when the request's per-request key was issued to a holder with a
      * delegated link to it: an application or a router in proxy mode of the config. Not while the pass has a decision:
      * a router's candidates are granted by the router's own links. Sets the field only, so a grant made before stays.
+     * Reads the config only.
      */
-    static void grantByHolderLink(ProxyContext context, String id) {
+    public static void grantByHolderLink(ProxyContext context, String id) {
         if (context.getDecision() != null) {
             return;
         }
@@ -403,8 +383,8 @@ public class DeploymentService {
             return null;
         }
         // before the view: it checks a resource target's read access unless a link grants the alias
-        boolean granted = isViewGranted(context, alias);
-        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !granted) {
+        grantByHolderLink(context, alias.getName());
+        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !DeploymentGrants.isGrantedByLink(context, alias)) {
             throwForbiddenDeploymentError(id);
         }
         return aliasService.toView(context, alias);

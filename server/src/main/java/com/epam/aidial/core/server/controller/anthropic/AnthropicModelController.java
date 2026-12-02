@@ -14,6 +14,7 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.controller.AliasListings;
 import com.epam.aidial.core.server.data.anthropic.AnthropicModelData;
 import com.epam.aidial.core.server.data.anthropic.AnthropicModelListData;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -71,7 +72,8 @@ public class AnthropicModelController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles()) && !DeploymentService.isViewGranted(context, model)) {
+        DeploymentService.grantByHolderLink(context, model.getName());
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentGrants.isGrantedByLink(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 
