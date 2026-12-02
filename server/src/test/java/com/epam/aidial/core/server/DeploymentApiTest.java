@@ -91,6 +91,32 @@ public class DeploymentApiTest extends ResourceBaseTest {
         assertTrue(collectInterfaces(body).containsKey("schema-app"));
     }
 
+    @DialConfigLocation("dial-config/model-types.json")
+    @Test
+    public void testModerationAndTranscriptionModelsAreChatModels() throws JsonProcessingException {
+        Response response = send(HttpMethod.GET, "/v1/deployments", "interface_type=chat", null);
+        verify(response, 200);
+        Map<String, Set<String>> interfacesById = collectInterfaces(ProxyUtil.MAPPER.readTree(response.body()));
+        assertEquals(Set.of("gpt-4", "guard", "whisper"), interfacesById.keySet());
+        interfacesById.values().forEach(interfaces -> assertTrue(interfaces.contains("chat")));
+
+        Map<String, JsonNode> models = collectDeployments(send(HttpMethod.GET, "/openai/models", null, null));
+        JsonNode guard = models.get("guard").get("capabilities");
+        assertTrue(guard.get("chat_completion").asBoolean());
+        assertTrue(guard.get("moderation").asBoolean());
+        assertFalse(guard.get("transcription").asBoolean());
+        assertFalse(guard.get("embeddings").asBoolean());
+        JsonNode chat = models.get("gpt-4").get("capabilities");
+        assertTrue(chat.get("chat_completion").asBoolean());
+        assertFalse(chat.get("moderation").asBoolean());
+        assertFalse(chat.get("transcription").asBoolean());
+
+        JsonNode whisper = readDeployment(send(HttpMethod.GET, "/openai/models/whisper", null, null)).get("capabilities");
+        assertTrue(whisper.get("chat_completion").asBoolean());
+        assertTrue(whisper.get("transcription").asBoolean());
+        assertFalse(whisper.get("moderation").asBoolean());
+    }
+
     @DialConfigLocation("dial-config/deployment-interfaces-listing.json")
     @Test
     public void testListDeploymentNames() throws JsonProcessingException {
