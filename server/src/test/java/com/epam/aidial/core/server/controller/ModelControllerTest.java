@@ -37,7 +37,7 @@ class ModelControllerTest {
     }
 
     @Test
-    void createModel_moderationIsAChatModelWithTheModerationFlag() {
+    void createModel_moderationIsChatModelWithModerationFlag() {
         CapabilitiesData capabilities = createCapabilities(ModelType.MODERATION);
 
         assertTrue(capabilities.isChatCompletion());
@@ -48,7 +48,7 @@ class ModelControllerTest {
     }
 
     @Test
-    void createModel_transcriptionIsAChatModelWithTheTranscriptionFlag() {
+    void createModel_transcriptionIsChatModelWithTranscriptionFlag() {
         CapabilitiesData capabilities = createCapabilities(ModelType.TRANSCRIPTION);
 
         assertTrue(capabilities.isChatCompletion());
