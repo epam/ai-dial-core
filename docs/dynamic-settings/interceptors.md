@@ -35,7 +35,7 @@ An object containing parameters for each [interceptor](#interceptors).
 
 * `endpoint`: The URL of the interceptor service. This URL is used to handle requests and responses for the interceptor. **Required** unless `interfaces` is used instead.
 * `baseUrl`: The interceptor service root shared by every `interfaces` entry that declares no `base_url` of its own.
-* `interfaces`: A typed alternative to the flat `endpoint` field for declaring the interceptor service target. For interceptors, only the `openaiChatCompletions` interface is supported; the Responses API and other interfaces are not. Refer to [interceptors.<interceptor_name>.interfaces](#interceptorsinterceptor_nameinterfaces).
+* `interfaces`: A typed alternative to the flat `endpoint` field for declaring the interceptor service target. For interceptors, the `openaiChatCompletions` and `anthropicMessages` interfaces are supported; the Responses API and other interfaces are not. Refer to [interceptors.<interceptor_name>.interfaces](#interceptorsinterceptor_nameinterfaces).
 * `overrideName`: If set, the interceptor is called under this name: the outgoing chat completion request body's `model` field (and the `X-DIAL-OVERRIDE-NAME` header) are rewritten to this value before the request reaches the interceptor's endpoint. Only applied when the interceptor is invoked as part of a chat-completions request; interceptors are also invoked when processing Responses API requests, but that flow ignores `overrideName`. Doesn't change routing — only the value the endpoint receives.
 * `iconUrl`: A string with the URL with the icon location to display for the interceptor on UI.
 * `description`: A brief summary of what this interceptor does and any parameters it uses (e.g. BLACKLIST=bar or Logs request/response payloads).
@@ -55,9 +55,10 @@ An optional, typed alternative to the flat `endpoint` field. Both shapes are fir
 
 Unlike `endpoint`, which is forwarded **verbatim**, an `interfaces` entry declares a `base_url` and DIAL Core forwards each request to `base_url` + **the ingress path**, with the `{deployment-id}` segment rewritten to the interceptor's own name (e.g. `/openai/deployments/<model>/chat/completions` is routed to `<base_url>/openai/deployments/<interceptor-name>/chat/completions`). A trailing slash on `base_url` is normalized. If both `interfaces` and `endpoint` are declared, `interfaces` takes precedence.
 
-Interceptors support only one interface type:
+Interceptors support two interface types:
 
 * `openaiChatCompletions`: the OpenAI chat completions interface. Peer of `endpoint`.
+* `anthropicMessages`: the Anthropic Messages interface. Refer to [Interceptors on the Anthropic Messages API](#interceptors-on-the-anthropic-messages-api).
 
 > The Responses API (`openaiResponses`) and any other interface types are **not** supported for interceptors. If declared, they are dropped on config read with a warning.
 
@@ -68,7 +69,7 @@ Each value is an object with the following fields:
 * `base_url`: The interceptor service root that the matching ingress path is appended to. Optional — the interceptor-level `baseUrl` serves an entry that omits it.
 * `defaultHeaders`: Headers applied to requests for this interface only, laid over the interceptor-level `defaultHeaders`. Refer to [interceptors.<interceptor_name>.defaultHeaders](#interceptorsinterceptor_namedefaultheaders).
 * `defaults`: Body parameters applied to requests for this interface only. Unlike `defaultHeaders`, the two levels are **not** merged: an entry declaring `defaults` states the whole set and **replaces** the interceptor-level `defaults`, so a key it does not name is not defaulted at all. The interceptor-level `defaults` applies only where the entry declares none. Whatever the source, a default is only a fallback — a parameter the request body already carries is never replaced.
-* `overridePaths`: Per-operation upstream paths that replace the default routing for the hop that calls this interceptor, working exactly as they do for models — for interceptors the applicable key is `postAzureOpenaiChatCompletions`, and `{id}` renders the interceptor's own name. See [Override paths per interface](models.md#override-paths-per-interface).
+* `overridePaths`: Per-operation upstream paths that replace the default routing for the hop that calls this interceptor, working exactly as they do for models — for interceptors the applicable keys are `postAzureOpenaiChatCompletions` and, under `anthropicMessages`, `postAnthropicMessages`, and `{id}` renders the interceptor's own name. See [Override paths per interface](models.md#override-paths-per-interface).
 
 **Example**
 
@@ -81,6 +82,37 @@ Each value is an object with the following fields:
     }
 }
 ```
+
+### Interceptors on the Anthropic Messages API
+
+`POST /anthropic/v1/messages` runs the called deployment's interceptors (global, application-type and its own, in the same order as on chat completions) that declare an `interfaces.anthropicMessages` entry. Interceptors without one are skipped on this route, so an interceptor written for chat completions never receives an Anthropic request. `POST /anthropic/v1/messages/count_tokens` runs no interceptors.
+
+* **What the interceptor receives:** the client's Anthropic Messages body as `POST` to the entry's `base_url` + `/anthropic/v1/messages`, the client's headers (`anthropic-version` and `anthropic-beta` included), `X-DIAL-DEPLOYMENT-ID` with the deployment the client called, and a per-request key in `Api-Key`.
+* **How it goes on:** the interceptor calls DIAL Core back on `POST /anthropic/v1/messages` with that key and the body's `model` as it received it. DIAL Core forwards to the next interceptor of the chain, and after the last one to the deployment the client called.
+* **Calling another model:** with the same key and a body `model` naming another deployment, the call goes to that deployment, as `/openai/deployments/<other>/...` does on chat completions. A safety check uses this to ask its classifier model; the call is charged to the caller.
+* **What the client gets:** the interceptor's answer, streamed or not, as the interceptor sends it.
+* **The other routes:** chat completions, embeddings and the Responses API skip an interceptor that declares `anthropicMessages` but has no URL for their interface, so an interceptor written for the Anthropic route only can be attached to a model that serves the OpenAI APIs too. Every other interceptor runs on them as before.
+
+```json
+"interceptors": {
+    "safety-check": {
+        "interfaces": {
+            "anthropicMessages": { "base_url": "http://safety-check:5000" }
+        }
+    }
+},
+"models": {
+    "gpt-5.5": {
+        "interfaces": {
+            "openaiChatCompletions": { "base_url": "http://dial-openai:5000" },
+            "anthropicMessages": { "mode": "translator", "translator": "anthropicMessagesToOpenaiChatCompletions" }
+        },
+        "interceptors": ["safety-check"]
+    }
+}
+```
+
+A request to `POST /anthropic/v1/messages` for `gpt-5.5` goes to `http://safety-check:5000/anthropic/v1/messages`. When `safety-check` calls DIAL Core back, the request goes on to the translator. A chat completion for `gpt-5.5` skips `safety-check`, which declares no `openaiChatCompletions` interface.
 
 ### interceptors.<interceptor_name>.defaultHeaders
 

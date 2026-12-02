@@ -1,0 +1,39 @@
+{
+  "interceptors": {
+    "i1": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/i1"}}},
+    "i2": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/i2"}}},
+    "chat-only": {"endpoint": "http://localhost:4848/chat-only"}
+  },
+  "models": {
+    "claude-guarded": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["i1"]
+    },
+    "claude-chat-intercepted": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["chat-only"]
+    },
+    "claude-chain": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["i1", "chat-only", "i2"]
+    },
+    "gpt-guarded": {
+      "type": "chat",
+      "interfaces": {"openaiChatCompletions": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["i1"]
+    },
+    "claude-other": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/other"}}
+    }
+  },
+  "roles": {
+    "default": {"limits": {}}
+  },
+  "keys": {
+    "proxyKey1": {"project": "test", "role": "default"}
+  }
+}

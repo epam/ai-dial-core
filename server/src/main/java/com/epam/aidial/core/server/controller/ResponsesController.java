@@ -304,7 +304,7 @@ public class ResponsesController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
-        List<String> interceptors = resolveInterceptors(deployment);
+        List<String> interceptors = resolveInterceptors(deployment, InterfaceType.OPENAI_RESPONSES);
         context.setInterceptors(interceptors);
 
         return null;

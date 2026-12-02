@@ -3,8 +3,12 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
@@ -14,6 +18,7 @@ import com.epam.aidial.core.server.data.SharedResourcesResponse;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.BucketBuilder;
+import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.NodeType;
@@ -31,6 +36,7 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -534,19 +540,41 @@ public class DeploymentService {
         <T extends  Deployment> List<T> extract(List<Pair<ResourceItemMetadata, String>> items, ProxyContext context);
     }
 
-    public List<String> getInterceptors(ProxyContext context, Deployment deployment) {
+    /**
+     * The deployment's interceptors that run when Core calls them on {@code hop}: chat completions for a chat or
+     * embeddings request, the Responses API or Anthropic Messages for theirs.
+     */
+    public List<String> getInterceptors(ProxyContext context, Deployment deployment, InterfaceType hop) {
         if (deployment instanceof AliasPass) {
             // global and target interceptors run in the target pass, once
             return List.of();
         }
-        List<String> result = new ArrayList<>(context.getConfig().getGlobalInterceptors());
+        Config config = context.getConfig();
+        List<String> result = new ArrayList<>(config.getGlobalInterceptors());
         if (deployment instanceof Application application) {
             List<String> appTypeInterceptors = applicationSchemaService.getInterceptors(application);
             mergeInterceptors(appTypeInterceptors, result);
         }
         List<String> localInterceptors = deployment.getInterceptors();
         mergeInterceptors(localInterceptors, result);
+        result.removeIf(name -> !isRunOn(config.getInterceptors().get(name), hop, config.getTranslators()));
         return result;
+    }
+
+    /**
+     * The Anthropic Messages route runs only an interceptor that declares it, and the other routes skip one that
+     * declares it but has no url for theirs, so an interceptor written for one API never gets a body of the other.
+     */
+    private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
+        if (interceptor == null) {
+            // its pass answers that the interceptor is not found, as on every route
+            return true;
+        }
+        boolean servesMessages = DeploymentEndpointUtil.isInterfaceDeclared(interceptor, InterfaceType.ANTHROPIC_MESSAGES);
+        if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
+            return servesMessages;
+        }
+        return !servesMessages || DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {

@@ -6,6 +6,9 @@ import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.DeploymentInterface;
+import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.ProxyContext;
@@ -262,9 +265,48 @@ public class DeploymentServiceTest {
         when(applicationSchemaService.getInterceptors(application)).thenReturn(List.of("i3", "i2"));
         application.setInterceptors(List.of("i4", "i3"));
 
-        List<String> result = service.getInterceptors(context, application);
+        List<String> result = service.getInterceptors(context, application, InterfaceType.OPENAI_CHAT_COMPLETIONS);
 
         assertEquals(List.of("i1", "i2", "i3", "i4"), result);
+    }
+
+    @Test
+    public void testGetInterceptorsOnTheMessagesRouteKeepsThoseDeclaringIt() {
+        Model model = modelWithMixedInterceptors();
+
+        List<String> result = service.getInterceptors(context, model, InterfaceType.ANTHROPIC_MESSAGES);
+
+        // a name the config does not hold stays, so its pass answers that it is not found
+        assertEquals(List.of("messages", "both", "missing"), result);
+    }
+
+    @Test
+    public void testGetInterceptorsOnOtherRoutesSkipsMessagesInterceptorsWithoutTheirUrl() {
+        Model model = modelWithMixedInterceptors();
+
+        assertEquals(List.of("chat", "both", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        // "chat" has no Responses url either and runs as before; "both" declares Anthropic Messages, so it is skipped
+        assertEquals(List.of("chat", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    private Model modelWithMixedInterceptors() {
+        when(config.getGlobalInterceptors()).thenReturn(List.of());
+        when(config.getInterceptors()).thenReturn(Map.of(
+                "chat", interceptor("http://chat", null),
+                "messages", interceptor(null, "http://guard"),
+                "both", interceptor("http://chat", "http://guard")));
+        Model model = new Model();
+        model.setInterceptors(List.of("chat", "messages", "both", "missing"));
+        return model;
+    }
+
+    private static Interceptor interceptor(String endpoint, String messagesUrl) {
+        Interceptor interceptor = new Interceptor();
+        interceptor.setEndpoint(endpoint);
+        if (messagesUrl != null) {
+            interceptor.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), new DeploymentInterface(messagesUrl)));
+        }
+        return interceptor;
     }
 
     @Test

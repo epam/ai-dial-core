@@ -329,4 +329,9 @@ public class MessagesController extends MessagesBaseController {
     protected InterfaceType interfaceType() {
         return InterfaceType.ANTHROPIC_MESSAGES;
     }
+
+    @Override
+    protected boolean isIntercepted() {
+        return true;
+    }
 }

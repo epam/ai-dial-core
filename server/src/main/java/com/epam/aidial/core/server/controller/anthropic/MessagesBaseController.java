@@ -31,6 +31,7 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
@@ -77,17 +78,58 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         }
         context.getRequest().body()
                 .map(this::parseBody)
-                .compose(request -> {
-                    String model = request.getModel();
-                    return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
-                            .compose(ignore -> decisions.decideIfRouter(InterfaceType.ANTHROPIC_MESSAGES,
-                                    Future.succeededFuture(context.getOriginalRequestBody()), request.getTree(), this::reenterWithCandidate))
-                            .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request))
-                            .otherwise(error -> handleRequestError(model, error));
-                })
+                .compose(this::dispatch)
                 .onFailure(this::handleRequestBodyError);
 
         return Future.succeededFuture();
+    }
+
+    /**
+     * Whether the route runs the deployment's interceptors that serve {@code anthropicMessages}; {@link MessagesController}
+     * does, {@code count_tokens} does not.
+     */
+    protected boolean isIntercepted() {
+        return false;
+    }
+
+    /**
+     * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
+     * leads to goes on along the chain, one naming another deployment calls that deployment, as a path does on
+     * {@code /openai/deployments/{id}/...}.
+     */
+    private Future<Void> dispatch(MessagesApiRequest request) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        boolean fromInterceptor = isIntercepted() && apiKeyData.isInterceptor();
+        if (fromInterceptor) {
+            context.setInitialDeployment(apiKeyData.getInitialDeployment());
+        }
+        String model = request.getModel();
+        return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
+                .compose(ignore -> {
+                    if (fromInterceptor && isChainTarget(apiKeyData)) {
+                        int nextIndex = apiKeyData.getInterceptorIndex() + 1;
+                        if (nextIndex < apiKeyData.getInterceptors().size()) {
+                            context.setInterceptors(apiKeyData.getInterceptors());
+                            return handleInterceptor(nextIndex);
+                        }
+                    } else if (isIntercepted() && context.hasNextInterceptor()) {
+                        context.setInitialDeployment(context.getDeployment().getName());
+                        return handleInterceptor(0);
+                    }
+                    return decisions.decideIfRouter(InterfaceType.ANTHROPIC_MESSAGES,
+                                    Future.succeededFuture(context.getOriginalRequestBody()), request.getTree(), this::reenterWithCandidate)
+                            .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request));
+                })
+                .otherwise(error -> handleRequestError(model, error));
+    }
+
+    // compared as ProxyContext.hasNextInterceptor compares them: a model's name is plain text, an application's url form
+    private boolean isChainTarget(ApiKeyData apiKeyData) {
+        return UrlUtil.tryDecodePath(context.getDeployment().getName()).equals(apiKeyData.getInitialDeployment());
+    }
+
+    private Future<Void> handleInterceptor(int interceptorIndex) {
+        return new MessagesInterceptorController(proxy, context, interceptorIndex).handle().mapEmpty();
     }
 
     /**
@@ -99,6 +141,10 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
+                    if (isIntercepted() && context.hasNextInterceptor()) {
+                        decisions.handOffToInterceptors(request, candidate);
+                        return handleInterceptor(0);
+                    }
                     return proceedToDeployment(request);
                 })
                 .otherwise(error -> handleRequestError(candidate, error));
@@ -174,6 +220,9 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
+        if (isIntercepted()) {
+            context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
+        }
 
         return null;
     }
