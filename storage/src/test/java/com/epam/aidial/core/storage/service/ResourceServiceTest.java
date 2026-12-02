@@ -9,9 +9,7 @@ import com.epam.aidial.core.storage.data.UserMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
-import com.epam.aidial.core.storage.util.EtagBuilder;
 import com.epam.aidial.core.storage.util.EtagHeader;
-import com.epam.aidial.core.storage.util.RedisUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.SneakyThrows;
 import org.apache.commons.lang3.tuple.Pair;
@@ -36,10 +34,7 @@ import org.redisson.api.RMap;
 import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 import org.redisson.client.RedisException;
-import org.redisson.client.codec.ByteArrayCodec;
 import org.redisson.client.codec.Codec;
-import org.redisson.client.codec.StringCodec;
-import org.redisson.codec.CompositeCodec;
 import org.redisson.config.Config;
 import redis.embedded.RedisServer;
 
@@ -55,7 +50,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -427,7 +421,7 @@ public class ResourceServiceTest {
             assertTrue(started.await(5, TimeUnit.SECONDS));
             assertFalse(writer.isDone());
             assertTrue(service.copyResourceLocked(source, destination, null, true));
-            assertTrue(service.deleteResourceLocked(source, EtagHeader.ANY));
+            assertTrue(service.deleteResource(source, EtagHeader.ANY, false));
         }
         assertNotNull(writer.get(5, TimeUnit.SECONDS));
         assertEquals("replacement", new String(service.getResourceBytes(source)));
@@ -479,7 +473,7 @@ public class ResourceServiceTest {
 
     @Test
     @Timeout(10)
-    void testDeleteResourceLockedProviderFailureLeavesBlobToSync() {
+    void testDeleteResourceUnderHeldLockProviderFailureLeavesBlobToSync() {
         ResourceDescriptor source = fileResource("delete-failed-source");
         ResourceDescriptor destination = fileResource("delete-failed-destination");
         service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "author");
@@ -490,10 +484,10 @@ public class ResourceServiceTest {
         assertEquals("source", new String(target.getResourceBytes(source)));
         try (var sourceLock = target.lockResource(source); var destinationLock = target.lockResource(destination)) {
             assertTrue(target.copyResourceLocked(source, destination, null, true));
-            assertThrows(IllegalStateException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
+            assertThrows(IllegalStateException.class, () -> target.deleteResource(source, EtagHeader.ANY, false));
             // The Redis tombstone committed the deletion; the sync deletes the remaining blob.
             assertNull(target.getResource(source, EtagHeader.ANY, false));
-            assertFalse(target.deleteResourceLocked(source, EtagHeader.ANY));
+            assertFalse(target.deleteResource(source, EtagHeader.ANY, false));
             assertEquals("source", target.getResource(destination, EtagHeader.ANY, false));
             assertNotNull(failingStorage.load(source.getAbsoluteFilePath()));
         }
@@ -501,7 +495,7 @@ public class ResourceServiceTest {
 
     @Test
     @Timeout(10)
-    void testDeleteResourceLockedRedisFailureAfterTombstoneLeavesSourceDeleted() {
+    void testDeleteResourceUnderHeldLockRedisFailureAfterTombstoneLeavesSourceDeleted() {
         for (boolean failSync : List.of(false, true)) {
             ResourceDescriptor source = fileResource("redis-delete-source-" + failSync);
             service.putFile(source, "source".getBytes(), EtagHeader.ANY, "application/x-custom", "original author");
@@ -529,7 +523,7 @@ public class ResourceServiceTest {
             ResourceService target = new ResourceService(Mockito.mock(TimerService.class), failingRedis, storage,
                     new LockService(client, null), settings, null);
             try (var ignored = target.lockResource(source)) {
-                assertThrows(RedisException.class, () -> target.deleteResourceLocked(source, EtagHeader.ANY));
+                assertThrows(RedisException.class, () -> target.deleteResource(source, EtagHeader.ANY, false));
                 assertNull(target.getResource(source, EtagHeader.ANY, false));
                 // A failed tombstone acknowledgement stops before the provider deletion, left to the sync.
                 assertEquals(!failSync, storage.meta(source.getAbsoluteFilePath()) != null);
@@ -538,7 +532,7 @@ public class ResourceServiceTest {
     }
 
     @Test
-    void testDeleteResourceLockedEventFailureKeepsCommittedDeletion() throws Exception {
+    void testDeleteResourceUnderHeldLockEventFailureKeepsCommittedDeletion() throws Exception {
         ResourceDescriptor source = fileResource("event-delete-source");
         service.putFile(source, "source".getBytes(), EtagHeader.ANY, "text/plain", "author");
         Field field = ResourceTopic.class.getDeclaredField("topic");
@@ -547,20 +541,20 @@ public class ResourceServiceTest {
         Mockito.doThrow(new RedisException("event broker unavailable")).when(topic).publish(Mockito.any());
         field.set(service.getTopic(), topic);
         try (var ignored = service.lockResource(source)) {
-            assertThrows(RedisException.class, () -> service.deleteResourceLocked(source, EtagHeader.ANY));
+            assertThrows(RedisException.class, () -> service.deleteResource(source, EtagHeader.ANY, false));
             assertNull(service.getResource(source, EtagHeader.ANY, false));
             assertNull(storage.meta(source.getAbsoluteFilePath()));
         }
     }
 
     @Test
-    void testDeleteResourceLockedValidatesConditionsBeforeProviderDeletion() {
+    void testDeleteResourceUnderHeldLockValidatesConditionsBeforeProviderDeletion() {
         ResourceDescriptor source = fileResource("delete-condition");
         service.putFile(source, "source".getBytes(), EtagHeader.ANY, "text/plain", "author");
         service.copyResource(source, fileResource("flush-delete-condition"));
         BlobStorage spy = createStorageSpy(realStorage);
         ResourceService target = serviceWithBlobStorage(spy, "delete-condition");
-        assertThrows(HttpException.class, () -> target.deleteResourceLocked(source, EtagHeader.fromHeader("wrong", null, "DELETE")));
+        assertThrows(HttpException.class, () -> target.deleteResource(source, EtagHeader.fromHeader("wrong", null, "DELETE"), false));
         Mockito.verify(spy, Mockito.never()).delete(source.getAbsoluteFilePath());
         assertEquals("source", new String(target.getResourceBytes(source)));
     }
@@ -576,92 +570,6 @@ public class ResourceServiceTest {
             assertThrows(HttpException.class, () -> service.getResource(source, EtagHeader.fromHeader("wrong", null, "GET"), false));
             assertNull(service.getResource(fileResource("absent-read"), EtagHeader.ANY, false));
         }
-    }
-
-    @Test
-    @Timeout(10)
-    void testLockedReadsUseMasterRatherThanReplicaWithoutReentry() throws Exception {
-        ResourceDescriptor source = fileResource("replica-read-source");
-        FileMetadata old = service.putFile(source, "x".getBytes(), EtagHeader.ANY, "text/plain", "author");
-        Map<String, byte[]> replicaFields = captureRedisFields(source);
-        FileMetadata current = service.putFile(source, "four".getBytes(), EtagHeader.ANY, "text/plain", "author");
-        ResourceService target = serviceWithReplicaView(source, replicaFields);
-        assertEquals(old.getEtag(), target.getResourceMetadata(source).getEtag());
-        assertEquals("x", new String(target.getResourceBytes(source)));
-        try (var ignored = target.lockResource(source)) {
-            FileMetadata metadata = (FileMetadata) target.getResourceMetadataLocked(source);
-            assertEquals(current.getEtag(), metadata.getEtag());
-            assertEquals(4, metadata.getContentLength());
-            assertEquals("four", new String(target.getResourceBytesLocked(source, EtagHeader.ANY)));
-            assertEquals("four", target.getResourceLocked(source, EtagHeader.ANY));
-            assertThrows(HttpException.class, () -> target.getResourceBytesLocked(source, EtagHeader.fromHeader(old.getEtag(), null, "GET")));
-        }
-    }
-
-    @Test
-    @Timeout(10)
-    void testLockedCopyUsesActualMasterMetadataAndBytes() {
-        ResourceDescriptor source = fileResource("replica-copy-source");
-        ResourceDescriptor destination = fileResource("replica-copy-destination");
-        service.putFile(source, "x".getBytes(), EtagHeader.ANY, "text/plain", "author");
-        Map<String, byte[]> replicaFields = captureRedisFields(source);
-        FileMetadata current = service.putFile(source, "four".getBytes(), EtagHeader.ANY, "application/x-current", "author");
-        ResourceService target = serviceWithReplicaView(source, replicaFields);
-        try (var sourceLock = target.lockResource(source); var destinationLock = target.lockResource(destination)) {
-            assertTrue(target.copyResourceLocked(source, destination, null, false));
-            FileMetadata copied = (FileMetadata) target.getResourceMetadataLocked(destination);
-            assertEquals(current.getEtag(), copied.getEtag());
-            assertEquals(4, copied.getContentLength());
-            assertEquals(current.getContentType(), copied.getContentType());
-            assertEquals(EtagBuilder.generateEtag("four".getBytes()), copied.getEtag());
-            assertEquals("four", new String(target.getResourceBytesLocked(destination, EtagHeader.ANY)));
-        }
-    }
-
-    @Test
-    @Timeout(10)
-    void testLockedReadMissesConditions() {
-        ResourceDescriptor absent = fileResource("locked-absent");
-        try (var ignored = service.lockResource(absent)) {
-            assertNull(service.getResourceMetadataLocked(absent));
-            assertNull(service.getResourceBytesLocked(absent, EtagHeader.ANY));
-            assertNull(service.getResourceLocked(absent, EtagHeader.ANY));
-            assertThrows(HttpException.class, () -> service.getResourceBytesLocked(absent, EtagHeader.fromHeader("*", null, "GET")));
-        }
-        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, "folder", List.of(), "bucket", "bucket/", true);
-        assertThrows(IllegalArgumentException.class, () -> service.getResourceMetadataLocked(folder));
-        ResourceService target = serviceWithBlobStorage(storage, "locked-bytes");
-        ResourceDescriptor bytes = fileResource("locked-byte-miss");
-        storage.store(bytes.getAbsoluteFilePath(), "text/plain", null, Map.of(), "body".getBytes());
-        try (var ignored = target.lockResource(bytes)) {
-            assertEquals("body", new String(target.getResourceBytesLocked(bytes, EtagHeader.ANY)));
-        }
-    }
-
-    private Map<String, byte[]> captureRedisFields(ResourceDescriptor descriptor) {
-        return new HashMap<>(client.<String, byte[]>getMap(RedisUtil.redisKey(descriptor, null),
-                new CompositeCodec(StringCodec.INSTANCE, ByteArrayCodec.INSTANCE)).readAllMap());
-    }
-
-    private ResourceService serviceWithReplicaView(ResourceDescriptor descriptor, Map<String, byte[]> replicaFields) {
-        RedissonClient replicaRedis = Mockito.mock(RedissonClient.class, AdditionalAnswers.delegatesTo(client));
-        String key = RedisUtil.redisKey(descriptor, null);
-        Mockito.doAnswer(invocation -> {
-            Codec codec = invocation.getArgument(1);
-            RMap<String, byte[]> map = Mockito.spy(client.<String, byte[]>getMap(key, codec));
-            Mockito.doAnswer(read -> {
-                Set<String> requested = read.getArgument(0);
-                Map<String, byte[]> fields = new HashMap<>();
-                requested.forEach(name -> {
-                    if (replicaFields.containsKey(name)) {
-                        fields.put(name, replicaFields.get(name));
-                    }
-                });
-                return fields;
-            }).when(map).getAll(Mockito.anySet());
-            return map;
-        }).when(replicaRedis).getMap(Mockito.eq(key), Mockito.any(Codec.class));
-        return new ResourceService(Mockito.mock(TimerService.class), replicaRedis, storage, new LockService(client, null), settings, null);
     }
 
     private static BlobStorage createStorageSpy(BlobStorage original) {

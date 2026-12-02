@@ -375,29 +375,29 @@ public class ComplexResourceService {
 
     @Nullable
     public LockedFileSnapshot getFileSnapshotLocked(ResourceDescriptor resource, String relativePath) {
-        FolderResourceMarker current = readMarkerLocked(markerDescriptor(resource));
+        FolderResourceMarker current = readMarker(markerDescriptor(resource), false);
         if (!isActive(current)) {
             return null;
         }
         String normalized = normalizePath(relativePath);
-        FileMetadata metadata = readFileMetadata(resource, current, normalized, true);
+        FileMetadata metadata = readFileMetadata(resource, current, normalized);
         return metadata == null ? null : new LockedFileSnapshot(versionFile(resource, current.getCurrentVersion(), normalized), metadata);
     }
 
     /** The current-version file's metadata projected to its logical URL, or {@code null} if the version lacks it. */
     @Nullable
-    private FileMetadata readFileMetadata(ResourceDescriptor resource, FolderResourceMarker current, String normalized, boolean masterReads) {
+    private FileMetadata readFileMetadata(ResourceDescriptor resource, FolderResourceMarker current, String normalized) {
         if (!hasFile(current, normalized)) {
             return null;
         }
         ResourceDescriptor file = versionFile(resource, current.getCurrentVersion(), normalized);
-        FileMetadata metadata = (FileMetadata) (masterReads ? resourceService.getResourceMetadataLocked(file) : resourceService.getResourceMetadata(file));
+        FileMetadata metadata = (FileMetadata) resourceService.getResourceMetadata(file);
         return metadata == null ? null : projectFileMetadata(resource, current.getEtag(), metadata);
     }
 
     public void validateFileDeleteLocked(ResourceDescriptor resource, ComplexResourceHandler handler, String relativePath) {
         FolderResourceMarker current = requireActiveMarkerLocked(resource);
-        requireFile(currentFileMetadata(resource, current, true), relativePath);
+        requireFile(currentFileMetadata(resource, current), relativePath);
         handler.validateFileMutation(relativePath, ComplexResourceHandler.FileMutation.DELETE);
     }
 
@@ -408,7 +408,7 @@ public class ComplexResourceService {
     private String deleteFileLocked(ResourceDescriptor resource, ComplexResourceHandler handler, String relativePath,
                                     EtagHeader etag, String author) {
         FolderResourceMarker current = requireActiveMarkerLocked(resource);
-        return copyOnWriteLocked(resource, current, author, true, Set.of(relativePath),
+        return copyOnWriteLocked(resource, current, author, Set.of(relativePath),
                 files -> {
                     etag.validate(fileEtag(files, relativePath));
                     requireFile(files, relativePath);
@@ -431,10 +431,10 @@ public class ComplexResourceService {
                                                ResourceDescriptor source, FileMetadata sourceMetadata, boolean overwrite, String author) {
         FolderResourceMarker current = requireActiveMarkerLocked(resource);
         String normalized = normalizePath(relativePath);
-        Map<String, FolderResourceMarker.ResourceFileMetadata> files = currentFileMetadata(resource, current, true);
+        Map<String, FolderResourceMarker.ResourceFileMetadata> files = currentFileMetadata(resource, current);
         validateFileImport(resource, handler, normalized, sourceMetadata, overwrite, files, null);
         Map<String, Object> refreshed = refreshCopiedMetadata(handler, normalized, source);
-        return copyOnWriteLocked(resource, current, author, true, Set.of(normalized), ignored -> { },
+        return copyOnWriteLocked(resource, current, author, Set.of(normalized), ignored -> { },
                 (versionId, after) -> {
                     ResourceDescriptor destination = versionFile(resource, versionId, normalized);
                     FileMetadata copied = copyPhysicalFile(source, destination, sourceMetadata, author);
@@ -458,12 +458,12 @@ public class ComplexResourceService {
             throw new HttpException(HttpStatus.BAD_REQUEST, "Source and destination files are equal");
         }
         FolderResourceMarker current = requireActiveMarkerLocked(resource);
-        Map<String, FolderResourceMarker.ResourceFileMetadata> files = currentFileMetadata(resource, current, true);
+        Map<String, FolderResourceMarker.ResourceFileMetadata> files = currentFileMetadata(resource, current);
         if (!files.containsKey(from)) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "Source file not found: " + from);
         }
         ResourceDescriptor source = versionFile(resource, current.getCurrentVersion(), from);
-        FileMetadata sourceMetadata = (FileMetadata) resourceService.getResourceMetadataLocked(source);
+        FileMetadata sourceMetadata = (FileMetadata) resourceService.getResourceMetadata(source);
         if (sourceMetadata == null) {
             // The marker lists the file but its version blob is missing.
             throw new HttpException(HttpStatus.BAD_REQUEST, "Source file not found: " + from);
@@ -473,7 +473,7 @@ public class ComplexResourceService {
         }
         validateFileImport(resource, handler, to, sourceMetadata, overwrite, files, move ? from : null);
         Map<String, Object> refreshed = refreshCopiedMetadata(handler, to, source);
-        return copyOnWriteLocked(resource, current, author, true, move ? Set.of(from, to) : Set.of(to), ignored -> { },
+        return copyOnWriteLocked(resource, current, author, move ? Set.of(from, to) : Set.of(to), ignored -> { },
                 (versionId, after) -> {
                     FileMetadata copied = copyPhysicalFile(source, versionFile(resource, versionId, to), sourceMetadata, author);
                     if (move) {
@@ -524,7 +524,7 @@ public class ComplexResourceService {
     @Nullable
     private Map<String, Object> refreshCopiedMetadata(ComplexResourceHandler handler, String path, ResourceDescriptor source) {
         return handler.requiresFileContent(path)
-                ? handler.refreshMetadataOnPut(path, resourceService.getResourceBytesLocked(source, EtagHeader.ANY)) : null;
+                ? handler.refreshMetadataOnPut(path, resourceService.getResourceBytes(source)) : null;
     }
 
     private FileMetadata copyPhysicalFile(ResourceDescriptor source, ResourceDescriptor destination, FileMetadata sourceMetadata, String author) {
@@ -535,11 +535,11 @@ public class ComplexResourceService {
         if (!resourceService.copyResourceLocked(source, destination, metadata, true)) {
             throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, "Can't copy resource file");
         }
-        return (FileMetadata) resourceService.getResourceMetadataLocked(destination);
+        return (FileMetadata) resourceService.getResourceMetadata(destination);
     }
 
     private FolderResourceMarker requireActiveMarkerLocked(ResourceDescriptor resource) {
-        FolderResourceMarker current = readMarkerLocked(markerDescriptor(resource));
+        FolderResourceMarker current = readMarker(markerDescriptor(resource), false);
         if (!isActive(current)) {
             throw new HttpException(HttpStatus.NOT_FOUND,
                     "Resource not found: " + resource.getUrl() + "; create it with PUT /v2/" + resource.getUrl());
@@ -591,7 +591,7 @@ public class ComplexResourceService {
         String normalized = normalizePath(relativePath);
         try (LockService.Lock ignore = resourceService.lockResource(markerDescriptor(resource))) {
             FolderResourceMarker current = requireActiveMarkerLocked(resource);
-            return copyOnWriteLocked(resource, current, author, true, Set.of(),
+            return copyOnWriteLocked(resource, current, author, Set.of(),
                     files -> {
                         etag.validate(fileEtag(files, normalized));
                         handler.validateFileMutation(normalized, ComplexResourceHandler.FileMutation.PUT);
@@ -660,14 +660,14 @@ public class ComplexResourceService {
                 throw new HttpException(HttpStatus.NOT_FOUND, "Resource not found: " + resource.getUrl());
             }
             etag.validate(current.getEtag());
-            return copyOnWriteLocked(resource, current, author, false, excludedCopies, preflight, mutation).resourceEtag();
+            return copyOnWriteLocked(resource, current, author, excludedCopies, preflight, mutation).resourceEtag();
         }
     }
 
     private FileMutationResult copyOnWriteLocked(ResourceDescriptor resource, FolderResourceMarker current, String author,
-                                                  boolean masterReads, Set<String> excludedCopies, LimitsPreflight preflight, VersionMutation mutation) {
+                                                  Set<String> excludedCopies, LimitsPreflight preflight, VersionMutation mutation) {
         String newVersionId = UUID.randomUUID().toString().replace("-", "");
-        Map<String, FolderResourceMarker.ResourceFileMetadata> fileMetadata = currentFileMetadata(resource, current, masterReads);
+        Map<String, FolderResourceMarker.ResourceFileMetadata> fileMetadata = currentFileMetadata(resource, current);
         preflight.check(fileMetadata);
         Map<String, FolderResourceMarker.ResourceFileMetadata> before = new TreeMap<>(fileMetadata);
         MutationResult changed;
@@ -681,10 +681,7 @@ public class ComplexResourceService {
                 }
                 ResourceDescriptor source = versionFile(resource, current.getCurrentVersion(), path);
                 ResourceDescriptor destination = versionFile(resource, newVersionId, path);
-                boolean copied = masterReads
-                        ? resourceService.copyResourceLocked(source, destination, null, false)
-                        : resourceService.copyResource(source, destination, null, false);
-                if (!copied) {
+                if (!resourceService.copyResource(source, destination, null, false)) {
                     throw new IllegalArgumentException("Can't copy resource file: " + displayFileDescriptor(resource, path, false).getUrl());
                 }
             }
@@ -726,18 +723,13 @@ public class ComplexResourceService {
      */
     private Map<String, FolderResourceMarker.ResourceFileMetadata> currentFileMetadata(
             ResourceDescriptor resource, FolderResourceMarker current) {
-        return currentFileMetadata(resource, current, false);
-    }
-
-    private Map<String, FolderResourceMarker.ResourceFileMetadata> currentFileMetadata(
-            ResourceDescriptor resource, FolderResourceMarker current, boolean masterReads) {
         if (current.getFileMetadata() != null) {
             return new TreeMap<>(current.getFileMetadata());
         }
         Map<String, FolderResourceMarker.ResourceFileMetadata> fileMetadata = new TreeMap<>();
         ResourceDescriptor versionFolder = versionFolder(resource, current.getCurrentVersion());
         for (ResourceDescriptor file : listVersionFiles(versionFolder)) {
-            ResourceItemMetadata meta = masterReads ? resourceService.getResourceMetadataLocked(file) : resourceService.getResourceMetadata(file);
+            ResourceItemMetadata meta = resourceService.getResourceMetadata(file);
             if (meta != null) {
                 String relativePath = versionFolder.getRelativePath(file);
                 long size = meta instanceof FileMetadata fileMeta ? fileMeta.getContentLength() : 0L;
@@ -1066,7 +1058,7 @@ public class ComplexResourceService {
             return null;
         }
         if (!relativePath.isEmpty() && !relativePath.endsWith(ResourceDescriptor.PATH_SEPARATOR)) {
-            return readFileMetadata(resource, current, normalizePath(relativePath), false);
+            return readFileMetadata(resource, current, normalizePath(relativePath));
         }
         return listFileNodes(resource, current, relativePath, token, limit, recursive);
     }
@@ -1103,7 +1095,7 @@ public class ComplexResourceService {
             if (entry.getValue()) {
                 items.add(new ResourceFolderMetadata(displayFileDescriptor(resource, path, true)));
             } else {
-                FileMetadata file = readFileMetadata(resource, current, path, false);
+                FileMetadata file = readFileMetadata(resource, current, path);
                 if (file == null) {
                     // The marker lists the file but its metadata is gone, e.g. a writer replaced the read version.
                     throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
@@ -1442,7 +1434,7 @@ public class ComplexResourceService {
             if (lock == null) {
                 return false;
             }
-            FolderResourceMarker current = readMarkerLocked(marker);
+            FolderResourceMarker current = readMarker(marker, false);
             if (!isActive(current)) {
                 return false;
             }
@@ -1525,11 +1517,6 @@ public class ComplexResourceService {
     private String readAggregateEtag(ResourceDescriptor marker) {
         FolderResourceMarker document = readMarker(marker, false);
         return isActive(document) ? document.getEtag() : null;
-    }
-
-    private FolderResourceMarker readMarkerLocked(ResourceDescriptor marker) {
-        String json = resourceService.getResourceLocked(marker, EtagHeader.ANY);
-        return json == null ? null : ProxyUtil.convertToObject(json, FolderResourceMarker.class);
     }
 
     private FolderResourceMarker readMarker(ResourceDescriptor marker, boolean lock) {

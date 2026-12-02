@@ -66,9 +66,9 @@ class FileOperationServiceTest {
         when(resources.lockResource(any())).thenReturn(mock(LockService.Lock.class));
         when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(snapshot(source));
         when(complex.getFileSnapshotLocked(destination.resource(), destination.filePath())).thenReturn(snapshot(destination));
-        when(resources.getResourceMetadataLocked(plain.descriptor())).thenReturn(snapshot(plain).metadata());
+        when(resources.getResourceMetadata(plain.descriptor())).thenReturn(snapshot(plain).metadata());
         when(resources.copyResourceLocked(any(), any(), any(), anyBoolean())).thenReturn(true);
-        when(resources.deleteResourceLocked(any(), eq(EtagHeader.ANY))).thenReturn(true);
+        when(resources.deleteResource(any(), eq(EtagHeader.ANY), eq(false))).thenReturn(true);
     }
 
     @Test
@@ -123,20 +123,20 @@ class FileOperationServiceTest {
         verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
                 eq(plain.descriptor()), any(), eq(true), eq("author"));
         verify(resources, never()).getResourceBytes(any());
-        verify(resources, never()).deleteResourceLocked(any(), any());
+        verify(resources, never()).deleteResource(any(), any(), anyBoolean());
         verifyNoInteractions(invitations, shares);
     }
 
     @Test
     void testPlainMoveRevokesPrivateSourceGrantsOnlyAfterDelete() {
         FileTarget privateSource = privateTarget();
-        when(resources.getResourceMetadataLocked(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata());
+        when(resources.getResourceMetadata(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata());
         operate(privateSource, destination, true, false);
         InOrder order = inOrder(complex, resources, invitations, shares);
-        order.verify(resources).getResourceMetadataLocked(privateSource.descriptor());
+        order.verify(resources).getResourceMetadata(privateSource.descriptor());
         order.verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
                 eq(privateSource.descriptor()), any(), eq(false), eq("author"));
-        order.verify(resources).deleteResourceLocked(privateSource.descriptor(), EtagHeader.ANY);
+        order.verify(resources).deleteResource(privateSource.descriptor(), EtagHeader.ANY, false);
         order.verify(invitations).cleanUpResourceLink("bucket", "private/", privateSource.descriptor());
         order.verify(shares).revokeSharedResource("bucket", "private/", privateSource.descriptor());
     }
@@ -144,7 +144,7 @@ class FileOperationServiceTest {
     @Test
     void testPlainPublicMoveDoesNotRevokeGrants() {
         operate(plain, destination, true, false);
-        verify(resources).deleteResourceLocked(plain.descriptor(), EtagHeader.ANY);
+        verify(resources).deleteResource(plain.descriptor(), EtagHeader.ANY, false);
         verifyNoInteractions(invitations, shares);
     }
 
@@ -175,7 +175,7 @@ class FileOperationServiceTest {
     @Test
     void testMissingSourcesNeverWriteDestination() {
         when(complex.getFileSnapshotLocked(source.resource(), source.filePath())).thenReturn(null);
-        when(resources.getResourceMetadataLocked(plain.descriptor())).thenReturn(null);
+        when(resources.getResourceMetadata(plain.descriptor())).thenReturn(null);
         assertThrows(IllegalArgumentException.class, () -> operate(source, destination, false, false));
         assertThrows(IllegalArgumentException.class, () -> operate(plain, destination, true, false));
         verify(complex, never()).importFileLocked(any(), any(), any(), any(), any(), anyBoolean(), any());
@@ -201,22 +201,22 @@ class FileOperationServiceTest {
     @Test
     void testSourceDeleteFailureRetainsDestinationAndShares() {
         FileTarget privateSource = privateTarget();
-        when(resources.getResourceMetadataLocked(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata());
-        when(resources.deleteResourceLocked(privateSource.descriptor(), EtagHeader.ANY)).thenThrow(new IllegalStateException("delete failed"));
+        when(resources.getResourceMetadata(privateSource.descriptor())).thenReturn(snapshot(privateSource).metadata());
+        when(resources.deleteResource(privateSource.descriptor(), EtagHeader.ANY, false)).thenThrow(new IllegalStateException("delete failed"));
         assertEquals("delete failed", assertThrows(IllegalStateException.class, () -> operate(privateSource, destination, true, false)).getMessage());
         verify(complex).importFileLocked(eq(destination.resource()), any(), eq(destination.filePath()),
                 eq(privateSource.descriptor()), any(), eq(false), eq("author"));
         // No compensation: the source is never rewritten from the committed destination.
         verify(resources, never()).copyResourceLocked(any(), eq(privateSource.descriptor()), any(), anyBoolean());
         verifyNoInteractions(invitations, shares);
-        doReturn(true).when(resources).deleteResourceLocked(privateSource.descriptor(), EtagHeader.ANY);
+        doReturn(true).when(resources).deleteResource(privateSource.descriptor(), EtagHeader.ANY, false);
         operate(privateSource, destination, true, true);
         verify(shares).revokeSharedResource("bucket", "private/", privateSource.descriptor());
     }
 
     @Test
     void testUnexpectedPlainDeleteAbsenceIsAnErrorWithoutGrantCleanup() {
-        when(resources.deleteResourceLocked(plain.descriptor(), EtagHeader.ANY)).thenReturn(false);
+        when(resources.deleteResource(plain.descriptor(), EtagHeader.ANY, false)).thenReturn(false);
         assertThrows(IllegalStateException.class, () -> operate(plain, destination, true, false));
         verifyNoInteractions(invitations, shares);
     }

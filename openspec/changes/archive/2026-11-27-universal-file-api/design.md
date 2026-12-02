@@ -68,9 +68,8 @@ ResourceService cache, without the marker lock, and use it for the stream or ite
 file GET does. A writer can replace that version and clean it up before the stream or a listed file's metadata is read;
 then the download answers 404 and the listing 500, with no retry, as v2 has none. A captured non-null
 file map also excludes physical ghosts before conditions or reads; GET retains physical fallback for legacy null-map
-markers without reconstructing that map. Marker, metadata and content reads under a lock use master-consistent storage
-helpers: acquiring a master lock does not make a replica read current. Validate final copied file sizes before
-committing, not only the source snapshot used for preflight.
+markers without reconstructing that map. Reads under the marker lock use the ordinary storage reads, as the v2 writers
+do. Validate final copied file sizes before committing, not only the source snapshot used for preflight.
 
 **Rejected: Hold the marker lock for reads** - a GET or listing would wait behind writers and serialize concurrent reads
 of one resource, and a large listing would block writers for its per-item metadata reads.
@@ -225,6 +224,6 @@ Paths are under `server/src/main/java/com/epam/aidial/core/server/` unless a mod
 - `service/ResourceOperationService.java:moveResource, moveResourceLocked, copyResource, hasResource` - preserve whole/plain behavior and keep file coordination separate from whole-resource share relocation.
 - `service/OrgUnitService.java:requireSameUnit` - retain public move ownership checks on root descriptors.
 - `storage/.../service/LockService.java:underBucketLocks, bucketKeys, lock` and `storage/.../service/ResourceService.java:lockResource, copyResource, deleteResource` - ordered lock hierarchy and scoped already-locked helpers with cache/event semantics.
-- `storage/.../service/ResourceService.java:getResourceMetadata, getFolderMetadata, getResourceStream, putFile` - unchanged ordinary storage APIs; new `getResourceLocked, getResourceMetadataLocked, getResourceBytesLocked` provide master-consistent reads for the new locked paths.
+- `storage/.../service/ResourceService.java:getResourceMetadata, getFolderMetadata, getResourceStream, putFile` - unchanged ordinary storage APIs, also used by the new locked paths.
 - `storage/.../data/FileMetadata.java` and `MetadataBase.java` - optional owning-root reference and logical response projection; `storage/.../util/EtagHeader.java:fromHeader, validate` - existing conditions.
 - `.github/workflows/pr.yml:generate_openai_spec` - generate the OpenAPI document through replaceSpec; do not hand-edit it.

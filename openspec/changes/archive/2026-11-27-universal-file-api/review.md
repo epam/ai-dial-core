@@ -47,9 +47,9 @@ commit and no source/marker lock reentry. Upload receiving is bounded; no second
   document's aggregate description. Legacy move SHARE requirements and conflict statuses remain scoped to legacy paths.
 - A filesystem scan omitted committed names during sync. New metadata pages use captured marker members and logical cursors;
   COW copies marker members rather than raw ghosts. Existing v2 metadata remains unchanged.
-- New locked reads use master-consistent helpers; a master lock alone did not prevent a stale replica snapshot. Actual
+- Locked reads use the ordinary storage reads, as the v2 writers do, so a lagging Redis replica affects both alike. Actual
   copied sizes are revalidated. Removed/replaced copy paths are omitted from fresh-version preparation for valid renames.
-- Uncertain marker acknowledgements retain the potentially committed version; existing GC checks the master. A failed
+- Uncertain marker acknowledgements retain the potentially committed version for the existing GC. A failed
   source deletion keeps the committed destination; a plain source is tombstoned in Redis before its blob is deleted.
 - Approved Windows folder-separator normalization and bounded test-only filesystem retries were needed. Retained payloads
   are released before cleanup. Windows-invalid timestamp staging tests and the latency run use a real transient backend,

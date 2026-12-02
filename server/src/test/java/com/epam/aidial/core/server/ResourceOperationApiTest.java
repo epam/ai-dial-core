@@ -8,10 +8,8 @@ import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
-import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
-import com.epam.aidial.core.storage.util.EtagBuilder;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import com.epam.aidial.core.storage.util.RedisUtil;
 import io.vertx.core.http.HttpMethod;
@@ -40,7 +38,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -330,83 +327,6 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testComplexFileCopyRejectsStaleReplicaSize() {
-        String source = createOperationFile("files", "replica-size-source", "x");
-        String destination = createOperationFile("projects", "replica-size-destination", "x");
-        verify(send(HttpMethod.DELETE, "/v1/" + operationRoot(destination) + "/files/keep.txt", null, null), 200);
-        ResourceService original = dial.getProxy().getResourceService();
-        Map<String, byte[]> replicaFields = captureReplicaFields(original, source);
-        verify(putOperationFile(source, "four"), 200);
-        ComplexResourceService engine = dial.getProxy().getComplexResourceService();
-        ComplexResourceService.Settings limits = readEngineSettings(engine);
-        limits.setTypes(Map.of());
-        limits.setMaxFileSizeBytes(2);
-        ResourceService replica = Mockito.spy(original);
-        installReplicaView(replica, source, replicaFields);
-        replaceProxyService("resourceService", replica);
-        replaceEngineResourceService(engine, replica);
-        try {
-            assertEquals(1, ((FileMetadata) replica.getResourceMetadata(
-                    ResourceDescriptorFactory.fromAnyUrl(source, encryptionService))).getContentLength());
-            verify(fileOperation(source, destination, false, true), 413);
-            verify(readOperationFile(destination), 200, "x");
-        } finally {
-            replaceEngineResourceService(engine, original);
-            replaceProxyService("resourceService", original);
-        }
-        verify(readOperationFile(source), 200, "four");
-    }
-
-    @Test
-    void testComplexFileCopyUsesMasterEtagAndBytes() {
-        String source = createOperationFile("files", "replica-etag-source", "x");
-        String destination = createOperationFile("projects", "replica-etag-destination", "old");
-        ResourceService original = dial.getProxy().getResourceService();
-        Map<String, byte[]> replicaFields = captureReplicaFields(original, source);
-        String current = "current content";
-        verify(putOperationFile(source, current), 200);
-        ResourceService replica = Mockito.spy(original);
-        installReplicaView(replica, source, replicaFields);
-        ComplexResourceService engine = dial.getProxy().getComplexResourceService();
-        replaceProxyService("resourceService", replica);
-        replaceEngineResourceService(engine, replica);
-        try {
-            verify(fileOperation(source, destination, false, true), 200);
-            Response copied = readOperationFile(destination);
-            verify(copied, 200, current);
-            assertEquals(EtagBuilder.generateEtag(current.getBytes(StandardCharsets.UTF_8)), copied.headers().get("etag"));
-        } finally {
-            replaceEngineResourceService(engine, original);
-            replaceProxyService("resourceService", original);
-        }
-    }
-
-    @Test
-    void testComplexFileManifestCopyRejectsStaleReplicaBody() {
-        String source = createOperationFile("files", "replica-manifest-source", SKILL_MANIFEST);
-        String destination = createOperationFile("skills", "replica-manifest-destination", "old");
-        ResourceService original = dial.getProxy().getResourceService();
-        Map<String, byte[]> replicaFields = captureReplicaFields(original, source);
-        verify(putOperationFile(source, "invalid current manifest"), 200);
-        ResourceService replica = Mockito.spy(original);
-        installReplicaView(replica, source, replicaFields);
-        ComplexResourceService engine = dial.getProxy().getComplexResourceService();
-        replaceProxyService("resourceService", replica);
-        replaceEngineResourceService(engine, replica);
-        try {
-            assertEquals(SKILL_MANIFEST, new String(replica.getResourceBytes(ResourceDescriptorFactory.fromAnyUrl(source, encryptionService)),
-                    StandardCharsets.UTF_8));
-            String manifest = operationRoot(destination) + "/files/SKILL.md";
-            verify(fileOperation(source, manifest, false, true), 400);
-            verify(readOperationFile(manifest), 200, SKILL_MANIFEST);
-        } finally {
-            replaceEngineResourceService(engine, original);
-            replaceProxyService("resourceService", original);
-        }
-        verify(readOperationFile(source), 200, "invalid current manifest");
-    }
-
-    @Test
     @Timeout(30)
     void testSameResourceFileMoveIsAtomic() throws Exception {
         String source = createOperationFile("projects", "atomic", "source");
@@ -539,7 +459,7 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
                     Object result = invocation.callRealMethod();
                     JsonObject proposed = new JsonObject((String) invocation.getArgument(1));
                     if (!proposed.getJsonObject("fileMetadata").containsKey("a.txt") && applied.compareAndSet(false, true)) {
-                        JsonObject committed = new JsonObject(original.getResourceLocked(marker, EtagHeader.ANY));
+                        JsonObject committed = new JsonObject(original.getResource(marker, EtagHeader.ANY, false));
                         assertFalse(committed.getJsonObject("fileMetadata").containsKey("a.txt"));
                         assertTrue(committed.getJsonObject("fileMetadata").containsKey("keep.txt"));
                         throw new RedisException("source marker applied but acknowledgement lost");
@@ -785,50 +705,6 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
         Field field = Proxy.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(dial.getProxy(), value);
-    }
-
-    private Map<String, byte[]> captureReplicaFields(ResourceService resources, String sourceUrl) {
-        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(sourceUrl, encryptionService);
-        try (var ignored = resources.lockResource(descriptor)) {
-            FileMetadata metadata = (FileMetadata) resources.getResourceMetadataLocked(descriptor);
-            Map<String, byte[]> fields = new HashMap<>();
-            fields.put("exists", RedisUtil.BOOLEAN_TRUE_ARRAY);
-            fields.put("synced", RedisUtil.BOOLEAN_TRUE_ARRAY);
-            fields.put("body", resources.getResourceBytesLocked(descriptor, EtagHeader.ANY));
-            fields.put(ResourceService.ETAG_ATTRIBUTE, metadata.getEtag().getBytes(StandardCharsets.UTF_8));
-            fields.put("content_length", Long.toString(metadata.getContentLength()).getBytes(StandardCharsets.UTF_8));
-            fields.put("content_type", metadata.getContentType().getBytes(StandardCharsets.UTF_8));
-            fields.put(ResourceService.RESOURCE_TYPE_ATTRIBUTE, descriptor.getType().name().getBytes(StandardCharsets.UTF_8));
-            fields.put(ResourceService.CREATED_AT_ATTRIBUTE, metadata.getCreatedAt().toString().getBytes(StandardCharsets.UTF_8));
-            fields.put(ResourceService.UPDATED_AT_ATTRIBUTE, metadata.getUpdatedAt().toString().getBytes(StandardCharsets.UTF_8));
-            fields.put("author", metadata.getAuthor().getBytes(StandardCharsets.UTF_8));
-            return fields;
-        }
-    }
-
-    @SneakyThrows
-    private void installReplicaView(ResourceService resources, String sourceUrl, Map<String, byte[]> replicaFields) {
-        Field field = ResourceService.class.getDeclaredField("redis");
-        field.setAccessible(true);
-        RedissonClient original = (RedissonClient) field.get(resources);
-        RedissonClient replica = Mockito.mock(RedissonClient.class, AdditionalAnswers.delegatesTo(original));
-        String key = RedisUtil.redisKey(ResourceDescriptorFactory.fromAnyUrl(sourceUrl, encryptionService), resources.getPrefix());
-        Mockito.doAnswer(invocation -> {
-            Codec codec = invocation.getArgument(1);
-            RMap<String, byte[]> map = Mockito.spy(original.<String, byte[]>getMap(key, codec));
-            Mockito.doAnswer(read -> {
-                Set<String> requested = read.getArgument(0);
-                Map<String, byte[]> fields = new HashMap<>();
-                requested.forEach(name -> {
-                    if (replicaFields.containsKey(name)) {
-                        fields.put(name, replicaFields.get(name));
-                    }
-                });
-                return fields;
-            }).when(map).getAll(Mockito.anySet());
-            return map;
-        }).when(replica).getMap(Mockito.eq(key), Mockito.any(Codec.class));
-        field.set(resources, replica);
     }
 
     @SneakyThrows

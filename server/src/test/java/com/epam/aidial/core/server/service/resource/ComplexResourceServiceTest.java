@@ -9,7 +9,6 @@ import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceEvent;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
-import com.epam.aidial.core.storage.data.UserMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -688,7 +687,7 @@ class ComplexResourceServiceTest {
         ResourceDescriptor resource = skill("missing-version-blob");
         putSkill(resource, EtagHeader.ANY);
         putFile(resource, "a.txt", "a");
-        Mockito.doReturn(null).when(resourceService).getResourceMetadataLocked(Mockito.argThat(file -> file != null && "a.txt".equals(file.getName())));
+        Mockito.doReturn(null).when(resourceService).getResourceMetadata(Mockito.argThat(file -> file != null && "a.txt".equals(file.getName())));
         assertStatus(HttpStatus.BAD_REQUEST, () -> complexResourceService.copyFile(resource, handler, "a.txt", "b.txt", false, false, "user"));
         assertNull(fileMetadata(resource, "b.txt"));
     }
@@ -816,8 +815,8 @@ class ComplexResourceServiceTest {
                 Mockito.eq(ResourceEvent.Action.DELETE), Mockito.anyLong(), Mockito.isNull());
         Mockito.verify(resourceService).publishLogicalEvent(Mockito.argThat(file -> file.getUrl().equals(resource.getUrl() + "/files/renamed.txt")),
                 Mockito.eq(ResourceEvent.Action.CREATE), Mockito.anyLong(), Mockito.eq(original.getEtag()));
-        Mockito.verify(resourceService, Mockito.never()).getResourceBytesLocked(
-                Mockito.argThat(file -> !ComplexResourceService.MARKER_NAME.equals(file.getName())), Mockito.any());
+        Mockito.verify(resourceService, Mockito.never()).getResourceBytes(
+                Mockito.argThat(file -> !ComplexResourceService.MARKER_NAME.equals(file.getName())));
     }
 
     @Test
@@ -880,7 +879,7 @@ class ComplexResourceServiceTest {
             Mockito.verify(resourceService, Mockito.never()).lockResource(source);
             Mockito.verify(resourceService, Mockito.never()).lockResource(ComplexResourceService.markerDescriptor(resource));
             Mockito.verify(resourceService).copyResourceLocked(Mockito.eq(source), Mockito.any(), Mockito.any(), Mockito.eq(true));
-            Mockito.verify(resourceService, Mockito.never()).getResourceBytesLocked(Mockito.eq(source), Mockito.any());
+            Mockito.verify(resourceService, Mockito.never()).getResourceBytes(Mockito.eq(source));
         }
     }
 
@@ -966,7 +965,7 @@ class ComplexResourceServiceTest {
             Mockito.clearInvocations(resourceService);
             assertStatus(HttpStatus.BAD_REQUEST,
                     () -> complexResourceService.importFileLocked(resource, handler, "SKILL.md", source, invalid, true, "user2"));
-            Mockito.verify(resourceService).getResourceBytesLocked(source, EtagHeader.ANY);
+            Mockito.verify(resourceService).getResourceBytes(source);
             Mockito.verify(resourceService, Mockito.never()).copyResourceLocked(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
             Mockito.verify(resourceService, Mockito.never()).lockResource(source);
         }
@@ -980,7 +979,7 @@ class ComplexResourceServiceTest {
                     source, valid, true, "user2");
             assertEquals(valid.getEtag(), imported.metadata().getEtag());
             assertEquals("text/custom", imported.metadata().getContentType());
-            Mockito.verify(resourceService).getResourceBytesLocked(source, EtagHeader.ANY);
+            Mockito.verify(resourceService).getResourceBytes(source);
             Mockito.verify(resourceService, Mockito.never()).lockResource(source);
             Mockito.verify(resourceService, Mockito.never()).lockResource(ComplexResourceService.markerDescriptor(resource));
         }
@@ -1015,14 +1014,8 @@ class ComplexResourceServiceTest {
             assertNotNull(fileMetadata(resource, "a.txt"));
             Mockito.verify(resourceService, Mockito.never()).copyFolder(Mockito.any(), Mockito.any(), Mockito.anyBoolean());
             Mockito.verify(resourceService, Mockito.never()).copyResource(Mockito.eq(ghost), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
-            Mockito.verify(resourceService, Mockito.never()).copyResourceLocked(Mockito.eq(ghost), Mockito.any(), Mockito.any(), Mockito.anyBoolean());
-            if (legacy) {
-                Mockito.verify(resourceService).copyResource(Mockito.eq(versionFile(resource, before.getCurrentVersion(), "SKILL.md")),
-                        Mockito.any(), Mockito.isNull(), Mockito.eq(false));
-            } else {
-                Mockito.verify(resourceService).copyResourceLocked(Mockito.eq(versionFile(resource, before.getCurrentVersion(), "SKILL.md")),
-                        Mockito.any(), Mockito.isNull(), Mockito.eq(false));
-            }
+            Mockito.verify(resourceService).copyResource(Mockito.eq(versionFile(resource, before.getCurrentVersion(), "SKILL.md")),
+                    Mockito.any(), Mockito.isNull(), Mockito.eq(false));
         }
     }
 
@@ -1032,7 +1025,7 @@ class ComplexResourceServiceTest {
         putSkill(resource, EtagHeader.ANY);
         FolderResourceMarker before = complexResourceService.getMarker(resource);
         ResourceDescriptor expected = versionFile(resource, before.getCurrentVersion(), "SKILL.md");
-        Mockito.doReturn(false).when(resourceService).copyResourceLocked(Mockito.eq(expected), Mockito.any(), Mockito.isNull(), Mockito.eq(false));
+        Mockito.doReturn(false).when(resourceService).copyResource(Mockito.eq(expected), Mockito.any(), Mockito.isNull(), Mockito.eq(false));
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> putFile(resource, "a.txt", "a"));
         assertEquals("Can't copy resource file: " + resource.getUrl() + "/files/SKILL.md", failure.getMessage());
         assertEquals(before.getCurrentVersion(), complexResourceService.getMarker(resource).getCurrentVersion());
@@ -1190,12 +1183,11 @@ class ComplexResourceServiceTest {
     }
 
     @Test
-    void testAppliedMarkerWriteWithLostAcknowledgementRetainsCommittedVersion() throws IOException {
+    void testAppliedMarkerWriteWithLostAcknowledgementRetainsCommittedVersion() {
         ResourceDescriptor resource = skill("lost-marker-ack");
         putSkill(resource, EtagHeader.ANY);
         putFile(resource, "other.txt", "other");
-        FolderResourceMarker beforeMarker = complexResourceService.getMarker(resource);
-        String before = beforeMarker.getCurrentVersion();
+        String before = complexResourceService.getMarker(resource).getCurrentVersion();
         Mockito.doAnswer(invocation -> {
             invocation.callRealMethod();
             throw new IllegalStateException("lost marker acknowledgement");
@@ -1206,11 +1198,6 @@ class ComplexResourceServiceTest {
         assertNotEquals(before, committed.getCurrentVersion());
         assertEquals(Set.of("SKILL.md", "other.txt", "new.txt"), committed.getFileMetadata().keySet());
         assertNotNull(fileMetadata(resource, "SKILL.md"));
-        assertNotNull(fileMetadata(resource, "other.txt"));
-        assertNotNull(fileMetadata(resource, "new.txt"));
-        Mockito.doReturn(new ObjectMapper().writeValueAsString(beforeMarker)).when(resourceService)
-                .getResource(ComplexResourceService.markerDescriptor(resource), EtagHeader.ANY, false);
-        assertTrue(complexResourceService.gcObsoleteVersions(resource, 0));
         assertNotNull(fileMetadata(resource, "other.txt"));
         assertNotNull(fileMetadata(resource, "new.txt"));
     }
@@ -1231,41 +1218,11 @@ class ComplexResourceServiceTest {
         ArgumentCaptor<ResourceDescriptor> uploaded = ArgumentCaptor.forClass(ResourceDescriptor.class);
         Mockito.verify(resourceService).putFile(uploaded.capture(), Mockito.any(byte[].class), Mockito.any(),
                 Mockito.eq("application/x-custom"), Mockito.eq("writer"));
-        assertNotNull(resourceService.getResourceMetadataLocked(uploaded.getValue()));
+        assertNotNull(resourceService.getResourceMetadata(uploaded.getValue()));
         assertTrue(complexResourceService.gcObsoleteVersions(resource, 0));
-        assertNull(resourceService.getResourceMetadataLocked(uploaded.getValue()));
+        assertNull(resourceService.getResourceMetadata(uploaded.getValue()));
         assertNotNull(fileMetadata(resource, "SKILL.md"));
         assertNotNull(fileMetadata(resource, "other.txt"));
-    }
-
-    @Test
-    void testLockedReadsUseMasterSnapshotAndUnlockedReadsUseCache() throws IOException {
-        ResourceDescriptor resource = skill("master-snapshot");
-        putSkill(resource, EtagHeader.ANY);
-        FileMetadata stale = putFile(resource, "a.txt", "old");
-        FolderResourceMarker oldMarker = complexResourceService.getMarker(resource);
-        FileMetadata latest = putFile(resource, "a.txt", "latest");
-        FolderResourceMarker latestMarker = complexResourceService.getMarker(resource);
-        ResourceDescriptor marker = ComplexResourceService.markerDescriptor(resource);
-        ResourceDescriptor physical = versionFile(resource, latestMarker.getCurrentVersion(), "a.txt");
-        Mockito.doReturn(new ObjectMapper().writeValueAsString(oldMarker)).when(resourceService).getResource(marker, EtagHeader.ANY, false);
-        Mockito.clearInvocations(resourceService);
-        assertStatus(HttpStatus.PRECONDITION_FAILED, () -> complexResourceService.putFile(resource, handler, "a.txt", new byte[]{3},
-                EtagHeader.fromHeader(stale.getEtag(), null, "PUT"), "text/plain", "user2"));
-        try (ResourceService.ResourceStream stream = complexResourceService.getFileStream(resource, "a.txt",
-                EtagHeader.fromHeader(latest.getEtag(), null, "GET")).stream()) {
-            assertEquals(latest.getEtag(), stream.etag());
-            assertEquals("latest", new String(stream.inputStream().readAllBytes(), StandardCharsets.UTF_8));
-        }
-        assertEquals(latest.getEtag(), fileMetadata(resource, "a.txt").getEtag());
-        try (LockService.Lock ignore = resourceService.lockResource(marker)) {
-            ComplexResourceService.LockedFileSnapshot snapshot = complexResourceService.getFileSnapshotLocked(resource, "a.txt");
-            assertEquals(latest.getEtag(), snapshot.metadata().getEtag());
-            assertEquals(latestMarker.getEtag(), snapshot.metadata().getResource().etag());
-        }
-        Mockito.verify(resourceService, Mockito.never()).getResource(marker, EtagHeader.ANY, false);
-        Mockito.verify(resourceService, Mockito.atLeastOnce()).getResourceLocked(marker, EtagHeader.ANY);
-        Mockito.verify(resourceService, Mockito.atLeastOnce()).getResourceMetadataLocked(physical);
     }
 
     @Test
@@ -1284,26 +1241,7 @@ class ComplexResourceServiceTest {
         }
         assertEquals(before, complexResourceService.getMarker(resource).getCurrentVersion());
         assertNull(fileMetadata(resource, "a.txt"));
-        assertEquals(101, resourceService.getResourceMetadataLocked(source) instanceof FileMetadata file ? file.getContentLength() : -1);
-        assertNotNull(fileMetadata(resource, "SKILL.md"));
-    }
-
-    @Test
-    void testCopiedManifestValidationUsesMasterBytes() {
-        ResourceDescriptor resource = skill("master-manifest");
-        putSkill(resource, EtagHeader.ANY);
-        ResourceDescriptor source = new ResourceDescriptor(ResourceTypes.FILE, "source-manifest.txt", List.of(), "public", "public/", false);
-        FileMetadata stale = resourceService.putFile(source, MANIFEST.getBytes(StandardCharsets.UTF_8), EtagHeader.ANY, "text/plain", "user1");
-        resourceService.putFile(source, "invalid".getBytes(StandardCharsets.UTF_8), EtagHeader.ANY, "text/plain", "user1");
-        Mockito.doReturn(stale).when(resourceService).getResourceMetadata(source);
-        String before = complexResourceService.getMarker(resource).getCurrentVersion();
-        try (LockService.Lock sourceLock = resourceService.lockResource(source);
-                LockService.Lock markerLock = resourceService.lockResource(ComplexResourceService.markerDescriptor(resource))) {
-            assertStatus(HttpStatus.BAD_REQUEST,
-                    () -> complexResourceService.importFileLocked(resource, handler, "SKILL.md", source, stale, true, "user2"));
-        }
-        assertEquals(before, complexResourceService.getMarker(resource).getCurrentVersion());
-        Mockito.verify(resourceService).getResourceBytesLocked(source, EtagHeader.ANY);
+        assertEquals(101, resourceService.getResourceMetadata(source) instanceof FileMetadata file ? file.getContentLength() : -1);
         assertNotNull(fileMetadata(resource, "SKILL.md"));
     }
 

@@ -101,7 +101,7 @@ public class FileOperationService {
             // committed destination in place, and the client retries with overwrite=true.
             if (source.isComplexFile()) {
                 complexResourceService.deleteFileLocked(source.resource(), ComplexResourceService.handler(source.resource().getType()), source.filePath(), author);
-            } else if (!resourceService.deleteResourceLocked(source.descriptor(), EtagHeader.ANY)) {
+            } else if (!resourceService.deleteResource(source.descriptor(), EtagHeader.ANY, false)) {
                 throw new IllegalStateException("Source file could not be deleted: " + source.descriptor().getUrl());
             }
             // As when a plain file is deleted: a complex file has no per-file grant to relocate them to.
@@ -125,7 +125,7 @@ public class FileOperationService {
     }
 
     private ComplexResourceService.LockedFileSnapshot plainSnapshot(FileTarget source) {
-        FileMetadata metadata = (FileMetadata) resourceService.getResourceMetadataLocked(source.descriptor());
+        FileMetadata metadata = (FileMetadata) resourceService.getResourceMetadata(source.descriptor());
         return metadata == null ? null : new ComplexResourceService.LockedFileSnapshot(source.descriptor(), metadata);
     }
 
