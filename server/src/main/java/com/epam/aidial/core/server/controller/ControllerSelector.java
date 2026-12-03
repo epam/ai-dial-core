@@ -268,6 +268,10 @@ public class ControllerSelector {
             LimitController controller = new LimitController(proxy, context);
             return controller::getUserUsage;
         });
+        get(RouteTemplate.USER_BUDGETS, (proxy, context, pathMatcher) -> {
+            LimitController controller = new LimitController(proxy, context);
+            return controller::getUserBudgets;
+        });
         get(RouteTemplate.USER_DEFAULT_BUDGET, (proxy, context, pathMatcher) -> {
             DefaultBudgetController controller = new DefaultBudgetController(proxy, context);
             return controller::getDefault;

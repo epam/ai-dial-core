@@ -144,10 +144,61 @@ class BudgetDisplayNameApiTest extends ResourceBaseTest {
         }
     }
 
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testAssignmentNameWinsOverPolicyName() {
+        putPolicy("engineering", policy("Engineering Pro"));
+        assign("engineering", "grant", "Alice's budget");
+
+        verify(admin(HttpMethod.POST, "/v1/ops/config/reload", null), 200);
+        assertEquals("Alice's budget", adminGet("/v1/policy_assignments/platform/projA/grant").get("displayName").asText());
+        for (String path : STATS_PATHS) {
+            assertEquals("Alice's budget", budgets(path).get(0).get("displayName").asText());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " \t "})
+    @DialConfigLocation(CONFIG)
+    void testBlankAssignmentNameFallsBackToPolicyName(String assignmentName) {
+        putPolicy("engineering", policy("Engineering Pro"));
+        assign("engineering", "grant", assignmentName);
+
+        for (String path : STATS_PATHS) {
+            assertEquals("Engineering Pro", budgets(path).get(0).get("displayName").asText());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testAssignmentNameMustBeText() {
+        putPolicy("engineering", policy("Engineering Pro"));
+
+        verify(admin(HttpMethod.PUT, "/v1/policy_assignments/platform/projA/grant", """
+                { "policy": "engineering", "costObject": "projA", "displayName": 5,
+                  "subject": [{ "source": "title", "function": "EQUAL", "targets": ["Manager"] }] }
+                """), 400);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testAssignmentNameInManifest() {
+        putPolicy("engineering", policy("Engineering Pro"));
+        String body = """
+                { "manifests": [{ "kind": "PolicyAssignment", "name": "policy_assignments/platform/projA/grant",
+                  "spec": { "policy": "engineering", "costObject": "projA", "displayName": "Alice's budget",
+                            "subject": [{ "source": "title", "function": "EQUAL", "targets": ["Manager"] }] } }] }
+                """;
+
+        verify(admin(HttpMethod.POST, "/v1/admin/validate", body), 200);
+        verify(admin(HttpMethod.POST, "/v1/admin/apply", body), 200);
+        assertEquals("Alice's budget", budgets(STATS_PATHS.get(0)).get(0).get("displayName").asText());
+    }
+
     private void assertFallbackName() {
         for (String path : STATS_PATHS) {
             JsonNode budget = budgets(path).get(0);
-            assertEquals("projA/engineering", budget.get("displayName").asText());
+            assertEquals("projA/grant", budget.get("displayName").asText());
             assertEquals("projA/engineering", budget.get("policy").asText());
         }
     }
@@ -165,10 +216,19 @@ class BudgetDisplayNameApiTest extends ResourceBaseTest {
     }
 
     private void assign(String policy, String id) {
-        verify(admin(HttpMethod.PUT, "/v1/policy_assignments/platform/projA/" + id, """
-                { "policy": "%s", "costObject": "projA",
+        assign(policy, id, null);
+    }
+
+    private void assign(String policy, String id, String displayName) {
+        ObjectNode assignment = (ObjectNode) json("""
+                { "costObject": "projA",
                   "subject": [{ "source": "title", "function": "EQUAL", "targets": ["Manager"] }] }
-                """.formatted(policy)), 200);
+                """);
+        assignment.put("policy", policy);
+        if (displayName != null) {
+            assignment.put("displayName", displayName);
+        }
+        verify(admin(HttpMethod.PUT, "/v1/policy_assignments/platform/projA/" + id, assignment.toString()), 200);
     }
 
     private Response admin(HttpMethod method, String path, String body) {

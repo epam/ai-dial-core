@@ -122,7 +122,8 @@ public class McpProxyController implements Controller {
                 throw new HttpException(HttpStatus.FORBIDDEN, "Only admin is allowed to view all tools");
             }
             BudgetHeaders.verifyRootCall(context);
-            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId);
+            // a delegated link does not cover the MCP endpoint: it keeps checking the caller's own rights
+            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId, false);
             consentService.verifyUserConsent(context, deployment);
             validateDeployment(deployment);
             return deployment;

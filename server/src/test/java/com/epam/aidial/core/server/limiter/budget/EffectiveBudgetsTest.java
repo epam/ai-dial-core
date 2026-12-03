@@ -680,4 +680,52 @@ class EffectiveBudgetsTest {
         assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, BudgetCaller.ofClaims(user("alice")), List.of("m"), NOW).isEmpty());
         assertEquals(List.of("projA/host", "projA/other"), ids(EffectiveBudgets.resolve(index, COST_OBJECT, user("alice"), List.of("m"), NOW)).stream().sorted().toList());
     }
+
+    @Test
+    void testListedCapsIgnoreTheCallsChain() {
+        Map<String, Policy> policies = Map.of(
+                "projA/opus", capPolicy(PolicyObjectSet.of(List.of("claude-opus-vertex")), anyone(), COST_OBJECT),
+                "company", capPolicy(PolicyObjectSet.all(), anyone(), null),
+                "projB/other", capPolicy(PolicyObjectSet.all(), anyone(), "projB"));
+        CostObjectIndex index = CostObjectIndex.build(policies, Map.of(), Map.of());
+        BudgetCaller alice = BudgetCaller.ofClaims(user("alice"));
+
+        assertEquals(List.of("company", "projA/opus"), EffectiveBudgets.listStandaloneCaps(index, COST_OBJECT, alice, NOW).stream()
+                .map(BudgetInstance::id).toList());
+        // the same caps count no call that the chain does not cover
+        assertTrue(EffectiveBudgets.resolveStandaloneCaps(index, COST_OBJECT, alice, List.of("m"), NOW).stream()
+                .noneMatch(cap -> cap.cap().id().equals("projA/opus")));
+    }
+
+    @Test
+    void testListedCapsSkipOtherSubjectsAndExpired() {
+        Map<String, Policy> policies = Map.of("cap", capPolicy(PolicyObjectSet.all(), null, null));
+        Map<String, PolicyAssignment> assignments = Map.of(
+                "projA/for-bob", assignment("cap", null, equal("sub", "bob")),
+                "projA/expired", assignment("cap", "2026-11-03T09:00:00Z", anyone()),
+                "projA/for-alice", assignment("cap", null, equal("sub", "alice")));
+        assignments.values().forEach(assignment -> assignment.setCostObject(COST_OBJECT));
+
+        List<BudgetInstance> caps = EffectiveBudgets.listStandaloneCaps(CostObjectIndex.build(policies, assignments, Map.of()), COST_OBJECT,
+                BudgetCaller.ofClaims(user("alice")), NOW);
+
+        assertEquals(List.of("projA/for-alice"), caps.stream().map(BudgetInstance::id).toList());
+    }
+
+    @Test
+    void testListedAttachedCapsBelongToTheirHost() {
+        Map<String, Policy> policies = Map.of("pool", policy(10, PolicyObjectSet.all()),
+                "opus", capPolicy(PolicyObjectSet.of(List.of("opus")), null, null));
+        PolicyAssignment attached = assignment("opus", null, anyone());
+        attached.setAttachedTo("projA/host");
+        Map<String, PolicyAssignment> assignments = Map.of("projA/host", assignment("pool", null, anyone()),
+                "projA/other", assignment("pool", null, anyone()), "projA/opus-cap", attached);
+        CostObjectIndex index = CostObjectIndex.build(policies, assignments, Map.of());
+        BudgetInstance host = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/host")).findFirst().orElseThrow();
+        BudgetInstance other = index.getInstances(COST_OBJECT).stream().filter(instance -> instance.id().equals("projA/other")).findFirst().orElseThrow();
+        BudgetCaller alice = BudgetCaller.ofClaims(user("alice"));
+
+        assertEquals(List.of("projA/opus-cap"), EffectiveBudgets.listAttachedCaps(index, host, alice, NOW).stream().map(BudgetInstance::id).toList());
+        assertTrue(EffectiveBudgets.listAttachedCaps(index, other, alice, NOW).isEmpty());
+    }
 }

@@ -652,4 +652,64 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
             assertEquals(200, writeStatus.get(), "the published application's key must carry the approved grant");
         }
     }
+
+    private static final String LINK = """
+            {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}""";
+
+    private static final String POLICIES = """
+            {"kind": "dial.resourceLink", "link_id": "l0", "target": {"url": "files/public/policies/"}, "access": ["read"]}""";
+
+    private void putPlatformApp(String name, String... entries) {
+        verify(send(HttpMethod.PUT, "/v1/applications/platform/" + name, null, """
+                {"endpoint": "http://application1/v1/completions", "display_name": "Linked App", "resource_dependencies": [%s]}
+                """.formatted(String.join(", ", entries)), "authorization", "admin"), 200);
+    }
+
+    private static final String POLICIES_REVIEWED = "{\"resources\": [{\"url\": \"files/public/policies/\", \"access\": [\"READ\"]}]}";
+
+    @Test
+    void approvalNamesOnlyTheRequests() {
+        putPlatformApp("linked-plt", POLICIES, LINK);
+
+        verify(send(HttpMethod.POST, "/v1/admin-consent/linked-plt", null, """
+                {"resources": [{"url": "files/public/policies/", "access": ["READ"]},
+                               {"url": "models/platform/hidden-model", "access": ["READ"]}]}""", "authorization", "admin"), 409);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/linked-plt", null, POLICIES_REVIEWED, "authorization", "admin"), 200);
+        Response status = send(HttpMethod.GET, "/v1/admin-consent/linked-plt", null, "", "authorization", "admin");
+        assertEquals(true, new JsonObject(status.body()).getBoolean("consented"), status.body());
+    }
+
+    @Test
+    void applicationWithLinksOnlyNeedsNoApproval() {
+        putPlatformApp("linked-plt", LINK);
+
+        verify(send(HttpMethod.POST, "/v1/admin-consent/linked-plt", null, "{\"resources\": []}", "authorization", "admin"), 400);
+    }
+
+    @Test
+    void approvalWithdrawnWhenOnlyLinksAreLeft() {
+        putPlatformApp("linked-plt", POLICIES, LINK);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/linked-plt", null, POLICIES_REVIEWED, "authorization", "admin"), 200);
+
+        putPlatformApp("linked-plt", LINK);
+        Response afterLinkOnly = send(HttpMethod.GET, "/v1/admin-consent/linked-plt", null, "", "authorization", "admin");
+        assertEquals("{\"consented\":false}", afterLinkOnly.body());
+
+        putPlatformApp("linked-plt", POLICIES, LINK);
+        Response afterBoth = send(HttpMethod.GET, "/v1/admin-consent/linked-plt", null, "", "authorization", "admin");
+        assertEquals("{\"consented\":false}", afterBoth.body());
+    }
+
+    @Test
+    void userConsentDocumentLeavesTheLinksOut() {
+        putPlatformApp("linked-plt", """
+                {"kind": "dial.resourceLink", "link_id": "l0", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}""", LINK);
+        putPlatformApp("links-only-plt", LINK);
+
+        Response document = send(HttpMethod.GET, "/v1/consent/linked-plt", null, "", "authorization", "user");
+        verify(document, 200);
+        assertTrue(document.body().contains("skills/{current-user}/"), document.body());
+        assertFalse(document.body().contains("hidden-model"), document.body());
+        verify(send(HttpMethod.GET, "/v1/consent/links-only-plt", null, "", "authorization", "user"), 200, "{\"accepted\":true}");
+    }
 }
