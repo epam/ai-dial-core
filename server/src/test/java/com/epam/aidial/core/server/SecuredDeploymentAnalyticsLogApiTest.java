@@ -53,6 +53,18 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testMessagesErrorBeforeSecuredModelIsServed() {
+        // sm has no anthropicMessages endpoint: the pass fails after finding sm and before it serves it
+        verify(send(HttpMethod.POST, "/anthropic/v1/messages", null,
+                "{\"model\":\"sm\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "content-type", "application/json", "api-key", "proxyKey1"), 503);
+        awaitCondition(() -> !analyticsRows.isEmpty());
+        AnalyticsLogContext row = List.copyOf(analyticsRows).getFirst();
+        assertTrue(analyticsStore.isSecured(row));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testStreamedCallToSecuredModel() {
         try (TestWebServer server = upstream()) {
             server.map(HttpMethod.POST, "/openai/deployments/sm/chat/completions", 200, CHAT_STREAM, "Content-Type", "text/event-stream");
