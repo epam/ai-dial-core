@@ -97,7 +97,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
             // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
-            context.getProxyApiKeyData().setAnalyticsSecured(context.isAnalyticsSecured());
+            proxyApiKeyData.setAnalyticsSecured(context.isAnalyticsSecured());
             // an in-process call's pass has its tree instead of a body until the chain below serialises it
             Future<Buffer> body = context.getRequestBody() == null && context.getCallTree() == null
                     ? context.getRequest().body()
