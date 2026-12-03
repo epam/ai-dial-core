@@ -91,28 +91,43 @@ libraries find their own services (HTTP clients, Jackson modules, Kotlin reflect
 **Rejected: decide ownership by the service interface's package** - the shared `PluginProvider` and Jackson `Module`
 interfaces have plugin-private implementations.
 
-### D3. Core-to-plugin calls run under the plugin's loader through decorators made by the registry
+### D3. Plugin code runs on Vert.x contexts whose class loader is the plugin's
 
 The registry creates each directory's providers and reads what they declare (`id()`, `description()`, `targets()`,
 `settingsSchema()`) with the directory's loader as the TCCL. Core's own checks of what it read, the settings
 schema compile included, run under Core's TCCL: the schema library finds the bundled draft-07 meta-schema through it.
-After the startup checks, it wraps each directory provider in a decorator holding that loader. The decorator forwards
-every method of `PluginProvider` that Core calls, default ones included: one it left to the interface's default would
-hide what the provider declares. The deprecated `type()` is not forwarded; Core reads it only through `id()`.
-Each call sets the TCCL to that loader and restores the previous one in `finally`, nested calls included. Whatever
-the provider hands back is wrapped in turn: the plugin from `create`, the response its `handle` future completes
-with, and that response's body stream. `PluginManager`, `ConfigPostProcessor` and the embedded proxy classes call
-these objects as before and know nothing about loaders. Providers on Core's classpath are not wrapped. A `null`
-plugin, future, response or body stays `null`, so the existing error answers still apply.
+After the startup checks, it wraps each directory provider in a decorator. The decorator forwards every method of
+`PluginProvider` that Core calls, default ones included: one it left to the interface's default would hide what the
+provider declares. The deprecated `type()` is not forwarded; Core reads it only through `id()`. Providers on Core's
+classpath are not wrapped. A `null` plugin, future, response or body stays `null`, so the existing error answers
+still apply.
 
-The TCCL is restored when the call returns, not when its future completes: Vert.x event-loop threads serve other
-requests between callbacks. Plugins that need the TCCL in asynchronous work set it themselves. Core code that runs
-synchronously inside such a call, `HostDelegate.call` or a Core handler that a plugin's `resume` or `handler` calls
-at once, runs under the plugin's TCCL too; none of it looks anything up through the TCCL.
+A Vert.x context carries a class loader, which Vert.x sets as the TCCL whenever it runs something on the context: a
+callback, a timer, an `executeBlocking` task, a future's listener. So the decorator runs plugin code on contexts of
+the plugin's own, created with the directory's loader, one base context per event loop (`PluginContexts`):
 
+- `create` runs on the plugin's base context of the current event loop: the timers and clients the plugin sets up
+  there keep a context that holds no request, rather than the duplicated context of the request that came first.
+- For each attempt, the embedded request calls `handle` on a duplicate of the plugin's base context on the request's
+  event loop, the call context, holding a copy of the request context's local data: the `ProxyContext` the log layout
+  reads, the OpenTelemetry context, and whatever else Core and Vert.x keep there. Core's calls into the response and
+  its body stream run on that context too, and the host completes its answers and `cancelled()` there.
+- What a provider declares, `validate` and `close` have no context to run on and set the TCCL alone.
+
+Everything the plugin schedules from its code then gets its loader from Vert.x: timers, `runOnContext`,
+`executeBlocking`, the event bus, its own Vert.x clients and the host's futures, with no wrapper per object; threads it
+creates inherit it. Core's side goes the other way: the embedded request takes the plugin's answer, and Core's
+handlers on the plugin's body run, with the request's context current, and each call's child pass runs on a duplicate
+of the request's context. Both contexts share the request's event loop, so Core and the plugin still take turns on
+one thread.
+
+**Rejected: set the TCCL in a decorator around each call, and wrap each object a callback can reach** - the host's
+futures and answer bodies need wrappers of their own, and the plugin's own Vert.x callbacks (timers,
+`executeBlocking`, its clients) and the threads it starts stay under Core's loader.
+**Rejected: hand the plugin a decorated `Vertx`** - about 90 methods, and the objects it returns (clients, futures,
+streams) would need decorating in turn; Vert.x itself casts a `Vertx` it is given to `VertxInternal`.
 **Rejected: set the TCCL at each call site in Core** - five classes would carry the loader alongside the plugin, and
 a new call site could forget it.
-**Rejected: keep the plugin's TCCL until the future completes** - the thread runs unrelated work in between.
 
 ### D4. Bundled shared classes are ignored with one bounded warning
 
@@ -138,7 +153,7 @@ to fix. Plugins bundle `kotlin-stdlib` and `kotlin-reflect` together.
 | Core's private classes | Visible to plugins, Core's copy wins | Invisible; the plugin's copy is used | plugin-registry: Plugin directories loaded apart |
 | Shared packages | Core's copy wins, a missing one loads from the plugin | Core's copy always, never the plugin's | same |
 | Plugin service lookup | Directory's and Core's descriptors | Directory's only | same |
-| TCCL in plugin calls | Core's | The plugin's loader, restored on return | design D3 |
+| TCCL in plugin code | Core's | The plugin's loader, set by Vert.x on every dispatch on the plugin's own contexts, the plugin's own async work included | design D3 |
 | Bundled shared classes | Silently shadowed | Ignored, one warning per directory | design D4 |
 | `kotlin-reflect` in Core | Added beside `kotlin-stdlib` | Not added | design D5 |
 | Manifest `Class-Path` jars | Loaded, e.g. `<plugin>/lib/*.jar` | Ignored; only jars directly in the directory | design D1 |
@@ -151,7 +166,7 @@ to fix. Plugins bundle `kotlin-stdlib` and `kotlin-reflect` together.
 | --- | --- | --- | --- |
 | Core passes, body copies and parses | Existing embedded-plugin flow | Unchanged | `Embedded*ApiTest` unchanged |
 | Redis / blob round trips | Existing | Unchanged | No storage call in loader or decorator code |
-| TCCL per call into plugin code | None | Read, set and restore one thread field per call; one wrapper object per plugin, response and body | `ScopedPluginsTest`; no timing measured |
+| Plugin contexts | None | One duplicated context per attempt holding a copy of the request's local data (a few entries); a context switch (two thread fields) per call into plugin code and per Core callback from it; one wrapper object per plugin, response and body; one base context per plugin directory per event loop, created once | `ScopedPluginsTest`, `PluginContextApiTest`; no timing measured |
 | Class resolution | Parent first | Prefix check per class load, at class-loading time only | `PluginClassLoaderTest` |
 
 Startup also reads the entry names of every jar in an enabled plugin directory once.
@@ -163,7 +178,14 @@ Startup also reads the entry names of every jar in an enabled plugin directory o
   directly. Closing that gap needs the rejected separate Shared loader.
 - **Plugins get no tracer through `GlobalOpenTelemetry`.** Core does not register its SDK globally, as today.
   Trace context does cross the boundary (one copy of `io.opentelemetry.context`).
-- **Asynchronous plugin work loses the TCCL.** Plugin authors own it; the docs say so.
+- **Threads made outside plugin code lose the TCCL.** Shared pools (`ForkJoinPool.commonPool`) and global threads of
+  shared libraries (Netty's `GlobalEventExecutor`) run under the loader they started with. Plugin authors own it; the
+  docs say so.
+- **Request locals are copied into the call context, not shared.** What Core puts in the request's context after the
+  call starts does not reach the plugin, and what the plugin puts in its own stays there, as for a host call's child
+  pass today.
+- **The plugin contexts use Vert.x internals** (`VertxInternal.createEventLoopContext`, `ContextInternal`
+  dispatch), as the embedded proxy classes already do; a Vert.x upgrade needs `PluginContextApiTest` to pass.
 - **A shared tree is wider than the part that crosses the API.** `io.netty.` takes every Netty module, including ones
   Core does not ship (MQTT, STOMP, io_uring transport) and `io.netty.internal.tcnative`; `io.opentelemetry.api.`
   takes the alpha `io.opentelemetry.api.incubator`. A plugin cannot bring its own copy of these. Narrowing the list
@@ -196,15 +218,16 @@ On `development`:
 - `server/src/main/java/com/epam/aidial/core/server/config/ConfigPostProcessor.java:validatePlugin`: unchanged caller
   of the wrapped `validate`.
 - `server/src/main/java/com/epam/aidial/core/server/proxy/embedded/EmbeddedProxyRequest.java:send`,
-  `toProxyResponse` and `EmbeddedProxyResponse.java`: unchanged callers of the wrapped plugin, response and body.
+  `toProxyResponse`, `EmbeddedProxyResponse.java` and `VertxHostDelegate.java`: the call context of each attempt,
+  Core's side back on the request's context, and child passes on duplicates of the request's context.
 - `aidial-core-plugin-api/src/main/java/com/epam/aidial/core/plugin/PluginProvider.java`, `Plugin.java`,
   `Response.java`: the interfaces the decorators implement.
 - `plugin-samples/src/main/java/com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.java`: a provider in a
   subpackage of the plugin API; `server/build.gradle` hands its jar to the server tests.
 - `build.gradle`: the `kotlin-stdlib` component metadata rule.
 - New, with no counterpart on `development`: `SharedPackages` (plugin API), `PluginClassLoader`,
-  `SharedClassLoader`, `PluginClassLoaderScope` and `ScopedPlugins` (server `plugin` package).
+  `SharedClassLoader`, `PluginClassLoaderScope`, `PluginContexts` and `ScopedPlugins` (server `plugin` package).
 - Tests: `PluginRegistryTest` (`testSamplePluginJarIsLoaded`, `testCorePrivateClassesAreHiddenFromPluginDirectories`),
   `PluginClassLoaderTest`, `PluginClassLoaderScopeTest`, `ScopedPluginsTest`,
-  `KotlinRuntimeTest`; `config/JarEchoPluginProvider.java:writeJar` writes real class bytes into fixture jars.
+  `KotlinRuntimeTest`, `PluginContextApiTest` (a directory plugin serving a request end to end); `config/JarEchoPluginProvider.java:writeJar` writes real class bytes into fixture jars.
 - Docs: `docs/dynamic-settings/plugins.md` (class loading section), `CLAUDE.md` (plugin API module row).

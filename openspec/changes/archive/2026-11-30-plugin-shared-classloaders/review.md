@@ -16,8 +16,11 @@
 - `META-INF/services` lookups through a plugin's code return only its directory's descriptors.
 - What a provider declares is read under the directory's thread context class loader (TCCL): `id`, `description`,
   `targets` and `settingsSchema`, which together make the provider's metadata.
-- Directory providers are then wrapped in `ScopedPlugins` decorators. Each synchronous call into the provider, its
-  plugin, the response and the body stream runs under the plugin's loader, which is restored on return.
+- Directory providers are then wrapped in `ScopedPlugins` decorators. `create` runs on the plugin's base context of
+  the event loop, `handle` and Core's calls into the answer on a call context of the plugin's holding a copy of the
+  request's locals (`PluginContexts`): Vert.x sets the plugin's loader on every dispatch there, so the plugin's timers,
+  `executeBlocking` tasks, client callbacks and host answers run under it too. Core's side of the answer goes back to
+  the request's context. Checked end to end by `PluginContextApiTest`.
 - The `kotlin-reflect` metadata rule is gone from `build.gradle`. A plugin bundles its own Kotlin.
 - Docs:
   - the class loading section of `docs/dynamic-settings/plugins.md`;

@@ -31,6 +31,11 @@
   `ScopedPluginsTest` (each call under the plugin loader and restored, nested and on exception, restored before the
   future completes, nulls kept, and `id()`, `description()`, `targets()` and `settingsSchema()` forwarded rather than
   left to the interface's defaults).
+- [x] 2.3 `PluginContexts`: plugin code on Vert.x contexts whose class loader is the plugin's (design D3), a copy of
+  the request's locals in each call context, Core's side back on the request's context; the host wrappers removed.
+  Tests: `ScopedPluginsTest` (base context for `create` and its timers, call context on the request's loop with a
+  copy of its locals, Core's calls into the answer on the call context), `PluginContextApiTest` (a directory plugin's
+  code, timers, `executeBlocking`, host answers and body under its loader with the request's locals, end to end).
 - [x] 2.2 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.plugin.*"`; verify both succeed.
 - [x] 2.3 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged.

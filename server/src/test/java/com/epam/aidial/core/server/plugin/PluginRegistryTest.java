@@ -169,8 +169,8 @@ class PluginRegistryTest {
         assertEquals(a.getClass().getName(), b.getClass().getName());
         assertNotSame(a.getClass(), b.getClass());
         // Directory providers are scoped to their own loader; the classpath's are not wrapped
-        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-a")).loader());
-        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-b")).loader());
+        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-a")).contexts().loader());
+        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-b")).contexts().loader());
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 

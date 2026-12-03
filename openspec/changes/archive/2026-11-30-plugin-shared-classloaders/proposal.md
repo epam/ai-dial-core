@@ -13,8 +13,9 @@ family split across the two loaders can fail at first use. The provider plugin's
   core/databind/annotations, SLF4J and OpenTelemetry API/context. The list is published as `SharedPackages` in the
   plugin API. Every other class comes from the plugin's jars only.
 - A plugin directory's `META-INF/services` lookups return only that directory's descriptors.
-- Core sets the thread context class loader to the plugin's loader for each call into plugin code (provider,
-  plugin, response and body stream methods) and restores the previous loader when that call returns.
+- Core runs plugin code on Vert.x contexts of the plugin's own, whose class loader is the plugin's loader, so the
+  plugin's code and the asynchronous work it schedules on Vert.x run under its loader. A request's call holds a copy
+  of the request's context data, so the plugin's logs and traces stay attributed to the request.
 - A plugin jar's copies of shared classes are ignored, with one bounded startup warning per directory. A shared class
   that Core lacks never falls back to the plugin's copy.
 - Remove #2383's rule that adds `kotlin-reflect` beside Core's `kotlin-stdlib`: plugins bundle their own Kotlin.

@@ -87,7 +87,7 @@ class VertxHostDelegateTest {
         parent = mock(ProxyContext.class);
         when(parent.getProxyApiKeyData()).thenReturn(key);
         when(parent.getTraceFlags()).thenReturn("01");
-        host = new VertxHostDelegate(proxy, parent, pluginContext);
+        host = new VertxHostDelegate(proxy, parent, pluginContext, pluginContext);
     }
 
     // alias-in-process-hop: the target pass of an alias hop writes on the alias's span, unless that span is a plugin's
@@ -110,7 +110,7 @@ class VertxHostDelegateTest {
 
     @Test
     void testAliasHopServesTheCreateRoutesOnly() throws Exception {
-        VertxHostDelegate aliasHop = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext);
+        VertxHostDelegate aliasHop = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext, pluginContext);
 
         assertThrows(ExecutionException.class, () -> await(on(pluginContext,
                 () -> aliasHop.call(new Call("/v1/toolset/search/mcp", MultiMap.caseInsensitiveMultiMap(), body())))));
@@ -185,7 +185,7 @@ class VertxHostDelegateTest {
         decideKey.setPerRequestKey("decide-key");
         decideKey.setTraceId("trace-2");
         decideKey.setSpanId("span-2");
-        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, decideKey);
+        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, pluginContext, decideKey);
 
         call("/openai/v1/chat/completions", body());
 
@@ -197,7 +197,7 @@ class VertxHostDelegateTest {
 
     @Test
     void testRouterHostWithoutKeyIsClosed() throws Exception {
-        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, null);
+        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, pluginContext, null);
 
         Response answer = await(call("/openai/v1/chat/completions", body()));
 

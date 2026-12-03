@@ -67,7 +67,7 @@ Any interface type can be served by a plugin: chat completions, embeddings, the 
 * **Platform deployments only.** A plugin runs platform code, so only the platform config (the config files and the `platform` bucket) can name one. A custom application in any other bucket with a plugin URL in its `baseUrl`, an interface's `base_url` or an inline translator's `baseUrl` is refused with `422`, and is never served by a plugin.
 * **Rollout.** Deploy the DIAL Core image that carries the plugin before writing config that names it: an older DIAL Core does not serve an interface by a plugin. Roll back by writing the HTTP base URL back in place of the plugin URL.
 
-Plugin code runs on DIAL Core's event loop. It must not block, and must answer and stream its body on the thread it was called on.
+Plugin code runs on DIAL Core's event loop, on a Vert.x context of the plugin's own (see [Layout](#layout)). It must not block, and must answer and stream its body on the context it was called on.
 
 ### Calling another deployment
 
@@ -133,7 +133,14 @@ Shared classes come from DIAL Core's own class loader; every other class comes f
 
 Kotlin is plugin-private. A plugin using reflection bundles compatible `kotlin-stdlib` and `kotlin-reflect` together; DIAL Core's own Kotlin is not visible to it.
 
-Service discovery through a plugin loader reads only that directory's `META-INF/services` descriptors. DIAL Core sets the thread context class loader to the plugin's loader when it calls plugin code (provider, plugin, response and body stream methods), and when it runs the plugin's callbacks on what the host answers: the futures of `HostDelegate.call` and `HostDelegate.cancelled`, and the handlers set on the body of an answer to a call. It restores the previous loader when that code returns. Other asynchronous work does not get the plugin's loader: callbacks the plugin schedules on Vert.x itself (timers, `runOnContext`, `executeBlocking`, the event bus, its own HTTP clients), which Vert.x runs under its context's loader, and threads the plugin or its libraries start. Plugin authors must reapply their loader there for context-loader discovery, or configure an explicit loader. This includes Jackson finding a plugin class by name (polymorphic types, `findAndRegisterModules`) in such a callback. Native libraries remain subject to JVM and library-specific loading limitations.
+Service discovery through a plugin loader reads only that directory's `META-INF/services` descriptors. DIAL Core runs plugin code on Vert.x contexts of the plugin's own, whose class loader is the plugin's loader, and Vert.x sets a context's class loader as the thread context class loader whenever it runs something on it:
+
+* `create` runs on the plugin's context of the event loop it is called on. What the plugin sets up there (timers, clients) keeps that context, which belongs to no request.
+* `handle` runs on a fresh context of the plugin's on the request's event loop, holding a copy of the request's context data (its trace, the request the log records name), and DIAL Core's calls into the answer and its body run there too. Complete the answer and emit its body on that context, the one `Vertx.currentContext()` returns in `handle`.
+* So everything the plugin schedules on Vert.x from its code runs under its loader: timers, `runOnContext`, `executeBlocking`, the event bus, its own Vert.x HTTP clients, the futures of `HostDelegate.call` and `HostDelegate.cancelled`, and the handlers set on the body of an answer to a call. So do threads created while plugin code runs, which inherit the loader of the thread that creates them.
+* What a provider declares, `validate` and `close` run under the plugin's loader too.
+
+Threads created outside plugin code do not get the plugin's loader: shared pools such as `ForkJoinPool.commonPool` (`CompletableFuture.*Async` without an executor, parallel streams), and global threads of shared libraries, such as Netty's `GlobalEventExecutor`. Prefer Vert.x for asynchronous work; where a library uses such a pool, reapply the plugin's loader there for context-loader discovery, or configure an explicit loader. This includes Jackson finding a plugin class by name (polymorphic types, `findAndRegisterModules`). For blocking work, use `executeBlocking` with `ordered` set to `false`: the ordered default runs the blocking tasks of every request on an event loop one at a time. Native libraries remain subject to JVM and library-specific loading limitations.
 
 DIAL Core does not start when:
 

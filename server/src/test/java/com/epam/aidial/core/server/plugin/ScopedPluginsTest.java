@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server.plugin;
 
-import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.PluginProvider;
@@ -10,23 +9,25 @@ import com.epam.aidial.core.plugin.Response;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
-import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
+import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -76,16 +77,16 @@ class ScopedPluginsTest {
         PluginProvider delegate = mock(PluginProvider.class);
         assertNull(new ScopedPlugins.ScopedProvider(delegate, origin).create(JsonNodeFactory.instance.objectNode(), null));
         Plugin plugin = mock(Plugin.class);
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, origin).handle(null, null));
+        assertNull(new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null));
         when(plugin.handle(any(), any())).thenReturn(Future.succeededFuture());
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, origin).handle(null, null).result());
+        assertNull(new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null).result());
     }
 
     @Test
     void testExceptionRestoresLoader() {
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(), any())).thenThrow(new NoClassDefFoundError("private dependency"));
-        assertThrows(NoClassDefFoundError.class, () -> new ScopedPlugins.ScopedPlugin(plugin, origin).handle(null, null));
+        assertThrows(NoClassDefFoundError.class, () -> new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null));
         assertSame(previous, Thread.currentThread().getContextClassLoader());
     }
 
@@ -95,7 +96,7 @@ class ScopedPluginsTest {
         Promise<Response> pending = Promise.promise();
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(Request.class), any(HostDelegate.class))).thenAnswer(ignored -> expectOrigin(pending.future()));
-        Future<Response> answer = new ScopedPlugins.ScopedPlugin(plugin, origin).handle(mock(Request.class), mock(HostDelegate.class));
+        Future<Response> answer = new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(mock(Request.class), mock(HostDelegate.class));
         assertFalse(answer.isComplete());
         assertSame(previous, Thread.currentThread().getContextClassLoader());
 
@@ -126,73 +127,101 @@ class ScopedPluginsTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void testHostCallbacksRunUnderPluginLoader() {
-        Promise<Response> coreAnswer = Promise.promise();
-        Promise<Void> coreCancelled = Promise.promise();
-        HostDelegate core = mock(HostDelegate.class);
-        when(core.call(any())).thenReturn(coreAnswer.future());
-        when(core.cancelled()).thenReturn(coreCancelled.future());
-        Response coreResponse = mock(Response.class);
-        ReadStream<Buffer> coreBody = mock(ReadStream.class);
-        when(coreResponse.body()).thenReturn(coreBody);
+    @SneakyThrows
+    void testCreateRunsOnPluginBaseContextAndItsTimersKeepTheLoader() {
+        Vertx vertx = Vertx.vertx();
+        try {
+            PluginProvider delegate = mock(PluginProvider.class);
+            CompletableFuture<ClassLoader> tick = new CompletableFuture<>();
+            List<Object> seen = new CopyOnWriteArrayList<>();
+            when(delegate.create(any(), any())).thenAnswer(invocation -> {
+                seen.add(Thread.currentThread().getContextClassLoader());
+                seen.add(Vertx.currentContext().getLocal("request") == null);
+                vertx.setTimer(1, id -> tick.complete(Thread.currentThread().getContextClassLoader()));
+                return mock(Plugin.class);
+            });
+            PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin);
+            ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+            request.putLocal("request", "r1");
+            CompletableFuture<Object[]> after = new CompletableFuture<>();
+            request.runOnContext(ignored -> {
+                provider.create(JsonNodeFactory.instance.objectNode(), vertx);
+                after.complete(new Object[] {Vertx.currentContext(), Thread.currentThread().getContextClassLoader()});
+            });
 
-        List<ClassLoader> seen = new ArrayList<>();
-        AtomicReference<ReadStream<Buffer>> pluginView = new AtomicReference<>();
-        Plugin plugin = mock(Plugin.class);
-        when(plugin.handle(any(), any())).thenAnswer(invocation -> {
-            HostDelegate host = invocation.getArgument(1);
-            host.cancelled().onComplete(ignored -> seen.add(Thread.currentThread().getContextClassLoader()));
-            return host.call(new Call("/openai/deployments/target/chat/completions", MultiMap.caseInsensitiveMultiMap(), null))
-                    .map(response -> {
-                        seen.add(Thread.currentThread().getContextClassLoader());
-                        ReadStream<Buffer> body = response.body();
-                        body.handler(buffer -> seen.add(Thread.currentThread().getContextClassLoader()));
-                        body.exceptionHandler(error -> seen.add(Thread.currentThread().getContextClassLoader()));
-                        body.endHandler(ignored -> seen.add(Thread.currentThread().getContextClassLoader()));
-                        pluginView.set(body);
-                        return response;
-                    });
-        });
-        new ScopedPlugins.ScopedPlugin(plugin, origin).handle(mock(Request.class), core);
-
-        // Core completes and emits outside any call into the plugin, as its event loop does
-        assertSame(previous, Thread.currentThread().getContextClassLoader());
-        coreAnswer.complete(coreResponse);
-        assertNotNull(pluginView.get());
-        ArgumentCaptor<Handler<Buffer>> data = ArgumentCaptor.forClass(Handler.class);
-        ArgumentCaptor<Handler<Throwable>> failure = ArgumentCaptor.forClass(Handler.class);
-        ArgumentCaptor<Handler<Void>> end = ArgumentCaptor.forClass(Handler.class);
-        verify(coreBody).handler(data.capture());
-        verify(coreBody).exceptionHandler(failure.capture());
-        verify(coreBody).endHandler(end.capture());
-        data.getValue().handle(Buffer.buffer("chunk"));
-        failure.getValue().handle(new RuntimeException("cut"));
-        end.getValue().handle(null);
-        coreCancelled.complete();
-
-        assertEquals(List.of(origin, origin, origin, origin, origin), seen);
-        assertSame(previous, Thread.currentThread().getContextClassLoader());
+            // the timer set up in create ticks on the plugin's base context, under its loader, holding no request
+            assertSame(origin, tick.get(5, TimeUnit.SECONDS));
+            assertEquals(List.of(origin, true), seen);
+            Object[] restored = after.get(5, TimeUnit.SECONDS);
+            assertSame(request, restored[0]);
+            assertSame(request.classLoader(), restored[1]);
+        } finally {
+            vertx.close();
+        }
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    void testHostBodyPassesCoreCallsAndNullHandlersThrough() {
-        Response coreResponse = mock(Response.class);
-        ReadStream<Buffer> coreBody = mock(ReadStream.class);
-        when(coreResponse.statusCode()).thenReturn(200);
-        when(coreResponse.body()).thenReturn(coreBody);
-        Response response = new ScopedPlugins.ScopedHostResponse(coreResponse, origin);
+    void testCallContextIsOnTheRequestLoopWithCopiedLocals() {
+        Vertx vertx = Vertx.vertx();
+        try {
+            Plugin plugin = new ScopedPlugins.ScopedPlugin(mock(Plugin.class), new PluginContexts(origin));
+            ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+            Object otelKey = new Object();
+            request.putLocal(otelKey, "otel");
+            request.putLocal("proxyContext", "pc");
 
-        assertEquals(200, response.statusCode());
-        response.cancel();
-        verify(coreResponse).cancel();
-        ReadStream<Buffer> body = response.body();
-        assertSame(body, body.handler(null).pause().resume().fetch(2));
-        verify(coreBody).handler(null);
-        verify(coreBody).fetch(2);
-        when(coreResponse.body()).thenReturn(null);
-        assertNull(response.body());
+            ContextInternal call = PluginContexts.callContext(plugin, request);
+            assertSame(origin, call.classLoader());
+            assertSame(request.nettyEventLoop(), call.nettyEventLoop());
+            assertEquals("otel", call.getLocal(otelKey));
+            assertEquals("pc", call.getLocal("proxyContext"));
+            // a copy: what the plugin keeps stays out of the request
+            call.putLocal("plugin", "own");
+            assertNull(request.getLocal("plugin"));
+            // one base context per event loop, a fresh duplicate per call
+            ContextInternal again = PluginContexts.callContext(plugin, request);
+            assertNotSame(call, again);
+            assertSame(call.unwrap(), again.unwrap());
+            // a plugin not loaded from a directory runs on the request's context
+            assertSame(request, PluginContexts.callContext(mock(Plugin.class), request));
+        } finally {
+            vertx.close();
+        }
+    }
+
+    @Test
+    @SneakyThrows
+    void testCoreCallsIntoTheAnswerRunOnTheCallContext() {
+        Vertx vertx = Vertx.vertx();
+        try {
+            Response response = mock(Response.class);
+            List<Object> seen = new CopyOnWriteArrayList<>();
+            Plugin delegate = mock(Plugin.class);
+            when(delegate.handle(any(), any())).thenAnswer(invocation -> {
+                seen.add(Vertx.currentContext());
+                return Future.succeededFuture(response);
+            });
+            when(response.statusCode()).thenAnswer(invocation -> {
+                seen.add(Vertx.currentContext());
+                return 200;
+            });
+            Plugin plugin = new ScopedPlugins.ScopedPlugin(delegate, new PluginContexts(origin));
+            ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+            CompletableFuture<Object[]> done = new CompletableFuture<>();
+            request.runOnContext(ignored -> {
+                ContextInternal call = PluginContexts.callContext(plugin, request);
+                Response answer = PluginContexts.call(call, () -> plugin.handle(null, null)).result();
+                // Core reads the answer from the request's context
+                answer.statusCode();
+                done.complete(new Object[] {call, Vertx.currentContext()});
+            });
+
+            Object[] contexts = done.get(5, TimeUnit.SECONDS);
+            assertEquals(List.of(contexts[0], contexts[0]), seen);
+            assertSame(request, contexts[1]);
+        } finally {
+            vertx.close();
+        }
     }
 
     private <T> T expectOrigin(T result) {
