@@ -285,10 +285,16 @@ public class AccessService {
             ProxyContext context, Set<ResourceAccessType> toLookup, List<PermissionRule> rules, Set<ResourceAccessType> needed) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         // A path inside a skill or project is looked up as it is, and also holds what its resource holds
-        Map<ResourceDescriptor, ResourceDescriptor> owners = new HashMap<>();
+        Map<ResourceDescriptor, ResourceDescriptor> owners = Map.of();
         for (ResourceDescriptor resource : resources) {
+            if (!resource.getType().isComplex()) {
+                continue;
+            }
             FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
             if (target.isComplexFile()) {
+                if (owners.isEmpty()) {
+                    owners = new HashMap<>();
+                }
                 owners.put(resource, target.resource());
             }
         }

@@ -1083,10 +1083,11 @@ public class ComplexResourceService {
         }
         ResourceDescriptor logicalFolder = rootFolder ? filesListingFolder(resource) : displayFileDescriptor(resource, relativePath, true);
         String binding = logicalFolder.getUrl() + "\n" + recursive + "\n";
-        // The cursor is the last returned path; the listing resumes after it even if that path is gone.
-        SortedMap<String, Boolean> remaining = token == null ? nodesByPath : nodesByPath.tailMap(decodeCursor(token, binding), false);
+        // The cursor is the last returned path; the listing resumes after it even if that path is gone. An empty cursor
+        // starts at the first node, so an empty page (limit 0) still continues where it began.
+        String last = token == null ? "" : decodeCursor(token, binding);
+        SortedMap<String, Boolean> remaining = nodesByPath.tailMap(last, false);
         List<MetadataBase> items = new ArrayList<>();
-        String last = null;
         for (Map.Entry<String, Boolean> entry : remaining.entrySet()) {
             if (items.size() == limit) {
                 break;
@@ -1105,7 +1106,7 @@ public class ComplexResourceService {
             }
             last = path;
         }
-        String nextToken = last != null && nodesByPath.higherKey(last) != null
+        String nextToken = nodesByPath.higherKey(last) != null
                 ? Base58.encode((binding + last).getBytes(StandardCharsets.UTF_8)) : null;
         return new ResourceFolderMetadata(logicalFolder, items, nextToken);
     }

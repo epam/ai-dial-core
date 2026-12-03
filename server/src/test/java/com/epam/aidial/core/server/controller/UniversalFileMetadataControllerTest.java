@@ -19,14 +19,10 @@ import io.vertx.core.http.HttpServerRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.mockito.stubbing.Answer;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
@@ -64,7 +60,7 @@ class UniversalFileMetadataControllerTest {
         when(proxy.getComplexResourceService()).thenReturn(service);
         when(request.getParam(anyString(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         root = ResourceDescriptorFactory.fromPublicUrl("skills/public/s");
-        when(accessService.lookupPermissions(any(Set.class), eq(context))).thenAnswer(grant(Set.of(ResourceAccessType.READ)));
+        grant(Set.of(ResourceAccessType.READ));
         AsyncTaskExecutor executor = mock(AsyncTaskExecutor.class);
         when(proxy.getTaskExecutor()).thenReturn(executor);
         doAnswer(invocation -> {
@@ -80,14 +76,14 @@ class UniversalFileMetadataControllerTest {
     void testInvalidRoot() {
         controller().handle("skills/not-a-valid-bucket/s/files/a.txt");
         verify(context).respond(eq(HttpStatus.BAD_REQUEST), anyString());
-        verify(accessService, never()).lookupPermissions(any(Set.class), any());
+        verify(accessService, never()).lookupPermissions(any(ResourceDescriptor.class), any(), any());
     }
 
     @Test
     void testAuthorizationBeforeExistence() {
-        when(accessService.lookupPermissions(any(Set.class), eq(context))).thenAnswer(grant(Set.of()));
+        grant(Set.of());
         controller().handle(fileUrl("missing.txt"));
-        assertResponseFailure(HttpStatus.FORBIDDEN);
+        verify(context).respond(eq(HttpStatus.FORBIDDEN), anyString());
         verify(service, never()).getFileMetadata(any(), anyString(), any(), anyInt(), anyBoolean());
     }
 
@@ -95,7 +91,7 @@ class UniversalFileMetadataControllerTest {
     void testHiddenPathAfterAuthorization() {
         controller().handle(fileUrl("refs/.dial-resource"));
         assertResponseFailure(HttpStatus.NOT_FOUND);
-        verify(accessService).lookupPermissions(Set.of(ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource"))), context);
+        verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource")), context, Set.of(ResourceAccessType.READ));
         verify(service, never()).getFileMetadata(any(), anyString(), any(), anyInt(), anyBoolean());
     }
 
@@ -114,7 +110,7 @@ class UniversalFileMetadataControllerTest {
     @Test
     void testRootPermissionsAppliedToAllNodes() {
         Set<ResourceAccessType> permissions = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE, ResourceAccessType.SHARE);
-        when(accessService.lookupPermissions(any(Set.class), eq(context))).thenAnswer(grant(permissions));
+        grant(permissions);
         when(context.getBooleanRequestQueryParam("permissions")).thenReturn(true);
         FileMetadata file = new FileMetadata(ResourceDescriptorFactory.fromPublicUrl("skills/public/s/files/refs/a.txt"), 1L, "text/plain");
         ResourceFolderMetadata nested = new ResourceFolderMetadata(ResourceDescriptorFactory.fromPublicUrl("skills/public/s/files/refs/"), List.of(file), null);
@@ -124,7 +120,8 @@ class UniversalFileMetadataControllerTest {
         assertEquals(permissions, folder.getPermissions());
         assertEquals(permissions, nested.getPermissions());
         assertEquals(permissions, file.getPermissions());
-        verify(accessService, times(1)).lookupPermissions(Set.of(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null))), context);
+        // Once to authorize the read and once for the permissions to report, as in /v1/metadata/files
+        verify(accessService, times(2)).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of(ResourceAccessType.READ));
         verify(context).respond(HttpStatus.OK, "application/json", folder);
     }
 
@@ -170,11 +167,8 @@ class UniversalFileMetadataControllerTest {
         return root.getUrl() + "/files/" + (path == null ? "" : path);
     }
 
-    private static Answer<Map<ResourceDescriptor, Set<ResourceAccessType>>> grant(Set<ResourceAccessType> permissions) {
-        return invocation -> {
-            Set<ResourceDescriptor> resources = invocation.getArgument(0);
-            return resources.stream().collect(Collectors.toMap(Function.identity(), resource -> permissions));
-        };
+    private void grant(Set<ResourceAccessType> permissions) {
+        when(accessService.lookupPermissions(any(ResourceDescriptor.class), eq(context), any())).thenReturn(permissions);
     }
 
     private void assertResponseFailure(HttpStatus status) {

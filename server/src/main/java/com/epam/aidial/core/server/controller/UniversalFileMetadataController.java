@@ -14,7 +14,6 @@ import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.FileMetadata;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
-import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import io.vertx.core.Future;
@@ -24,13 +23,10 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.Set;
 
 @Slf4j
-public class UniversalFileMetadataController {
-    private final Proxy proxy;
-    private final ProxyContext context;
+public class UniversalFileMetadataController extends AccessControlBaseController {
 
     public UniversalFileMetadataController(Proxy proxy, ProxyContext context) {
-        this.proxy = proxy;
-        this.context = context;
+        super(proxy, context, false);
     }
 
     @ApiOperation(
@@ -67,25 +63,17 @@ public class UniversalFileMetadataController {
                             description = "File metadata with file ETag and owning resource reference, or a folder listing"),
                     @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404), @ApiResponse(code = 500)
             })
-    public Future<?> handle(String resourceUrl) {
-        ResourceDescriptor resource;
-        try {
-            resource = ResourceDescriptorFactory.fromAnyUrl(resourceUrl, proxy.getEncryptionService());
-        } catch (IllegalArgumentException e) {
-            return context.respond(HttpStatus.BAD_REQUEST, e.getMessage());
-        }
+    @Override
+    protected Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess) {
+        String resourceUrl = resource.getUrl();
         proxy.getTaskExecutor().submit(() -> {
-            Set<ResourceAccessType> permissions = proxy.getAccessService().lookupPermissions(Set.of(resource), context).get(resource);
-            if (!permissions.contains(ResourceAccessType.READ)) {
-                throw new HttpException(HttpStatus.FORBIDDEN, "You don't have an access to: " + resourceUrl);
-            }
             FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
             target.validatePath();
             ProxyUtil.MetadataQuery query = ProxyUtil.metadataQuery(context.getRequest());
             MetadataBase metadata = proxy.getComplexResourceService().getFileMetadata(target.resource(), target.filePath(), query.token(), query.limit(),
                     query.recursive());
             if (metadata != null && context.getBooleanRequestQueryParam("permissions")) {
-                populatePermissions(metadata, permissions);
+                populatePermissions(metadata, proxy.getAccessService().lookupPermissions(resource, context, Set.of(ResourceAccessType.READ)));
             }
             return metadata;
         }).compose(metadata -> {

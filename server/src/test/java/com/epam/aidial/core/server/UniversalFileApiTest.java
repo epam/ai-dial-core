@@ -575,6 +575,15 @@ class UniversalFileApiTest extends ResourceBaseTest {
         Set<String> remainingUrls = new HashSet<>(seen);
         remainingUrls.removeAll(itemUrls(json(firstPage)));
         assertEquals(remainingUrls, itemUrls(json(largerPage)));
+        // An empty page still continues where it began
+        Response emptyPage = fileMetadata(folder, "limit=0");
+        verify(emptyPage, 200);
+        assertEquals(Set.of(), itemUrls(json(emptyPage)));
+        String fromStart = URLEncoder.encode(json(emptyPage).get("nextToken").asText(), StandardCharsets.UTF_8);
+        assertEquals(seen, itemUrls(json(fileMetadata(folder, "limit=1000&token=" + fromStart))));
+        Response emptyContinuation = fileMetadata(folder, "limit=0&token=" + continuation);
+        verify(emptyContinuation, 200);
+        assertEquals(json(firstPage).get("nextToken"), json(emptyContinuation).get("nextToken"));
         verify(fileMetadata(folder, "limit=1&token=not-a-valid-token"), 400, "Invalid file listing token");
         verify(fileMetadata(root + "/files/refs/deep/", "limit=1&token=" + continuation), 400, "Invalid file listing token");
         verify(fileMetadata(root + "/files/", "limit=1&token=" + continuation), 400, "Invalid file listing token");
