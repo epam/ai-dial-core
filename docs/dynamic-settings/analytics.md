@@ -45,7 +45,7 @@ when a deployment of the chain:
 * calls another service directly, not through DIAL Core. Core writes no row for such a call.
 
 To keep the bodies of such a deployment out of the analytics log whoever calls it, set
-[`deploymentSecured`](#secured-deployments) on it as well.
+[`analyticsSecured`](#secured-deployments) on it as well.
 
 **Example**:
 
@@ -60,7 +60,7 @@ To keep the bodies of such a deployment out of the analytics log whoever calls i
 
 ## Secured deployments
 
-A deployment with `deploymentSecured: true` (or `deployment_secured`) has the conversations it serves kept out of the
+A deployment with `analyticsSecured: true` (or `analytics_secured`) has the conversations it serves kept out of the
 analytics log, whoever calls it, while the log still records that the call happened. Its rows have no request body,
 response body or assembled streamed response, as the rows of a [secured key](keys.md#keyscore_key) do. Every other
 field is still written: user, deployment, execution path, token usage and cost.
@@ -98,9 +98,9 @@ To hide a whole conversation, set the flag on the deployment the client calls.
 
 ### Upgrading
 
-Upgrade every DIAL Core replica before setting `deploymentSecured` on any deployment. A DIAL Core version without the
+Upgrade every DIAL Core replica before setting `analyticsSecured` on any deployment. A DIAL Core version without the
 field rejects a config file in which any deployment has it, even as `false`, and cannot read a custom application or
-toolset stored with `deployment_secured: true`. To roll back, remove the field from the config file, set it to `false`
+toolset stored with `analytics_secured: true`. To roll back, remove the field from the config file, set it to `false`
 on every custom application and toolset that has it (a stored resource leaves out a `false` field), then downgrade.
 
 **Example**:
@@ -109,7 +109,7 @@ on every custom application and toolset that has it (a stored resource leaves ou
 "applications": {
   "hr-assistant": {
     "endpoint": "http://hr-assistant:5000/openai/deployments/hr-assistant/chat/completions",
-    "deploymentSecured": true
+    "analyticsSecured": true
   }
 }
 ```

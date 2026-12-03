@@ -89,10 +89,10 @@ public class ProxyContext {
 
     @Setter(AccessLevel.NONE)
     private Deployment deployment;
-    // the pass has served a deploymentSecured deployment: the interceptor or router candidate it switches to stays secured
+    // the pass has served a analyticsSecured deployment: the interceptor or router candidate it switches to stays secured
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
-    private boolean servedDeploymentSecured;
+    private boolean servedAnalyticsSecured;
     // a usage read before the row found this pass's span marked by a secured pass at or below it; never cleared, so a
     // later read that finds no record (a router's next candidate, a lost trace record) keeps it
     @Setter(AccessLevel.NONE)
@@ -364,22 +364,22 @@ public class ProxyContext {
     }
 
     /**
-     * Sets the deployment the pass serves. Once the pass has served a deployment with {@code deploymentSecured}, it stays
+     * Sets the deployment the pass serves. Once the pass has served a deployment with {@code analyticsSecured}, it stays
      * secured when it switches to an interceptor or a router's candidate.
      */
     public void setDeployment(Deployment deployment) {
         this.deployment = deployment;
-        markDeploymentSecured(deployment);
+        markAnalyticsSecured(deployment);
     }
 
     /**
-     * Makes the pass secured when {@code deployment} has {@code deploymentSecured}, before the pass serves it: an MCP pass
+     * Makes the pass secured when {@code deployment} has {@code analyticsSecured}, before the pass serves it: an MCP pass
      * starts its span, which must carry the mark, before it sets its deployment, and a pass that fails between finding
      * its deployment and setting it writes an error row that must not keep the bodies.
      */
-    public void markDeploymentSecured(@Nullable Deployment deployment) {
-        if (deployment != null && deployment.isDeploymentSecured()) {
-            servedDeploymentSecured = true;
+    public void markAnalyticsSecured(@Nullable Deployment deployment) {
+        if (deployment != null && deployment.isAnalyticsSecured()) {
+            servedAnalyticsSecured = true;
         }
     }
 
@@ -391,11 +391,11 @@ public class ProxyContext {
     }
 
     /**
-     * Whether this is a secured pass: it served a deployment with {@code deploymentSecured} in the config in force when
+     * Whether this is a secured pass: it served a deployment with {@code analyticsSecured} in the config in force when
      * it ran, or its incoming per-request key was minted at or below such a pass.
      */
-    public boolean isDeploymentSecured() {
-        return servedDeploymentSecured || apiKeyData.isDeploymentSecured();
+    public boolean isAnalyticsSecured() {
+        return servedAnalyticsSecured || apiKeyData.isAnalyticsSecured();
     }
 
     /**

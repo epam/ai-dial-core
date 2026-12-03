@@ -65,8 +65,8 @@ public abstract class Deployment extends RoleBasedEntity {
      * Left out when false, so payloads of deployments without it do not change.
      */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    @JsonAlias({"deploymentSecured", "deployment_secured"})
-    private boolean deploymentSecured = false;
+    @JsonAlias({"analyticsSecured", "analytics_secured"})
+    private boolean analyticsSecured = false;
     private Features features;
     @JsonAlias({"inputAttachmentTypes", "input_attachment_types"})
     private List<String> inputAttachmentTypes;

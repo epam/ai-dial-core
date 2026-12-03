@@ -41,7 +41,7 @@ A map of aliases and their [parameters](#aliasesalias_name):
 * `defaultHeaders`: Headers the alias sets on each call under every name the client did not send, as a deployment's
   `defaultHeaders` do; a value the client sent wins. The target receives them as client headers. Not for an alias
   of type `toolset`: the config file ignores them there, and a stored alias with them answers `400`.
-* `deploymentSecured` (or `deployment_secured`): A boolean, default `false`. When `true`, the calls made through the
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the calls made through the
   alias are secured: the target's analytics log row of such a call has no bodies, while a direct call to the target
   keeps them. Refer to [Secured deployments](analytics.md#secured-deployments).
 * `displayName`, `description`, `iconUrl`, `intro`, `descriptionKeywords`: Shown in listings. When not set, the

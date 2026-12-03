@@ -191,8 +191,8 @@ public class ToolSetService {
             if (inheritForwardAuthToken) {
                 toolSet.setForwardAuthToken(existing != null && existing.isForwardAuthToken());
             }
-            if (!adminManagedFieldsWriteMode.honorDeploymentSecured()) {
-                inheritDeploymentSecured(toolSet, existing);
+            if (!adminManagedFieldsWriteMode.honorAnalyticsSecured()) {
+                inheritAnalyticsSecured(toolSet, existing);
             }
             boolean existingSecretUnreadable = existing != null
                     && !resourceAuthSettingsEncryptionService.tryDecryptOrDropSecrets(resource.getUrl(), bucketInfo,
@@ -233,7 +233,7 @@ public class ToolSetService {
     }
 
     /**
-     * @param adminManagedFieldsWriteMode whether the copy keeps the source's {@code deploymentSecured}: only on a move by a
+     * @param adminManagedFieldsWriteMode whether the copy keeps the source's {@code analyticsSecured}: only on a move by a
      *                                    DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE})
      */
     public void copyToolSet(ProxyContext context,
@@ -279,10 +279,10 @@ public class ToolSetService {
             toolSet.setCatalogProperties(CatalogPropertiesLinkRewriter.rewrite(toolSet.getCatalogProperties(), fileReplacementLinks));
         }
 
-        // the source's deploymentSecured travels only with a DIAL admin's move, as on any write but an admin's
+        // the source's analyticsSecured travels only with a DIAL admin's move, as on any write but an admin's
         resourceService.computeResource(destination, etag, author, json -> {
-            if (!adminManagedFieldsWriteMode.honorDeploymentSecured()) {
-                inheritDeploymentSecured(toolSet, parseExistingForCopy(destination, json));
+            if (!adminManagedFieldsWriteMode.honorAnalyticsSecured()) {
+                inheritAnalyticsSecured(toolSet, parseExistingForCopy(destination, json));
             }
             return ProxyUtil.convertToString(toolSet);
         });
@@ -312,14 +312,14 @@ public class ToolSetService {
     }
 
     /**
-     * {@code deploymentSecured} is admin-managed: a write that does not set it keeps the stored value, and a new toolset has none.
+     * {@code analyticsSecured} is admin-managed: a write that does not set it keeps the stored value, and a new toolset has none.
      */
-    private static void inheritDeploymentSecured(ToolSet toolSet, @Nullable ToolSet existing) {
-        toolSet.setDeploymentSecured(existing != null && existing.isDeploymentSecured());
+    private static void inheritAnalyticsSecured(ToolSet toolSet, @Nullable ToolSet existing) {
+        toolSet.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
     }
 
     /**
-     * The destination a copy overwrites, read only for its {@code deploymentSecured}: a stored body that no longer parses
+     * The destination a copy overwrites, read only for its {@code analyticsSecured}: a stored body that no longer parses
      * as a toolset counts as none, so the copy overwrites it as it did before the flag was inherited.
      */
     @Nullable

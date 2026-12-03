@@ -58,8 +58,8 @@ public class AnalyticsLogContext {
     private final String sessionId;
     private final String jobTitle;
     private final boolean securedApiKey;
-    // the pass is secured or above a secured one (see ProxyContext#isDeploymentSecured): written without bodies
-    private final boolean deploymentSecured;
+    // the pass is secured or above a secured one (see ProxyContext#isAnalyticsSecured): written without bodies
+    private final boolean securedDeployment;
     // what the pre-call budget check found for a JWT caller's model call; null when budgets were not considered
     private final BudgetCheck budgetCheck;
 
@@ -132,7 +132,7 @@ public class AnalyticsLogContext {
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
-                .deploymentSecured(context.isDeploymentSecured() || context.isSecuredBelow())
+                .securedDeployment(context.isAnalyticsSecured() || context.isSecuredBelow())
                 .budgetCheck(context.getBudgetCheck())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
@@ -188,7 +188,7 @@ public class AnalyticsLogContext {
                 .sessionId(record.sessionId())
                 .jobTitle(record.jobTitle())
                 .securedApiKey(record.securedApiKey())
-                .deploymentSecured(record.deploymentSecured() || securedBelow)
+                .securedDeployment(record.analyticsSecured() || securedBelow)
                 .userId(record.userId())
                 .userRoles(record.userRoles())
                 .userEmail(record.userEmail())

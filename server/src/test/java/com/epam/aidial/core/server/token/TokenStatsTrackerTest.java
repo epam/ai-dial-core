@@ -460,12 +460,12 @@ public class TokenStatsTrackerTest {
         assertTrue(tracker.getUsageStats(traceId, "c").result().securedBelow());
     }
 
-    private static ProxyContext span(String traceId, String spanId, String parentSpanId, boolean deploymentSecured) {
+    private static ProxyContext span(String traceId, String spanId, String parentSpanId, boolean analyticsSecured) {
         ProxyContext context = mock(ProxyContext.class);
         when(context.getTraceId()).thenReturn(traceId);
         when(context.getSpanId()).thenReturn(spanId);
         when(context.getParentSpanId()).thenReturn(parentSpanId);
-        when(context.isDeploymentSecured()).thenReturn(deploymentSecured);
+        when(context.isAnalyticsSecured()).thenReturn(analyticsSecured);
         return context;
     }
 

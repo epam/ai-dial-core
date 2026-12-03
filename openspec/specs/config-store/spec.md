@@ -588,10 +588,10 @@ authorized `GET`. `HEAD` and `PATCH` are not routed to the metadata API and fall
 - **THEN** Core answers `405` with `Allow: GET`
 
 ### Requirement: Admin-managed application and toolset fields
-For an application's `app_identity`, `allow_user_external_services` and `deploymentSecured`, and a toolset's
-`deploymentSecured`, a config-API `PUT` to `platform` and an admin apply SHALL take the body value (absent clears it);
+For an application's `app_identity`, `allow_user_external_services` and `analyticsSecured`, and a toolset's
+`analyticsSecured`, a config-API `PUT` to `platform` and an admin apply SHALL take the body value (absent clears it);
 an admin `PUT` to `public` SHALL take the fields present and keep the absent ones. A move by a DIAL admin SHALL keep the
-source's `deploymentSecured`. Every other write SHALL keep the stored values on update and drop them on create.
+source's `analyticsSecured`. Every other write SHALL keep the stored values on update and drop them on create.
 
 #### Scenario: Omitted fields survive an admin edit
 - **WHEN** an admin applied app `applications/public/gov-edit-app` with `app_identity` and
@@ -602,34 +602,34 @@ source's `deploymentSecured`. Every other write SHALL keep the stored values on 
 - **WHEN** a user creates an application in their own bucket with `app_identity` and `allow_user_external_services`
 - **THEN** a GET of it contains neither field
 
-#### Scenario: User sets deploymentSecured on their own application
-- **WHEN** a user creates application `applications/<own bucket>/my-app` with `deploymentSecured: true`, and a caller
+#### Scenario: User sets analyticsSecured on their own application
+- **WHEN** a user creates application `applications/<own bucket>/my-app` with `analyticsSecured: true`, and a caller
   that is not secured calls it
-- **THEN** a GET of it has no `deployment_secured` (the field is left out when `false`), and its analytics row has its
+- **THEN** a GET of it has no `analytics_secured` (the field is left out when `false`), and its analytics row has its
   `request.body`
 
-#### Scenario: User sets deploymentSecured on their own toolset
-- **WHEN** a user creates toolset `toolsets/<own bucket>/my-tools` with `deploymentSecured: true`
-- **THEN** a GET of it has no `deployment_secured`
+#### Scenario: User sets analyticsSecured on their own toolset
+- **WHEN** a user creates toolset `toolsets/<own bucket>/my-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has no `analytics_secured`
 
-#### Scenario: Admin sets deploymentSecured on a public toolset
-- **WHEN** an admin sends `PUT /v1/toolsets/public/conf-tools` with `deploymentSecured: true`
-- **THEN** a GET of it has `deployment_secured: true`
+#### Scenario: Admin sets analyticsSecured on a public toolset
+- **WHEN** an admin sends `PUT /v1/toolsets/public/conf-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has `analytics_secured: true`
 
 #### Scenario: User edit keeps an admin's flag
-- **WHEN** an admin set `deploymentSecured: true` on `applications/public/conf-app`, and a user allowed to write it
-  sends `PUT /v1/applications/public/conf-app` with `deploymentSecured: false`
-- **THEN** a GET of it has `deployment_secured: true`
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app`, and a user allowed to write it
+  sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: false`
+- **THEN** a GET of it has `analytics_secured: true`
 
-#### Scenario: Admin move keeps deploymentSecured
-- **WHEN** an admin set `deploymentSecured: true` on `applications/public/conf-app` and moves it to
+#### Scenario: Admin move keeps analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app` and moves it to
   `applications/public/conf-app-v2` with `POST /v1/ops/resource/move`
-- **THEN** a GET of `applications/public/conf-app-v2` has `deployment_secured: true`
+- **THEN** a GET of `applications/public/conf-app-v2` has `analytics_secured: true`
 
-#### Scenario: Non-admin move drops deploymentSecured
-- **WHEN** an admin set `deploymentSecured: true` on toolset `toolsets/public/conf-tools`, and a user allowed to write
+#### Scenario: Non-admin move drops analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on toolset `toolsets/public/conf-tools`, and a user allowed to write
   it moves it within the shared space
-- **THEN** a GET of the moved toolset has no `deployment_secured`
+- **THEN** a GET of the moved toolset has no `analytics_secured`
 
 ### Requirement: External services on write
 A Resource-API application `PUT` that omits `external_services` SHALL keep the stored services. When the body has the

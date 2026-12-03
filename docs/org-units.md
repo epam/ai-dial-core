@@ -227,7 +227,7 @@ a DIAL admin:
 
 - `forward_auth_token` keeps its stored value on every write through a role; a new one starts without it, and so does a
   copy or a move by anyone but a DIAL admin that starts or ends in the shared space, including one into their own bucket.
-  `app_identity`, `allow_user_external_services` and `deployment_secured` keep theirs, as on any non-admin write; a copy
+  `app_identity`, `allow_user_external_services` and `analytics_secured` keep theirs, as on any non-admin write; a copy
   or a move to a new resource starts without them.
 - An application's `interceptors` can be kept as they are on a write, even one the config no longer defines, but only a
   DIAL admin adds, removes or reorders them. A copy or a move that replaces an application in the shared space keeps

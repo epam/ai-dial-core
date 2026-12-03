@@ -209,7 +209,7 @@ public class TokenStatsTracker {
                 tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
                 spans.put(spanId, tokenStats);
             }
-            if (context.isDeploymentSecured()) {
+            if (context.isAnalyticsSecured()) {
                 markSecuredBelow(spanId, tokenStats);
             }
         }

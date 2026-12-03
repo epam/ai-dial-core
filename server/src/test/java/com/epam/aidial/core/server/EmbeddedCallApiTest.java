@@ -369,7 +369,7 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
     void testCallFromSecuredApplicationServedByOriginPlugin() {
         plugin("p1", "{}");
         String body = interfaces("p1");
-        verify(adminPut("/v1/applications/platform/app", "{\"deploymentSecured\": true, " + body.substring(body.indexOf('{') + 1)), 200);
+        verify(adminPut("/v1/applications/platform/app", "{\"analyticsSecured\": true, " + body.substring(body.indexOf('{') + 1)), 200);
         servedModel(LIMITED_MODEL);
 
         verify(chat("/openai/deployments/app/chat/completions", STREAM_BODY,

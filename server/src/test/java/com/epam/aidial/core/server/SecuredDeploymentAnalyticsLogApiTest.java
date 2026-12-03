@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A pass serving a deployment with {@code deploymentSecured: true} has its analytics row written without bodies, and so
+ * A pass serving a deployment with {@code analyticsSecured: true} has its analytics row written without bodies, and so
  * do the passes below it and above it in the trace (spec: analytics-log, "Secured deployments"). The rows are captured
  * before the log writer drops the bodies of a secured row, so the tests assert the row's flag; GfLogStoreTest covers
  * what the writer does with it.
@@ -198,7 +198,7 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
     @DialConfigLocation(CONFIG)
     void testPublicApplicationSecuredByAdmin() {
         verify(send(HttpMethod.PUT, "/v1/applications/public/conf-app", null, """
-                {"endpoint": "http://localhost:4848/openai/deployments/conf-app/chat/completions", "deploymentSecured": true}
+                {"endpoint": "http://localhost:4848/openai/deployments/conf-app/chat/completions", "analyticsSecured": true}
                 """, "authorization", "admin"), 200);
         try (TestWebServer server = upstream()) {
             verify(chat("applications/public/conf-app"), 200);
@@ -220,9 +220,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         }
     }
 
-    private void putModel(String name, boolean deploymentSecured) {
+    private void putModel(String name, boolean analyticsSecured) {
         String body = "{\"type\": \"chat\", \"endpoint\": \"http://localhost:4848/openai/deployments/m/chat/completions\", "
-                + "\"deploymentSecured\": " + deploymentSecured + "}";
+                + "\"analyticsSecured\": " + analyticsSecured + "}";
         verify(send(HttpMethod.PUT, "/v1/models/platform/" + name, null, body, "authorization", "admin"), 200);
         verify(send(HttpMethod.POST, "/v1/ops/config/reload", null, null, "authorization", "admin"), 200);
     }

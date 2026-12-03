@@ -143,7 +143,7 @@ public class ResourceOperationController {
                         throw new PermissionDeniedException("No write access to destination resource");
                     }
 
-                    // only a DIAL admin's move keeps deploymentSecured: anyone else could carry it into a bucket they control
+                    // only a DIAL admin's move keeps analyticsSecured: anyone else could carry it into a bucket they control
                     AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = accessService.hasAdminAccess(context)
                             ? AdminManagedFieldsWriteMode.ADMIN_MOVE
                             : AdminManagedFieldsWriteMode.INHERIT_ONLY;

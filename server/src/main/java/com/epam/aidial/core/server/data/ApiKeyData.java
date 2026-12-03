@@ -126,10 +126,10 @@ public class ApiKeyData {
     // a stored key that has it, so a key without a root keeps the shape such a Core reads
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String rootDeployment;
-    // the key was minted at or below a pass that served a deploymentSecured deployment, see ProxyContext.isDeploymentSecured.
+    // the key was minted at or below a pass that served a analyticsSecured deployment, see ProxyContext.isAnalyticsSecured.
     // Left out when false, as rootDeployment is when null
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    private boolean deploymentSecured;
+    private boolean analyticsSecured;
 
     public ApiKeyData() {
     }
@@ -248,7 +248,7 @@ public class ApiKeyData {
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
         proxyApiKeyData.setRootDeployment(resolveRootDeployment(context));
-        proxyApiKeyData.setDeploymentSecured(context.isDeploymentSecured());
+        proxyApiKeyData.setAnalyticsSecured(context.isAnalyticsSecured());
         proxyApiKeyData.setSpanId(context.getSpanId());
     }
 
