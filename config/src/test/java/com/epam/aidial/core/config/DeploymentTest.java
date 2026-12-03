@@ -365,15 +365,15 @@ public class DeploymentTest {
     }
 
     @Test
-    void analyticsSecuredParsesInBothSpellings() throws Exception {
-        assertTrue(MAPPER.readValue("{\"analyticsSecured\": true}", Model.class).isAnalyticsSecured());
-        assertTrue(MAPPER.readValue("{\"endpoint\": \"http://app\", \"analytics_secured\": true}", Application.class).isAnalyticsSecured());
+    void deploymentSecuredParsesInBothSpellings() throws Exception {
+        assertTrue(MAPPER.readValue("{\"deploymentSecured\": true}", Model.class).isDeploymentSecured());
+        assertTrue(MAPPER.readValue("{\"endpoint\": \"http://app\", \"deployment_secured\": true}", Application.class).isDeploymentSecured());
     }
 
     @Test
-    void analyticsSecuredDefaultsToFalse() throws Exception {
-        assertFalse(MAPPER.readValue("{}", Model.class).isAnalyticsSecured());
-        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://app\"}", Application.class).isAnalyticsSecured());
-        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://tools/mcp\"}", ToolSet.class).isAnalyticsSecured());
+    void deploymentSecuredDefaultsToFalse() throws Exception {
+        assertFalse(MAPPER.readValue("{}", Model.class).isDeploymentSecured());
+        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://app\"}", Application.class).isDeploymentSecured());
+        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://tools/mcp\"}", ToolSet.class).isDeploymentSecured());
     }
 }

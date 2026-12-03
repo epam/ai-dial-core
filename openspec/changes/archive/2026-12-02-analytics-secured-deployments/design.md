@@ -17,7 +17,7 @@ be set by an admin only.
 sequenceDiagram
     participant U as User
     participant A as App (not secured)
-    participant M as Model (analyticsSecured)
+    participant M as Model (deploymentSecured)
     participant R as Trace record (Redis)
     U->>A: request
     A->>M: call with per-request key
@@ -36,9 +36,9 @@ deployment in the dynamic config, or on the custom application.
 **Rejected: `analytics.securedDeployments`, a list of deployment names in Global Settings** - the names of custom
 applications would have to be kept in step with the resources, and the flag would live apart from the deployment.
 
-### D2. `analyticsSecured`, a flat boolean
+### D2. `deploymentSecured`, a flat boolean
 It reuses the word Core already has for the effect (`keys.<k>.secured`, `analytics.securedSubject`; the docs say "as a
-secured key does"), and the prefix says it is about the analytics log only. JSON alias `analytics_secured`, as other
+secured key does"), and the prefix says it is about the analytics log only. JSON alias `deployment_secured`, as other
 deployment fields have one.
 **Rejected: `sensitive`** - describes the data, not what Core does, and reads as a promise that nothing stores the
 conversation, while the job record, adapters and the app itself still may.
@@ -90,13 +90,13 @@ whose effect on the others is clear.
 
 | What | Today | After | Requirement |
 |------|-------|-------|-------------|
-| Row of a pass serving an `analyticsSecured` deployment | Bodies written | No bodies | Secured deployments |
+| Row of a pass serving an `deploymentSecured` deployment | Bodies written | No bodies | Secured deployments |
 | Rows of the calls its interceptors make, and of every pass below it (an interceptor pass writes no row of its own) | Bodies written | No bodies | Secured deployments |
 | Rows above it in the trace, written after it started | Bodies written | No bodies | Secured deployments |
 | Sibling rows, error and MCP rows above it, untraced requests | Bodies written | Unchanged | Secured deployments |
-| `analyticsSecured` on a user's write, copy or move of an application or toolset | - | Dropped on create, kept on update | Admin-managed application fields |
-| Application and toolset JSON (GET, stored blob) | - | `analytics_secured: true` when set, absent otherwise | Admin-managed application fields |
-| Per-request key in Redis | - | `analyticsSecured: true` when set, absent otherwise | - |
+| `deploymentSecured` on a user's write, copy or move of an application or toolset | - | Dropped on create, kept on update | Admin-managed application fields |
+| Application and toolset JSON (GET, stored blob) | - | `deployment_secured: true` when set, absent otherwise | Admin-managed application fields |
+| Per-request key in Redis | - | `deploymentSecured: true` when set, absent otherwise | - |
 | Trace usage record in Redis | - | A span carries `securedBelow: true` when set | - |
 | Deployment listing | - | Unchanged, the flag is not shown | - |
 
@@ -113,7 +113,7 @@ Not measured: the walk is bounded by the depth of the call chain, the same walk 
 
 ## Risks / Trade-offs
 
-- [A Core that does not ignore unknown fields refuses a stored per-request key with `analyticsSecured`] → the field is
+- [A Core that does not ignore unknown fields refuses a stored per-request key with `deploymentSecured`] → the field is
   left out when `false`, as `rootDeployment` is, and the Migration Plan orders the upgrade. The trace record ignores
   unknown fields.
 - [Rows the rule cannot reach: a sibling written before the secured pass started, a pass that writes after its parent,
@@ -125,19 +125,19 @@ Not measured: the walk is bounded by the depth of the call chain, the same walk 
 
 ## Migration Plan
 
-Upgrade every Core replica before setting `analyticsSecured: true` on any deployment: an older replica can refuse a
+Upgrade every Core replica before setting `deploymentSecured: true` on any deployment: an older replica can refuse a
 per-request key that carries it. Rollback: set it to `false` everywhere, then downgrade. The field defaults to `false`,
 so existing configs and resources behave as today.
 
 ## Code map
 
-- `config/src/main/java/com/epam/aidial/core/config/Deployment.java` - new field `analyticsSecured`, boolean, default
-  `false`, `@JsonAlias({"analyticsSecured", "analytics_secured"})`, `@JsonInclude(NON_DEFAULT)` so that the JSON of a
+- `config/src/main/java/com/epam/aidial/core/config/Deployment.java` - new field `deploymentSecured`, boolean, default
+  `false`, `@JsonAlias({"deploymentSecured", "deployment_secured"})`, `@JsonInclude(NON_DEFAULT)` so that the JSON of a
   deployment without it does not change; `Application.java`'s copy constructor copies it.
 - `server/src/main/java/com/epam/aidial/core/server/ProxyContext.java:setDeployment` - a hand-written setter that keeps
-  a sticky bit once a secured deployment is set; `ProxyContext.java:isAnalyticsSecured` - the bit or the incoming key's
+  a sticky bit once a secured deployment is set; `ProxyContext.java:isDeploymentSecured` - the bit or the incoming key's
   flag; a field for "secured below" set from the usage read; `ProxyContext.java:isSecured` stays as it is.
-- `server/src/main/java/com/epam/aidial/core/server/data/ApiKeyData.java:initFromContext` - sets `analyticsSecured` on
+- `server/src/main/java/com/epam/aidial/core/server/data/ApiKeyData.java:initFromContext` - sets `deploymentSecured` on
   the minted key; the field with `@JsonInclude(JsonInclude.Include.NON_DEFAULT)`, as `rootDeployment` is kept out when
   null.
 - `server/src/main/java/com/epam/aidial/core/server/controller/BaseInterceptorController.java:handle` and
@@ -149,24 +149,24 @@ so existing configs and resources behave as today.
 - `server/src/main/java/com/epam/aidial/core/server/controller/BaseDeploymentPostController.java:trackDeploymentStats`
   - sets the context's "secured below" from `UsageStats`; `RouterDecisionFlow.java` reads usage the same way.
 - `server/src/main/java/com/epam/aidial/core/server/log/AnalyticsLogContext.java:from` (live) - `secured` from
-  `isSecured() || isAnalyticsSecured() || securedBelow`; `AnalyticsLogContext.java:from` (job) - from the record's flag
+  `isSecured() || isDeploymentSecured() || securedBelow`; `AnalyticsLogContext.java:from` (job) - from the record's flag
   or the usage read in `BackgroundJobService.java` before the row; a job with no usage of its own now reads the usage
   record too (one Redis read per such job), not only when it has a router row.
 - `server/src/main/java/com/epam/aidial/core/server/data/BackgroundJobRecord.java:from` - `securedApiKey` from
-  `isSecured() || isAnalyticsSecured()`.
+  `isSecured() || isDeploymentSecured()`.
 - `server/src/main/java/com/epam/aidial/core/server/log/GfLogStore.java:admit`, `GfLogStore.java:append` - unchanged.
 - Admin-managed: `server/src/main/java/com/epam/aidial/core/server/service/AdminManagedFieldsWriteMode.java` - a third
-  flag `honorAnalyticsSecured` and its name in `of`; `ApplicationService.java:prepareAdminManagedFields`;
+  flag `honorDeploymentSecured` and its name in `of`; `ApplicationService.java:prepareAdminManagedFields`;
   `ToolSetService.java:writeToolSet` takes the mode, passed by `ResourceController.java` and
   `ConfigResourceController.java` and `ConfigApplyService.java` as for applications; `PublicationService.java` passes
   `INHERIT_ONLY`. `ToolSetService.java:copyToolSet` (copy, move, publication of a toolset) writes under the lock with
   `computeResource` and keeps the destination's stored value, as `ApplicationService.java:copyApplication` does.
 - `server/src/main/java/com/epam/aidial/core/server/alias/AliasPasses.java:build` - the alias pass takes the alias's
-  `analyticsSecured`, so the target pass gets it through the key.
+  `deploymentSecured`, so the target pass gets it through the key.
 - Tests: `SecuredSubjectAnalyticsLogApiTest.java` and `dial-config/secured-subject.json` as the model for
   `SecuredDeploymentAnalyticsLogApiTest.java`; `ResourceBaseTest.java:createLogStore`; `RouterDecisionApiTest.java`
   background-job harness; `EmbeddedCallApiTest.java` (beside "Call from an origin plugin") with
-  `config/TestOriginPluginProvider.java`; `AnalyticsSecuredAdminFieldApiTest.java` for the admin-managed scenarios, and
+  `config/TestOriginPluginProvider.java`; `DeploymentSecuredAdminFieldApiTest.java` for the admin-managed scenarios, and
   `OrgUnitEditApiTest.java`, whose editor writes `public/Acme`, for "User edit keeps an admin's flag";
   `token/TokenStatsTrackerTest.java` for the ancestor mark. An interceptor pass writes no row of its own, so the
   interceptor scenarios check the rows of the model behind it and of a model it calls.

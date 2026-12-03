@@ -9,27 +9,27 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code analyticsSecured} on a custom application or toolset is admin-managed (spec: config-store, "Admin-managed
+ * {@code deploymentSecured} on a custom application or toolset is admin-managed (spec: config-store, "Admin-managed
  * application fields"): a user's write never sets it, an admin's write to {@code public} does, and a copy never
  * carries it.
  */
-class AnalyticsSecuredAdminFieldApiTest extends ResourceBaseTest {
+class DeploymentSecuredAdminFieldApiTest extends ResourceBaseTest {
 
     private static final String CHAT_BODY = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
     private static final String CHAT_ANSWER = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\","
             + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
     private static final String TOOLSET_BODY = """
-            {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "analyticsSecured": true}
+            {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "deploymentSecured": true}
             """;
 
     @Test
-    void testUserSetsAnalyticsSecuredOnOwnApplication() {
+    void testUserSetsDeploymentSecuredOnOwnApplication() {
         String url = "applications/" + bucket + "/my-app";
         verify(send(HttpMethod.PUT, "/v1/" + url, null, """
-                {"endpoint": "http://localhost:4848/openai/deployments/my-app/chat/completions", "analyticsSecured": true}
+                {"endpoint": "http://localhost:4848/openai/deployments/my-app/chat/completions", "deploymentSecured": true}
                 """, "api-key", "proxyKey1"), 200);
 
-        assertFalse(analyticsSecuredOf(url, "api-key", "proxyKey1"));
+        assertFalse(deploymentSecuredOf(url, "api-key", "proxyKey1"));
 
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/openai/deployments/my-app/chat/completions", 200, CHAT_ANSWER, "Content-Type", "application/json");
@@ -42,18 +42,18 @@ class AnalyticsSecuredAdminFieldApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testUserSetsAnalyticsSecuredOnOwnToolset() {
+    void testUserSetsDeploymentSecuredOnOwnToolset() {
         String url = "toolsets/" + bucket + "/my-tools";
         verify(send(HttpMethod.PUT, "/v1/" + url, null, TOOLSET_BODY, "api-key", "proxyKey1"), 200);
 
-        assertFalse(analyticsSecuredOf(url, "api-key", "proxyKey1"));
+        assertFalse(deploymentSecuredOf(url, "api-key", "proxyKey1"));
     }
 
     @Test
-    void testAdminSetsAnalyticsSecuredOnPublicToolset() {
+    void testAdminSetsDeploymentSecuredOnPublicToolset() {
         verify(send(HttpMethod.PUT, "/v1/toolsets/public/conf-tools", null, TOOLSET_BODY, "authorization", "admin"), 200);
 
-        assertTrue(analyticsSecuredOf("toolsets/public/conf-tools", "authorization", "admin"));
+        assertTrue(deploymentSecuredOf("toolsets/public/conf-tools", "authorization", "admin"));
     }
 
     @Test
@@ -63,7 +63,7 @@ class AnalyticsSecuredAdminFieldApiTest extends ResourceBaseTest {
                 {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "display_name": "Tools"}
                 """, "authorization", "admin"), 200);
 
-        assertTrue(analyticsSecuredOf("toolsets/public/conf-tools", "authorization", "admin"));
+        assertTrue(deploymentSecuredOf("toolsets/public/conf-tools", "authorization", "admin"));
     }
 
     @Test
@@ -76,13 +76,13 @@ class AnalyticsSecuredAdminFieldApiTest extends ResourceBaseTest {
                 {"sourceUrl": "toolsets/public/conf-tools", "destinationUrl": "%s"}
                 """.formatted(destination), "authorization", "admin"), 200);
 
-        assertFalse(analyticsSecuredOf(destination, "authorization", "admin"));
+        assertFalse(deploymentSecuredOf(destination, "authorization", "admin"));
     }
 
-    private boolean analyticsSecuredOf(String url, String header, String value) {
+    private boolean deploymentSecuredOf(String url, String header, String value) {
         Response get = send(HttpMethod.GET, "/v1/" + url, null, "", header, value);
         verify(get, 200);
         // resources are written in snake case, and the field is left out when false
-        return new JsonObject(get.body()).getBoolean("analytics_secured", false);
+        return new JsonObject(get.body()).getBoolean("deployment_secured", false);
     }
 }

@@ -9,9 +9,9 @@ hiding every other conversation of the same users.
 
 ## What Changes
 
-- A new field on every deployment, `analyticsSecured` (default `false`): models, applications, toolsets,
+- A new field on every deployment, `deploymentSecured` (default `false`): models, applications, toolsets,
   interceptors, routers and aliases in the dynamic config, and custom applications and toolsets stored as resources.
-- A pass that serves an `analyticsSecured` deployment is a secured pass. Its row has no `request.body`,
+- A pass that serves an `deploymentSecured` deployment is a secured pass. Its row has no `request.body`,
   `response.body` or `assembled_response`; every other field (user, deployment, tokens, cost, execution path) is still
   written.
 - The rule goes down and up the call chain. Down: the deployment's interceptors and every pass reached with its
@@ -42,7 +42,7 @@ None.
 
 - `analytics-log`: a new requirement, "Secured deployments"; "Bodies in the analytics row" and "A limit on bodies
   waiting to be logged by default" also leave the bodies out for a secured pass and the passes around it.
-- `config-store`: "Admin-managed application fields" covers `analyticsSecured` too, and toolsets as well as
+- `config-store`: "Admin-managed application fields" covers `deploymentSecured` too, and toolsets as well as
   applications.
 
 ## Impact
@@ -52,8 +52,8 @@ None.
   field-by-field choice and the rows listed as limits above.
 - Depends on the `secured-subject` change (PR #2388), which must merge first: this change extends its secured check
   and reuses its row and job-record flag.
-- Config: `Deployment.analyticsSecured`, a boolean, in the config module.
-- Server: the per-request key carries `analyticsSecured` when it is `true` (a stored Redis record); the trace's usage
+- Config: `Deployment.deploymentSecured`, a boolean, in the config module.
+- Server: the per-request key carries `deploymentSecured` when it is `true` (a stored Redis record); the trace's usage
   record marks a secured span and its ancestors; the analytics row and the job record use both; the admin-managed
   write mode covers the new field and toolsets.
 - Docs: `docs/dynamic-settings/models.md`, `applications.md`, `toolsets.md`, `interceptors.md`, `routers.md`,

@@ -194,7 +194,7 @@ public class Application extends Deployment {
         this.setOverrideName(source.getOverrideName());
         this.setUserRoles(source.getUserRoles());
         this.setForwardAuthToken(source.isForwardAuthToken());
-        this.setAnalyticsSecured(source.isAnalyticsSecured());
+        this.setDeploymentSecured(source.isDeploymentSecured());
         this.setFeatures(source.getFeatures());
         this.setInputAttachmentTypes(source.getInputAttachmentTypes());
         this.setMaxInputAttachments(source.getMaxInputAttachments());

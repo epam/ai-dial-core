@@ -15,7 +15,7 @@ names, which have none of the three.
 
 #### Scenario: Key not secured
 - **WHEN** a pass with a key that is not `secured`, whose caller matches no `analytics.securedSubject` rule, writes its
-  row, and no deployment of its trace has `analyticsSecured: true`
+  row, and no deployment of its trace has `deploymentSecured: true`
 - **THEN** the row has `request.body` and `response.body` with the bodies of that pass
 
 #### Scenario: Secured key
@@ -24,7 +24,7 @@ names, which have none of the three.
 
 #### Scenario: Call from an origin plugin
 - **WHEN** plugin `p1` serving application `app` calls model `m` with a key that is not `secured`, whose caller matches
-  no `analytics.securedSubject` rule, neither `app` nor `m` has `analyticsSecured: true`, and both passes write their
+  no `analytics.securedSubject` rule, neither `app` nor `m` has `deploymentSecured: true`, and both passes write their
   rows
 - **THEN** `app`'s row and `m`'s row each have their `request.body` and `response.body`
 
@@ -463,77 +463,82 @@ background job's row included.
   `request.body`
 
 ### Requirement: Secured deployments
-A pass that serves a deployment with `analyticsSecured: true` in the config in force when it runs, or one of its
+A pass that serves a deployment with `deploymentSecured: true` in the config in force when it runs, or one of its
 interceptors, or that is reached with a per-request key minted at or below such a pass, SHALL be a secured pass. Core
 SHALL write the row of a secured pass, and the row of every pass above one in the same trace that is written after the
 secured pass started, without `request.body`, `response.body` and `assembled_response`, and with every other field.
 
 #### Scenario: Secured model
-- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured calls `m`
+- **WHEN** model `m` has `deploymentSecured: true` and a caller that is not secured calls `m`
 - **THEN** `m`'s row has no `request.body`, `response.body` or `assembled_response`, and has its `deployment`, user
   and token usage
 
 #### Scenario: Streamed call to a secured model
-- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured sends `m` a streamed chat completion
+- **WHEN** model `m` has `deploymentSecured: true` and a caller that is not secured sends `m` a streamed chat completion
 - **THEN** `m`'s row has no `assembled_response`
 
 #### Scenario: Secured application calls a model
-- **WHEN** application `app` has `analyticsSecured: true`, model `m` does not, a caller that is not secured calls
+- **WHEN** application `app` has `deploymentSecured: true`, model `m` does not, a caller that is not secured calls
   `app`, and `app` calls `m` with its per-request key
 - **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
 
 #### Scenario: Application calls a secured model
-- **WHEN** model `m` has `analyticsSecured: true`, application `app` does not, and `app`, called by a caller that is not
+- **WHEN** model `m` has `deploymentSecured: true`, application `app` does not, and `app`, called by a caller that is not
   secured, calls `m` with its per-request key and then answers its caller
 - **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
 
 #### Scenario: Two levels above
 - **WHEN** application `a` calls application `b` with its per-request key, `b` calls model `m`, only `m` has
-  `analyticsSecured: true`, and each answers after its call returns
+  `deploymentSecured: true`, and each answers after its call returns
 - **THEN** none of the rows of `a`, `b` and `m` has a `request.body` or `response.body`
 
 #### Scenario: Sibling call after the secured one
-- **WHEN** application `app`, not `analyticsSecured`, calls model `m`, which has `analyticsSecured: true`, and then
+- **WHEN** application `app`, not `deploymentSecured`, calls model `m`, which has `deploymentSecured: true`, and then
   calls model `m2`, which does not
 - **THEN** `m2`'s row has its `request.body` and `response.body`
 
 #### Scenario: Interceptor of a secured model
-- **WHEN** model `m` has `analyticsSecured: true` and interceptor `i` in its `interceptors`, `i` does not, a caller
+- **WHEN** model `m` has `deploymentSecured: true` and interceptor `i` in its `interceptors`, `i` does not, a caller
   that is not secured calls `m`, and `i` calls model `guard` with its per-request key before passing the request on
 - **THEN** neither `m`'s row nor `guard`'s row has a `request.body` or `response.body`
 
 #### Scenario: Secured interceptor
-- **WHEN** interceptor `i` has `analyticsSecured: true`, models `m1` and `m2` list it in their `interceptors` and do
+- **WHEN** interceptor `i` has `deploymentSecured: true`, models `m1` and `m2` list it in their `interceptors` and do
   not have the flag, a caller that is not secured calls `m1` and then `m2`, and `i` calls model `guard` with its
   per-request key each time
 - **THEN** none of the rows of `m1`, `m2` and `guard` has a `request.body` or `response.body`
 
 #### Scenario: Secured router
-- **WHEN** router `r` has `analyticsSecured: true`, decides for model `m`, which does not, and a caller that is not
+- **WHEN** router `r` has `deploymentSecured: true`, decides for model `m`, which does not, and a caller that is not
   secured calls `r`
 - **THEN** `m`'s row has no `request.body` or `response.body`
 
+#### Scenario: Fallback after a secured candidate
+- **WHEN** router `r`, which does not have `deploymentSecured`, decides for models `m1`, which has `deploymentSecured:
+  true`, and `m2`, which does not, and `m1` fails so the pass falls back to `m2`
+- **THEN** `m2`'s row has no `request.body` or `response.body`: the pass already served a secured deployment
+
 #### Scenario: Secured alias
-- **WHEN** alias `a` has `analyticsSecured: true` and targets model `m`, which does not, and a caller that is not
+- **WHEN** alias `a` has `deploymentSecured: true` and targets model `m`, which does not, and a caller that is not
   secured calls `a`, then calls `m` directly
 - **THEN** `m`'s row of the call through `a` has no `request.body` or `response.body`, and `m`'s row of the direct
   call has both
 
 #### Scenario: Secured application served by an origin plugin
-- **WHEN** plugin `p1` serves application `app`, which has `analyticsSecured: true`, and calls model `m` in process
+- **WHEN** plugin `p1` serves application `app`, which has `deploymentSecured: true`, and calls model `m` in process
 - **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
 
 #### Scenario: Public application secured by an admin
-- **WHEN** an admin sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: true`, and a caller that is not
+- **WHEN** an admin sends `PUT /v1/applications/public/conf-app` with `deploymentSecured: true`, and a caller that is not
   secured calls it
 - **THEN** its row has no `request.body` or `response.body`
 
 #### Scenario: Background job of a secured model
-- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured sends `m` a Responses API request
+- **WHEN** model `m` has `deploymentSecured: true` and a caller that is not secured sends `m` a Responses API request
   with `background: true`, and the job completes
 - **THEN** the job's row has no `request.body` or `response.body`
 
 #### Scenario: Flag turned off
-- **WHEN** model `m` had `analyticsSecured: true`, the config is reloaded with `m` not `analyticsSecured`, and a caller
+- **WHEN** model `m` had `deploymentSecured: true`, the config is reloaded with `m` not `deploymentSecured`, and a caller
   that is not secured calls `m`
 - **THEN** `m`'s row has its `request.body` and `response.body`

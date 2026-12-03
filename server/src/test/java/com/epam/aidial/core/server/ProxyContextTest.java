@@ -177,39 +177,39 @@ public class ProxyContextTest {
     }
 
     @Test
-    public void testAnalyticsSecuredStaysWhenThePassSwitchesDeployment() {
+    public void testDeploymentSecuredStaysWhenThePassSwitchesDeployment() {
         ProxyContext context = context(null);
         Model model = new Model();
-        model.setAnalyticsSecured(true);
-        assertFalse(context.isAnalyticsSecured());
+        model.setDeploymentSecured(true);
+        assertFalse(context.isDeploymentSecured());
 
         context.setDeployment(model);
         // the pass enters the model's interceptor chain
         context.setDeployment(new Interceptor());
 
-        assertTrue(context.isAnalyticsSecured());
+        assertTrue(context.isDeploymentSecured());
     }
 
     @Test
-    public void testAnalyticsSecuredFromTheIncomingKey() {
+    public void testDeploymentSecuredFromTheIncomingKey() {
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setOriginalKey(new Key());
         apiKeyData.setPerRequestKey("per-request-key");
-        apiKeyData.setAnalyticsSecured(true);
+        apiKeyData.setDeploymentSecured(true);
         ProxyContext context = new ProxyContext(mock(Proxy.class), mock(HttpServerRequest.class, RETURNS_DEEP_STUBS), apiKeyData,
                 null, "trace-id", "span-id", "01");
         context.setDeployment(new Model());
 
-        assertTrue(context.isAnalyticsSecured());
+        assertTrue(context.isDeploymentSecured());
     }
 
     @Test
-    public void testKeyWithoutAnalyticsSecuredIsStoredWithoutTheField() {
+    public void testKeyWithoutDeploymentSecuredIsStoredWithoutTheField() {
         ApiKeyData apiKeyData = new ApiKeyData();
-        assertFalse(ProxyUtil.convertToString(apiKeyData).contains("analyticsSecured"));
+        assertFalse(ProxyUtil.convertToString(apiKeyData).contains("deploymentSecured"));
 
-        apiKeyData.setAnalyticsSecured(true);
-        assertTrue(ProxyUtil.convertToString(apiKeyData).contains("\"analyticsSecured\":true"));
+        apiKeyData.setDeploymentSecured(true);
+        assertTrue(ProxyUtil.convertToString(apiKeyData).contains("\"deploymentSecured\":true"));
     }
 
     @Test

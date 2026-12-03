@@ -191,8 +191,8 @@ public class ToolSetService {
             if (inheritForwardAuthToken) {
                 toolSet.setForwardAuthToken(existing != null && existing.isForwardAuthToken());
             }
-            if (!adminManagedFieldsWriteMode.honorAnalyticsSecured()) {
-                inheritAnalyticsSecured(toolSet, existing);
+            if (!adminManagedFieldsWriteMode.honorDeploymentSecured()) {
+                inheritDeploymentSecured(toolSet, existing);
             }
             boolean existingSecretUnreadable = existing != null
                     && !resourceAuthSettingsEncryptionService.tryDecryptOrDropSecrets(resource.getUrl(), bucketInfo,
@@ -264,9 +264,9 @@ public class ToolSetService {
             toolSet.setCatalogProperties(CatalogPropertiesLinkRewriter.rewrite(toolSet.getCatalogProperties(), fileReplacementLinks));
         }
 
-        // the source's analyticsSecured never travels through a copy, as on any write but an admin's
+        // the source's deploymentSecured never travels through a copy, as on any write but an admin's
         resourceService.computeResource(destination, etag, author, json -> {
-            inheritAnalyticsSecured(toolSet, ProxyUtil.convertToObject(json, ToolSet.class));
+            inheritDeploymentSecured(toolSet, parseExistingForCopy(destination, json));
             return ProxyUtil.convertToString(toolSet);
         });
 
@@ -295,10 +295,24 @@ public class ToolSetService {
     }
 
     /**
-     * {@code analyticsSecured} is admin-managed: a write that does not set it keeps the stored value, and a new toolset has none.
+     * {@code deploymentSecured} is admin-managed: a write that does not set it keeps the stored value, and a new toolset has none.
      */
-    private static void inheritAnalyticsSecured(ToolSet toolSet, @Nullable ToolSet existing) {
-        toolSet.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
+    private static void inheritDeploymentSecured(ToolSet toolSet, @Nullable ToolSet existing) {
+        toolSet.setDeploymentSecured(existing != null && existing.isDeploymentSecured());
+    }
+
+    /**
+     * The destination a copy overwrites, read only for its {@code deploymentSecured}: a stored body that no longer parses
+     * as a toolset counts as none, so the copy overwrites it as it did before the flag was inherited.
+     */
+    @Nullable
+    private static ToolSet parseExistingForCopy(ResourceDescriptor destination, @Nullable String json) {
+        try {
+            return ProxyUtil.convertToObject(json, ToolSet.class);
+        } catch (IllegalArgumentException e) {
+            log.warn("Overwriting toolset {} whose stored body does not parse: {}", destination.getUrl(), e.getMessage());
+            return null;
+        }
     }
 
     private boolean copyCredentials(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,

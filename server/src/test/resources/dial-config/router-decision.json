@@ -90,7 +90,7 @@
       "type": "chat",
       "baseUrl": "http://localhost:4848",
       "interfaces": {"openaiResponses": {}},
-      "analyticsSecured": true
+      "deploymentSecured": true
     },
     "gpt-4": {
       "type": "chat",

@@ -11,13 +11,13 @@
     "sm": {
       "type": "chat",
       "endpoint": "http://localhost:4848/openai/deployments/sm/chat/completions",
-      "analyticsSecured": true
+      "deploymentSecured": true
     },
     "im": {
       "type": "chat",
       "endpoint": "http://localhost:4848/openai/deployments/im/chat/completions",
       "interceptors": ["i"],
-      "analytics_secured": true
+      "deployment_secured": true
     },
     "sim1": {
       "type": "chat",
@@ -36,7 +36,7 @@
     },
     "si": {
       "endpoint": "http://localhost:4848/interceptors/si/chat/completions",
-      "analyticsSecured": true
+      "deploymentSecured": true
     }
   },
   "applications": {
@@ -45,7 +45,7 @@
     },
     "sapp": {
       "endpoint": "http://localhost:4848/openai/deployments/sapp/chat/completions",
-      "analyticsSecured": true
+      "deploymentSecured": true
     },
     "a": {
       "endpoint": "http://localhost:4848/openai/deployments/a/chat/completions"
@@ -57,7 +57,7 @@
   "toolsets": {
     "st": {
       "endpoint": "http://localhost:4848/st/mcp",
-      "analyticsSecured": true
+      "deploymentSecured": true
     }
   },
   "routers": {
@@ -65,14 +65,19 @@
       "baseUrl": "http://localhost:4848",
       "mode": "decision",
       "interfaces": {"openaiChatCompletions": {}},
-      "analyticsSecured": true
+      "deploymentSecured": true
+    },
+    "r": {
+      "baseUrl": "http://localhost:4848/r",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}}
     }
   },
   "aliases": {
     "sa": {
       "presentAs": "model",
       "target": {"path": "models/m"},
-      "analyticsSecured": true
+      "deploymentSecured": true
     }
   },
   "keys": {

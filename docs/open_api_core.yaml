@@ -18057,7 +18057,7 @@ components:
           type: array
           items:
             type: string
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     AliasPresentation:
       type: string
@@ -18269,7 +18269,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceDependency"
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     ApplicationData:
       type: object
@@ -20457,7 +20457,7 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     InterfaceConfigData:
       type: object
@@ -20953,7 +20953,7 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     ModelData:
       type: object
@@ -22145,7 +22145,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceDependency"
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     RouterData:
       type: object
@@ -22601,7 +22601,7 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
-        analyticsSecured:
+        deploymentSecured:
           type: boolean
     ToolSetData:
       type: object

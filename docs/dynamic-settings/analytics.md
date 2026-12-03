@@ -45,7 +45,7 @@ when a deployment of the chain:
 * calls another service directly, not through DIAL Core. Core writes no row for such a call.
 
 To keep the bodies of such a deployment out of the analytics log whoever calls it, set
-[`analyticsSecured`](#secured-deployments) on it as well.
+[`deploymentSecured`](#secured-deployments) on it as well.
 
 **Example**:
 
@@ -60,7 +60,7 @@ To keep the bodies of such a deployment out of the analytics log whoever calls i
 
 ## Secured deployments
 
-A deployment with `analyticsSecured: true` (or `analytics_secured`) has the conversations it serves kept out of the
+A deployment with `deploymentSecured: true` (or `deployment_secured`) has the conversations it serves kept out of the
 analytics log, whoever calls it, while the log still records that the call happened. Its rows have no request body,
 response body or assembled streamed response, as the rows of a [secured key](keys.md#keyscore_key) do. Every other
 field is still written: user, deployment, execution path, token usage and cost.
@@ -76,7 +76,8 @@ set the flag on the `public` copy.
 
 * Down: the calls the secured deployment's interceptors make, and every call made below it with a per-request key
   minted at or below it, are written without bodies. An interceptor with the flag secures every deployment it fronts. A
-  router with the flag secures the deployment it picks. An alias with the flag secures the calls made through it, and
+  router with the flag secures the deployment it picks, and when a secured candidate of a router fails, the
+  candidates the router falls back to are secured as well. An alias with the flag secures the calls made through it, and
   not the direct calls to its target.
 * Up: the row of every pass above a secured call in the same trace is written without bodies too, when that row is
   written after the secured call started. An orchestrator that forwards data to a confidential agent and repeats its
@@ -97,7 +98,7 @@ To hide a whole conversation, set the flag on the deployment the client calls.
 
 ### Upgrading
 
-Upgrade every DIAL Core replica before setting `analyticsSecured: true` on any deployment: an older replica can refuse a
+Upgrade every DIAL Core replica before setting `deploymentSecured: true` on any deployment: an older replica can refuse a
 per-request key that carries the flag. To roll back, set it to `false` everywhere, then downgrade.
 
 **Example**:
@@ -106,7 +107,7 @@ per-request key that carries the flag. To roll back, set it to `false` everywher
 "applications": {
   "hr-assistant": {
     "endpoint": "http://hr-assistant:5000/openai/deployments/hr-assistant/chat/completions",
-    "analyticsSecured": true
+    "deploymentSecured": true
   }
 }
 ```

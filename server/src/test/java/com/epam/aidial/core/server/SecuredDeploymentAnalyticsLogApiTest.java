@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A pass serving a deployment with {@code analyticsSecured: true} has its analytics row written without bodies, and so
+ * A pass serving a deployment with {@code deploymentSecured: true} has its analytics row written without bodies, and so
  * do the passes below it and above it in the trace (spec: analytics-log, "Secured deployments"). The rows are captured
  * before the log writer drops the bodies of a secured row, so the tests assert the row's flag; GfLogStoreTest covers
  * what the writer does with it.
@@ -168,6 +168,23 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testFallbackAfterSecuredCandidate() {
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            if (request.getPath().equals("/r/decide")) {
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"sm\", \"m2\"]}", "Content-Type", "application/json");
+            }
+            if (request.getPath().contains("/sm/")) {
+                return TestWebServer.createResponse(503, "{\"error\":{\"message\":\"busy\"}}", "Content-Type", "application/json");
+            }
+            return TestWebServer.createResponse(200, CHAT_ANSWER, "Content-Type", "application/json");
+        })) {
+            verify(chat("r"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testSecuredAlias() {
         try (TestWebServer server = upstream()) {
             verify(chat("sa"), 200);
@@ -181,7 +198,7 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
     @DialConfigLocation(CONFIG)
     void testPublicApplicationSecuredByAdmin() {
         verify(send(HttpMethod.PUT, "/v1/applications/public/conf-app", null, """
-                {"endpoint": "http://localhost:4848/openai/deployments/conf-app/chat/completions", "analyticsSecured": true}
+                {"endpoint": "http://localhost:4848/openai/deployments/conf-app/chat/completions", "deploymentSecured": true}
                 """, "authorization", "admin"), 200);
         try (TestWebServer server = upstream()) {
             verify(chat("applications/public/conf-app"), 200);
@@ -203,9 +220,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         }
     }
 
-    private void putModel(String name, boolean analyticsSecured) {
+    private void putModel(String name, boolean deploymentSecured) {
         String body = "{\"type\": \"chat\", \"endpoint\": \"http://localhost:4848/openai/deployments/m/chat/completions\", "
-                + "\"analyticsSecured\": " + analyticsSecured + "}";
+                + "\"deploymentSecured\": " + deploymentSecured + "}";
         verify(send(HttpMethod.PUT, "/v1/models/platform/" + name, null, body, "authorization", "admin"), 200);
         verify(send(HttpMethod.POST, "/v1/ops/config/reload", null, null, "authorization", "admin"), 200);
     }

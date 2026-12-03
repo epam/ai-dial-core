@@ -57,8 +57,8 @@ public record BackgroundJobRecord(
         String rootDeployment,
         // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
         String userEmail,
-        // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
-        boolean analyticsSecured) {
+        // the pass was secured at submit (ProxyContext.isDeploymentSecured); absent from a record an older Core wrote
+        boolean deploymentSecured) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -75,7 +75,7 @@ public record BackgroundJobRecord(
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
-                .analyticsSecured(context.isAnalyticsSecured())
+                .deploymentSecured(context.isDeploymentSecured())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
                 .userEmail(context.getUserEmail())
