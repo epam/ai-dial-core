@@ -101,6 +101,9 @@ public class ProxyContext {
     @Setter(AccessLevel.NONE)
     private boolean securedBelow;
     private String userId;
+    // the JSON-RPC method and the tools/call tool name an MCP pass read from its request; text only, null otherwise
+    private String mcpMethod;
+    private String mcpTool;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
     private String claimCostObject;

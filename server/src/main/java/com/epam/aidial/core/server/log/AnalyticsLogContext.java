@@ -91,6 +91,10 @@ public class AnalyticsLogContext {
     private final String routeName;
     private final String routeType;
 
+    // the JSON-RPC method and the tools/call tool name of an MCP pass, for the tool trace of a secured row (see ToolTrace)
+    private final String mcpMethod;
+    private final String mcpTool;
+
     private final int responseStatusCode;
     private final Buffer responseBody;
     private final String assembledStreamingResponse;
@@ -107,6 +111,13 @@ public class AnalyticsLogContext {
      */
     AnalyticsLogContext withoutBodies() {
         return toBuilder().requestBody(null).responseBody(null).assembledStreamingResponse(null).bodiesOmitted(true).build();
+    }
+
+    /**
+     * A copy without the request body, for a secured row that keeps its response body for its tool trace.
+     */
+    AnalyticsLogContext withoutRequestBody() {
+        return toBuilder().requestBody(null).build();
     }
 
     /**
@@ -154,6 +165,8 @@ public class AnalyticsLogContext {
                 .upstreamId(resolveUpstreamId(context))
                 .routeName(route == null ? null : route.getName())
                 .routeType(routeType == null ? null : routeType.getValue())
+                .mcpMethod(context.getMcpMethod())
+                .mcpTool(context.getMcpTool())
                 .responseStatusCode(context.getResponse().getStatusCode())
                 .responseBody(responseBody)
                 .assembledStreamingResponse(assembledStreamingResponse)

@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.ToolTrace;
 import io.vertx.core.http.HttpMethod;
 import org.junit.jupiter.api.Test;
 
@@ -9,6 +10,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -169,6 +172,116 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testSecuredToolCallThatSucceeds() {
+        AnalyticsLogContext row = callToolAnswered(200, TOOL_ANSWER, "application/json");
+        assertTrue(row.isSecured());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredToolCallWithToolError() {
+        AnalyticsLogContext row = callToolAnswered(200,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"no access\"}]}}",
+                "application/json");
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "tool_error", null), ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredToolCallWithJsonRpcError() {
+        AnalyticsLogContext row = callToolAnswered(200,
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}", "application/json");
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "error", -32602L), ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredToolCallAnsweredAsEventStream() {
+        String stream = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\n\n"
+                + "event: message\ndata: " + TOOL_ANSWER + "\n\n";
+        AnalyticsLogContext row = callToolAnswered(200, stream, "text/event-stream");
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredMcpCallThatIsNotToolCall() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/t/mcp", 200, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[]}}",
+                    "Content-Type", "application/json");
+            verify(send(HttpMethod.POST, TOOLSET_PATH, null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+                    "content-type", "application/json", "accept", "application/json, text/event-stream",
+                    "authorization", "roles:legal"), 200);
+            assertEquals(new ToolTrace.Mcp("tools/list", null, "success", null), ToolTrace.of(awaitRows("t", 1).getFirst()).mcp());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredToolCallRefusedByTheToolsetOrigin() {
+        AnalyticsLogContext row = callToolAnswered(500, "{\"detail\":\"failed\"}", "application/json");
+        assertEquals(500, row.getResponseStatusCode());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", null, null), ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testToolCallRowThatKeepsItsBodies() {
+        try (TestWebServer server = upstream()) {
+            verify(callTool("authorization", "roles:dev"), 200);
+            AnalyticsLogContext row = awaitRows("t", 1).getFirst();
+            assertFalse(row.isSecured());
+            assertNull(ToolTrace.of(row));
+            assertEquals(TOOL_CALL, row.getRequestBody().toString());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredChatCompletionThatCallsTools() {
+        AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer("search", "lookup"), "application/json");
+        assertTrue(row.isSecured());
+        assertEquals(List.of("search", "lookup"), ToolTrace.of(row).toolCalls());
+        assertNull(ToolTrace.of(row).mcp());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredStreamedChatCompletionThatCallsTool() {
+        String stream = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\","
+                + "\"function\":{\"name\":\"search\",\"arguments\":\"\"}}]}}]}\n\n"
+                + "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                + "data: [DONE]\n\n";
+        AnalyticsLogContext row = callModelAnswered("{\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                stream, "text/event-stream");
+        assertNotNull(row.getAssembledStreamingResponse());
+        assertEquals(List.of("search"), ToolTrace.of(row).toolCalls());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredChatCompletionWithManyToolCalls() {
+        String[] names = new String[40];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = "tool" + i;
+        }
+        AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer(names), "application/json");
+        assertEquals(List.of(names).subList(0, 32), ToolTrace.of(row).toolCalls());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredChatCompletionWithoutToolCalls() {
+        AnalyticsLogContext row = callModel("authorization", "roles:legal");
+        assertTrue(row.isSecured());
+        assertNull(ToolTrace.of(row));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testSettingsBlobReplacesTheSubject() {
         try (TestWebServer server = upstream()) {
             // the blob has no analytics, so its subject is empty: nobody is secured
@@ -188,6 +301,32 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             verify(postChat(header, value), 200);
             return awaitRows("m", 1).getFirst();
         }
+    }
+
+    private AnalyticsLogContext callToolAnswered(int status, String answer, String contentType) {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/t/mcp", status, answer, "Content-Type", contentType);
+            verify(callTool("authorization", "roles:legal"), status);
+            return awaitRows("t", 1).getFirst();
+        }
+    }
+
+    private AnalyticsLogContext callModelAnswered(String body, String answer, String contentType) {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, MODEL_PATH, 200, answer, "Content-Type", contentType);
+            verify(send(HttpMethod.POST, MODEL_PATH, null, body, "content-type", "application/json", "authorization", "roles:legal"), 200);
+            return awaitRows("m", 1).getFirst();
+        }
+    }
+
+    private static String toolCallAnswer(String... names) {
+        StringBuilder toolCalls = new StringBuilder();
+        for (int i = 0; i < names.length; i++) {
+            toolCalls.append(i == 0 ? "" : ",").append("{\"id\":\"call_").append(i).append("\",\"type\":\"function\",\"function\":{\"name\":\"")
+                    .append(names[i]).append("\",\"arguments\":\"{}\"}}");
+        }
+        return "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
+                + "\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":[" + toolCalls + "]}}]}";
     }
 
     private Response callTool(String header, String value) {

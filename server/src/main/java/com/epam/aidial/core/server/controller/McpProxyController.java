@@ -183,6 +183,7 @@ public class McpProxyController implements Controller {
                 if (tree.has("method")) {
                     mcpMethodName = tree.get("method").asText();
                 }
+                keepMcpCall(tree);
                 if (!isToolCallAllowed(tree)) {
                     respond(HttpStatus.FORBIDDEN, "Tool is not allowed");
                     return;
@@ -204,6 +205,21 @@ public class McpProxyController implements Controller {
             apiKeyStore.assignPerRequestApiKey(context.getProxyApiKeyData());
         }
         sendRequest();
+    }
+
+    /**
+     * Keeps the JSON-RPC method and the tools/call tool name for the tool trace of a secured analytics row.
+     */
+    private void keepMcpCall(JsonNode tree) {
+        JsonNode method = tree.get("method");
+        if (method == null || !method.isTextual()) {
+            return;
+        }
+        context.setMcpMethod(method.textValue());
+        JsonNode tool = tree.path("params").get("name");
+        if ("tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual()) {
+            context.setMcpTool(tool.textValue());
+        }
     }
 
     protected List<BaseRequestFunction<ObjectNode>> getRequestEnhancementFunctions() {

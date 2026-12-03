@@ -127,12 +127,16 @@ public class GfLogStore implements LogStore {
 
     /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
-     * reach the limit no row does, so those rows are queued without them. The bodies of the others are counted.
+     * reach the limit no row does, so those rows are queued without them. A secured MCP or chat completions row keeps
+     * its response body until it is written, for its tool trace (see {@link ToolTrace}). The bodies kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
         if (logContext.isSecured()) {
-            return logContext.withoutBodies();
+            if (!ToolTrace.isTraced(logContext)) {
+                return logContext.withoutBodies();
+            }
+            logContext = logContext.withoutRequestBody();
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -188,6 +192,7 @@ public class GfLogStore implements LogStore {
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
         boolean withBodies = !logContext.isSecured() && !logContext.isBodiesOmitted();
+        ToolTrace toolTrace = ToolTrace.of(logContext);
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -321,6 +326,10 @@ public class GfLogStore implements LogStore {
             append(entry, ",\"route_type\":\"", false);
             append(entry, logContext.getRouteType(), true);
             append(entry, "\"", false);
+        }
+
+        if (toolTrace != null) {
+            appendToolTrace(entry, toolTrace);
         }
 
         append(entry, ",\"operation_duration_ms\":", false);
@@ -583,7 +592,7 @@ public class GfLogStore implements LogStore {
      * Cuts a value known to be longer than {@code length}, never between the halves of a surrogate pair: a lone
      * surrogate has no UTF-8 encoding and would reach the log as a replacement character at best.
      */
-    private static String truncate(String value, int length) {
+    static String truncate(String value, int length) {
         int end = Character.isHighSurrogate(value.charAt(length - 1)) ? length - 1 : length;
         return value.substring(0, end);
     }
@@ -631,6 +640,26 @@ public class GfLogStore implements LogStore {
      *
      * @param key the {@code ,"name":"} fragment, one of the {@code *_KEY} constants
      */
+    private static void appendToolTrace(LogEntry entry, ToolTrace toolTrace) throws JsonProcessingException {
+        ToolTrace.Mcp mcp = toolTrace.mcp();
+        if (mcp != null) {
+            append(entry, ",\"mcp\":{\"method\":\"", false);
+            append(entry, mcp.method(), true);
+            append(entry, "\"", false);
+            appendField(entry, ",\"tool\":\"", mcp.tool());
+            appendField(entry, OUTCOME_KEY, mcp.outcome());
+            if (mcp.errorCode() != null) {
+                append(entry, ",\"error_code\":", false);
+                append(entry, Long.toString(mcp.errorCode()), false);
+            }
+            append(entry, "}", false);
+        }
+        if (!toolTrace.toolCalls().isEmpty()) {
+            append(entry, ",\"tool_calls\":", false);
+            append(entry, ProxyUtil.MAPPER.writeValueAsString(toolTrace.toolCalls()), false);
+        }
+    }
+
     private static void appendField(LogEntry entry, String key, String value) {
         if (value != null) {
             append(entry, key, false);
