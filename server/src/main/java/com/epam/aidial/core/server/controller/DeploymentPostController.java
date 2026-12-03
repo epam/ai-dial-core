@@ -183,7 +183,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
                     context.setTraceOperation("Send request to %s deployment".formatted(dep.getName()));
                     context.setDeployment(dep);
-                    List<String> interceptors = resolveInterceptors(dep);
+                    List<String> interceptors = resolveInterceptors(dep, InterfaceType.OPENAI_CHAT_COMPLETIONS);
                     context.setInterceptors(interceptors);
                     return dep;
                 })
