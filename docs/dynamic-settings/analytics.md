@@ -87,10 +87,14 @@ set the flag on the `public` copy.
 
 ### Rows the rule does not reach
 
-* A sibling call written before the secured call started, for example a model the application called earlier.
-* A pass that writes its row after its caller's row was written.
+* A sibling call, made before or after the secured one: the rule goes up to the callers only, so a model the
+  application calls next to a secured model keeps its bodies.
+* A row already written when the secured call starts, for example the row of an application that answered its caller
+  before the call it made below finished. Once the first pass of the trace has ended, the passes still running below it
+  are not marked either.
 * Requests without a trace: with OpenTelemetry off (all-zero trace ids), only "down" applies.
-* The error rows and MCP rows of a pass above a secured call.
+* The error rows and MCP rows of a pass above a secured call: Core writes them without reading the trace's record, where
+  the secured call leaves its mark.
 * Stores other than the analytics log, such as the record of a background job in Redis, and whatever the deployment
   or its adapter keep themselves.
 
