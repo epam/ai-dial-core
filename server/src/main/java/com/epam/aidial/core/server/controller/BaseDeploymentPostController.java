@@ -687,11 +687,11 @@ public class BaseDeploymentPostController {
     }
 
     /**
-     * The deployment's interceptors for this pass. In the pass an interceptor chain hands to a router, the chosen
-     * deployment skips the interceptors that chain already ran, as a direct call runs them once.
+     * The deployment's interceptors for this pass, called on {@code hop}. In the pass an interceptor chain hands to a
+     * router, the chosen deployment skips the interceptors that chain already ran, as a direct call runs them once.
      */
-    protected List<String> resolveInterceptors(Deployment deployment) {
-        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment);
+    protected List<String> resolveInterceptors(Deployment deployment, InterfaceType hop) {
+        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment, hop);
         if (context.getDecision() != null && context.getApiKeyData().isInterceptor()) {
             List<String> ran = context.getApiKeyData().getInterceptors();
             return interceptors.stream().filter(interceptor -> !ran.contains(interceptor)).toList();

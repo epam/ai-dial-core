@@ -319,7 +319,7 @@ public class RouterDecisionFlow {
      * candidate is called from another pass, which this one cannot fall back from.
      */
     @SneakyThrows
-    void handOffToInterceptors(RequestObject request, String candidate) {
+    public void handOffToInterceptors(RequestObject request, String candidate) {
         RouterDecision decision = context.getDecision();
         decision.setResolving(false);
         decision.close();
