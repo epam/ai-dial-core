@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.credentials.data.configuration.EncryptionSettings;
 import com.epam.aidial.core.credentials.data.configuration.KmsSettings;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
@@ -254,8 +255,6 @@ public class AiDial {
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
 
-            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")));
-
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
                 accessTokenValidator = new AccessTokenValidator(settings("identityProviders"), vertx, taskExecutor, client, clientOptions, claimsLogLevel, blockingCallTracer);
@@ -325,6 +324,7 @@ public class AiDial {
                     vertx, settings("config"), null, pluginRegistry,
                     List.of(cfg -> mergedConfigStore.requestRebuild()));
             mergedConfigStore.init(fileConfigStore);
+            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")), mergedConfigStore::get);
             ApplicationOperatorService operatorService = new ApplicationOperatorService(client, settings("applications"));
 
             // Hoisted ahead of ApplicationSchemaService construction: SKILL resource existence
@@ -672,8 +672,8 @@ public class AiDial {
     /**
      * The store analytics rows are written to. Integration tests override it to read the rows.
      */
-    protected LogStore createLogStore(AnalyticsSettings settings) {
-        return new GfLogStore(settings);
+    protected LogStore createLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        return new GfLogStore(settings, config);
     }
 
     private static String version() {

@@ -4,8 +4,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
@@ -39,6 +41,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -914,6 +917,53 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSecuredSubjectQueuedWithoutBodies() {
+        Config config = config(rule("roles", Rule.Function.EQUAL, "legal"), rule("email", Rule.Function.EQUAL, "boss@example.com"),
+                rule("groups", Rule.Function.CONTAIN, "secure"));
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), () -> config, Long.MAX_VALUE);
+
+        assertNull(store.admit(row("a", "{}").userRoles(List.of("legal")).build()).getRequestBody());
+        assertNull(store.admit(row("a", "{}").userEmail("BOSS@example.com").build()).getRequestBody());
+        ObjectNode claims = ProxyUtil.MAPPER.createObjectNode();
+        claims.putArray("groups").add("dev").add("Team-Secure-Ops");
+        assertNull(store.admit(row("a", "{}").userClaims(claims).build()).getRequestBody());
+
+        AnalyticsLogContext other = row("a", "{}").userRoles(List.of("dev")).userEmail("dev@example.com").build();
+        assertSame(other, store.admit(other));
+        assertFalse(store.isSecured(other));
+    }
+
+    @Test
+    public void testEmptySecuredSubjectMatchesNobody() {
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), Config::new, Long.MAX_VALUE);
+
+        assertFalse(store.isSecured(row("a", "{}").userRoles(List.of("legal")).build()));
+        assertTrue(store.isSecured(row("a", "{}").securedApiKey(true).build()));
+    }
+
+    @Test
+    public void testNullAnalyticsSecuresNobody() {
+        // an explicit "analytics": null in a file or a manifest reads as the default
+        Config config = new Config();
+        config.setAnalytics(null);
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), () -> config, Long.MAX_VALUE);
+
+        assertFalse(store.isSecured(row("a", "{}").userRoles(List.of("legal")).build()));
+    }
+
+    @Test
+    public void testSecuredSubjectFollowsTheConfigWhenTheRowIsSaved() {
+        AtomicReference<Config> config = new AtomicReference<>(new Config());
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), config::get, Long.MAX_VALUE);
+        AnalyticsLogContext row = row("a", "{}").userRoles(List.of("legal")).build();
+        assertFalse(store.isSecured(row));
+
+        // the same row, e.g. a background job's built from its record, is decided by the config in force when it is saved
+        config.set(config(rule("roles", Rule.Function.EQUAL, "legal")));
+        assertTrue(store.isSecured(row));
+    }
+
+    @Test
     public void testRowOfDecidedRequest() {
         RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 12);
         decision.skip(502, "upstream");
@@ -1328,6 +1378,20 @@ public class GfLogStoreTest {
         new GfLogStore(settings(false)).append(context, capturingEntry(buffer));
 
         return ProxyUtil.MAPPER.readTree(buffer.toString()).get("token_usage").toString();
+    }
+
+    private static Config config(Rule... securedSubject) {
+        Config config = new Config();
+        config.getAnalytics().setSecuredSubject(List.of(securedSubject));
+        return config;
+    }
+
+    private static Rule rule(String source, Rule.Function function, String... targets) {
+        Rule rule = new Rule();
+        rule.setSource(source);
+        rule.setFunction(function);
+        rule.setTargets(List.of(targets));
+        return rule;
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder row(String deployment, String requestBody) {
