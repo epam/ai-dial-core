@@ -273,6 +273,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
         setupProxyApiKeyData(new ApiKeyData());
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            context.getProxyApiKeyData().setAnalyticsSecured(context.isAnalyticsSecured());
             readRequestBody()
                     .onSuccess(body -> proxy.getTaskExecutor().submit(() -> {
                         handleRequestBody(body);

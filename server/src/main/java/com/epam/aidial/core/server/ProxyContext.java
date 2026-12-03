@@ -97,6 +97,11 @@ public class ProxyContext {
     // later read that finds no record (a router's next candidate, a lost trace record) keeps it
     @Setter(AccessLevel.NONE)
     private boolean securedBelow;
+    // the caller's span was marked by a secured pass below it when this pass started its span: the caller has seen the
+    // secured answer and may pass it on, so this pass is secured too
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean callerSecuredBelow;
     private String userId;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
@@ -391,11 +396,19 @@ public class ProxyContext {
     }
 
     /**
+     * Records what starting the span found: a secured pass started below this pass's caller before this pass.
+     */
+    public void markCallerSecuredBelow() {
+        callerSecuredBelow = true;
+    }
+
+    /**
      * Whether this is a secured pass: it served a deployment with {@code analyticsSecured} in the config in force when
-     * it ran, or its incoming per-request key was minted at or below such a pass.
+     * it ran, its incoming per-request key was minted at or below such a pass, or a secured pass started below its
+     * caller before it.
      */
     public boolean isAnalyticsSecured() {
-        return servedAnalyticsSecured || apiKeyData.isAnalyticsSecured();
+        return servedAnalyticsSecured || callerSecuredBelow || apiKeyData.isAnalyticsSecured();
     }
 
     /**

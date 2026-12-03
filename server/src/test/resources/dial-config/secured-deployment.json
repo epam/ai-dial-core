@@ -58,6 +58,10 @@
     "st": {
       "endpoint": "http://localhost:4848/st/mcp",
       "analyticsSecured": true
+    },
+    "t": {
+      "endpoint": "http://localhost:4848/t/mcp",
+      "forwardPerRequestKey": true
     }
   },
   "routers": {

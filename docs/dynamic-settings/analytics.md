@@ -80,21 +80,22 @@ set the flag on the `public` copy.
   candidates the router falls back to are secured as well. An alias with the flag secures the calls made through it, and
   not the direct calls to its target.
 * Up: the row of every pass above a secured call in the same trace is written without bodies too, when that row is
-  written after the secured call started. An orchestrator that forwards data to a confidential agent and repeats its
-  answer therefore does not log it either.
+  written after the secured call started, its error rows and MCP rows included. An orchestrator that forwards data to a
+  confidential agent and repeats its answer therefore does not log it either.
+* After: a call started after a secured call, by its caller or by any caller above it, is secured as well, since the
+  caller has seen the secured answer and may pass it on. When an application calls a secured model and then another
+  model, neither model's row has bodies.
 * A background Responses API job keeps the decision made when it was submitted, and takes the "up" rule when its row is
   written.
 
 ### Rows the rule does not reach
 
-* A sibling call, made before or after the secured one: the rule goes up to the callers only, so a model the
-  application calls next to a secured model keeps its bodies.
+* A sibling call started before the secured one, for example a model the application called earlier. Calls started
+  at the same moment may fall on either side.
 * A row already written when the secured call starts, for example the row of an application that answered its caller
   before the call it made below finished. Once the first pass of the trace has ended, the passes still running below it
   are not marked either.
 * Requests without a trace: with OpenTelemetry off (all-zero trace ids), only "down" applies.
-* The error rows and MCP rows of a pass above a secured call: Core writes them without reading the trace's record, where
-  the secured call leaves its mark.
 * Stores other than the analytics log, such as the record of a background job in Redis, and whatever the deployment
   or its adapter keep themselves.
 

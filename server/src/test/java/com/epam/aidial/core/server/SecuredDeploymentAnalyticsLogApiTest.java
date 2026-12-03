@@ -4,6 +4,7 @@ import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import io.vertx.core.http.HttpMethod;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -140,7 +141,73 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             verify(chat("app"), 200);
         }
         assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        // app has seen sm's answer when it calls m2
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSiblingCallBeforeTheSecuredOne() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "m2"), 200);
+                return TestWebServer.createResponse(200, callBack(request.getHeader("Api-Key"), "sm").body(), "Content-Type", "application/json");
+            });
+            verify(chat("app"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
         assertFalse(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testCallOfCallerFurtherUpAfterTheSecuredOne() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/a/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "b"), 200);
+                return TestWebServer.createResponse(200, callBack(request.getHeader("Api-Key"), "m2").body(), "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/openai/deployments/b/chat/completions", request -> callBack(request, "sm"));
+            verify(chat("a"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("b")));
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBrokenStreamAboveSecuredCall() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "sm"), 200);
+                // the connection drops halfway through the body: Core writes app's error row of a broken stream
+                return TestWebServer.createResponse(200, CHAT_STREAM, "Content-Type", "text/event-stream")
+                        .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY);
+            });
+            try {
+                send(HttpMethod.POST, "/openai/deployments/app/chat/completions", null, STREAM_BODY,
+                        "content-type", "application/json", "api-key", "proxyKey1");
+            } catch (Exception e) {
+                // Core drops the client's connection too
+            }
+            AnalyticsLogContext app = awaitRow("app");
+            assertTrue(analyticsStore.isSecured(app));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testMcpCallAboveSecuredCall() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/t/mcp", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "sm"), 200);
+                return TestWebServer.createResponse(200, MCP_ANSWER, "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/v1/toolset/t/mcp", null, TOOLS_LIST,
+                    "content-type", "application/json", "api-key", "proxyKey1"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        assertTrue(analyticsStore.isSecured(awaitRow("t")));
     }
 
     // an interceptor pass writes no row of its own: the rows are those of the model it fronts and of the model it calls
