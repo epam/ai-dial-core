@@ -159,6 +159,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
             BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
+            // secured from here on: an error row written before setDeployment must not keep the bodies either
+            context.markDeploymentSecured(dep);
             proxy.getConsentService().verifyUserConsent(context, dep, requestedInterface());
             return dep;
         }))

@@ -126,7 +126,7 @@ public class ApiKeyData {
     // a stored key that has it, so a key without a root keeps the shape such a Core reads
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String rootDeployment;
-    // the key was minted at or below a pass that served an deploymentSecured deployment, see ProxyContext.isDeploymentSecured.
+    // the key was minted at or below a pass that served a deploymentSecured deployment, see ProxyContext.isDeploymentSecured.
     // Left out when false, as rootDeployment is when null
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean deploymentSecured;

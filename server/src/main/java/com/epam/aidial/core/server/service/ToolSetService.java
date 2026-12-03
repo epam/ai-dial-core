@@ -229,6 +229,21 @@ public class ToolSetService {
                             boolean overwrite,
                             Map<CredentialsLevel, Boolean> credentialsToCopy,
                             Consumer<ToolSet> consumer) {
+        copyToolSet(context, source, destination, author, overwrite, credentialsToCopy, AdminManagedFieldsWriteMode.INHERIT_ONLY, consumer);
+    }
+
+    /**
+     * @param adminManagedFieldsWriteMode whether the copy keeps the source's {@code deploymentSecured}: only on a move by a
+     *                                    DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE})
+     */
+    public void copyToolSet(ProxyContext context,
+                            ResourceDescriptor source,
+                            ResourceDescriptor destination,
+                            @Nullable String author,
+                            boolean overwrite,
+                            Map<CredentialsLevel, Boolean> credentialsToCopy,
+                            AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                            Consumer<ToolSet> consumer) {
 
         verifyToolSet(source);
         verifyToolSet(destination);
@@ -264,9 +279,11 @@ public class ToolSetService {
             toolSet.setCatalogProperties(CatalogPropertiesLinkRewriter.rewrite(toolSet.getCatalogProperties(), fileReplacementLinks));
         }
 
-        // the source's deploymentSecured never travels through a copy, as on any write but an admin's
+        // the source's deploymentSecured travels only with a DIAL admin's move, as on any write but an admin's
         resourceService.computeResource(destination, etag, author, json -> {
-            inheritDeploymentSecured(toolSet, parseExistingForCopy(destination, json));
+            if (!adminManagedFieldsWriteMode.honorDeploymentSecured()) {
+                inheritDeploymentSecured(toolSet, parseExistingForCopy(destination, json));
+            }
             return ProxyUtil.convertToString(toolSet);
         });
 

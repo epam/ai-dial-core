@@ -10,8 +10,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * {@code deploymentSecured} on a custom application or toolset is admin-managed (spec: config-store, "Admin-managed
- * application fields"): a user's write never sets it, an admin's write to {@code public} does, and a copy never
- * carries it.
+ * application and toolset fields"): a user's write never sets it, an admin's write to {@code public} does, a copy
+ * never carries it, and an admin's move keeps it.
  */
 class DeploymentSecuredAdminFieldApiTest extends ResourceBaseTest {
 
@@ -77,6 +77,30 @@ class DeploymentSecuredAdminFieldApiTest extends ResourceBaseTest {
                 """.formatted(destination), "authorization", "admin"), 200);
 
         assertFalse(deploymentSecuredOf(destination, "authorization", "admin"));
+    }
+
+    @Test
+    void testAdminMoveKeepsDeploymentSecured() {
+        verify(send(HttpMethod.PUT, "/v1/applications/public/conf-app", null, """
+                {"endpoint": "http://localhost:4848/openai/deployments/conf-app/chat/completions", "deploymentSecured": true}
+                """, "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.POST, "/v1/ops/resource/move", null, """
+                {"sourceUrl": "applications/public/conf-app", "destinationUrl": "applications/public/conf-app-v2"}
+                """, "authorization", "admin"), 200);
+
+        assertTrue(deploymentSecuredOf("applications/public/conf-app-v2", "authorization", "admin"));
+    }
+
+    @Test
+    void testAdminMoveOfSecuredToolsetKeepsTheFlag() {
+        verify(send(HttpMethod.PUT, "/v1/toolsets/public/conf-tools", null, TOOLSET_BODY, "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.POST, "/v1/ops/resource/move", null, """
+                {"sourceUrl": "toolsets/public/conf-tools", "destinationUrl": "toolsets/public/conf-tools-v2"}
+                """, "authorization", "admin"), 200);
+
+        assertTrue(deploymentSecuredOf("toolsets/public/conf-tools-v2", "authorization", "admin"));
     }
 
     private boolean deploymentSecuredOf(String url, String header, String value) {

@@ -89,7 +89,7 @@ public class ProxyContext {
 
     @Setter(AccessLevel.NONE)
     private Deployment deployment;
-    // the pass has served an deploymentSecured deployment: the interceptor or router candidate it switches to stays secured
+    // the pass has served a deploymentSecured deployment: the interceptor or router candidate it switches to stays secured
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private boolean servedDeploymentSecured;
@@ -374,7 +374,8 @@ public class ProxyContext {
 
     /**
      * Makes the pass secured when {@code deployment} has {@code deploymentSecured}, before the pass serves it: an MCP pass
-     * starts its span, which must carry the mark, before it sets its deployment.
+     * starts its span, which must carry the mark, before it sets its deployment, and a pass that fails between finding
+     * its deployment and setting it writes an error row that must not keep the bodies.
      */
     public void markDeploymentSecured(@Nullable Deployment deployment) {
         if (deployment != null && deployment.isDeploymentSecured()) {

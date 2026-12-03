@@ -69,7 +69,7 @@ Every deployment type takes the field: [models](models.md), [applications](appli
 [toolsets](toolsets.md), [interceptors](interceptors.md), [routers](routers.md) and [aliases](aliases.md). The config in
 force when a call runs decides, so turning the flag off takes effect on the next call. On a custom application or
 toolset only a DIAL admin sets it (the config file, an admin apply, or an admin `PUT` to `public`). A user's write
-keeps the stored value, and a new resource or a copy starts without it. To hide a published agent, publish it, then
+keeps the stored value, and a new resource or a copy starts without it. A move keeps it only when a DIAL admin makes it. To hide a published agent, publish it, then
 set the flag on the `public` copy.
 
 ### Down and up the call chain
@@ -98,8 +98,10 @@ To hide a whole conversation, set the flag on the deployment the client calls.
 
 ### Upgrading
 
-Upgrade every DIAL Core replica before setting `deploymentSecured: true` on any deployment: an older replica can refuse a
-per-request key that carries the flag. To roll back, set it to `false` everywhere, then downgrade.
+Upgrade every DIAL Core replica before setting `deploymentSecured` on any deployment. A DIAL Core version without the
+field rejects a config file in which any deployment has it, even as `false`, and cannot read a custom application or
+toolset stored with `deployment_secured: true`. To roll back, remove the field from the config file, set it to `false`
+on every custom application and toolset that has it (a stored resource leaves out a `false` field), then downgrade.
 
 **Example**:
 

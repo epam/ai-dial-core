@@ -529,15 +529,17 @@ public class ApplicationService {
     }
 
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite, Consumer<Application> consumer) {
-        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, consumer);
+        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, AdminManagedFieldsWriteMode.INHERIT_ONLY, consumer);
     }
 
     /**
      * The copy never keeps the destination's approval; with {@link ApprovalPolicy#CARRY} (a move, publication approval)
-     * the source's approval comes along.
+     * the source's approval comes along. {@code adminManagedFieldsWriteMode} names the source's admin-managed fields the
+     * copy keeps: none but on a move by a DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE}).
      */
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite,
-                                ApprovalPolicy approvalPolicy, Consumer<Application> consumer) {
+                                ApprovalPolicy approvalPolicy, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                                Consumer<Application> consumer) {
         verifyApplication(source);
         verifyApplication(destination);
 
@@ -590,8 +592,8 @@ public class ApplicationService {
 
             // Same governance rule as putApplication: the source's admin-managed fields never travel through a
             // copy/move (a user could self-grant them by copying a public app), while an overwrite keeps whatever
-            // an admin granted to the destination itself.
-            prepareAdminManagedFields(application, existing, AdminManagedFieldsWriteMode.INHERIT_ONLY);
+            // an admin granted to the destination itself. An admin's move keeps the source's deploymentSecured.
+            prepareAdminManagedFields(application, existing, adminManagedFieldsWriteMode);
 
             verifySchemaRichApp(application, existing);
             validateCatalogProperties(application);

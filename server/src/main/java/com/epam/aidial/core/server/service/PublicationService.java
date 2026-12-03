@@ -42,6 +42,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -871,10 +872,12 @@ public class PublicationService {
             ResourceDescriptor to = ResourceDescriptorFactory.fromPublicUrl(targetUrl);
 
             if (from.getType() == ResourceTypes.APPLICATION) {
-                applicationService.copyApplication(from, to, publication.getDisplayAuthor(), false, ApplicationService.ApprovalPolicy.CARRY, app -> {
+                Consumer<Application> relinked = app -> {
                     app.setReference(ProxyUtil.generateReference());
                     app.setIconUrl(replaceLink(replacementLinks, app.getIconUrl()));
-                });
+                };
+                applicationService.copyApplication(from, to, publication.getDisplayAuthor(), false, ApplicationService.ApprovalPolicy.CARRY,
+                        AdminManagedFieldsWriteMode.INHERIT_ONLY, relinked);
             } else if (from.getType() == ResourceTypes.TOOL_SET) {
                 Map<CredentialsLevel, Boolean> credentialsToCopy = getCredentialsLevelsToCopy(resource);
                 toolSetService.copyToolSet(context, from, to, publication.getDisplayAuthor(), false,
