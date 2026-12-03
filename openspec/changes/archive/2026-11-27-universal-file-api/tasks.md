@@ -51,6 +51,11 @@ The existing untracked design and local configuration files are not part of this
 - [x] 4.5 Write review.md with exactly What shipped, Verification, Drift from design.md and Not done, reporting actual checks, affected classes and any deferred environment/credential checks. Verify the delta describes shipped behavior before archive.
 - [x] 4.6 Run `./gradlew checkstyleMain checkstyleTest` and the affected HTTP regression classes with exact filters: `./gradlew :server:test --tests "com.epam.aidial.core.server.UniversalFileApiTest" --tests "com.epam.aidial.core.server.FileApiTest" --tests "com.epam.aidial.core.server.ResourceOperationApiTest" --tests "com.epam.aidial.core.server.SkillResourceApiTest" --tests "com.epam.aidial.core.server.ProjectResourceApiTest" --tests "com.epam.aidial.core.server.OrgUnitSkillApiTest" --tests "com.epam.aidial.core.server.SkillPublicationApiTest" --tests "com.epam.aidial.core.server.ProjectPublicationApiTest"`; run other actually touched unit classes with exact `--tests` filters, never the full suite.
 
+## 5. Key grants inside a resource
+
+- [x] 5.1 Give a path inside a skill or project its root's permissions in the generic lookup, and look up the requested file URL on the v1 file and metadata routes; verify UniversalFileApiTest.testGrantInsideResource/testFileGrantFollowsTheFileUrl and UniversalFileMetadataControllerTest.
+- [x] 5.2 Check attachments and per-request grants inside a resource through the same lookup, keeping root grants; verify UniversalFileApiTest.testAttachedFileReadableByTheModel/testGrantPerRequestInsideResource and PerRequestPermissionsApiTest.
+
 ## Workflow follow-up
 
 - Open the proposal/spec-delta draft PR before implementation, as required by CLAUDE.md.

@@ -27,12 +27,10 @@ import java.util.Set;
 public class UniversalFileMetadataController {
     private final Proxy proxy;
     private final ProxyContext context;
-    private final String encodedFilePath;
 
-    public UniversalFileMetadataController(Proxy proxy, ProxyContext context, String encodedFilePath) {
+    public UniversalFileMetadataController(Proxy proxy, ProxyContext context) {
         this.proxy = proxy;
         this.context = context;
-        this.encodedFilePath = encodedFilePath == null ? "" : encodedFilePath;
     }
 
     @ApiOperation(
@@ -81,10 +79,11 @@ public class UniversalFileMetadataController {
             if (!permissions.contains(ResourceAccessType.READ)) {
                 throw new HttpException(HttpStatus.FORBIDDEN, "You don't have an access to: " + resourceUrl);
             }
-            FileTarget target = ResourceDescriptorFactory.fromFileUrl(resource.getUrl() + "/files/" + encodedFilePath, proxy.getEncryptionService());
+            FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
             target.validatePath();
             ProxyUtil.MetadataQuery query = ProxyUtil.metadataQuery(context.getRequest());
-            MetadataBase metadata = proxy.getComplexResourceService().getFileMetadata(resource, target.filePath(), query.token(), query.limit(), query.recursive());
+            MetadataBase metadata = proxy.getComplexResourceService().getFileMetadata(target.resource(), target.filePath(), query.token(), query.limit(),
+                    query.recursive());
             if (metadata != null && context.getBooleanRequestQueryParam("permissions")) {
                 populatePermissions(metadata, permissions);
             }

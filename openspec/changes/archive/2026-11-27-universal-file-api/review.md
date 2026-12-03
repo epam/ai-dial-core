@@ -3,7 +3,7 @@
 Additive v1 content and metadata routes for skill/project files, per-file conditions, explicit upload MIME, owning-resource
 metadata and X-Resource-ETag. Copy/move supports complex file URLs across files/skills/projects, atomic same-resource
 rename, destination-first moves without compensation (a failed source deletion is retried by the client), root permissions
-and existing events.
+and existing events. An attachment or per-request grant on a path inside a resource works on v1 as in a files bucket.
 Existing plain/whole-resource paths remain. Controller annotations, generated OpenAPI, universal-file documentation,
 README limits and org-unit/storage documentation are updated. Windows test cleanup is active and failures are not suppressed.
 
@@ -11,7 +11,9 @@ README limits and org-unit/storage documentation are updated. Windows test clean
 
 - Passed `./gradlew checkstyleMain checkstyleTest`.
 - Passed affected server HTTP classes: UniversalFileApiTest, FileApiTest, ResourceOperationApiTest, SkillResourceApiTest,
-  ProjectResourceApiTest, OrgUnitSkillApiTest, SkillPublicationApiTest and ProjectPublicationApiTest.
+  ProjectResourceApiTest, OrgUnitSkillApiTest, SkillPublicationApiTest and ProjectPublicationApiTest. For grants inside
+  a resource, also PerRequestPermissionsApiTest, DeploymentPostApiTest, OrgUnitKeysApiTest and AccessServiceTest.
+  ApplicationDeploymentApiTest.testApplicationRestarted fails the same way with and without that change.
 - Passed affected server unit classes: ComplexResourceServiceTest, FileOperationServiceTest, ResourceDescriptorFactoryTest,
   RouteTemplateTest, FileTargetTest, UniversalFileControllerTest, UniversalFileMetadataControllerTest and FileUtilTest.
 - Passed affected storage classes: ResourceServiceTest, LockServiceTest, LockServiceFailureTest, FileUtilTest,

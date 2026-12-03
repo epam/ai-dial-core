@@ -71,7 +71,7 @@ For a per-request key, Core SHALL grant `READ`, `WRITE` and `SHARE` on resources
 On the file, resource (`/v1/{files,conversations,prompts,applications,toolsets}/...`, `/v1/metadata/...`), new
 `/v1/{skills,projects}/.../files/...` and existing `/v2/{skills,projects}/...` routes Core SHALL require READ for GET
 and WRITE for PUT/DELETE. A caller lacking it SHALL receive 403 with body `You don't have an access to: <url>` whether
-or not the resource exists; 404 SHALL only reach permitted callers. For complex files, url SHALL name the root.
+or not the resource exists; 404 SHALL only reach permitted callers.
 
 #### Scenario: Missing resource in a foreign bucket
 - **WHEN** `proxyKey2` sends `GET /v1/conversations/<b1>/folder/missing`
@@ -539,6 +539,41 @@ READ SHALL permit reading every file; WRITE SHALL permit file mutations subject 
 - **WHEN** an application key has READ on a complex root or its covering folder
 - **THEN** it can read the new file route but cannot write without root WRITE
 - **Test:** `UniversalFileApiTest.testPerRequestRootAccess`
+
+### Requirement: Key grants on a path inside a skill or project
+Wherever Core checks access to a URL inside a skill or project, the URL SHALL hold the permissions on its root and
+those the access rules give the URL itself, as a file in a files bucket does: an attachment or `perRequestSharedResources`
+entry on that file or a folder above it. A grant on a path SHALL NOT cover other paths, the root or the `/v2` routes,
+which check the root, and SHALL be matched by URL at request time.
+
+#### Scenario: Grant inside a resource
+- **WHEN** a key holds READ on `<root>/files/refs/a.txt`, READ on `<root>/files/refs/`, or READ and WRITE on that folder
+- **THEN** the file grant reads that file and its metadata only; the folder grants read, or also write, every file below
+  `refs/` and list it, and get `403` elsewhere
+- **Test:** `UniversalFileApiTest.testGrantInsideResource`
+
+#### Scenario: Grant follows the file URL
+- **WHEN** the file under a grant is rewritten and then deleted
+- **THEN** the key reads the new content, then gets `404`; a grant on an internal path gets `404`
+- **Test:** `UniversalFileApiTest.testFileGrantFollowsTheFileUrl`
+
+### Requirement: Passing on a path inside a skill or project
+Attaching a file or folder inside a skill or project, or granting one with `per-request-permissions/grant`, SHALL need
+the caller to hold the permissions on that path as the v1 file routes check them, else `403`. Core SHALL record the
+canonical path alone, never the root, and a grant on the root SHALL keep its meaning.
+
+#### Scenario: Attached file readable by the model
+- **WHEN** the owner, or a user the root is shared with, attaches `<root>/files/refs/a.txt` to a model call
+- **THEN** the call succeeds and the model's key reads the file; the owner's model cannot read `refs/b.txt` or the
+  listing; attaching a file of a resource the caller cannot read fails the call with `403`
+- **Test:** `UniversalFileApiTest.testAttachedFileReadableByTheModel`
+
+#### Scenario: Per-request grant inside a resource
+- **WHEN** an application with READ on the root grants `<root>/files/refs/%61.txt`, `refs/` and the root, and an
+  application with READ and WRITE on `refs/` grants `refs/a.txt`
+- **THEN** Core stores the canonical URLs with the permissions granted; WRITE beyond the caller's permissions, a path
+  outside its grant or a key without access gets `403`
+- **Test:** `UniversalFileApiTest.testGrantPerRequestInsideResource`
 
 ### Requirement: New complex file APIs hide internal paths
 After root authorization, the new complex file routes and file-operation targets SHALL return 404 for decoded path

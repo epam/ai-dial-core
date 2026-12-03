@@ -78,7 +78,7 @@ class UniversalFileControllerTest {
     @Test
     void testInvalidTargets() {
         when(request.method()).thenReturn(HttpMethod.GET);
-        controller("").handle(root, false);
+        handle("", false);
         ArgumentCaptor<HttpException> error = ArgumentCaptor.forClass(HttpException.class);
         verify(context).respond(error.capture(), anyString());
         assertEquals(HttpStatus.BAD_REQUEST, error.getValue().getStatus());
@@ -86,7 +86,7 @@ class UniversalFileControllerTest {
 
     @Test
     void testHiddenTarget() {
-        controller("refs/.dial-resource").handle(root, false);
+        handle("refs/.dial-resource", false);
         ArgumentCaptor<HttpException> error = ArgumentCaptor.forClass(HttpException.class);
         verify(context).respond(error.capture(), anyString());
         assertEquals(HttpStatus.NOT_FOUND, error.getValue().getStatus());
@@ -94,21 +94,21 @@ class UniversalFileControllerTest {
 
     @Test
     void testEncodedSeparatorRejected() {
-        controller("refs/%2Fsecret").handle(root, false);
+        new UniversalFileController(proxy, context, false).handle(root.getUrl() + "/files/refs/%2Fsecret");
         verify(context).respond(eq(HttpStatus.BAD_REQUEST), anyString());
     }
 
     @Test
     void testUnsupportedMethod() {
         when(request.method()).thenReturn(HttpMethod.POST);
-        controller("a.txt").handle(root, false);
+        handle("a.txt", false);
         verify(context).respond(HttpStatus.METHOD_NOT_ALLOWED);
     }
 
     @Test
     void testMissingDownload() {
         when(request.method()).thenReturn(HttpMethod.GET);
-        controller("a.txt").handle(root, false);
+        handle("a.txt", false);
         verify(context).respond(HttpStatus.NOT_FOUND);
     }
 
@@ -117,7 +117,7 @@ class UniversalFileControllerTest {
         when(request.method()).thenReturn(HttpMethod.GET);
         HttpException failure = new HttpException(HttpStatus.NOT_MODIFIED, "cached");
         when(service.getFileStream(any(), eq("a.txt"), any())).thenThrow(failure);
-        controller("a.txt").handle(root, false);
+        handle("a.txt", false);
         verify(context).respond(eq(failure), anyString());
     }
 
@@ -125,7 +125,7 @@ class UniversalFileControllerTest {
     void testInvalidMultipartContentType() {
         when(request.method()).thenReturn(HttpMethod.PUT);
         when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/plain");
-        controller("a.txt").handle(root, true);
+        handle("a.txt", true);
         verify(context).respond(eq(HttpStatus.BAD_REQUEST), anyString());
         verify(request, never()).uploadHandler(any());
     }
@@ -210,7 +210,7 @@ class UniversalFileControllerTest {
         when(request.method()).thenReturn(HttpMethod.DELETE);
         HttpException failure = new HttpException(HttpStatus.NOT_FOUND, "missing file");
         when(service.deleteFileWithFileEtag(eq(root), any(), eq("a.txt"), any(), eq("author"))).thenThrow(failure);
-        controller("a.txt").handle(root, true);
+        handle("a.txt", true);
         verify(context).respond(eq(failure), anyString());
     }
 
@@ -218,20 +218,20 @@ class UniversalFileControllerTest {
     void testDeleteResponseAndFailure() {
         when(request.method()).thenReturn(HttpMethod.DELETE);
         when(service.deleteFileWithFileEtag(eq(root), any(), eq("a.txt"), any(), eq("author"))).thenReturn("resource-tag");
-        controller("a.txt").handle(root, true);
+        handle("a.txt", true);
         verify(context).putHeader(UniversalFileController.RESOURCE_ETAG_HEADER, "resource-tag");
         verify(context).respond(HttpStatus.OK);
         verify(context, never()).putHeader(eq(HttpHeaders.ETAG), anyString());
     }
 
-    private UniversalFileController controller(String path) {
-        return new UniversalFileController(proxy, context, true, path);
+    private void handle(String path, boolean write) {
+        new UniversalFileController(proxy, context, true).handle(ResourceDescriptorFactory.fromPublicUrl(root.getUrl() + "/files/" + path), write);
     }
 
     private void startUpload() {
         when(request.method()).thenReturn(HttpMethod.PUT);
         when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("multipart/form-data; boundary=test");
-        controller("a.txt").handle(root, true);
+        handle("a.txt", true);
     }
 
     private HttpServerFileUpload emitUpload(String contentType) {

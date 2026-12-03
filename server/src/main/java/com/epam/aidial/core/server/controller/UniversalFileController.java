@@ -34,18 +34,16 @@ public class UniversalFileController extends AccessControlBaseController {
     public static final String RESOURCE_ETAG_HEADER = "X-Resource-ETag";
 
     private final ComplexResourceService complexResourceService;
-    private final String encodedFilePath;
 
-    public UniversalFileController(Proxy proxy, ProxyContext context, boolean write, String encodedFilePath) {
+    public UniversalFileController(Proxy proxy, ProxyContext context, boolean write) {
         super(proxy, context, write);
         this.complexResourceService = proxy.getComplexResourceService();
-        this.encodedFilePath = encodedFilePath;
     }
 
     @Override
     protected Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess) {
         try {
-            FileTarget target = ResourceDescriptorFactory.fromFileUrl(resource.getUrl() + "/files/" + encodedFilePath, proxy.getEncryptionService());
+            FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
             target.validatePath();
             target.requireFile();
             return switch (context.getRequest().method().name()) {

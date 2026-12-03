@@ -115,7 +115,13 @@ public class ResourceDescriptorFactory {
     }
 
     public static FileTarget fromFileUrl(String url, EncryptionService encryption) {
-        ResourceDescriptor descriptor = fromAnyUrl(url, encryption);
+        return toFileTarget(fromAnyUrl(url, encryption));
+    }
+
+    /**
+     * Splits a skill or project url at its first files segment, which no resource or folder name may take.
+     */
+    public static FileTarget toFileTarget(ResourceDescriptor descriptor) {
         if (!descriptor.getType().isComplex()) {
             return new FileTarget(descriptor, descriptor, null);
         }

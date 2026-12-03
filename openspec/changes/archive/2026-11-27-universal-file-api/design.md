@@ -154,6 +154,27 @@ none is manufactured. Complex-to-plain destinations receive no copied grants.
 **Rejected: Apply the new same-type exception or 409 to every operation** - successful legacy contracts must not change.
 **Rejected: Move a complex file's root shares with it** - this would change access to all the other files of that resource.
 
+### D8. Key grants on a path inside a resource work as in a files bucket
+
+An attachment and `per-request-permissions/grant` store a grant on the file URL, while the file routes check the root, so
+before this the model got 403 on an attached file of the user's project, and attaching a file of a shared project failed
+the call. Only a root grant worked, which hands over every file.
+
+No skill, project or folder may be named `files`, and v2 splits at the first `files` segment too, so a URL with one
+always names a path inside a resource. The generic `AccessService` lookup therefore tells it alone: it runs the path
+through the rule chain as any URL and adds what the chain gives the root the path lies in. The v1 file and metadata
+routes look up the URL they name, and attaching and `per-request-permissions/grant` already look up the URL they are
+given, so a grant on a path is read, written and passed on as in a files bucket. The `/v2` file routes look up the root,
+as before. A 403 on the v1 routes names the requested URL, as `/v1/files` does.
+
+The grant is matched by URL at request time, so nothing is stored in the marker and versions, ETags, sharing and
+publication are unchanged. Internal paths are checked after access, so a grant on one gets 404 as a root holder does.
+
+**Rejected: Narrow the key grant to READ on one file, or check it outside the rule chain** - complex files would get
+their own grant rules, unlike files.
+**Rejected: Store the grant in the marker or bind it to an ETag** - it would add state to clean up and stop a rewritten
+file from being read while the request runs.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -171,6 +192,7 @@ none is manufactured. Complex-to-plain destinations receive no copied grants.
 | Cross-resource failure | No complex file move path; reused cleanup can erase a committed version | Destination-first file move, precommit-only rollback | Cross-resource moves never delete the only committed copy |
 | Creation and org units | Whole-resource creation and existing ownership rules | No new creation path or ownership bypass | Complex file writes require an existing resource; Extended file moves preserve org-unit ownership |
 | Mixed lock ordering | Bucket-before-record hierarchy | Preserve hierarchy, sort canonical keys within levels, no lock reentry | Cross-resource moves never delete the only committed copy |
+| Grant on a path inside a resource | Attached or granted file URL gives 403; a shared project's file fails the call | A path holds its root's permissions and what the rules give its URL, as in a files bucket, wherever it is checked | Key grants on a path inside a skill or project; Passing on a path inside a skill or project |
 
 ## Effect per request
 
@@ -211,7 +233,8 @@ Paths are under `server/src/main/java/com/epam/aidial/core/server/` unless a mod
 - `data/RouteTemplate.java:COMPLEX_RESOURCE_FILE, COMPLEX_RESOURCE_FILE_METADATA, RESOURCE` - add separate v1 templates, including folder-shaped targets.
 - `controller/ControllerSelector.java:complexResourceUrl` - reuse root extraction and register new controllers without changing v2 registrations.
 - `util/ResourceDescriptorFactory.java:fromAnyUrl, fromUrl, fromEncoded` and `storage/src/main/java/com/epam/aidial/core/storage/util/UrlUtil.java:decodePath` - reuse descriptor/segment validation in the scoped file-target resolver; keep generic semantics unchanged.
-- `controller/AccessControlBaseController.java:handle` - worker-thread root access before marker lookup.
+- `controller/AccessControlBaseController.java:handle` - worker-thread access to the requested file URL before marker lookup.
+- `security/AccessService.java:lookupPermissions` - the rule chain on a path inside a resource also adds what its root holds; `util/ResourceDescriptorFactory.java:toFileTarget` splits a descriptor at the first `files` segment.
 - `controller/DownloadFileController.java:handle`, `controller/UploadFileController.java:handle, validateRequest`, `controller/FileMetadataController.java:handle, getContentType` - v1 transport, multipart, conditional and metadata references.
 - `controller/ComplexResourceController.java:putFile, getFile, deleteFile, streamFile` and `controller/ComplexResourceMetadataController.java:handle` - unchanged v2 behavior, handler selection and upload/stream patterns.
 - `util/ProxyUtil.java:etag, metadataQuery` - existing ETag and query parsing, preserving the plain limit error message.

@@ -11,6 +11,8 @@ Expose existing complex file URLs through `/v1` so one file client can work with
 - Use per-file ETags, multipart PUT and file metadata responses; expose the owning resource as `X-Resource-ETag` and optional `resource: {url, etag}`.
 - Extend resource copy/move to complex file URLs, including cross-group operations and atomic same-resource rename.
 - Keep authorization at complex resource roots, validate every mutation, enforce existing limits and publish existing logical events.
+- Let an attachment or `per-request-permissions/grant` on a file or folder inside a skill or project work as it does in a
+  files bucket, so a model can read a project or skill file attached to its message without receiving the whole resource.
 - Preserve all existing plain-file and whole-resource APIs, including their actual status codes and ETag behavior.
 - Document the new contract and measure read/write latency against the existing complex file routes.
 

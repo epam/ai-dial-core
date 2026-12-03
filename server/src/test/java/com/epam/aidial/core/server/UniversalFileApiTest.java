@@ -2,6 +2,7 @@ package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
@@ -13,6 +14,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
@@ -81,6 +83,8 @@ class UniversalFileApiTest extends ResourceBaseTest {
             # Universal skill
             """;
     private static final String MIME_TYPE = "text/custom";
+    private static final String CHAT_COMPLETION_ANSWER = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,"
+            + "\"model\":\"gpt-3-turbo\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
     private static final int MAX_FILES = 110;
     private static final int MAX_FILE_BYTES = 8192;
     private static final int MAX_TOTAL_BYTES = 16384;
@@ -757,9 +761,9 @@ class UniversalFileApiTest extends ResourceBaseTest {
             for (String suffix : List.of("a.txt", "missing.txt", "refs/", "%2Edial-resource", "refs/%76/x.txt")) {
                 String target = root + "/files/" + suffix;
                 for (HttpMethod method : List.of(HttpMethod.GET, HttpMethod.PUT, HttpMethod.DELETE)) {
-                    verify(fileRequest(method, target, "api-key", "proxyKey2"), 403, "You don't have an access to: " + root);
+                    verify(fileRequest(method, target, "api-key", "proxyKey2"), 403, "You don't have an access to: " + target);
                 }
-                verify(fileMetadata(target, null, "api-key", "proxyKey2"), 403, "You don't have an access to: " + root);
+                verify(fileMetadata(target, null, "api-key", "proxyKey2"), 403, "You don't have an access to: " + target);
             }
         }
         verify(fileRequest(HttpMethod.GET, existing + "/files/missing.txt"), 404);
@@ -840,6 +844,156 @@ class UniversalFileApiTest extends ResourceBaseTest {
         verify(putFile(root + "/files/refs/a.txt", "written by app", MIME_TYPE, "api-key", writable.getPerRequestKey()), 200);
         verify(fileRequest(HttpMethod.DELETE, root + "/files/refs/a.txt", "api-key", writable.getPerRequestKey()), 200);
         verify(fileRequest(HttpMethod.GET, root + "/files/refs/a.txt"), 404);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
+    void testGrantInsideResource(String group) {
+        String root = rootUrl(group, "file-grant/resource");
+        createResource(root, Map.of("refs/a.txt", "granted body", "refs/b.txt", "other body", "docs/c.txt", "docs body"));
+        String file = root + "/files/refs/a.txt";
+        String denied = "You don't have an access to: ";
+        for (boolean attached : List.of(true, false)) {
+            ApiKeyData key = createAppKey("guest", Map.of());
+            if (attached) {
+                key.setAttachedFiles(Map.of(file, new AutoSharedData(ResourceAccessType.READ_ONLY)));
+            } else {
+                key.setPerRequestSharedResources(Map.of(file, new PerRequestSharedData(Set.of(ResourceAccessType.READ))));
+            }
+            apiKeyStore.assignPerRequestApiKey(key);
+            String[] headers = {"api-key", key.getPerRequestKey()};
+            verify(fileRequest(HttpMethod.GET, file, headers), 200, "granted body");
+            Response metadata = fileMetadata(file, "permissions=true", headers);
+            verify(metadata, 200);
+            assertEquals(file, json(metadata).path("url").asText());
+            assertPermissions(json(metadata), true);
+            verify(fileRequest(HttpMethod.GET, root + "/files/refs/b.txt", headers), 403, denied + root + "/files/refs/b.txt");
+            for (String folder : List.of(root + "/files/", root + "/files/refs/")) {
+                verify(fileMetadata(folder, "recursive=true", headers), 403, denied + folder);
+            }
+            verify(putFile(file, "denied write", MIME_TYPE, headers), 403, denied + file);
+            verify(fileRequest(HttpMethod.DELETE, file, headers), 403, denied + file);
+            verify(send(HttpMethod.GET, "/v2/" + root, null, "", headers), 403);
+            verify(send(HttpMethod.GET, "/v2/metadata/" + root, null, "", headers), 403);
+        }
+
+        // A folder entry covers what is below it, with the permissions it holds
+        String refs = root + "/files/refs/";
+        for (boolean attached : List.of(true, false)) {
+            ApiKeyData key = createAppKey("guest", Map.of());
+            if (attached) {
+                key.setAttachedFolders(Map.of(refs, new AutoSharedData(ResourceAccessType.READ_ONLY)));
+            } else {
+                key.setPerRequestSharedResources(Map.of(refs, new PerRequestSharedData(Set.of(ResourceAccessType.READ))));
+            }
+            apiKeyStore.assignPerRequestApiKey(key);
+            String[] headers = {"api-key", key.getPerRequestKey()};
+            verify(fileRequest(HttpMethod.GET, file, headers), 200, "granted body");
+            verify(fileRequest(HttpMethod.GET, root + "/files/refs/b.txt", headers), 200, "other body");
+            verify(fileMetadata(refs, null, headers), 200);
+            verify(fileRequest(HttpMethod.GET, root + "/files/docs/c.txt", headers), 403, denied + root + "/files/docs/c.txt");
+            verify(fileMetadata(root + "/files/", null, headers), 403, denied + root + "/files/");
+            verify(putFile(file, "denied write", MIME_TYPE, headers), 403, denied + file);
+        }
+        ApiKeyData writer = createAppKey("guest", Map.of());
+        writer.setPerRequestSharedResources(Map.of(refs, new PerRequestSharedData(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        apiKeyStore.assignPerRequestApiKey(writer);
+        String[] writerHeaders = {"api-key", writer.getPerRequestKey()};
+        verify(putFile(root + "/files/refs/new.txt", "new body", MIME_TYPE, writerHeaders), 200);
+        verify(fileRequest(HttpMethod.DELETE, root + "/files/refs/b.txt", writerHeaders), 200);
+        verify(putFile(root + "/files/docs/d.txt", "denied write", MIME_TYPE, writerHeaders), 403, denied + root + "/files/docs/d.txt");
+        verify(fileRequest(HttpMethod.GET, root + "/files/refs/new.txt"), 200, "new body");
+        verify(fileRequest(HttpMethod.GET, root + "/files/refs/b.txt"), 404);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
+    void testFileGrantFollowsTheFileUrl(String group) {
+        String root = rootUrl(group, "file-grant-url/resource");
+        createResource(root, Map.of("refs/a.txt", "first"));
+        String file = root + "/files/refs/a.txt";
+        String hidden = root + "/files/refs/v/x.txt";
+        ApiKeyData key = createAppKey("guest", Map.of());
+        key.setPerRequestSharedResources(Map.of(file, new PerRequestSharedData(Set.of(ResourceAccessType.READ)),
+                hidden, new PerRequestSharedData(Set.of(ResourceAccessType.READ))));
+        apiKeyStore.assignPerRequestApiKey(key);
+        String[] headers = {"api-key", key.getPerRequestKey()};
+        verify(fileRequest(HttpMethod.GET, root + "/files/refs/%61.txt", headers), 200, "first");
+        verify(putFile(file, "second", MIME_TYPE), 200);
+        verify(fileRequest(HttpMethod.GET, file, headers), 200, "second");
+        verify(fileRequest(HttpMethod.GET, hidden, headers), 404);
+        verify(fileRequest(HttpMethod.DELETE, file), 200);
+        verify(fileRequest(HttpMethod.GET, file, headers), 404);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
+    void testGrantPerRequestInsideResource(String group) {
+        String root = rootUrl(group, "grant-file/resource");
+        createResource(root, Map.of("refs/a.txt", "body"));
+        String file = root + "/files/refs/a.txt";
+        String refs = root + "/files/refs/";
+        String receiver = "applications/public/receiver";
+        ApiKeyData key = createAppKey("guest", Map.of());
+        key.setPerRequestSharedResources(Map.of(root, new PerRequestSharedData(Set.of(ResourceAccessType.READ))));
+        apiKeyStore.assignPerRequestApiKey(key);
+        String apiKey = key.getPerRequestKey();
+
+        verify(grant(apiKey, receiver, root + "/files/refs/%61.txt", "READ"), 200);
+        verify(grant(apiKey, receiver, refs, "READ"), 200);
+        verify(grant(apiKey, receiver, root, "READ"), 200);
+        verify(grant(apiKey, receiver, file, "WRITE"), 403, "Access to resource is forbidden: " + file);
+        Set<ResourceAccessType> read = Set.of(ResourceAccessType.READ);
+        assertEquals(Map.of(file, read, refs, read, root, read), receiverGrants(apiKey, receiver));
+
+        ApiKeyData stranger = createAppKey("guest", Map.of());
+        apiKeyStore.assignPerRequestApiKey(stranger);
+        verify(grant(stranger.getPerRequestKey(), receiver, file, "READ"), 403, "Access to resource is forbidden: " + file);
+        assertEquals(Map.of(), receiverGrants(stranger.getPerRequestKey(), receiver));
+
+        // A key holding a folder inside the resource passes on what is below it, with the permissions it holds
+        ApiKeyData folderHolder = createAppKey("guest", Map.of());
+        folderHolder.setPerRequestSharedResources(Map.of(refs, new PerRequestSharedData(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        apiKeyStore.assignPerRequestApiKey(folderHolder);
+        String holderKey = folderHolder.getPerRequestKey();
+        verify(grant(holderKey, receiver, file, "READ", "WRITE"), 200);
+        verify(grant(holderKey, receiver, root + "/files/docs/other.txt", "READ"), 403);
+        verify(grant(holderKey, receiver, root, "READ"), 403);
+        assertEquals(Map.of(file, Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)), receiverGrants(holderKey, receiver));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
+    void testAttachedFileReadableByTheModel(String group) {
+        String own = rootUrl(group, "attach/own");
+        createResource(own, Map.of("refs/a.txt", "own body", "refs/b.txt", "own other"));
+        String shared = rootUrl(group, "attach/shared");
+        createResource(shared, Map.of("refs/a.txt", "shared body", "refs/b.txt", "shared other"));
+        acceptReadShare(shared);
+        String foreign = rootUrl(group, "attach/foreign");
+        createResource(foreign, Map.of("refs/a.txt", "foreign body"));
+
+        try (TestWebServer server = new TestWebServer(4848)) {
+            // The share reaches the model through the initiator whatever is attached; the own file reaches it only attached
+            for (List<String> caller : List.of(List.of("proxyKey1", own, "own body", "403 403"),
+                    List.of("proxyKey2", shared, "shared body", "200 200"))) {
+                String root = caller.get(1);
+                List<String> reads = new ArrayList<>();
+                server.map(HttpMethod.POST, "/chat/completions", request -> {
+                    String modelKey = request.getHeader(Proxy.HEADER_API_KEY);
+                    Response file = fileRequest(HttpMethod.GET, root + "/files/refs/a.txt", "api-key", modelKey);
+                    Response sibling = fileRequest(HttpMethod.GET, root + "/files/refs/b.txt", "api-key", modelKey);
+                    Response listing = fileMetadata(root + "/files/refs/", null, "api-key", modelKey);
+                    reads.add(file.status() + " " + file.body());
+                    reads.add(sibling.status() + " " + listing.status());
+                    return TestWebServer.createResponse(200, CHAT_COMPLETION_ANSWER, "Content-Type", "application/json");
+                });
+                verify(chatWithAttachment(caller.get(0), root + "/files/refs/a.txt"), 200);
+                assertEquals(List.of("200 " + caller.get(2), caller.get(3)), reads);
+            }
+            String foreignFile = foreign + "/files/refs/a.txt";
+            verify(chatWithAttachment("proxyKey2", foreignFile), 403, "Access denied to the file " + foreignFile);
+        }
     }
 
     @ParameterizedTest
@@ -987,6 +1141,28 @@ class UniversalFileApiTest extends ResourceBaseTest {
         return send(HttpMethod.GET, "/v1/metadata/" + url, query, "", headers);
     }
 
+    private Response grant(String apiKey, String receiver, String url, String... permissions) {
+        JsonObject body = new JsonObject().put("receiver", receiver).put("resourcePermissions",
+                new JsonArray().add(new JsonObject().put("url", url).put("permissions", new JsonArray(List.of(permissions)))));
+        return send(HttpMethod.POST, "/v1/ops/resource/per-request-permissions/grant", null, body.encode(), "api-key", apiKey);
+    }
+
+    private Map<String, Set<ResourceAccessType>> receiverGrants(String apiKey, String receiver) {
+        Map<String, PerRequestSharedData> grants = apiKeyStore.getPerRequestKeyDataOnMaster(apiKey).getPerRequestReceivers()
+                .getOrDefault(receiver, Map.of());
+        Map<String, Set<ResourceAccessType>> result = new HashMap<>();
+        grants.forEach((url, data) -> result.put(url, data.permissions()));
+        return result;
+    }
+
+    private Response chatWithAttachment(String apiKey, String url) {
+        String body = """
+                {"messages":[{"role":"user","content":"read it","custom_content":{"attachments":[{"url":"%s"}]}}]}
+                """.formatted(url);
+        return send(HttpMethod.POST, "/openai/deployments/gpt-3-turbo/chat/completions", null, body,
+                "api-key", apiKey, "content-type", "application/json");
+    }
+
     private String readMarker(String root) {
         return readStoredBlob(root + "/.dial-resource");
     }
@@ -1080,8 +1256,8 @@ class UniversalFileApiTest extends ResourceBaseTest {
         verify(fileRequest(HttpMethod.GET, url, headers), 200, body);
         verify(fileMetadata(url, null, headers), 200);
         verify(fileMetadata(root + "/files/refs/", "recursive=true", headers), 200);
-        verify(putFile(url, "denied write", MIME_TYPE, headers), 403, "You don't have an access to: " + root);
-        verify(fileRequest(HttpMethod.DELETE, url, headers), 403, "You don't have an access to: " + root);
+        verify(putFile(url, "denied write", MIME_TYPE, headers), 403, "You don't have an access to: " + url);
+        verify(fileRequest(HttpMethod.DELETE, url, headers), 403, "You don't have an access to: " + url);
         verify(fileRequest(HttpMethod.GET, url, headers), 200, body);
     }
 

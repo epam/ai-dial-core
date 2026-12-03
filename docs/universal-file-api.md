@@ -124,7 +124,15 @@ unit instead.
 
 Read/write access to a complex file is evaluated on the owning resource root. Existing root/folder shares, publications
 and per-request permissions therefore work without a new permission model. Unauthorized requests return 403 before
-resource existence is revealed. The new complex paths hide `.dial-resource`, `.dial-folder` and `v` segments with 404,
+resource existence is revealed.
+
+A file or folder inside a resource can also be passed on alone, as in a files bucket. Wherever Core checks access to
+`skills/{bucket}/{resource}/files/{path}`, the URL holds the permissions on the resource and those its own URL gets, so
+an attachment or a `per-request-permissions/grant` entry on that file, or on a folder above it, works as for a plain
+file, and passing one on needs the same permissions on the path. Other paths, the resource itself and the v2 routes,
+which check the resource, are not covered. A 403 names the requested URL. The grant is matched by URL
+when the file is read: a rewritten file is read with its new content, a deleted one returns 404. Grants on the resource
+root are unchanged. The new complex paths hide `.dial-resource`, `.dial-folder` and `v` segments with 404,
 including encoded or nested forms. Encoded separators, traversal and backslash aliases cannot reach internal storage.
 
 The engine publishes the existing logical resource and changed-file events, never marker or storage-version URLs.
