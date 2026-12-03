@@ -118,7 +118,14 @@ public class OrgUnitApprovals {
      * request is pending and the caller may review it.
      */
     public boolean mayReadReviewCopy(ProxyContext context, ResourceDescriptor resource) {
-        if (!isEnabled() || !OrgUnitSubjects.isRoleHolder(context) || !PublicationService.isReviewBucket(resource)) {
+        return OrgUnitSubjects.isRoleHolder(context) && initiatorMayReadReviewCopy(context, resource);
+    }
+
+    /**
+     * As {@link #mayReadReviewCopy}, also for an application acting for its user.
+     */
+    public boolean initiatorMayReadReviewCopy(ProxyContext context, ResourceDescriptor resource) {
+        if (!isEnabled() || !PublicationService.isReviewBucket(resource)) {
             return false;
         }
 
@@ -184,7 +191,10 @@ public class OrgUnitApprovals {
         return url == null || url.startsWith(PUBLICATIONS + ResourceDescriptor.PATH_SEPARATOR + bucket + ResourceDescriptor.PATH_SEPARATOR);
     }
 
+    /**
+     * Every caller but {@link #initiatorMayReadReviewCopy} checks {@link OrgUnitSubjects#isRoleHolder} first.
+     */
     private static boolean grants(ProxyContext context, List<RoleAssignment> assignments, String action) {
-        return OrgUnitRoles.of(context.getConfig()).allows(OrgUnitSubjects.heldRoles(context, assignments), action, OrgUnitRoles.PUBLICATIONS);
+        return OrgUnitRoles.of(context.getConfig()).allows(OrgUnitSubjects.rolesToReadWith(context, assignments), action, OrgUnitRoles.PUBLICATIONS);
     }
 }

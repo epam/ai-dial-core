@@ -204,7 +204,8 @@ unit removes its assignments; a unit recorded again in the same place starts wit
 A caller matches a subject when the claim holds one of the targets, ignoring case, read the same way as a read rule
 reads it (`roles` means the caller's DIAL roles). Signed-in people and API keys get everything their roles grant; an API
 key has no other claims, so it matches only `roles` subjects, through its configured roles. An application's
-per-request key matches with its user's claims and only reads through what it matches. A stored subject with any
+per-request key matches with its user's claims and only reads through what it matches; an approved
+[resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key may also write there. A stored subject with any
 other function, a source that isn't a plain claim name or path, `EQUAL` without targets or `TRUE` with them grants
 nothing.
 
@@ -248,7 +249,8 @@ a DIAL admin:
   decide, as before.
 
 An endpoint or credential change takes effect at once, so callers' keys, and tokens where forwarding is on, go to
-the server the role holder chose. Applications only read through roles; they never write or approve through them.
+the server the role holder chose. Applications only read through roles; they never write or approve through them, though
+an approved [resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key writes what it grants.
 API keys act through their roles as people do.
 
 ## Approvers
