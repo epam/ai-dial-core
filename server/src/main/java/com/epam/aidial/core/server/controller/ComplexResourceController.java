@@ -13,15 +13,11 @@ import com.epam.aidial.core.server.data.folder.FolderResourceMarker;
 import com.epam.aidial.core.server.service.ResourceOperationService;
 import com.epam.aidial.core.server.service.resource.ComplexResourceHandler;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
-import com.epam.aidial.core.server.service.resource.ProjectHandler;
-import com.epam.aidial.core.server.service.resource.SkillHandler;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.stream.InputStreamReader;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.epam.aidial.core.storage.resource.ResourceType;
-import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import io.netty.handler.codec.http.HttpHeaderNames;
@@ -46,10 +42,6 @@ import java.util.Map;
  */
 @Slf4j
 public class ComplexResourceController extends AccessControlBaseController {
-
-    private static final Map<ResourceType, ComplexResourceHandler> HANDLERS = Map.of(
-            ResourceTypes.SKILL, new SkillHandler(),
-            ResourceTypes.PROJECT, new ProjectHandler());
 
     private final ComplexResourceService complexResourceService;
     private final ResourceOperationService resourceOperationService;
@@ -116,7 +108,7 @@ public class ComplexResourceController extends AccessControlBaseController {
     )
     @Override
     protected Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess) {
-        ComplexResourceHandler handler = HANDLERS.get(resource.getType());
+        ComplexResourceHandler handler = ComplexResourceService.handler(resource.getType());
         if (handler == null) {
             return context.respond(HttpStatus.BAD_REQUEST, "Unsupported folder resource type: " + resource.getType().group());
         }
