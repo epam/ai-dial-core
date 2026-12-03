@@ -437,25 +437,28 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void responsesRequestSkipsMessagesGuardWithoutResponsesUrl() {
+    void responsesRequestSkipsInterceptorsWithoutResponsesUrl() {
         AtomicInteger guard = new AtomicInteger();
         AtomicInteger origin = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848)) {
-            server.map(HttpMethod.POST, "/dual-guard", request -> {
-                guard.incrementAndGet();
-                return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
-            });
+            for (String path : List.of("/dual-guard", "/chat-only")) {
+                server.map(HttpMethod.POST, path, request -> {
+                    guard.incrementAndGet();
+                    return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
+                });
+            }
             server.map(HttpMethod.POST, "/openai/v1/responses", request -> {
                 origin.incrementAndGet();
                 return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
             });
 
-            Response response = send(HttpMethod.POST, "/openai/v1/responses", null,
-                    "{\"model\":\"gpt-responses\",\"input\":\"hi\"}", "Content-Type", "application/json");
-
-            // the guard serves chat completions and Anthropic Messages but not the Responses API, so Responses skips it
-            assertEquals(200, response.status(), response.body());
-            assertEquals(1, origin.get());
+            // neither guard has a Responses endpoint, whether or not it also declares Anthropic Messages
+            for (String model : List.of("gpt-responses", "gpt-responses-chat-guard")) {
+                Response response = send(HttpMethod.POST, "/openai/v1/responses", null,
+                        "{\"model\":\"" + model + "\",\"input\":\"hi\"}", "Content-Type", "application/json");
+                assertEquals(200, response.status(), model + ": " + response.body());
+            }
+            assertEquals(2, origin.get());
             assertEquals(0, guard.get());
         }
     }

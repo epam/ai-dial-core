@@ -1,5 +1,9 @@
 package com.epam.aidial.core.server.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.AliasTarget;
@@ -29,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -284,12 +289,34 @@ public class DeploymentServiceTest {
     }
 
     @Test
-    public void testGetInterceptorsOnOtherRoutesSkipsMessagesInterceptorsWithoutTheirUrl() {
+    public void testGetInterceptorsOnOtherRoutesSkipsInterceptorsWithoutTheirUrl() {
         Model model = modelWithMixedInterceptors();
 
         assertEquals(List.of("chat", "both", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
-        // "chat" has no Responses url either and runs as before; "both" declares Anthropic Messages, so it is skipped
-        assertEquals(List.of("chat", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+        // neither "chat" nor "both" has a Responses url
+        assertEquals(List.of("missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    @Test
+    public void testSkippedInterceptorIsLogged() {
+        Model model = modelWithMixedInterceptors();
+        model.setName("gpt");
+        Logger logger = (Logger) LoggerFactory.getLogger(DeploymentService.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS);
+
+            // "missing" stays in the chain, so only "messages" is skipped
+            assertEquals(1, appender.list.size(), appender.list::toString);
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.INFO, event.getLevel());
+            assertEquals("Skipping interceptor messages of deployment gpt: it does not serve openaiChatCompletions",
+                    event.getFormattedMessage());
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     @Test
@@ -314,9 +341,9 @@ public class DeploymentServiceTest {
         model.setInterceptors(List.of("translated", "unserved", "shared", "direct"));
 
         assertEquals(List.of("shared", "direct"), service.getInterceptors(context, model, InterfaceType.ANTHROPIC_MESSAGES));
-        // Eligibility on Anthropic must not change the existing skip rule on other APIs.
-        assertEquals(List.of("unserved"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
-        assertEquals(List.of("unserved"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+        // none of them has a chat completions or Responses url
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
     }
 
     private Model modelWithMixedInterceptors() {

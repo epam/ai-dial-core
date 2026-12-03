@@ -72,6 +72,11 @@
       "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}},
       "interceptors": ["dual-guard"]
     },
+    "gpt-responses-chat-guard": {
+      "type": "chat",
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["chat-only"]
+    },
     "claude-other": {
       "type": "chat",
       "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/other"}}

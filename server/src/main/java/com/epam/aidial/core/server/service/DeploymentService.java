@@ -558,25 +558,27 @@ public class DeploymentService {
         }
         List<String> localInterceptors = deployment.getInterceptors();
         mergeInterceptors(localInterceptors, result);
-        result.removeIf(name -> !isRunOn(config.getInterceptors().get(name), hop, config.getTranslators()));
+        result.removeIf(name -> {
+            if (isRunOn(config.getInterceptors().get(name), hop, config.getTranslators())) {
+                return false;
+            }
+            log.info("Skipping interceptor {} of deployment {}: it does not serve {}", name, deployment.getName(), hop.getValue());
+            return true;
+        });
         return result;
     }
 
     /**
-     * Anthropic interceptor hops require a pass-through URL. Other routes keep their declaration-based skip rule:
-     * an interceptor declaring Anthropic Messages but no URL for their interface is skipped.
+     * An interceptor runs on a hop only when it has a URL for the hop's interface. An Anthropic hop also needs the
+     * interceptor's own service, so a translator-mode entry does not serve it.
      */
     private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
         if (interceptor == null) {
             // its pass answers that the interceptor is not found, as on every route
             return true;
         }
-        if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
-            return DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH
-                    && DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
-        }
-        boolean declaresMessages = DeploymentEndpointUtil.isInterfaceDeclared(interceptor, InterfaceType.ANTHROPIC_MESSAGES);
-        return !declaresMessages || DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
+        return DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null
+                && (hop != InterfaceType.ANTHROPIC_MESSAGES || DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH);
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {
