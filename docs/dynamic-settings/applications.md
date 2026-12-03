@@ -333,8 +333,9 @@ Each entry is an object with the following fields:
 * `target.url`: The resource or folder: `<type>/{current-user}/<path>` for one in the bucket of whoever calls the application, or `<type>/<bucket>/<path>` for a fixed location. `<type>` is one of `applications`, `conversations`, `files`, `projects`, `prompts`, `skills`, `toolsets`. A URL ending with `/` is a folder and covers everything inside it. A URL with leading or trailing whitespace is rejected.
 * `access`: A non-empty list of `read` and `write`. `write` is not allowed on `applications` and `toolsets`: with it the application could change where the user's applications and toolsets send later calls and stored credentials.
 * `required`: If `true`, a call fails with `403` when the entry cannot be granted. Default is `false`: the call goes on without the entry.
+* `delegate`: If `true`, the entry is a [delegated link](#delegated-links), not a request. Default is `false`.
 
-An application may declare up to 100 entries. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
+An application may declare up to 100 entries, delegated links included. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
 
 **Example**
 
@@ -354,6 +355,23 @@ An application may declare up to 100 entries. A list that breaks these rules is 
     }
 }
 ```
+
+##### Delegated links
+
+A delegated link lets the application call a deployment that its callers may not call themselves, such as a hidden model. Unlike the other entries, it is a right the application gives its callers by the administrator's authority:
+
+```json
+{"kind": "dial.resourceLink", "link_id": "hidden", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+```
+
+* Only an application of the config file or of the `platform` bucket may hold a link. A write of any other application with one answers `400`, an administrator's included.
+* A link targets one deployment by its url: `<models|applications|routers|aliases>/platform/<name>`, or `aliases/public/<name>` for a stored alias. It has `access: ["read"]` and no `required`. A write that breaks these rules answers `400`; in a config file such a link grants nothing.
+* When the application calls DIAL Core back with the per-request key it received, a link grants the deployment the request names: a call, a feature request, a request for a stored response the deployment created, and its views (`/v1/deployments/<name>`, its limits and usage, and its single-item endpoints such as `/openai/models/<name>`). It does not cover listings, the MCP endpoint, MCP resources or the routes of a linked application.
+* A link to a router grants a call of the router; the router grants its own candidates by its own links. A link to an alias grants what the alias grants. A link to an alias of type toolset grants nothing.
+* The key acts for the application: anything the application hands it to can use the links while the key lives.
+* A link needs no admin consent and is not part of one.
+* **Upgrade**: a DIAL Core version without links cannot load an application that declares one. Declare links after every node runs this version, and remove them before a downgrade.
+* A config route with the application's name switches its links off, and DIAL Core logs a warning for it.
 
 #### applications.<application_name>.routes
 

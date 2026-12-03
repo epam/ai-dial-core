@@ -23,7 +23,7 @@ A list of deployed models and their [parameters](#modelsmodel_name).
 
 An object containing parameters for each [model](#models).
 
-* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema.
+* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema. Two more values describe what a chat model is for: `moderation` and `transcription`. DIAL Core serves them exactly as `chat` (chat completions, cost and limits, the `chat` interface of the deployment listing); the model listing reports them with `capabilities.chat_completion` and `capabilities.moderation` or `capabilities.transcription` set to `true`. Older DIAL Core versions cannot read a config that uses these two values, so set them only after every instance runs a version that supports them.
 * `iconUrl`: A string with the URL with the icon location to display for the model on UI.
 * `description`: A string with a brief model description.
 * `intro`: A string with a short introductory/onboarding text for the model, shown to end users separately from `description`.

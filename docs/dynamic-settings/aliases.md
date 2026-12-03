@@ -155,8 +155,16 @@ status, so Claude Code and Codex see the caps of the deployment that serves the 
 mode chose the alias (see [Claude Code spend limits](../anthropic-spend-limits.md#which-cap-is-reported) and
 [Codex spend limits](../codex-spend-limits.md#aliases)). Answers keep the target's `model` value; for a router
 target in decision mode, the answer names the alias where the router would name itself (see [Decision mode](routers.md#decision-mode)). For a router target the alias grants the
-router only: the deployment the router chooses is checked against the caller's own rights. The caller's
+router only: the deployment the router chooses is checked against the caller's own rights, unless the router has a
+[delegated link](routers.md#delegated-links) to it. The caller's
 `Authorization` header is not forwarded through an alias, so a target with `forwardAuthToken` does not receive it.
+
+An alias behind a delegated link of a [router](routers.md#delegated-links) or an
+[application](applications.md#delegated-links) is called whatever its `userRoles` say, and grants its target as on
+any call. When the caller holds none of the roles the alias admits, the limits of its target are those of the
+caller's roles that the deployment the client called first admits, or all of them when it has no `userRoles`. Core's
+own poll of a background response reaches the alias by the key it issued to the alias's pass, also after the alias
+stops admitting the caller.
 
 When the second pass runs in process, the call behaves as a direct call of the target in four more ways: the
 target's origin does not receive an `X-DIAL-OVERRIDE-NAME` from the alias (only one the target declares itself); the

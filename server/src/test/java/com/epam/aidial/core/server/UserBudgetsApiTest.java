@@ -237,7 +237,35 @@ class UserBudgetsApiTest extends ResourceBaseTest {
             JsonNode budget = userStats(path).get("budgets").get(0);
 
             assertEquals("[\"@engineering\",\"gpt-6-luna\"]", budget.get("object").toString(), path);
+            assertEquals("[\"@engineering\",\"gpt-6-luna\"]", budget.get("packages").toString(), path);
+            assertFalse(budget.toString().contains("weak"), path);
+            assertFalse(budget.toString().contains("strong"), path);
         }
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/user-budgets.json")
+    void testPackagesOfBudgetForEveryModelIsStar() {
+        putPolicy("project", 10, 200);
+        putAssignment("projA/m1", "project", MANAGER);
+
+        for (String path : List.of("/v1/user/limits", "/v1/user/usage")) {
+            assertEquals("[\"*\"]", userStats(path).get("budgets").get(0).get("packages").toString(), path);
+        }
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/user-budgets.json")
+    void testPackagesOfSingleReferenceIsListed() {
+        verify(send(HttpMethod.PUT, "/v1/packages/platform/engineering", null, "{ \"deployments\": [\"weak\"] }",
+                "authorization", "admin"), 200);
+        putPolicy("packaged", 10, 200, 10, "\"@engineering\"");
+        putAssignment("projA/m1", "packaged", MANAGER);
+
+        JsonNode budget = userStats("/v1/user/limits").get("budgets").get(0);
+
+        assertEquals("@engineering", budget.get("object").asText());
+        assertEquals("[\"@engineering\"]", budget.get("packages").toString());
     }
 
     private void putPolicy(String name, int day, int month) {

@@ -672,7 +672,8 @@ public class ApplicationService {
     }
 
     private static boolean declaresDependencies(Application application) {
-        return application != null && application.getResourceDependencies() != null && !application.getResourceDependencies().isEmpty();
+        // a delegated link needs no approval: an application with links only declares nothing an approval binds
+        return application != null && !ResourceDependencyValidator.requestsOf(application).isEmpty();
     }
 
     private void copyResourceFiles(List<ResourceDescriptor> sourceFiles, List<ResourceDescriptor> destFiles) {

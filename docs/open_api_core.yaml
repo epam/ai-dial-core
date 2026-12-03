@@ -15725,6 +15725,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/user/budgets:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets
+      operationId: getUserBudgets
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBudgets"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/user/budgets/default:
     get:
       tags:
@@ -18434,6 +18459,10 @@ components:
             type: string
         slice:
           type: string
+        packages:
+          type: array
+          items:
+            type: string
     CacheBreakpoint:
       type: object
       properties:
@@ -18458,6 +18487,10 @@ components:
           type: array
           items:
             type: string
+        moderation:
+          type: boolean
+        transcription:
+          type: boolean
     CatalogSchema:
       required:
       - $id
@@ -19455,10 +19488,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -20250,10 +20285,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21008,6 +21045,8 @@ components:
       - CHAT
       - COMPLETION
       - EMBEDDING
+      - MODERATION
+      - TRANSCRIPTION
     MoveResourcesRequest:
       type: object
       properties:
@@ -21281,6 +21320,8 @@ components:
           type: string
         attachedTo:
           type: string
+        displayName:
+          type: string
     PolicyKind:
       type: string
       enum:
@@ -21375,9 +21416,13 @@ components:
       type: object
       properties:
         ifFalse:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         ifTrue:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         rate:
           type: string
         test:
@@ -21628,6 +21673,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -21665,17 +21712,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MetadataBase"
+          nullable: true
         name:
           type: string
+          nullable: true
         nextToken:
           type: string
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - FOLDER
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21705,13 +21754,14 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - ITEM
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -22091,6 +22141,10 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
         analyticsSecured:
           type: boolean
     RouterData:
@@ -22771,6 +22825,85 @@ components:
         secretExtraData:
           type: string
           writeOnly: true
+    UserBudgets:
+      type: object
+      properties:
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
+        budgets:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsBudget"
+        defaultBudget:
+          type: string
+    UserBudgetsBudget:
+      type: object
+      properties:
+        budget:
+          type: string
+        caps:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsCap"
+        costObject:
+          type: string
+        default:
+          type: boolean
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsCap:
+      type: object
+      properties:
+        attached:
+          type: boolean
+        cap:
+          type: string
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsSlice:
+      type: object
+      properties:
+        slice:
+          type: string
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsWindows:
+      type: object
+      properties:
+        day:
+          $ref: "#/components/schemas/CostItemLimitStats"
+        month:
+          $ref: "#/components/schemas/CostItemLimitStats"
     UserInfoResponse:
       type: object
       properties:

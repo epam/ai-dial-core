@@ -408,7 +408,8 @@ public class ConfigApplyService {
 
     private EntityResult applyApplication(Application application, String id, ParsedName parsed,
                                           Config scratch, List<EntityChange> pending) {
-        String dependencyError = ResourceDependencyValidator.findShapeError(application);
+        String dependencyError = ResourceDependencyValidator.findShapeError(application,
+                ResourceDescriptor.PLATFORM_BUCKET.equals(parsed.bucket()));
         if (dependencyError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, dependencyError);
         }

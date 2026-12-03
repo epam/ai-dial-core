@@ -128,8 +128,37 @@ public class EffectiveBudgets {
                 .toList();
     }
 
+    /**
+     * The standalone caps that reach the caller in the cost object, whatever the model, for reporting: those of the cost
+     * object and those of none, whose subject matches the caller and that have not expired. Not metered.
+     *
+     * @return the caps by id
+     */
+    public List<BudgetInstance> listStandaloneCaps(CostObjectIndex index, String costObject, BudgetCaller caller, Instant now) {
+        return Stream.concat(index.getStandaloneCaps(costObject).stream(), index.getUnscopedCaps().stream())
+                .filter(cap -> isReaching(cap, caller, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .toList();
+    }
+
+    /**
+     * The caps attached to the budget that reach the caller, whatever the model, for reporting.
+     *
+     * @return the caps by id
+     */
+    public List<BudgetInstance> listAttachedCaps(CostObjectIndex index, BudgetInstance host, BudgetCaller caller, Instant now) {
+        return index.getAttachedCaps(host.id()).stream()
+                .filter(cap -> isReaching(cap, caller, now))
+                .sorted(Comparator.comparing(BudgetInstance::id))
+                .toList();
+    }
+
     private boolean isEffective(BudgetInstance cap, BudgetCaller caller, List<String> chain, Instant now) {
-        return cap.policy().getQuantity() == PolicyQuantity.COST && !isExpired(cap, now) && isCovered(cap, chain)
+        return isReaching(cap, caller, now) && isCovered(cap, chain);
+    }
+
+    private boolean isReaching(BudgetInstance cap, BudgetCaller caller, Instant now) {
+        return cap.policy().getQuantity() == PolicyQuantity.COST && !isExpired(cap, now)
                 && (isEveryone(cap) || isSubjectMatched(cap, caller, true));
     }
 
