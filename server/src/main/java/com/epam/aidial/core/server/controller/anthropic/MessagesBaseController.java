@@ -94,9 +94,8 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
     /**
      * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
-     * leads to goes on along the chain only when its ordered list matches this route's list. Otherwise it calls the
-     * deployment with this route's interceptors, as a path does on
-     * {@code /openai/deployments/{id}/...}.
+     * leads to goes on along the chain only when the key's chain runs on this route. Otherwise it calls the deployment
+     * with this route's interceptors, as a path does on {@code /openai/deployments/{id}/...}.
      */
     private Future<Void> dispatch(MessagesApiRequest request) {
         ApiKeyData apiKeyData = context.getApiKeyData();
@@ -124,10 +123,11 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 .otherwise(error -> handleRequestError(model, error));
     }
 
-    // The chain target is stored decoded, matching ProxyContext.hasNextInterceptor.
+    // The chain target is stored decoded, matching ProxyContext.hasNextInterceptor. The interface, not the list, tells the
+    // chain: behind a router the key's list lacks the interceptors that ran in front of it
     private boolean isChainContinuation(ApiKeyData apiKeyData) {
         return UrlUtil.tryDecodePath(context.getDeployment().getName()).equals(apiKeyData.getInitialDeployment())
-                && context.getInterceptors().equals(apiKeyData.getInterceptors());
+                && InterfaceType.ANTHROPIC_MESSAGES.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
 
     private Future<Void> handleInterceptor(int interceptorIndex) {

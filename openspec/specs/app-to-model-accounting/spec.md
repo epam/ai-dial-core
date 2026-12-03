@@ -76,9 +76,10 @@ and `executionPath` to the incoming path plus that deployment.
 
 ### Requirement: Interceptor state in the key
 When Core forwards to an interceptor, the key it mints SHALL carry the deployment's interceptor list as
-`interceptors`, the position of the called interceptor as `interceptorIndex` and the deployment the client called as
-`initialDeployment`, so the interceptor's call to `POST /openai/deployments/interceptor/...` reaches the next
-interceptor and, after the last, the initial deployment.
+`interceptors`, the position of the called interceptor as `interceptorIndex`, the deployment the client called as
+`initialDeployment` and the interface Core calls the interceptor on as `initialDeploymentApi`, so the interceptor's
+call to `POST /openai/deployments/interceptor/...` reaches the next interceptor and, after the last, the initial
+deployment.
 
 #### Scenario: Next interceptor
 - **WHEN** deployment `m` has interceptors `["i1", "i2"]` and `i1` sends
@@ -87,10 +88,10 @@ interceptor and, after the last, the initial deployment.
   `initialDeployment: "m"`
 
 ### Requirement: Interceptor call back on the Anthropic Messages route
-On `POST /anthropic/v1/messages`, a call made with an interceptor's key SHALL go on along the chain when its body
-`model` names the key's `initialDeployment` and the key's ordered interceptor list equals the called deployment's
-Anthropic interceptor list: to the next interceptor, and after the last to that deployment. A call whose body
-`model` names another deployment SHALL be a call to that deployment.
+On `POST /anthropic/v1/messages`, a call made with an interceptor's key SHALL go on along the key's chain when its
+`initialDeploymentApi` is `anthropicMessages` and the body `model` names its `initialDeployment`: to the key's next
+interceptor, and after the last to that deployment. A call whose body `model` names another deployment SHALL be a call
+to that deployment.
 
 #### Scenario: Next interceptor on the Anthropic Messages route
 - **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
@@ -102,6 +103,12 @@ Anthropic interceptor list: to the next interceptor, and after the last to that 
 - **WHEN** deployment `m` has interceptors `["i1"]`, `i1` declares `interfaces.anthropicMessages`, and `i1` sends
   `POST /anthropic/v1/messages` with the key it received and body `model: guard`
 - **THEN** Core forwards the request to `guard`'s origin, and `m`'s origin receives nothing from that call
+
+#### Scenario: Router candidate after a global interceptor
+- **WHEN** the config declares `globalInterceptors: ["g"]`, router `r` chooses `m`, `m` has `interceptors: ["i2"]`,
+  `g` and `i2` declare pass-through `interfaces.anthropicMessages` with a URL, each interceptor calls Core back with
+  the body it received, and a client sends `POST /anthropic/v1/messages` with body `model: r`
+- **THEN** the request reaches `g`, then `i2`, then `m`'s origin, each once
 
 ### Requirement: Attached resources and per-request shares in the key
 Core SHALL record in the key the files, folders, deployments, prompts, skills and resource credentials the request
@@ -689,10 +696,10 @@ the incoming key's value. A key without a root SHALL leave the field out.
 - **THEN** the key Core sends to `i1` has `rootDeployment: "m"`
 
 ### Requirement: Key of another chain on the Anthropic Messages route
-When an interceptor key's ordered list differs from the called deployment's Anthropic interceptor list, Core SHALL
-treat the call as a call to the deployment its body `model` names: it SHALL start that deployment's Anthropic chain
-at the first interceptor, or call the deployment when the list is empty. The key SHALL still supply the caller's
-permissions and accounting identity.
+When an interceptor key's `initialDeploymentApi` is not `anthropicMessages`, Core SHALL treat the call as a call to
+the deployment its body `model` names: it SHALL start that deployment's Anthropic chain at the first interceptor, or
+call the deployment when the list is empty. The key SHALL still supply the caller's permissions and accounting
+identity.
 
 #### Scenario: Chat key with remaining interceptors and no Anthropic chain
 - **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-a` calls

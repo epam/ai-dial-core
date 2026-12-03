@@ -100,6 +100,7 @@ public class ApiKeyData {
     private boolean madeByAliasPass;
     // deployment triggers interceptors
     private String initialDeployment;
+    // the interface Core called the interceptor on; the Anthropic route continues only a chain of its own
     private String initialDeploymentApi;
     // Original HTTP headers to be stored during an interceptor invocation chain
     private Map<String, String> httpHeaders = new HashMap<>();

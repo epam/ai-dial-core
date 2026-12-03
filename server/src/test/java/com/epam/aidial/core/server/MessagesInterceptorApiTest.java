@@ -306,6 +306,38 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
         }
     }
 
+    // the global g ran in front of the router, so the candidate's chain is i2 alone; i2's call back must not start the candidate's whole chain
+    @Test
+    @DialConfigLocation("dial-config/messages-global-interceptors.json")
+    void routerCandidateRunsOnlyTheInterceptorsTheRouterDidNotRun() {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            for (String name : List.of("g", "i2")) {
+                server.map(HttpMethod.POST, "/" + name + MESSAGES_PATH, request -> {
+                    calls.add(name);
+                    if (calls.size() > 4) {
+                        return TestWebServer.createResponse(500, "Interceptor chain restarted");
+                    }
+                    Response next = send(HttpMethod.POST, MESSAGES_PATH, null, request.getBody().readUtf8(),
+                            "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                    return TestWebServer.createResponse(next.status(), next.body(), "Content-Type", "application/json");
+                });
+            }
+            server.map(HttpMethod.POST, "/router/decide", 200, "{\"candidates\":[\"claude-two-guards\"]}", "Content-Type", "application/json");
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, MESSAGE, "Content-Type", "application/json");
+            });
+
+            Response response = postMessages(requestBody("claude-router", false));
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(List.of("g", "i2"), calls);
+            assertEquals(1, origin.get());
+        }
+    }
+
     @Test
     @DialConfigLocation(CONFIG)
     void interceptorCallsAnotherDeploymentThenGoesOnAlongTheChain() {

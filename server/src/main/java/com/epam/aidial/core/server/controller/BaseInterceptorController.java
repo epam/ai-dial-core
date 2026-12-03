@@ -81,6 +81,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);
         proxyApiKeyData.setInterceptors(interceptors);
         proxyApiKeyData.setInitialDeployment(context.getInitialDeployment());
+        proxyApiKeyData.setInitialDeploymentApi(interfaceType().getValue());
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
         proxyApiKeyData.setRootDeployment(rootDeployment);
