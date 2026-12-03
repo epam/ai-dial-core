@@ -128,7 +128,8 @@ public class GfLogStore implements LogStore {
     /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
      * reach the limit no row does, so those rows are queued without them. A secured MCP or chat completions row keeps
-     * its response body until it is written, for its tool trace (see {@link ToolTrace}). The bodies kept are counted.
+     * the answer its tool trace is read from until it is written (see {@link ToolTrace#keepAnswerOnly}). The bodies
+     * kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
@@ -136,7 +137,7 @@ public class GfLogStore implements LogStore {
             if (!ToolTrace.isTraced(logContext)) {
                 return logContext.withoutBodies();
             }
-            logContext = logContext.withoutRequestBody();
+            logContext = ToolTrace.keepAnswerOnly(logContext);
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -636,9 +637,7 @@ public class GfLogStore implements LogStore {
     }
 
     /**
-     * Appends {@code ,"name":"value"} to an open object, or nothing when the value is null.
-     *
-     * @param key the {@code ,"name":"} fragment, one of the {@code *_KEY} constants
+     * Appends the {@code mcp} object and the {@code tool_calls} list of a secured row's tool trace, each when it has one.
      */
     private static void appendToolTrace(LogEntry entry, ToolTrace toolTrace) throws JsonProcessingException {
         ToolTrace.Mcp mcp = toolTrace.mcp();
@@ -660,6 +659,11 @@ public class GfLogStore implements LogStore {
         }
     }
 
+    /**
+     * Appends {@code ,"name":"value"} to an open object, or nothing when the value is null.
+     *
+     * @param key the {@code ,"name":"} fragment, one of the {@code *_KEY} constants
+     */
     private static void appendField(LogEntry entry, String key, String value) {
         if (value != null) {
             append(entry, key, false);

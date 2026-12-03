@@ -822,6 +822,34 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSecuredStreamedChatCompletionsRowKeepsOnlyTheMergedAnswer() {
+        GfLogStore store = store(percentOfHeap(10));
+        String assembled = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"search\"}}]}}]}";
+        AnalyticsLogContext queued = store.admit(row("m", "{\"messages\":[]}")
+                .requestUri("/openai/deployments/m/chat/completions")
+                .responseBody(Buffer.buffer("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"))
+                .assembledStreamingResponse(assembled)
+                .secured(true)
+                .build());
+
+        assertNull(queued.getRequestBody());
+        assertNull(queued.getResponseBody());
+        assertEquals(assembled, queued.getAssembledStreamingResponse());
+        assertEquals(assembled.length(), pendingBodyBytes());
+        assertEquals("[\"search\"]", logOf(queued).get("tool_calls").toString());
+    }
+
+    @Test
+    public void testSecuredTracedRowOfFailedCallKeepsNoBody() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext queued = store.admit(mcpRow("Internal error").secured(true).responseStatusCode(500).build());
+
+        assertNull(queued.getResponseBody());
+        assertEquals(0, pendingBodyBytes());
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", logOf(queued).get("mcp").toString());
+    }
+
+    @Test
     public void testSecuredRowWithoutTraceDropsItsBodies() {
         GfLogStore store = store(percentOfHeap(10));
         AnalyticsLogContext queued = store.admit(row("e", "{\"input\":[]}").requestUri("/openai/deployments/e/embeddings")

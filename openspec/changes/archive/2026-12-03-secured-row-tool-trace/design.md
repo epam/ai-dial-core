@@ -91,7 +91,7 @@ Rollback: deploy the previous Core.
 - `ToolTrace.java` (new) - `of` works out a row's trace, `isTraced` says which secured rows keep their response body.
 - `GfLogStore.java:append` - takes the trace first, writes `mcp` and `tool_calls` (`appendToolTrace`); `withBodies`
   keeps the body out. `GfLogStore.java:truncate` cuts the names.
-- `AnalyticsLogContext.java:withoutBodies` - next to it, `withoutRequestBody` drops the request body only; `AnalyticsLogContext.java:from`
+- `AnalyticsLogContext.java:withoutBodies` - `ToolTrace.java:keepAnswerOnly` keeps only the answer the trace reads (the merged stream of a streamed answer, nothing for a non-2xx one); `AnalyticsLogContext.java:from`
   takes the MCP method and tool name from the context.
 - `AnalyticsLogContext.java:assembleStreamingChatCompletionsResponse` - how a stream is split into `data:` chunks; reuse
   its delimiter for the MCP event stream.

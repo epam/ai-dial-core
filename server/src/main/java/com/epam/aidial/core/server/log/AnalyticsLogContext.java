@@ -114,13 +114,6 @@ public class AnalyticsLogContext {
     }
 
     /**
-     * A copy without the request body, for a secured row that keeps its response body for its tool trace.
-     */
-    AnalyticsLogContext withoutRequestBody() {
-        return toBuilder().requestBody(null).build();
-    }
-
-    /**
      * The row of a pass. An alias pass has no bodies in its row: it relays its target's answer, and the target pass's
      * row logs them once. Every other pass, one Core serves in process included, logs its bodies.
      */

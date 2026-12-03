@@ -50,10 +50,24 @@ public record ToolTrace(@Nullable Mcp mcp, List<String> toolCalls) {
 
     /**
      * Whether a row would get a trace if it is secured: it still has its bodies, and its pass is an MCP or chat
-     * completions pass. Such a row keeps its response body until it is written.
+     * completions pass. Such a row keeps its answer until it is written, see {@link #keepAnswerOnly}.
      */
     static boolean isTraced(AnalyticsLogContext row) {
         return !row.isBodiesOmitted() && (row.getMcpMethod() != null || isChatCompletionsUri(row.getRequestUri()));
+    }
+
+    /**
+     * A copy of a traced row with only the answer {@link #of} reads: no request body, no answer of a response that is
+     * not 2xx, and of a streamed chat completion only the merged stream, not the raw one.
+     */
+    static AnalyticsLogContext keepAnswerOnly(AnalyticsLogContext row) {
+        boolean answer = is2xx(row);
+        boolean assembled = row.getAssembledStreamingResponse() != null;
+        return row.toBuilder()
+                .requestBody(null)
+                .responseBody(answer && !assembled ? row.getResponseBody() : null)
+                .assembledStreamingResponse(answer ? row.getAssembledStreamingResponse() : null)
+                .build();
     }
 
     private static boolean isChatCompletionsUri(@Nullable String uri) {
