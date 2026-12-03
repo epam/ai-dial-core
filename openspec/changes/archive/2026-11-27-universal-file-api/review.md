@@ -22,8 +22,8 @@ README limits and org-unit/storage documentation are updated. Windows test clean
   Passed `./gradlew replaceSpec -Plint`; schema generation and checkstyle were verified against the latest development updates.
 - Passed OpenSpec change/all strict validation and diff whitespace checks. Independent production verification confirmed
   the corrected stale-read, rename-collision and uncertain-marker-commit scenarios.
-- Passed the opt-in HTTP latency measurement: OpenJDK 25.0.2, Windows 11, embedded Redis, real JClouds transient backing
-  store behind the filesystem wrapper; four files per resource, 1024-byte text/plain target, three warmups and ten samples.
+- Passed a one-off HTTP latency measurement, whose opt-in harness was removed afterwards: OpenJDK 25.0.2, Windows 11,
+  embedded Redis, real JClouds transient backing store behind the filesystem wrapper; four files per resource, 1024-byte text/plain target, three warmups and ten samples.
   Cache expiry/sync period/sync delay were 1000ms. Cold setup persisted the exact marker and invalidated cache outside the
   timed request. Timed requests were not retried; filesystem retry fixtures were disabled for this measurement.
 

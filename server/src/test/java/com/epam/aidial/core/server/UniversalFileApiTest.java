@@ -7,10 +7,8 @@ import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ProxyUtil;
-import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.data.MetadataBase;
-import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -27,15 +25,9 @@ import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.hc.core5.http.io.entity.InputStreamEntity;
-import org.jclouds.ContextBuilder;
-import org.jclouds.blobstore.BlobStore;
-import org.jclouds.blobstore.BlobStoreContext;
-import org.jclouds.blobstore.domain.Blob;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestInfo;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
@@ -43,7 +35,6 @@ import org.mockito.invocation.InvocationOnMock;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.net.URI;
@@ -90,17 +81,10 @@ class UniversalFileApiTest extends ResourceBaseTest {
     private static final int MAX_TOTAL_BYTES = 16384;
 
     private BlobStorage originalStorage;
-    private BlobStorage measurementStorage;
-    private BlobStore measurementOriginalBackend;
-    private BlobStoreContext measurementBackendContext;
 
     @BeforeEach
-    void installFilesystemRetries(TestInfo info) {
+    void installFilesystemRetries() {
         if (File.separatorChar != '\\') {
-            return;
-        }
-        if (info.getTestMethod().orElseThrow().getName().equals("measureV1AndV2FileLatency")) {
-            installMeasurementBackend();
             return;
         }
         originalStorage = dial.getProxy().getStorage();
@@ -113,36 +97,10 @@ class UniversalFileApiTest extends ResourceBaseTest {
     }
 
     @AfterEach
-    @SneakyThrows
     void restoreStorage() {
-        try {
-            if (measurementBackendContext != null) {
-                try {
-                    resolveBlobBackendField().set(measurementStorage, measurementOriginalBackend);
-                } finally {
-                    measurementBackendContext.close();
-                }
-            }
-        } finally {
-            if (originalStorage != null) {
-                replaceStorage(originalStorage);
-            }
+        if (originalStorage != null) {
+            replaceStorage(originalStorage);
         }
-    }
-
-    @SneakyThrows
-    private void installMeasurementBackend() {
-        measurementStorage = dial.getProxy().getStorage();
-        measurementOriginalBackend = (BlobStore) resolveBlobBackendField().get(measurementStorage);
-        measurementBackendContext = ContextBuilder.newBuilder("transient").buildView(BlobStoreContext.class);
-        measurementBackendContext.getBlobStore().createContainerInLocation(null, "test");
-        resolveBlobBackendField().set(measurementStorage, measurementBackendContext.getBlobStore());
-    }
-
-    private static Field resolveBlobBackendField() throws NoSuchFieldException {
-        Field field = BlobStorage.class.getDeclaredField("blobStore");
-        field.setAccessible(true);
-        return field;
     }
 
     private void replaceStorage(BlobStorage storage) {
@@ -964,36 +922,27 @@ class UniversalFileApiTest extends ResourceBaseTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"skills", "projects"})
-    void testAttachedFileReadableByTheModel(String group) {
-        String own = rootUrl(group, "attach/own");
-        createResource(own, Map.of("refs/a.txt", "own body", "refs/b.txt", "own other"));
-        String shared = rootUrl(group, "attach/shared");
-        createResource(shared, Map.of("refs/a.txt", "shared body", "refs/b.txt", "shared other"));
-        acceptReadShare(shared);
+    void testOwnFileAttachedToModel(String group) {
+        String root = rootUrl(group, "attach/own");
+        createResource(root, Map.of("refs/a.txt", "own body", "refs/b.txt", "own other"));
+        // Only the attached file reaches the model
+        assertEquals(List.of("200 own body", "403 403"), modelReadsWithAttachment("proxyKey1", root));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"skills", "projects"})
+    void testSharedFileAttachedToModel(String group) {
+        String root = rootUrl(group, "attach/shared");
+        createResource(root, Map.of("refs/a.txt", "shared body", "refs/b.txt", "shared other"));
+        acceptReadShare(root);
+        // The share follows the initiator, so the model reads the whole resource whatever is attached
+        assertEquals(List.of("200 shared body", "200 200"), modelReadsWithAttachment("proxyKey2", root));
+
+        // A file of a resource the user cannot read fails the call
         String foreign = rootUrl(group, "attach/foreign");
         createResource(foreign, Map.of("refs/a.txt", "foreign body"));
-
-        try (TestWebServer server = new TestWebServer(4848)) {
-            // The share reaches the model through the initiator whatever is attached; the own file reaches it only attached
-            for (List<String> caller : List.of(List.of("proxyKey1", own, "own body", "403 403"),
-                    List.of("proxyKey2", shared, "shared body", "200 200"))) {
-                String root = caller.get(1);
-                List<String> reads = new ArrayList<>();
-                server.map(HttpMethod.POST, "/chat/completions", request -> {
-                    String modelKey = request.getHeader(Proxy.HEADER_API_KEY);
-                    Response file = fileRequest(HttpMethod.GET, root + "/files/refs/a.txt", "api-key", modelKey);
-                    Response sibling = fileRequest(HttpMethod.GET, root + "/files/refs/b.txt", "api-key", modelKey);
-                    Response listing = fileMetadata(root + "/files/refs/", null, "api-key", modelKey);
-                    reads.add(file.status() + " " + file.body());
-                    reads.add(sibling.status() + " " + listing.status());
-                    return TestWebServer.createResponse(200, CHAT_COMPLETION_ANSWER, "Content-Type", "application/json");
-                });
-                verify(chatWithAttachment(caller.get(0), root + "/files/refs/a.txt"), 200);
-                assertEquals(List.of("200 " + caller.get(2), caller.get(3)), reads);
-            }
-            String foreignFile = foreign + "/files/refs/a.txt";
-            verify(chatWithAttachment("proxyKey2", foreignFile), 403, "Access denied to the file " + foreignFile);
-        }
+        String foreignFile = foreign + "/files/refs/a.txt";
+        verify(chatWithAttachment("proxyKey2", foreignFile), 403, "Access denied to the file " + foreignFile);
     }
 
     @ParameterizedTest
@@ -1031,54 +980,6 @@ class UniversalFileApiTest extends ResourceBaseTest {
             assertNull(header(response, "location"));
             assertNull(header(response, "deprecation"));
             assertNull(header(response, "sunset"));
-        }
-    }
-
-    @Test
-    @EnabledIfEnvironmentVariable(named = "UNIVERSAL_FILE_API_MEASURE", matches = "true")
-    void measureV1AndV2FileLatency() {
-        int repetitions = 10;
-        int warmups = 3;
-        String body = "x".repeat(1024);
-        System.out.printf(Locale.ROOT,
-                "Universal file measurement: JVM=%s %s, OS=%s, backingstore=%s, wrapper=filesystem, Redis=embedded, "
-                        + "local/NOT production-storage benchmark, cacheExpiration=1000ms, syncPeriod=1000ms, syncDelay=1000ms, "
-                        + "warmups=%d, repetitions=%d, fileBytes=%d, MIME=text/plain, filesystemRetries=%s, no latency thresholds%n",
-                System.getProperty("java.vm.name"), System.getProperty("java.version"), System.getProperty("os.name"),
-                measurementBackendContext == null ? "filesystem" : "transient", warmups, repetitions, bytes(body).length, originalStorage != null);
-        for (String group : List.of("skills", "projects")) {
-            String root = rootUrl(group, "measurement");
-            createResource(root, Map.of("SKILL.md", MANIFEST, "a.txt", body, "b.txt", body, "c.txt", body));
-            System.out.printf(Locale.ROOT, "Measurement resource: group=%s, files=%d, payloadBytes=%d%n", group,
-                    4, 3 * bytes(body).length + bytes(MANIFEST).length);
-            for (String version : List.of("v1", "v2")) {
-                String path = "/" + version + "/" + root + "/files/a.txt";
-                for (HttpMethod method : List.of(HttpMethod.GET, HttpMethod.PUT)) {
-                    for (boolean cold : List.of(false, true)) {
-                        for (int i = 0; i < warmups; i++) {
-                            executeMeasuredRequest(method, path, body);
-                        }
-                        long[] elapsed = new long[repetitions];
-                        for (int i = 0; i < repetitions; i++) {
-                            if (cold) {
-                                evictPersistedResource(root);
-                            } else {
-                                verify(fileRequest(HttpMethod.GET, root + "/files/a.txt"), 200, body);
-                            }
-                            long start = System.nanoTime();
-                            executeMeasuredRequest(method, path, body);
-                            elapsed[i] = System.nanoTime() - start;
-                        }
-                        Arrays.sort(elapsed);
-                        double mean = Arrays.stream(elapsed).average().orElseThrow() / 1_000_000.0;
-                        System.out.printf(Locale.ROOT,
-                                "Measurement: group=%s api=%s method=%s cache=%s n=%d min=%.3fms p50=%.3fms p95=%.3fms max=%.3fms mean=%.3fms%n",
-                                group, version, method, cold ? "cold" : "warm", repetitions, elapsed[0] / 1_000_000.0,
-                                elapsed[repetitions / 2] / 1_000_000.0, elapsed[(int) Math.ceil(repetitions * 0.95) - 1] / 1_000_000.0,
-                                elapsed[repetitions - 1] / 1_000_000.0, mean);
-                    }
-                }
-            }
         }
     }
 
@@ -1153,6 +1054,27 @@ class UniversalFileApiTest extends ResourceBaseTest {
         Map<String, Set<ResourceAccessType>> result = new HashMap<>();
         grants.forEach((url, data) -> result.put(url, data.permissions()));
         return result;
+    }
+
+    /**
+     * Attaches {@code root}/files/refs/a.txt to a model call; the model reads that file, then refs/b.txt and the refs/
+     * listing with the key it was given.
+     */
+    private List<String> modelReadsWithAttachment(String apiKey, String root) {
+        List<String> reads = new ArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                String modelKey = request.getHeader(Proxy.HEADER_API_KEY);
+                Response file = fileRequest(HttpMethod.GET, root + "/files/refs/a.txt", "api-key", modelKey);
+                Response sibling = fileRequest(HttpMethod.GET, root + "/files/refs/b.txt", "api-key", modelKey);
+                Response listing = fileMetadata(root + "/files/refs/", null, "api-key", modelKey);
+                reads.add(file.status() + " " + file.body());
+                reads.add(sibling.status() + " " + listing.status());
+                return TestWebServer.createResponse(200, CHAT_COMPLETION_ANSWER, "Content-Type", "application/json");
+            });
+            verify(chatWithAttachment(apiKey, root + "/files/refs/a.txt"), 200);
+        }
+        return reads;
     }
 
     private Response chatWithAttachment(String apiKey, String url) {
@@ -1296,52 +1218,6 @@ class UniversalFileApiTest extends ResourceBaseTest {
             }
         }
         return response.body();
-    }
-
-    private void executeMeasuredRequest(HttpMethod method, String path, String body) {
-        Response response = method == HttpMethod.PUT ? sendMultipart(path, oneFile(body, "text/plain"))
-                : send(HttpMethod.GET, path, null, "", "accept-encoding", "identity");
-        verify(response, 200);
-        if (method == HttpMethod.GET) {
-            assertEquals(body, response.body());
-        }
-    }
-
-    private void evictPersistedResource(String root) {
-        ResourceDescriptor marker = ResourceDescriptorFactory.fromAnyUrl(root + "/.dial-resource", encryptionService);
-        String committed = readMarker(root);
-        // Wait for write-behind before eviction; invalidating a queued marker would otherwise discard a commit.
-        awaitCondition(() -> {
-            try {
-                return committed.equals(readBlob(marker));
-            } catch (RuntimeException e) {
-                // The filesystem marker may be briefly absent while write-behind replaces it.
-                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                    if (cause instanceof FileNotFoundException) {
-                        return false;
-                    }
-                }
-                throw e;
-            }
-        });
-        ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(root, encryptionService);
-        dial.getProxy().getResourceService().invalidate(List.of(resource.getBucketLocation() + resource.getType().group() + "/"));
-    }
-
-    @SneakyThrows
-    private String readBlob(ResourceDescriptor descriptor) {
-        Blob blob = dial.getProxy().getStorage().load(descriptor.getAbsoluteFilePath());
-        if (blob == null) {
-            return null;
-        }
-        try (InputStream payload = blob.getPayload().openStream()) {
-            if ("gzip".equals(blob.getMetadata().getContentMetadata().getContentEncoding())) {
-                try (InputStream decoded = new GZIPInputStream(payload)) {
-                    return new String(decoded.readAllBytes(), StandardCharsets.UTF_8);
-                }
-            }
-            return new String(payload.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 
     private static byte[] bytes(String body) {

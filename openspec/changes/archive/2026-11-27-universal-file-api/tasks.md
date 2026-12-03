@@ -54,7 +54,7 @@ The existing untracked design and local configuration files are not part of this
 ## 5. Key grants inside a resource
 
 - [x] 5.1 Give a path inside a skill or project its root's permissions in the generic lookup, and look up the requested file URL on the v1 file and metadata routes; verify UniversalFileApiTest.testGrantInsideResource/testFileGrantFollowsTheFileUrl and UniversalFileMetadataControllerTest.
-- [x] 5.2 Check attachments and per-request grants inside a resource through the same lookup, keeping root grants; verify UniversalFileApiTest.testAttachedFileReadableByTheModel/testGrantPerRequestInsideResource and PerRequestPermissionsApiTest.
+- [x] 5.2 Check attachments and per-request grants inside a resource through the same lookup, keeping root grants; verify UniversalFileApiTest.testOwnFileAttachedToModel/testSharedFileAttachedToModel/testGrantPerRequestInsideResource and PerRequestPermissionsApiTest.
 
 ## Workflow follow-up
 

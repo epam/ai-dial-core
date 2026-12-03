@@ -101,11 +101,16 @@ Attaching a file or folder inside a skill or project, or granting one with `per-
 the caller to hold the permissions on that path as the v1 file routes check them, else `403`. Core SHALL record the
 canonical path alone, never the root, and a grant on the root SHALL keep its meaning.
 
-#### Scenario: Attached file readable by the model
-- **WHEN** the owner, or a user the root is shared with, attaches `<root>/files/refs/a.txt` to a model call
-- **THEN** the call succeeds and the model's key reads the file; the owner's model cannot read `refs/b.txt` or the
-  listing; attaching a file of a resource the caller cannot read fails the call with `403`
-- **Test:** `UniversalFileApiTest.testAttachedFileReadableByTheModel`
+#### Scenario: Own file attached to a model call
+- **WHEN** the owner attaches `<root>/files/refs/a.txt` to a model call
+- **THEN** the call succeeds and the model's key reads that file, and gets `403` for `refs/b.txt` and the listing
+- **Test:** `UniversalFileApiTest.testOwnFileAttachedToModel`
+
+#### Scenario: Shared file attached to a model call
+- **WHEN** a user the root is shared with attaches `<root>/files/refs/a.txt` to a model call
+- **THEN** the call succeeds and the model's key reads the file, and the rest of the resource through the user's share;
+  attaching a file of a resource the user cannot read fails the call with `403`
+- **Test:** `UniversalFileApiTest.testSharedFileAttachedToModel`
 
 #### Scenario: Per-request grant inside a resource
 - **WHEN** an application with READ on the root grants `<root>/files/refs/%61.txt`, `refs/` and the root, and an
