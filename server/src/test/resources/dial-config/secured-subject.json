@@ -33,7 +33,8 @@
       {"source": "roles", "function": "EQUAL", "targets": ["legal"]},
       {"source": "user_name", "function": "EQUAL", "targets": ["test-user"]},
       {"source": "groups", "function": "CONTAIN", "targets": ["secure"]},
-      {"source": "c-level-management", "function": "EQUAL", "targets": ["true"]}
+      {"source": "c-level-management", "function": "EQUAL", "targets": ["true"]},
+      {"source": "email", "function": "EQUAL", "targets": ["boss@example.com"]}
     ]
   }
 }

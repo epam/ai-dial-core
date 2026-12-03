@@ -390,9 +390,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
                     "content-type", "application/json", "authorization", "roles:legal"), 200);
             awaitRows(rows, 2);
         }
-        // the job's row comes from the record stored at submit
-        assertTrue(row(rows, "gpt-4").isSecured());
-        assertTrue(routerRow(rows).isSecured());
+        // the job's row is built from the record stored at submit and decided by the log store when it is saved
+        assertTrue(analyticsStore.isSecured(row(rows, "gpt-4")));
+        assertTrue(analyticsStore.isSecured(routerRow(rows)));
     }
 
     @Test
@@ -1750,9 +1750,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         }
         awaitRows(rows, 2);
         AnalyticsLogContext router = routerRow(rows);
-        assertTrue(router.isSecured());
+        assertTrue(router.isSecuredApiKey());
         assertEquals("gpt-4", router.getDecision().deployment());
-        assertTrue(row(rows, "gpt-4").isSecured());
+        assertTrue(row(rows, "gpt-4").isSecuredApiKey());
     }
 
     @Test

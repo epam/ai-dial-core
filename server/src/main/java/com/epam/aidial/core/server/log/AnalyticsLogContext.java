@@ -57,13 +57,14 @@ public class AnalyticsLogContext {
     private final String conversationId;
     private final String sessionId;
     private final String jobTitle;
-    // the caller is secured: a secured key, or a caller matching analytics.securedSubject (see ProxyContext#isSecured)
-    private final boolean secured;
+    private final boolean securedApiKey;
     // what the pre-call budget check found for a JWT caller's model call; null when budgets were not considered
     private final BudgetCheck budgetCheck;
 
     private final String userId;
     private final List<String> userRoles;
+    // what an email rule of analytics.securedSubject matches; not written to the row
+    private final String userEmail;
     private final String userDisplayName;
     // the whole claim payload as the identity provider returned it; filtered by analytics.claimsAllowlist on write
     private final ObjectNode userClaims;
@@ -93,7 +94,7 @@ public class AnalyticsLogContext {
     private final int responseStatusCode;
     private final Buffer responseBody;
     private final String assembledStreamingResponse;
-    // true for a copy made by withoutBodies(); the row is then written like one for a secured caller
+    // true for a copy made by withoutBodies(); the row is then written like one for a secured key
     private final boolean bodiesOmitted;
 
     private final TokenUsage tokenUsage;
@@ -128,10 +129,11 @@ public class AnalyticsLogContext {
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
-                .secured(context.isSecured())
+                .securedApiKey(context.isSecuredApiKey())
                 .budgetCheck(context.getBudgetCheck())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(toHeadersMap(context.getRequest().headers()))
@@ -176,9 +178,10 @@ public class AnalyticsLogContext {
                 .conversationId(record.conversationId())
                 .sessionId(record.sessionId())
                 .jobTitle(record.jobTitle())
-                .secured(record.securedApiKey())
+                .securedApiKey(record.securedApiKey())
                 .userId(record.userId())
                 .userRoles(record.userRoles())
+                .userEmail(record.userEmail())
                 .userDisplayName(record.userDisplayName())
                 .userClaims(record.userClaims())
                 .requestHeaders(record.requestHeaders())

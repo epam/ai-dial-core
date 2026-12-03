@@ -142,13 +142,18 @@ those types SHALL keep its file key (the key secret, the route name) and a blob 
 When the blob `settings/platform/global` exists and parses, Core SHALL take `globalInterceptors`,
 `retriableErrorCodes`, `rateLimitSchedule`, `spendingLimits` and `analytics` from it, a missing field reading as empty
 (`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`,
-`analytics` to `securedSubject: []`), instead of from the file. Deleting the blob SHALL restore the file values.
+`analytics` to `securedSubject: []`, as does `"analytics": null`), instead of from the file. Deleting the blob SHALL
+restore the file values.
 
 #### Scenario: Empty settings blob
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{}`
 - **THEN** `GET /v1/settings/platform/global` answers `globalInterceptors: []`, `retriableErrorCodes: []`,
   `rateLimitSchedule.timezone: "UTC"`, `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`, and
   `analytics.securedSubject: []`
+
+#### Scenario: Null analytics
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": null}`
+- **THEN** Core answers `200` and `GET /v1/settings/platform/global` answers `analytics.securedSubject: []`
 
 #### Scenario: Delete reverts to the file
 - **WHEN** an admin sends `DELETE /v1/settings/platform/global` after a `PUT`

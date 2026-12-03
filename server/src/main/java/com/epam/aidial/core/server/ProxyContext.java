@@ -1,12 +1,10 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.AnalyticsConfig;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Route;
-import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouteType;
 import com.epam.aidial.core.server.data.RouterDecision;
@@ -20,7 +18,6 @@ import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
 import com.epam.aidial.core.server.security.ExtractedClaims;
-import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.UsagePerModel;
@@ -346,18 +343,15 @@ public class ProxyContext {
         return userId != null ? userId : getProject();
     }
 
+    public boolean isSecuredApiKey() {
+        return key != null && key.isSecured();
+    }
+
     /**
-     * Whether the caller's analytics rows are written without bodies: the original key is {@code secured}, or the caller
-     * matches {@code analytics.securedSubject} in the config in force now. An empty subject matches nobody, and so does
-     * a file config with {@code "analytics": null}, which no validation rejects.
+     * The user's address from the identity provider's {@code userEmailPath}, or null for API key authentication.
      */
-    public boolean isSecured() {
-        if (key != null && key.isSecured()) {
-            return true;
-        }
-        AnalyticsConfig analytics = getConfig().getAnalytics();
-        List<PolicySubjectRule> subject = analytics == null ? null : analytics.getSecuredSubject();
-        return subject != null && !subject.isEmpty() && RuleMatcher.match(this, RuleMatcher.toRules(subject));
+    public String getUserEmail() {
+        return extractedClaims == null ? null : extractedClaims.userEmail();
     }
 
     /**

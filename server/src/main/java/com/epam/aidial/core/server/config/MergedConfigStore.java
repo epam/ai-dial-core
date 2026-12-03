@@ -1,7 +1,6 @@
 package com.epam.aidial.core.server.config;
 
 import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.AnalyticsConfig;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.GlobalSettings;
@@ -892,7 +891,7 @@ public final class MergedConfigStore implements ConfigStore {
                     ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             next.setSpendingLimits(settings.getSpendingLimits() == null
                     ? new SpendingLimits() : settings.getSpendingLimits());
-            next.setAnalytics(settings.getAnalytics() == null ? new AnalyticsConfig() : settings.getAnalytics());
+            next.setAnalytics(settings.getAnalytics());
             this.config = next;
             this.settingsFromApi = true;
             return next;
@@ -1610,7 +1609,7 @@ public final class MergedConfigStore implements ConfigStore {
                     settings.getRateLimitSchedule() == null ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             merged.setSpendingLimits(
                     settings.getSpendingLimits() == null ? new SpendingLimits() : settings.getSpendingLimits());
-            merged.setAnalytics(settings.getAnalytics() == null ? new AnalyticsConfig() : settings.getAnalytics());
+            merged.setAnalytics(settings.getAnalytics());
             return true;
         } catch (Exception parseError) {
             log.warn("Failed to bind settings singleton blob to GlobalSettings", parseError);

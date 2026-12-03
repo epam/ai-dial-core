@@ -12,10 +12,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A caller matching {@code analytics.securedSubject} has its analytics rows written without bodies (spec: analytics-log,
- * "Secured callers"). The rows are captured before the log writer drops the bodies of a secured row, so the tests
- * assert the row's flag; GfLogStoreTest covers what the writer does with it. The config's subject is: role
+ * "Secured callers"). The rows are captured before the log store drops the bodies of a secured row, so the tests ask
+ * the store whether it secures the row; GfLogStoreTest covers what it then writes. The config's subject is: role
  * {@code legal}, OR claim {@code user_name} equal to {@code test-user}, OR an entry of claim {@code groups} containing
- * {@code secure}, OR claim {@code c-level-management} equal to {@code "true"}.
+ * {@code secure}, OR claim {@code c-level-management} equal to {@code "true"}, OR email {@code boss@example.com}.
  */
 class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
 
@@ -30,67 +30,79 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testRoleRule() {
-        assertTrue(callModel("authorization", "roles:legal").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "roles:legal")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testEmailRuleIgnoresCase() {
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "email:Boss@example.com")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testEmailRuleOtherAddress() {
+        assertFalse(analyticsStore.isSecured(callModel("authorization", "email:dev@example.com")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testNoRuleMatches() {
-        assertFalse(callModel("authorization", "roles:dev").isSecured());
+        assertFalse(analyticsStore.isSecured(callModel("authorization", "roles:dev")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testClaimRuleIgnoresCase() {
-        assertTrue(callModel("authorization", "claims:{\"user_name\":\"TEST-USER\"}").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "claims:{\"user_name\":\"TEST-USER\"}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testClaimRuleOtherValue() {
-        assertFalse(callModel("authorization", "claims:{\"user_name\":\"someone\"}").isSecured());
+        assertFalse(analyticsStore.isSecured(callModel("authorization", "claims:{\"user_name\":\"someone\"}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testContainRuleOnArrayClaim() {
-        assertTrue(callModel("authorization", "claims:{\"groups\":[\"dev\",\"Team-Secure-Ops\"]}").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "claims:{\"groups\":[\"dev\",\"Team-Secure-Ops\"]}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testContainRuleNoEntryContainsTheTarget() {
-        assertFalse(callModel("authorization", "claims:{\"groups\":[\"dev\",\"ops\"]}").isSecured());
+        assertFalse(analyticsStore.isSecured(callModel("authorization", "claims:{\"groups\":[\"dev\",\"ops\"]}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testOneRuleOfSeveral() {
-        assertTrue(callModel("authorization", "roles:dev,legal").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "roles:dev,legal")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testStringClaimTrue() {
-        assertTrue(callModel("authorization", "claims:{\"c-level-management\":\"true\"}").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("authorization", "claims:{\"c-level-management\":\"true\"}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testBooleanClaimNotMatched() {
-        assertFalse(callModel("authorization", "claims:{\"c-level-management\":true}").isSecured());
+        assertFalse(analyticsStore.isSecured(callModel("authorization", "claims:{\"c-level-management\":true}")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testApiKeyWithMatchingRole() {
-        assertTrue(callModel("api-key", "legalKey").isSecured());
+        assertTrue(analyticsStore.isSecured(callModel("api-key", "legalKey")));
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testApiKeyWithoutMatchingRole() {
-        assertFalse(callModel("api-key", "devKey").isSecured());
+        assertFalse(analyticsStore.isSecured(callModel("api-key", "devKey")));
     }
 
     @Test
@@ -108,8 +120,8 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
                     "content-type", "application/json", "authorization", "roles:legal"), 200);
             verify(inner.get(), 200);
 
-            assertTrue(awaitRows("app", 1).getFirst().isSecured());
-            assertTrue(awaitRows("m", 1).getFirst().isSecured());
+            assertTrue(analyticsStore.isSecured(awaitRows("app", 1).getFirst()));
+            assertTrue(analyticsStore.isSecured(awaitRows("m", 1).getFirst()));
         }
     }
 
@@ -120,12 +132,12 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             // the blob has no analytics, so its subject is empty: nobody is secured
             verify(send(HttpMethod.PUT, SETTINGS_URL, null, "{}", "authorization", "admin"), 200);
             verify(postChat("authorization", "roles:legal"), 200);
-            assertFalse(awaitRows("m", 1).getFirst().isSecured());
+            assertFalse(analyticsStore.isSecured(awaitRows("m", 1).getFirst()));
 
             // deleting the blob restores the file's subject
             verify(send(HttpMethod.DELETE, SETTINGS_URL, null, "", "authorization", "admin"), 204);
             verify(postChat("authorization", "roles:legal"), 200);
-            assertTrue(awaitRows("m", 2).get(1).isSecured());
+            assertTrue(analyticsStore.isSecured(awaitRows("m", 2).get(1)));
         }
     }
 

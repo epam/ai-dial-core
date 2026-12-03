@@ -34,3 +34,13 @@ None.
 - `RuleMatcher` compiles each `REGEX` target on every match, here once per analytics row. Budgets already pay this.
 - `backgroundJobOfSecuredSubjectHasNoBodies` does not change the config between submit and completion, so it does not
   show that the submit-time decision is kept.
+
+## PR review follow-up
+
+- `securedSubject` holds the generic `Rule`, not the policy-specific `PolicySubjectRule`; `Rule` moved to `config`.
+- The log store decides, in `GfLogStore.admit`, against the config in force when the row is saved; a background job's
+  row too, so the two paths agree. This closes the gap noted above: a settings change made while a job runs now
+  applies to its row, pinned by `GfLogStoreTest.testSecuredSubjectFollowsTheConfigWhenTheRowIsSaved`.
+- `securedApiKey` on the row and the job record is the key flag again; both carry `userEmail` for `email` rules.
+- `"analytics": null` reads as the default in `Config` and `GlobalSettings`.
+- The validator's message is a message parameter, so `#{…}` and `${…}` in an admin's rule are not evaluated.

@@ -243,6 +243,25 @@ public class ConfigSettingsTest extends ResourceBaseTest {
     }
 
     @Test
+    void testInvalidSecuredSubjectMessageKeepsTheAdminText() {
+        Response response = send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": [{"source": "#{1+1}${2+2}", "function": "REGEX", "targets": ["("]}]}}
+                """, "authorization", "admin");
+        verify(response, 400);
+        assertTrue(response.body().contains("subject rule REGEX on '#{1+1}${2+2}' has an invalid pattern '('"), response.body());
+    }
+
+    @Test
+    @SneakyThrows
+    void testPutNullAnalyticsSecuresNobody() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": null}
+                """, "authorization", "admin"), 200);
+        JsonNode body = ProxyUtil.MAPPER.readTree(send(HttpMethod.GET, SETTINGS_URL, null, "", "authorization", "admin").body());
+        assertEquals(0, body.get("analytics").get("securedSubject").size());
+    }
+
+    @Test
     void testPutSecuredSubjectRuleWithoutSourceReturns400() {
         verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
                 {"analytics": {"securedSubject": [{"function": "EQUAL", "targets": ["test-user"]}]}}

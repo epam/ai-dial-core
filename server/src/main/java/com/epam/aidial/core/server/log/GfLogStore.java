@@ -1,8 +1,11 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
+import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -38,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
@@ -69,6 +73,8 @@ public class GfLogStore implements LogStore {
 
     private final ExecutorService executor;
     private final AnalyticsSettings settings;
+    // the config in force, read for analytics.securedSubject when a row is saved
+    private final Supplier<Config> config;
     // bytes of bodies held by the rows that wait in the executor queue
     private final AtomicLong pendingBodyBytes = new AtomicLong();
     // true from the first row whose bodies are left out until a row is queued with them while under half the limit, so
@@ -79,13 +85,25 @@ public class GfLogStore implements LogStore {
     // the limit on pendingBodyBytes; 0 or below means no limit
     private final long maxPendingBodyBytes;
 
-    public GfLogStore(AnalyticsSettings settings) {
-        this(settings, Runtime.getRuntime().maxMemory());
+    public GfLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        this(settings, config, Runtime.getRuntime().maxMemory());
+    }
+
+    // with a config that secures nobody
+    @VisibleForTesting
+    GfLogStore(AnalyticsSettings settings) {
+        this(settings, Config::new, Runtime.getRuntime().maxMemory());
     }
 
     @VisibleForTesting
     GfLogStore(AnalyticsSettings settings, long maxHeapBytes) {
+        this(settings, Config::new, maxHeapBytes);
+    }
+
+    @VisibleForTesting
+    GfLogStore(AnalyticsSettings settings, Supplier<Config> config, long maxHeapBytes) {
         this.settings = settings;
+        this.config = config;
         double percent = settings.maxPendingBodyHeapPercent();
         // a double product: maxMemory() is Long.MAX_VALUE when the JVM has no heap limit, and a long would overflow
         maxPendingBodyBytes = percent > 0 ? (long) (maxHeapBytes * percent / 100) : -1;
@@ -126,12 +144,26 @@ public class GfLogStore implements LogStore {
     }
 
     /**
+     * Whether the row is written without bodies: its caller's original key is {@code secured}, or the caller matches
+     * {@code analytics.securedSubject} of the config in force when the row is saved, so a settings change applies from
+     * the next saved row, a background job's included. An empty subject matches nobody.
+     */
+    public boolean isSecured(AnalyticsLogContext logContext) {
+        if (logContext.isSecuredApiKey()) {
+            return true;
+        }
+        List<Rule> subject = config.get().getAnalytics().getSecuredSubject();
+        return subject != null && !subject.isEmpty()
+                && RuleMatcher.match(logContext.getUserRoles(), logContext.getUserEmail(), logContext.getUserClaims(), subject);
+    }
+
+    /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
      * reach the limit no row does, so those rows are queued without them. The bodies of the others are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
-        if (logContext.isSecured()) {
+        if (isSecured(logContext)) {
             return logContext.withoutBodies();
         }
         long bytes = countBodyBytes(logContext);
@@ -187,7 +219,7 @@ public class GfLogStore implements LogStore {
 
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
-        boolean withBodies = !logContext.isSecured() && !logContext.isBodiesOmitted();
+        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isBodiesOmitted();
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);

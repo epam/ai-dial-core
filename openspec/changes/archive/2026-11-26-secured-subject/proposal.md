@@ -16,7 +16,7 @@ such as `c-level-management`, or a user name.
   secured caller's analytics rows have no `request.body`, `response.body` or `assembled_response`; every other field
   is still written.
 - The rule follows the call chain: an application called by a secured user writes its calls with its per-request key
-  without bodies too. A background Responses API job keeps the decision made when it was submitted.
+  without bodies too. Core decides when it saves the row, a background Responses API job's row included.
 - The setting lives in the file config and in the Global Settings singleton (`/v1/settings/platform/global`), next to
   `spendingLimits`: it is hot-reloaded, the blob overrides the file, and a `PUT` with invalid rules answers `400`.
 
@@ -44,10 +44,10 @@ None.
 - Motivation: a feature request to exclude bodies from analytics for selected JWT user groups based on claims, by
   analogy with secured keys. This change covers OR'd rules on roles, email and text claims. Boolean and number claims,
   and AND, are left out.
-- Config: `AnalyticsConfig` with `securedSubject`, on `Config` and `GlobalSettings`, validated as a policy assignment's
-  subject except that an empty list is allowed.
-- Server: the secured flag of the analytics row and of the Responses API job record (the stored JSON property keeps its
-  name, so records stay readable across an upgrade both ways), and the settings singleton wiring.
+- Config: `AnalyticsConfig` with `securedSubject`, a list of the generic `Rule` (moved from `server` to `config`), on
+  `Config` and `GlobalSettings`; empty is valid.
+- Server: the analytics log store decides whether a row is secured when it saves it; the row and the Responses API job
+  record carry the user's email for `email` rules; the settings singleton wiring.
 - Docs: the README dynamic-settings table and `docs/dynamic-settings/keys.md`.
 - Per request: with an empty subject, one list check per analytics row. With rules, one JSON path read of the claims per
   claim rule and one pattern compile per `REGEX` target, per row. No Redis or blob calls.
