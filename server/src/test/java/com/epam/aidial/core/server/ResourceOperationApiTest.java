@@ -19,13 +19,11 @@ import lombok.SneakyThrows;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
 import org.apache.hc.core5.http.ContentType;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.mockito.AdditionalAnswers;
 import org.mockito.Mockito;
-import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 import org.redisson.api.RMap;
 import org.redisson.api.RedissonClient;
@@ -36,7 +34,6 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -58,59 +55,9 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
     private static final String FILE_MIME = "application/x-dial-copy-test";
     private static final String SKILL_MANIFEST = "---\nname: Copy Skill\ndescription: File operations\n---\n# Skill\n";
 
-    private BlobStorage originalStorage;
-
     @BeforeEach
-    void installFilesystemRetries() {
-        if (File.separatorChar != '\\') {
-            return;
-        }
-        originalStorage = dial.getProxy().getStorage();
-        replaceOperationStorage(createOperationStorageSpy(originalStorage));
-    }
-
-    @AfterEach
-    void restoreOperationStorage() {
-        if (originalStorage != null) {
-            replaceOperationStorage(originalStorage);
-        }
-    }
-
-    private static BlobStorage createOperationStorageSpy(BlobStorage original) {
-        BlobStorage storage = Mockito.spy(original);
-        if (File.separatorChar == '\\') {
-            Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealStorage(invocation))).when(storage)
-                    .store(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(byte[].class));
-            Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealStorage(invocation))).when(storage)
-                    .copy(Mockito.anyString(), Mockito.anyString(), Mockito.any());
-            Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> {
-                callRealStorage(invocation);
-                String path = invocation.getArgument(0);
-                if (original.exists(path)) {
-                    throw new FileSystemException(path, null, "Filesystem provider left the deleted blob in place");
-                }
-                return null;
-            })).when(storage).delete(Mockito.anyString());
-        }
-        return storage;
-    }
-
-    private void replaceOperationStorage(BlobStorage storage) {
-        replaceProxyService("storage", storage);
-        replaceResourceBlobStorage(dial.getProxy().getResourceService(), storage);
-        replaceStorageField(dial.getProxy().getComplexResourceService(), ComplexResourceService.class, "blobStorage", storage);
-    }
-
-    @SneakyThrows
-    private static void replaceStorageField(Object owner, Class<?> type, String name, BlobStorage storage) {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(owner, storage);
-    }
-
-    @SneakyThrows
-    private static Object callRealStorage(InvocationOnMock invocation) {
-        return invocation.callRealMethod();
+    void retryFilesystemCalls() {
+        installFilesystemRetries();
     }
 
     @Test
@@ -418,7 +365,7 @@ public class ResourceOperationApiTest extends ResourceBaseTest {
         String plain = createOperationFile("files", "delete-plain", "plain");
         ResourceService resources = dial.getProxy().getResourceService();
         ResourceService failing = Mockito.spy(resources);
-        BlobStorage failingStorage = createOperationStorageSpy(originalStorage == null ? dial.getProxy().getStorage() : originalStorage);
+        BlobStorage failingStorage = retryingStorage();
         Mockito.doThrow(new IllegalStateException("plain source provider delete failed")).when(failingStorage)
                 .delete(ResourceDescriptorFactory.fromAnyUrl(plain, encryptionService).getAbsoluteFilePath());
         replaceResourceBlobStorage(failing, failingStorage);

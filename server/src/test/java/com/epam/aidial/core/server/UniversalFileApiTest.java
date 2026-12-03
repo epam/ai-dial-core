@@ -5,11 +5,8 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
-import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ProxyUtil;
-import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.data.MetadataBase;
-import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
@@ -25,18 +22,13 @@ import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.apache.hc.core5.http.io.entity.InputStreamEntity;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.Mockito;
-import org.mockito.invocation.InvocationOnMock;
 
 import java.io.ByteArrayInputStream;
-import java.io.File;
 import java.io.InputStream;
-import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -80,45 +72,9 @@ class UniversalFileApiTest extends ResourceBaseTest {
     private static final int MAX_FILE_BYTES = 8192;
     private static final int MAX_TOTAL_BYTES = 16384;
 
-    private BlobStorage originalStorage;
-
     @BeforeEach
-    void installFilesystemRetries() {
-        if (File.separatorChar != '\\') {
-            return;
-        }
-        originalStorage = dial.getProxy().getStorage();
-        BlobStorage storage = Mockito.spy(originalStorage);
-        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealStorageMethod(invocation))).when(storage)
-                .store(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(byte[].class));
-        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealStorageMethod(invocation))).when(storage)
-                .copy(Mockito.anyString(), Mockito.anyString(), Mockito.any());
-        replaceStorage(storage);
-    }
-
-    @AfterEach
-    void restoreStorage() {
-        if (originalStorage != null) {
-            replaceStorage(originalStorage);
-        }
-    }
-
-    private void replaceStorage(BlobStorage storage) {
-        replaceStorageField(dial.getProxy(), Proxy.class, "storage", storage);
-        replaceStorageField(dial.getProxy().getResourceService(), ResourceService.class, "blobStore", storage);
-        replaceStorageField(dial.getProxy().getComplexResourceService(), ComplexResourceService.class, "blobStorage", storage);
-    }
-
-    @SneakyThrows
-    private static void replaceStorageField(Object owner, Class<?> type, String name, BlobStorage storage) {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(owner, storage);
-    }
-
-    @SneakyThrows
-    private static Object callRealStorageMethod(InvocationOnMock invocation) {
-        return invocation.callRealMethod();
+    void retryFilesystemCalls() {
+        installFilesystemRetries();
     }
 
     @Override

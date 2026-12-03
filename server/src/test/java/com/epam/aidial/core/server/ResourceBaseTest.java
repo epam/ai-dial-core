@@ -17,8 +17,10 @@ import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.security.IdpNotFoundException;
 import com.epam.aidial.core.server.service.NotificationService;
+import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -54,12 +56,16 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInfo;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.slf4j.LoggerFactory;
 import redis.embedded.RedisServer;
 
+import java.io.File;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -151,6 +157,7 @@ public class ResourceBaseTest {
     EncryptionService encryptionService;
 
     AccessTokenValidator validator = Mockito.mock(AccessTokenValidator.class);
+    private BlobStorage providerStorage;
 
     @BeforeEach
     void init(TestInfo info) throws Exception {
@@ -304,6 +311,7 @@ public class ResourceBaseTest {
             apiKeyStore = dial.getProxy().getApiKeyStore();
             notificationService = dial.getProxy().getNotificationService();
             encryptionService = dial.getProxy().getEncryptionService();
+            providerStorage = dial.getProxy().getStorage();
 
             Response response = send(HttpMethod.GET, "/v1/bucket", null, "");
             assertEquals(response.status, 200);
@@ -406,6 +414,58 @@ public class ResourceBaseTest {
 
             FileUtil.deleteDir(testDir);
         }
+    }
+
+    /**
+     * On Windows, has the proxy's storage retry the writes and deletions the JClouds filesystem provider fails while
+     * it still holds a file open.
+     */
+    protected void installFilesystemRetries() {
+        if (File.separatorChar == '\\') {
+            replaceStorage(retryingStorage());
+        }
+    }
+
+    /**
+     * A new spy of the provider's storage that, on Windows, retries those calls.
+     */
+    protected BlobStorage retryingStorage() {
+        BlobStorage storage = Mockito.spy(providerStorage);
+        if (File.separatorChar != '\\') {
+            return storage;
+        }
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealMethod(invocation))).when(storage)
+                .store(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(byte[].class));
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealMethod(invocation))).when(storage)
+                .copy(Mockito.anyString(), Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> {
+            callRealMethod(invocation);
+            String path = invocation.getArgument(0);
+            // The filesystem provider can log a failed deletion without throwing it
+            if (providerStorage.exists(path)) {
+                throw new FileSystemException(path, null, "Filesystem provider left the deleted blob in place");
+            }
+            return null;
+        })).when(storage).delete(Mockito.anyString());
+        return storage;
+    }
+
+    private void replaceStorage(BlobStorage storage) {
+        replaceField(dial.getProxy(), Proxy.class, "storage", storage);
+        replaceField(dial.getProxy().getResourceService(), ResourceService.class, "blobStore", storage);
+        replaceField(dial.getProxy().getComplexResourceService(), ComplexResourceService.class, "blobStorage", storage);
+    }
+
+    @SneakyThrows
+    private static void replaceField(Object owner, Class<?> type, String name, Object value) {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(owner, value);
+    }
+
+    @SneakyThrows
+    private static Object callRealMethod(InvocationOnMock invocation) {
+        return invocation.callRealMethod();
     }
 
     protected String generate() {
