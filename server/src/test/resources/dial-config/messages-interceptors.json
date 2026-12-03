@@ -19,6 +19,9 @@
       "interfaces": {"anthropicMessages": {"mode": "translator", "translator": "missing"}}
     },
     "unserved-guard": {"interfaces": {"anthropicMessages": {}}},
+    "chat-missing-translator-guard": {
+      "interfaces": {"openaiChatCompletions": {"mode": "translator", "translator": "missing"}}
+    },
     "shared-base-guard": {
       "baseUrl": "http://localhost:4848/shared-base",
       "interfaces": {"anthropicMessages": {}}
@@ -44,6 +47,11 @@
       "type": "chat",
       "interfaces": {"openaiChatCompletions": {"base_url": "http://localhost:4848"}},
       "interceptors": ["i1"]
+    },
+    "gpt-missing-translator-guarded": {
+      "type": "chat",
+      "interfaces": {"openaiChatCompletions": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["chat-missing-translator-guard"]
     },
     "dual-empty-chain": {
       "type": "chat",

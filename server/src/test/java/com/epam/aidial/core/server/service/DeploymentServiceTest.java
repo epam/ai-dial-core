@@ -289,7 +289,7 @@ public class DeploymentServiceTest {
     }
 
     @Test
-    public void testGetInterceptorsOnOtherRoutesSkipsInterceptorsWithoutTheirUrl() {
+    public void testGetInterceptorsOnOtherRoutesSkipsInterceptorsWithoutTheirInterface() {
         Model model = modelWithMixedInterceptors();
 
         assertEquals(List.of("chat", "both", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
@@ -298,10 +298,28 @@ public class DeploymentServiceTest {
     }
 
     @Test
+    public void testInterceptorWithUnregisteredTranslatorStaysOnItsRoute() {
+        DeploymentInterface translated = new DeploymentInterface();
+        translated.setMode(InterfaceMode.TRANSLATOR);
+        translated.setTranslator(TranslatorRef.named("dropped"));
+        Interceptor guard = interceptor(null, null);
+        guard.setInterfaces(Map.of(InterfaceType.OPENAI_CHAT_COMPLETIONS.getValue(), translated));
+        when(config.getInterceptors()).thenReturn(Map.of("guard", guard));
+        Model model = new Model();
+        model.setInterceptors(List.of("guard"));
+
+        // its pass fails the request rather than letting it reach the model unguarded
+        assertEquals(List.of("guard"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    @Test
     public void testSkippedInterceptorIsLogged() {
         Model model = modelWithMixedInterceptors();
         model.setName("gpt");
         Logger logger = (Logger) LoggerFactory.getLogger(DeploymentService.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.INFO);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -316,6 +334,7 @@ public class DeploymentServiceTest {
                     event.getFormattedMessage());
         } finally {
             logger.detachAppender(appender);
+            logger.setLevel(previousLevel);
         }
     }
 

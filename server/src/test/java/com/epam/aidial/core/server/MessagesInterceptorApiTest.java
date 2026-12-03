@@ -437,7 +437,26 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void responsesRequestSkipsInterceptorsWithoutResponsesUrl() {
+    void chatCompletionFailsAtAnInterceptorWhoseTranslatorIsNotRegistered() {
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/openai/deployments/gpt-missing-translator-guarded/chat/completions", request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.POST, "/openai/deployments/gpt-missing-translator-guarded/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "Content-Type", "application/json");
+
+            // the guard declares chat completions, so it is not bypassed
+            assertEquals(503, response.status(), response.body());
+            assertEquals(0, origin.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void responsesRequestSkipsInterceptorsWithoutResponsesInterface() {
         AtomicInteger guard = new AtomicInteger();
         AtomicInteger origin = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848)) {

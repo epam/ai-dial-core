@@ -569,16 +569,20 @@ public class DeploymentService {
     }
 
     /**
-     * An interceptor runs on a hop only when it has a URL for the hop's interface. An Anthropic hop also needs the
-     * interceptor's own service, so a translator-mode entry does not serve it.
+     * An interceptor runs on a hop only when it declares the hop's interface: a URL for it, or a translator reference,
+     * resolved or not, so a guard whose translator is gone fails the request at its pass rather than being bypassed. An
+     * Anthropic hop needs a pass-through entry with a URL, because Core calls no translator there.
      */
     private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
         if (interceptor == null) {
             // its pass answers that the interceptor is not found, as on every route
             return true;
         }
-        return DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null
-                && (hop != InterfaceType.ANTHROPIC_MESSAGES || DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH);
+        if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
+            return DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH
+                    && DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
+        }
+        return DeploymentEndpointUtil.isInterfaceDeclared(interceptor, hop);
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {
