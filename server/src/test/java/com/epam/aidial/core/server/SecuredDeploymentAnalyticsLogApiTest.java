@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.log.ToolTrace;
 import io.vertx.core.http.HttpMethod;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
+import okhttp3.mockwebserver.SocketPolicy;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -45,11 +46,23 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             verify(chat("sm"), 200);
         }
         AnalyticsLogContext row = awaitRow("sm");
-        assertTrue(row.isSecured());
+        assertTrue(analyticsStore.isSecured(row));
         assertEquals("sm", row.getDeploymentName());
         assertEquals("p1", row.getProject());
         assertNotNull(row.getTokenUsage());
         assertEquals(2, row.getTokenUsage().getTotalTokens());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testMessagesErrorBeforeSecuredModelIsServed() {
+        // sm has no anthropicMessages endpoint: the pass fails after finding sm and before it serves it
+        verify(send(HttpMethod.POST, "/anthropic/v1/messages", null,
+                "{\"model\":\"sm\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                "content-type", "application/json", "api-key", "proxyKey1"), 503);
+        awaitCondition(() -> !analyticsRows.isEmpty());
+        AnalyticsLogContext row = List.copyOf(analyticsRows).getFirst();
+        assertTrue(analyticsStore.isSecured(row));
     }
 
     @Test
@@ -60,7 +73,7 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             verify(send(HttpMethod.POST, "/openai/deployments/sm/chat/completions", null, STREAM_BODY,
                     "content-type", "application/json", "api-key", "proxyKey1"), 200);
         }
-        assertTrue(awaitRow("sm").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
     }
 
     @Test
@@ -70,8 +83,8 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/openai/deployments/sapp/chat/completions", request -> callBack(request, "m"));
             verify(chat("sapp"), 200);
         }
-        assertTrue(awaitRow("sapp").isSecured());
-        assertTrue(awaitRow("m").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sapp")));
+        assertTrue(analyticsStore.isSecured(awaitRow("m")));
     }
 
     @Test
@@ -85,9 +98,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/openai/deployments/sapp/chat/completions", request -> callBack(request, "m"));
             verify(chat("sapp"), 200);
         }
-        assertTrue(awaitRow("sapp").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sapp")));
         AnalyticsLogContext model = awaitRow("m");
-        assertTrue(model.isSecured());
+        assertTrue(analyticsStore.isSecured(model));
         assertEquals(List.of("search"), ToolTrace.of(model).toolCalls());
     }
 
@@ -98,9 +111,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> callBack(request, "sm"));
             verify(chat("app"), 200);
         }
-        assertTrue(awaitRow("sm").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
         AnalyticsLogContext app = awaitRow("app");
-        assertTrue(app.isSecured());
+        assertTrue(analyticsStore.isSecured(app));
         assertEquals(List.of("app"), app.getExecutionPath());
     }
 
@@ -117,9 +130,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             });
             verify(chat("app"), 200);
         }
-        assertTrue(awaitRow("st").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("st")));
         // the MCP pass starts its span before it sets its deployment, and still marks the application's span
-        assertTrue(awaitRow("app").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("app")));
     }
 
     @Test
@@ -130,9 +143,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/openai/deployments/b/chat/completions", request -> callBack(request, "sm"));
             verify(chat("a"), 200);
         }
-        assertTrue(awaitRow("sm").isSecured());
-        assertTrue(awaitRow("b").isSecured());
-        assertTrue(awaitRow("a").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        assertTrue(analyticsStore.isSecured(awaitRow("b")));
+        assertTrue(analyticsStore.isSecured(awaitRow("a")));
     }
 
     @Test
@@ -145,8 +158,74 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             });
             verify(chat("app"), 200);
         }
-        assertTrue(awaitRow("sm").isSecured());
-        assertFalse(awaitRow("m2").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        // app has seen sm's answer when it calls m2
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSiblingCallBeforeTheSecuredOne() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "m2"), 200);
+                return TestWebServer.createResponse(200, callBack(request.getHeader("Api-Key"), "sm").body(), "Content-Type", "application/json");
+            });
+            verify(chat("app"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        assertFalse(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testCallOfCallerFurtherUpAfterTheSecuredOne() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/a/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "b"), 200);
+                return TestWebServer.createResponse(200, callBack(request.getHeader("Api-Key"), "m2").body(), "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/openai/deployments/b/chat/completions", request -> callBack(request, "sm"));
+            verify(chat("a"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("b")));
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBrokenStreamAboveSecuredCall() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "sm"), 200);
+                // the connection drops halfway through the body: Core writes app's error row of a broken stream
+                return TestWebServer.createResponse(200, CHAT_STREAM, "Content-Type", "text/event-stream")
+                        .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY);
+            });
+            try {
+                send(HttpMethod.POST, "/openai/deployments/app/chat/completions", null, STREAM_BODY,
+                        "content-type", "application/json", "api-key", "proxyKey1");
+            } catch (Exception e) {
+                // Core drops the client's connection too
+            }
+            AnalyticsLogContext app = awaitRow("app");
+            assertTrue(analyticsStore.isSecured(app));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testMcpCallAboveSecuredCall() {
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, "/t/mcp", request -> {
+                verify(callBack(request.getHeader("Api-Key"), "sm"), 200);
+                return TestWebServer.createResponse(200, MCP_ANSWER, "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/v1/toolset/t/mcp", null, TOOLS_LIST,
+                    "content-type", "application/json", "api-key", "proxyKey1"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("sm")));
+        assertTrue(analyticsStore.isSecured(awaitRow("t")));
     }
 
     // an interceptor pass writes no row of its own: the rows are those of the model it fronts and of the model it calls
@@ -158,8 +237,8 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/interceptors/i/chat/completions", this::guardAndPassOn);
             verify(chat("im"), 200);
         }
-        assertTrue(awaitRow("im").isSecured());
-        assertTrue(awaitRow("m2").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("im")));
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
     }
 
     @Test
@@ -170,9 +249,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             verify(chat("sim1"), 200);
             verify(chat("sim2"), 200);
         }
-        assertTrue(awaitRow("sim1").isSecured());
-        assertTrue(awaitRow("sim2").isSecured());
-        assertTrue(awaitRows("m2", 2).stream().allMatch(AnalyticsLogContext::isSecured));
+        assertTrue(analyticsStore.isSecured(awaitRow("sim1")));
+        assertTrue(analyticsStore.isSecured(awaitRow("sim2")));
+        assertTrue(awaitRows("m2", 2).stream().allMatch(analyticsStore::isSecured));
     }
 
     @Test
@@ -181,7 +260,24 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         try (TestWebServer server = upstream()) {
             verify(chat("sr"), 200);
         }
-        assertTrue(awaitRow("m").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("m")));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testFallbackAfterSecuredCandidate() {
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            if (request.getPath().equals("/r/decide")) {
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"sm\", \"m2\"]}", "Content-Type", "application/json");
+            }
+            if (request.getPath().contains("/sm/")) {
+                return TestWebServer.createResponse(503, "{\"error\":{\"message\":\"busy\"}}", "Content-Type", "application/json");
+            }
+            return TestWebServer.createResponse(200, CHAT_ANSWER, "Content-Type", "application/json");
+        })) {
+            verify(chat("r"), 200);
+        }
+        assertTrue(analyticsStore.isSecured(awaitRow("m2")));
     }
 
     @Test
@@ -189,9 +285,9 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredAlias() {
         try (TestWebServer server = upstream()) {
             verify(chat("sa"), 200);
-            assertTrue(awaitRows("m", 1).getFirst().isSecured());
+            assertTrue(analyticsStore.isSecured(awaitRows("m", 1).getFirst()));
             verify(chat("m"), 200);
-            assertFalse(awaitRows("m", 2).get(1).isSecured());
+            assertFalse(analyticsStore.isSecured(awaitRows("m", 2).get(1)));
         }
     }
 
@@ -204,7 +300,7 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         try (TestWebServer server = upstream()) {
             verify(chat("applications/public/conf-app"), 200);
         }
-        assertTrue(awaitRow("applications/public/conf-app").isSecured());
+        assertTrue(analyticsStore.isSecured(awaitRow("applications/public/conf-app")));
     }
 
     @Test
@@ -213,11 +309,11 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         try (TestWebServer server = upstream()) {
             putModel("tm", true);
             verify(chat("tm"), 200);
-            assertTrue(awaitRows("tm", 1).getFirst().isSecured());
+            assertTrue(analyticsStore.isSecured(awaitRows("tm", 1).getFirst()));
 
             putModel("tm", false);
             verify(chat("tm"), 200);
-            assertFalse(awaitRows("tm", 2).get(1).isSecured());
+            assertFalse(analyticsStore.isSecured(awaitRows("tm", 2).get(1)));
         }
     }
 

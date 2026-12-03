@@ -90,7 +90,7 @@ whose effect on the others is clear.
 
 | What | Today | After | Requirement |
 |------|-------|-------|-------------|
-| Row of a pass serving an `analyticsSecured` deployment | Bodies written | No bodies | Secured deployments |
+| Row of a pass serving a `analyticsSecured` deployment | Bodies written | No bodies | Secured deployments |
 | Rows of the calls its interceptors make, and of every pass below it (an interceptor pass writes no row of its own) | Bodies written | No bodies | Secured deployments |
 | Rows above it in the trace, written after it started | Bodies written | No bodies | Secured deployments |
 | Sibling rows, error and MCP rows above it, untraced requests | Bodies written | Unchanged | Secured deployments |

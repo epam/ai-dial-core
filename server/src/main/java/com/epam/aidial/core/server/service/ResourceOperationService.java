@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.CredentialsLevel;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
@@ -54,21 +55,25 @@ public class ResourceOperationService {
 
     public void moveResource(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,
                              boolean overwriteIfExists) {
-        move(context, source, destination, overwriteIfExists, NO_CHECK, false);
+        move(context, source, destination, overwriteIfExists, AdminManagedFieldsWriteMode.INHERIT_ONLY, NO_CHECK, false);
     }
 
     /**
      * For a caller that holds the source's and destination's bucket locks.
      *
+     * @param adminManagedFieldsWriteMode the source's admin-managed fields an application or toolset keeps: see
+     *                                    {@link AdminManagedFieldsWriteMode#ADMIN_MOVE}
      * @param check runs on the application or toolset being moved, in the copy itself, before anything is written
      */
     public void moveResourceLocked(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,
-                                   boolean overwriteIfExists, Consumer<Deployment> check) {
-        move(context, source, destination, overwriteIfExists, check, true);
+                                   boolean overwriteIfExists, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                                   Consumer<Deployment> check) {
+        move(context, source, destination, overwriteIfExists, adminManagedFieldsWriteMode, check, true);
     }
 
     private void move(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,
-                      boolean overwriteIfExists, Consumer<Deployment> check, boolean bucketsLocked) {
+                      boolean overwriteIfExists, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                      Consumer<Deployment> check, boolean bucketsLocked) {
         if (source.isFolder() || destination.isFolder()) {
             throw new IllegalArgumentException("Moving folders is not supported");
         }
@@ -85,12 +90,14 @@ public class ResourceOperationService {
         }
 
         if (destination.getType() == APPLICATION) {
-            applicationService.copyApplication(source, destination, null, overwriteIfExists, ApplicationService.ApprovalPolicy.CARRY, app -> {
+            Consumer<Application> stoppedAndChecked = app -> {
                 if (ApplicationService.isActive(app)) {
                     throw new HttpException(HttpStatus.CONFLICT, "Application must be stopped: " + source.getUrl());
                 }
                 check.accept(app);
-            });
+            };
+            applicationService.copyApplication(source, destination, null, overwriteIfExists, ApplicationService.ApprovalPolicy.CARRY,
+                    adminManagedFieldsWriteMode, stoppedAndChecked);
         } else if (destination.getType() == TOOL_SET) {
             Map<CredentialsLevel, Boolean> credentialsToCopy = Map.of(
                     CredentialsLevel.USER, false,
@@ -98,7 +105,8 @@ public class ResourceOperationService {
             );
             // TODO: support move for USER and APP credentials for public toolsets
             // TODO: support move for USER and APP credentials for shared toolsets (?)
-            toolSetService.copyToolSet(context, source, destination, null, overwriteIfExists, credentialsToCopy, check::accept);
+            toolSetService.copyToolSet(context, source, destination, null, overwriteIfExists, credentialsToCopy,
+                    adminManagedFieldsWriteMode, check::accept);
         } else if (destination.getType().isComplex()) {
             // taking a bucket lock the caller holds would spin until it expires
             boolean copied = bucketsLocked

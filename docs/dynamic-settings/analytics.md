@@ -14,14 +14,14 @@ The callers whose analytics log rows carry no request body, response body or ass
 [secured key](keys.md#keyscore_key) (`keys.<key>.secured`) do. All other fields of the rows are still written, and
 the rows keep a [tool trace](#tool-trace-in-secured-rows).
 
-`securedSubject` is a list of rules written as a policy assignment's `subject`. The rules are
-OR-composed: a caller is secured when it matches any of them. Each rule has:
+`securedSubject` is a list of rules in the format of the admin and publication rules. The rules are OR-composed: a
+caller is secured when it matches any of them. Each rule has:
 
 * `source`: `roles`, `email`, or a claim path such as `user_name` or `org.dept`.
 * `function`: `EQUAL` and `CONTAIN` (both ignore case), `REGEX`, `TRUE` or `FALSE`.
 * `targets`: the values the `function` compares the source with.
 
-Default `[]`, which matches nobody. A `PUT /v1/settings/platform/global` with an invalid rule (no `source` or `function`,
+Default `[]`, which matches nobody; `"analytics": null` reads as the default. A `PUT /v1/settings/platform/global` with an invalid rule (no `source` or `function`,
 a `REGEX` target that does not compile) or with `securedSubject: null` answers `400`.
 
 ### Matching
@@ -33,8 +33,10 @@ a `REGEX` target that does not compile) or with `securedSubject: null` answers `
 ### The call chain
 
 The decision follows the call chain: an application called by a secured user writes its own calls without bodies too,
-to models, applications, toolsets (MCP) and interceptors alike, and so do the rows of calls that fail. A background
-Responses API job keeps the decision made when it was submitted.
+to models, applications, toolsets (MCP) and interceptors alike, and so do the rows of calls that fail.
+
+Core decides when it saves a row, against the settings in force at that moment, so a change applies from the next row
+saved. A background Responses API job's row is decided when the job completes, not when it was submitted.
 
 The chain is followed through the per-request key only: Core sends it to the deployment, and a call made with it
 carries the roles and claims of the user who started the chain. Core no longer knows that user, and writes the bodies,
@@ -69,27 +71,33 @@ Every deployment type takes the field: [models](models.md), [applications](appli
 [toolsets](toolsets.md), [interceptors](interceptors.md), [routers](routers.md) and [aliases](aliases.md). The config in
 force when a call runs decides, so turning the flag off takes effect on the next call. On a custom application or
 toolset only a DIAL admin sets it (the config file, an admin apply, or an admin `PUT` to `public`). A user's write
-keeps the stored value, and a new resource or a copy starts without it. To hide a published agent, publish it, then
+keeps the stored value, and a new resource or a copy starts without it. A move keeps it only when a DIAL admin makes it. To hide a published agent, publish it, then
 set the flag on the `public` copy.
 
 ### Down and up the call chain
 
 * Down: the calls the secured deployment's interceptors make, and every call made below it with a per-request key
   minted at or below it, are written without bodies. An interceptor with the flag secures every deployment it fronts. A
-  router with the flag secures the deployment it picks. An alias with the flag secures the calls made through it, and
+  router with the flag secures the deployment it picks, and when a secured candidate of a router fails, the
+  candidates the router falls back to are secured as well. An alias with the flag secures the calls made through it, and
   not the direct calls to its target.
 * Up: the row of every pass above a secured call in the same trace is written without bodies too, when that row is
-  written after the secured call started. An orchestrator that forwards data to a confidential agent and repeats its
-  answer therefore does not log it either.
+  written after the secured call started, its error rows and MCP rows included. An orchestrator that forwards data to a
+  confidential agent and repeats its answer therefore does not log it either.
+* After: a call started after a secured call, by its caller or by any caller above it, is secured as well, since the
+  caller has seen the secured answer and may pass it on. When an application calls a secured model and then another
+  model, neither model's row has bodies.
 * A background Responses API job keeps the decision made when it was submitted, and takes the "up" rule when its row is
   written.
 
 ### Rows the rule does not reach
 
-* A sibling call written before the secured call started, for example a model the application called earlier.
-* A pass that writes its row after its caller's row was written.
+* A sibling call started before the secured one, for example a model the application called earlier. Calls started
+  at the same moment may fall on either side.
+* A row already written when the secured call starts, for example the row of an application that answered its caller
+  before the call it made below finished. Once the first pass of the trace has ended, the passes still running below it
+  are not marked either.
 * Requests without a trace: with OpenTelemetry off (all-zero trace ids), only "down" applies.
-* The error rows and MCP rows of a pass above a secured call.
 * Stores other than the analytics log, such as the record of a background job in Redis, and whatever the deployment
   or its adapter keep themselves.
 
@@ -97,8 +105,10 @@ To hide a whole conversation, set the flag on the deployment the client calls.
 
 ### Upgrading
 
-Upgrade every DIAL Core replica before setting `analyticsSecured: true` on any deployment: an older replica can refuse a
-per-request key that carries the flag. To roll back, set it to `false` everywhere, then downgrade.
+Upgrade every DIAL Core replica before setting `analyticsSecured` on any deployment. A DIAL Core version without the
+field rejects a config file in which any deployment has it, even as `false`, and cannot read a custom application or
+toolset stored with `analytics_secured: true`. To roll back, remove the field from the config file, set it to `false`
+on every custom application and toolset that has it (a stored resource leaves out a `false` field), then downgrade.
 
 **Example**:
 

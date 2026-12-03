@@ -13,11 +13,12 @@ matched by the rule matcher that admin access, publications and org units also u
 
 ## Decisions
 
-### D1. A subject rule list, the same shape as a policy assignment's `subject`
-A group may be named by a role, a custom claim or a user name, and nobody knows yet which. The `subject` format already
-covers all three (`{"source": "user_name", "function": "EQUAL", "targets": ["test-user"]}`). Operators write it for budgets
-today, and it comes with a validator and a matcher. A `roles` rule also matches an API key's roles. Claim and `email`
-rules match JWT users only, since a key has no claims.
+### D1. A list of the generic rule that admin access and publications use
+A group may be named by a role, a custom claim or a user name, and nobody knows yet which. The generic `Rule`
+(`{"source": "user_name", "function": "EQUAL", "targets": ["test-user"]}`) already covers all three, and the shared
+matcher reads it. It moves from `server` to `config` so a config POJO can hold it; a policy assignment's
+`PolicySubjectRule` has the same shape but carries policy rules (no `key` source), so it is not reused. A `roles` rule
+also matches an API key's roles. Claim and `email` rules match JWT users only, since a key has no claims.
 **Rejected: a `secured` flag on a role** - it fits only if the group is a role. The group may not have one.
 **Rejected: a new expression syntax (`custom_claim==true OR user_name==test-user`)** - a parser and a second matcher for
 what the rule list already says.
@@ -43,17 +44,21 @@ Here empty is the default, so it must be valid and must mean "nobody". The check
 empty. A `null` list is rejected.
 **Rejected: rejecting an empty list, as policy assignments do** - the default config would be invalid.
 
-### D5. Secured is decided when the row is built, against the current config
-The pass matches its caller against the config in force when it builds its row, so a settings change applies from the
-next row.
+### D5. The log store decides when it saves the row, against the current config
+`GfLogStore.admit` matches the row's roles, email and claims against the config in force, so a settings change applies
+from the next row saved. The row carries the caller's fields, not a verdict, and the decision stays with the writer that
+acts on it.
+**Rejected: deciding at request start and carrying it on the context** - a second moment of truth next to the one the
+writer already has, and the background job's row would still need its own.
 **Rejected: carrying the decision in the per-request key** - it would freeze the decision for the whole chain and add
 a field to a stored record. The claims already travel with the per-request key.
 
-### D6. A background job keeps the decision made at submit time
-The job record already stores one boolean. It now stores "secured caller" instead of "secured key", under the same JSON
-property `securedApiKey`, so records written by an older or newer Core read the same way.
-**Rejected: matching again when the job's row is written** - the job would then follow a settings change made after it
-was submitted, unlike its other submit-time fields.
+### D6. A background job's row is decided when it is saved, as any other row
+The job record keeps `securedApiKey` as the key flag and adds `userEmail`; its roles and claims are already stored. The
+row built from it goes through the same `admit`, so the synchronous and the background paths cannot disagree. A record
+an older Core wrote has no email, so an `email` rule does not match its row.
+**Rejected: storing the submit-time decision** - the two paths would then follow different configs, and the record
+field would mean two things.
 
 ## Differences from today
 
@@ -69,7 +74,7 @@ was submitted, unlike its other submit-time fields.
 | | Today | After |
 |---|---|---|
 | Analytics row, empty subject (default) | Key flag read | Key flag read, then one list-is-empty check |
-| Analytics row, with rules | - | Each rule converted, then a JSON path read of the claims per claim rule (`roles`/`email` read fields), and a `Pattern.compile` per `REGEX` target, as the shared matcher does |
+| Analytics row, with rules | - | A JSON path read of the claims per claim rule (`roles`/`email` read fields), and a `Pattern.compile` per `REGEX` target, as the shared matcher does; the rules are matched as configured, with no conversion |
 | Redis / blob calls, body copies | - | None added |
 
 Not measured: the cost of a rule check is the cost the budget subject match already pays per model call.
@@ -82,22 +87,26 @@ Not measured: the cost of a rule check is the cost the budget subject match alre
 
 ## Migration Plan
 
-None: the setting defaults to `[]`, which matches nobody, and the stored job property keeps its name.
+None: the setting defaults to `[]`, which matches nobody. The job record's `securedApiKey` keeps its meaning, and its
+new `userEmail` is optional, so records read the same across an upgrade both ways.
 
 ## Code map
 
-- `config/src/main/java/com/epam/aidial/core/config/AnalyticsConfig.java` - new, `securedSubject` with `@NotNull` and
-  `@ValidSubject`; on `Config.java` and `GlobalSettings.java` (`@Valid`) as `analytics`.
+- `config/src/main/java/com/epam/aidial/core/config/Rule.java` - moved from `server/.../data/Rule.java`, imports updated.
+- `config/src/main/java/com/epam/aidial/core/config/AnalyticsConfig.java` - new, `securedSubject` (`List<Rule>`) with
+  `@NotNull` and `@ValidSubject`; on `Config.java` and `GlobalSettings.java` (`@Valid`) as `analytics`, whose setters
+  read `null` as the default.
 - `config/src/main/java/com/epam/aidial/core/config/validation/ValidSubjectValidator.java` - new; empty is valid,
-  otherwise `PolicyAssignmentValidator.java:validateSubject`, its message escaped so it isn't read as a template.
-- `config/src/main/java/com/epam/aidial/core/config/policy/PolicySubjectRule.java` - the rule shape.
-- `server/src/main/java/com/epam/aidial/core/server/security/RuleMatcher.java:match` (unchanged) and `RuleMatcher.java:toRules`,
-  moved from `EffectiveBudgets.java:toRule` so budgets and analytics share it.
-- `server/src/main/java/com/epam/aidial/core/server/ProxyContext.java:isSecured` - replaces `isSecuredApiKey`.
-- `server/src/main/java/com/epam/aidial/core/server/log/AnalyticsLogContext.java:from` (both), field `secured`;
-  `GfLogStore.java:admit`, `GfLogStore.java:append`; `data/BackgroundJobRecord.java:from`.
+  otherwise source, function, targets and `REGEX` patterns are checked; the message goes as a Hibernate message
+  parameter.
+- `server/src/main/java/com/epam/aidial/core/server/log/GfLogStore.java:isSecured`, called by `admit`; the config
+  supplier comes from `AiDial.java:createLogStore` (`mergedConfigStore::get`).
+- `server/src/main/java/com/epam/aidial/core/server/log/AnalyticsLogContext.java:from` (both) and
+  `data/BackgroundJobRecord.java:from` - `userEmail`, from `ProxyContext.java:getUserEmail`.
 - Settings wiring, as for `spendingLimits`: `MergedConfigStore.java:applySettingsWrite`, `applySettingsDelete`, the
   overlay read and the base copies; `ConfigResourceController.java` and `FileConfigController.java` settings GET bodies;
   `ConfigFileMigrateController.java`; `service/config/ConfigManifestSupport.java` (live copy and manifest apply).
-- Tests: `ResourceBaseTest.java` tokens `roles:<a>,<b>` and `claims:<json>`; `ResourceBaseTest.java:createLogStore`
-  captures rows before the writer drops bodies; `RouterDecisionApiTest.java` background-job harness; `ConfigSettingsTest.java`.
+- Tests: `ResourceBaseTest.java` tokens `roles:<a>,<b>`, `claims:<json>` and `email:<address>`;
+  `ResourceBaseTest.java:createLogStore` captures rows before the store drops bodies and keeps the store as
+  `analyticsStore`, which the tests ask; `RouterDecisionApiTest.java` background-job harness; `ConfigSettingsTest.java`;
+  `GfLogStoreTest.java`.

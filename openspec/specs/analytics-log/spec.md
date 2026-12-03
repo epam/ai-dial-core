@@ -389,10 +389,10 @@ key has no root.
 
 ### Requirement: Secured callers
 Core SHALL treat a pass's caller as secured when its API key is `secured`, or when it matches
-`analytics.securedSubject`: rules OR'd together on `roles`, `email` or a claim path, as a policy assignment's `subject`
-is matched. An empty list SHALL match nobody, and a claim whose value is not text or an array of text SHALL never match.
-A pass reached with a per-request key SHALL have the caller of the request that started the chain, matched against the
-config in force when the pass writes its row.
+`analytics.securedSubject`: rules OR'd together on `roles`, `email` or a claim path. An empty list SHALL match nobody,
+and a claim that is not text or an array of text SHALL never match. A pass reached with a per-request key SHALL have
+the caller that started the chain. Core SHALL match when it saves the row, against the config then in force, a
+background job's row included.
 
 #### Scenario: Role rule
 - **WHEN** `analytics.securedSubject` is `[{"source": "roles", "function": "EQUAL", "targets": ["legal"]}]` and a
@@ -451,6 +451,11 @@ config in force when the pass writes its row.
   job completes
 - **THEN** the job's row has no `request.body` or `response.body`
 
+#### Scenario: Subject changed while a background job runs
+- **WHEN** a user with role `legal` submits a background Responses API job while `analytics.securedSubject` has a rule
+  on role `legal`, and an admin empties the subject before the job completes
+- **THEN** the job's row has its `request.body`
+
 #### Scenario: Settings blob without a subject
 - **WHEN** the file's `analytics.securedSubject` has a rule on role `legal`, an admin sends
   `PUT /v1/settings/platform/global` with `{}`, and a user with role `legal` calls model `m`
@@ -459,9 +464,10 @@ config in force when the pass writes its row.
 
 ### Requirement: Secured deployments
 A pass that serves a deployment with `analyticsSecured: true` in the config in force when it runs, or one of its
-interceptors, or that is reached with a per-request key minted at or below such a pass, SHALL be a secured pass. Core
-SHALL write the row of a secured pass, and the row of every pass above one in the same trace that is written after the
-secured pass started, without `request.body`, `response.body` and `assembled_response`, and with every other field.
+interceptors, that is reached with a per-request key minted at or below such a pass, or that starts under a caller
+already above one, SHALL be a secured pass. Core SHALL write the rows of a secured pass and of every pass above one in
+the same trace written after it started, error and MCP rows included, without `request.body`, `response.body` and
+`assembled_response`.
 
 #### Scenario: Secured model
 - **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured calls `m`
@@ -490,7 +496,27 @@ secured pass started, without `request.body`, `response.body` and `assembled_res
 #### Scenario: Sibling call after the secured one
 - **WHEN** application `app`, not `analyticsSecured`, calls model `m`, which has `analyticsSecured: true`, and then
   calls model `m2`, which does not
+- **THEN** `m2`'s row has no `request.body` or `response.body`
+
+#### Scenario: Sibling call before the secured one
+- **WHEN** application `app`, not `analyticsSecured`, calls model `m2`, which does not have `analyticsSecured`, and
+  then calls model `m`, which has `analyticsSecured: true`
 - **THEN** `m2`'s row has its `request.body` and `response.body`
+
+#### Scenario: Call of a caller further up after the secured one
+- **WHEN** application `a` calls application `b` with its per-request key, `b` calls model `m`, which has
+  `analyticsSecured: true`, and after `b` answers, `a` calls model `m2`, which does not
+- **THEN** `m2`'s row has no `request.body` or `response.body`
+
+#### Scenario: Broken stream above a secured call
+- **WHEN** application `app`, not `analyticsSecured`, calls model `m`, which has `analyticsSecured: true`, and then
+  its streamed answer breaks before it ends
+- **THEN** `app`'s error row has no `request.body` or `response.body`
+
+#### Scenario: MCP call above a secured call
+- **WHEN** toolset `t`, not `analyticsSecured`, gets the per-request key, and its MCP server calls model `m`, which has
+  `analyticsSecured: true`, with that key before it answers an MCP request
+- **THEN** `t`'s row has no `request.body` or `response.body`
 
 #### Scenario: Interceptor of a secured model
 - **WHEN** model `m` has `analyticsSecured: true` and interceptor `i` in its `interceptors`, `i` does not, a caller
@@ -507,6 +533,11 @@ secured pass started, without `request.body`, `response.body` and `assembled_res
 - **WHEN** router `r` has `analyticsSecured: true`, decides for model `m`, which does not, and a caller that is not
   secured calls `r`
 - **THEN** `m`'s row has no `request.body` or `response.body`
+
+#### Scenario: Fallback after a secured candidate
+- **WHEN** router `r`, which does not have `analyticsSecured`, decides for models `m1`, which has `analyticsSecured:
+  true`, and `m2`, which does not, and `m1` fails so the pass falls back to `m2`
+- **THEN** `m2`'s row has no `request.body` or `response.body`: the pass already served a secured deployment
 
 #### Scenario: Secured alias
 - **WHEN** alias `a` has `analyticsSecured: true` and targets model `m`, which does not, and a caller that is not

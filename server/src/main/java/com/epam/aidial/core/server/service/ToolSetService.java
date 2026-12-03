@@ -229,6 +229,21 @@ public class ToolSetService {
                             boolean overwrite,
                             Map<CredentialsLevel, Boolean> credentialsToCopy,
                             Consumer<ToolSet> consumer) {
+        copyToolSet(context, source, destination, author, overwrite, credentialsToCopy, AdminManagedFieldsWriteMode.INHERIT_ONLY, consumer);
+    }
+
+    /**
+     * @param adminManagedFieldsWriteMode whether the copy keeps the source's {@code analyticsSecured}: only on a move by a
+     *                                    DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE})
+     */
+    public void copyToolSet(ProxyContext context,
+                            ResourceDescriptor source,
+                            ResourceDescriptor destination,
+                            @Nullable String author,
+                            boolean overwrite,
+                            Map<CredentialsLevel, Boolean> credentialsToCopy,
+                            AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                            Consumer<ToolSet> consumer) {
 
         verifyToolSet(source);
         verifyToolSet(destination);
@@ -264,9 +279,11 @@ public class ToolSetService {
             toolSet.setCatalogProperties(CatalogPropertiesLinkRewriter.rewrite(toolSet.getCatalogProperties(), fileReplacementLinks));
         }
 
-        // the source's analyticsSecured never travels through a copy, as on any write but an admin's
+        // the source's analyticsSecured travels only with a DIAL admin's move, as on any write but an admin's
         resourceService.computeResource(destination, etag, author, json -> {
-            inheritAnalyticsSecured(toolSet, ProxyUtil.convertToObject(json, ToolSet.class));
+            if (!adminManagedFieldsWriteMode.honorAnalyticsSecured()) {
+                inheritAnalyticsSecured(toolSet, parseExistingForCopy(destination, json));
+            }
             return ProxyUtil.convertToString(toolSet);
         });
 
@@ -299,6 +316,20 @@ public class ToolSetService {
      */
     private static void inheritAnalyticsSecured(ToolSet toolSet, @Nullable ToolSet existing) {
         toolSet.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
+    }
+
+    /**
+     * The destination a copy overwrites, read only for its {@code analyticsSecured}: a stored body that no longer parses
+     * as a toolset counts as none, so the copy overwrites it as it did before the flag was inherited.
+     */
+    @Nullable
+    private static ToolSet parseExistingForCopy(ResourceDescriptor destination, @Nullable String json) {
+        try {
+            return ProxyUtil.convertToObject(json, ToolSet.class);
+        } catch (IllegalArgumentException e) {
+            log.warn("Overwriting toolset {} whose stored body does not parse: {}", destination.getUrl(), e.getMessage());
+            return null;
+        }
     }
 
     private boolean copyCredentials(ProxyContext context, ResourceDescriptor source, ResourceDescriptor destination,

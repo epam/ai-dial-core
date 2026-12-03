@@ -31,12 +31,13 @@ public record ToolTrace(@Nullable Mcp mcp, List<String> toolCalls) {
     }
 
     /**
-     * The trace of a row, or null when it gets none: a row that is not secured, one whose bodies were already dropped
-     * (the log writer is behind, an alias or router row), or one of a pass that is neither MCP nor chat completions.
+     * The trace read from a row's answer, or null when it has none: a row whose bodies were already dropped (the log
+     * writer is behind, an alias or router row), or one of a pass that is neither MCP nor chat completions. Whether the
+     * row is secured is the caller's to decide: only a secured row writes it (see {@link #keepAnswerOnly}).
      */
     @Nullable
     public static ToolTrace of(AnalyticsLogContext row) {
-        if (!row.isSecured() || !isTraced(row)) {
+        if (!isTraced(row)) {
             return null;
         }
         if (row.getMcpMethod() != null) {
@@ -67,6 +68,7 @@ public record ToolTrace(@Nullable Mcp mcp, List<String> toolCalls) {
                 .requestBody(null)
                 .responseBody(answer && !assembled ? row.getResponseBody() : null)
                 .assembledStreamingResponse(answer ? row.getAssembledStreamingResponse() : null)
+                .traceOnly(true)
                 .build();
     }
 

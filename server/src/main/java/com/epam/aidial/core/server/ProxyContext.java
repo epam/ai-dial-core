@@ -1,12 +1,10 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.AnalyticsConfig;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Route;
-import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouteType;
 import com.epam.aidial.core.server.data.RouterDecision;
@@ -20,7 +18,6 @@ import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
 import com.epam.aidial.core.server.security.ExtractedClaims;
-import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.UsagePerModel;
@@ -92,7 +89,7 @@ public class ProxyContext {
 
     @Setter(AccessLevel.NONE)
     private Deployment deployment;
-    // the pass has served an analyticsSecured deployment: the interceptor or router candidate it switches to stays secured
+    // the pass has served a analyticsSecured deployment: the interceptor or router candidate it switches to stays secured
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private boolean servedAnalyticsSecured;
@@ -100,6 +97,11 @@ public class ProxyContext {
     // later read that finds no record (a router's next candidate, a lost trace record) keeps it
     @Setter(AccessLevel.NONE)
     private boolean securedBelow;
+    // the caller's span was marked by a secured pass below it when this pass started its span: the caller has seen the
+    // secured answer and may pass it on, so this pass is secured too
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean callerSecuredBelow;
     private String userId;
     // the JSON-RPC method and the tools/call tool name an MCP pass read from its request; text only, null otherwise
     private String mcpMethod;
@@ -358,18 +360,15 @@ public class ProxyContext {
         return userId != null ? userId : getProject();
     }
 
+    public boolean isSecuredApiKey() {
+        return key != null && key.isSecured();
+    }
+
     /**
-     * Whether the caller's analytics rows are written without bodies: the original key is {@code secured}, or the caller
-     * matches {@code analytics.securedSubject} in the config in force now. An empty subject matches nobody, and so does
-     * a file config with {@code "analytics": null}, which no validation rejects.
+     * The user's address from the identity provider's {@code userEmailPath}, or null for API key authentication.
      */
-    public boolean isSecured() {
-        if (key != null && key.isSecured()) {
-            return true;
-        }
-        AnalyticsConfig analytics = getConfig().getAnalytics();
-        List<PolicySubjectRule> subject = analytics == null ? null : analytics.getSecuredSubject();
-        return subject != null && !subject.isEmpty() && RuleMatcher.match(this, RuleMatcher.toRules(subject));
+    public String getUserEmail() {
+        return extractedClaims == null ? null : extractedClaims.userEmail();
     }
 
     /**
@@ -383,7 +382,8 @@ public class ProxyContext {
 
     /**
      * Makes the pass secured when {@code deployment} has {@code analyticsSecured}, before the pass serves it: an MCP pass
-     * starts its span, which must carry the mark, before it sets its deployment.
+     * starts its span, which must carry the mark, before it sets its deployment, and a pass that fails between finding
+     * its deployment and setting it writes an error row that must not keep the bodies.
      */
     public void markAnalyticsSecured(@Nullable Deployment deployment) {
         if (deployment != null && deployment.isAnalyticsSecured()) {
@@ -399,11 +399,19 @@ public class ProxyContext {
     }
 
     /**
+     * Records what starting the span found: a secured pass started below this pass's caller before this pass.
+     */
+    public void markCallerSecuredBelow() {
+        callerSecuredBelow = true;
+    }
+
+    /**
      * Whether this is a secured pass: it served a deployment with {@code analyticsSecured} in the config in force when
-     * it ran, or its incoming per-request key was minted at or below such a pass.
+     * it ran, its incoming per-request key was minted at or below such a pass, or a secured pass started below its
+     * caller before it.
      */
     public boolean isAnalyticsSecured() {
-        return servedAnalyticsSecured || apiKeyData.isAnalyticsSecured();
+        return servedAnalyticsSecured || callerSecuredBelow || apiKeyData.isAnalyticsSecured();
     }
 
     /**

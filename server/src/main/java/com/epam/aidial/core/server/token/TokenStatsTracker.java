@@ -57,17 +57,39 @@ public class TokenStatsTracker {
         if (isUntraced(context.getTraceId(), context.getSpanId())) {
             return Future.succeededFuture();
         }
-        return taskExecutor.submit(() -> {
-            update(context.getTraceId(), true, traceContext -> {
-                traceContext.addSpan(context);
-                // only the root: its poller deletes the record when the job ends. A job started by a child
-                // reports into the record only while the root runs, and the root's endSpan deletes it
-                if (context.isBackgroundJob() && context.isOriginalRequest()) {
-                    traceContext.background = true;
-                }
-                return true;
-            });
+        return taskExecutor.submit(() -> update(context.getTraceId(), true, traceContext -> {
+            boolean callerSecuredBelow = traceContext.addSpan(context);
+            // only the root: its poller deletes the record when the job ends. A job started by a child
+            // reports into the record only while the root runs, and the root's endSpan deletes it
+            if (context.isBackgroundJob() && context.isOriginalRequest()) {
+                traceContext.background = true;
+            }
+            return callerSecuredBelow;
+        })).map(callerSecuredBelow -> {
+            if (callerSecuredBelow) {
+                context.markCallerSecuredBelow();
+            }
             return null;
+        });
+    }
+
+    /**
+     * Reads into the context whether a secured pass started at or below its span, for a row Core writes without reading
+     * its usage: an error row or an MCP row. Skipped when the read cannot change the row: the pass is secured or marked
+     * already, its key is {@code secured}, or it minted no per-request key, so that no pass of the trace is below it.
+     * Never fails: a failed read leaves the row as it was.
+     */
+    public Future<Void> readSecuredBelow(ProxyContext context) {
+        if (context.isSecuredApiKey() || context.isAnalyticsSecured() || context.isSecuredBelow() || context.getProxyApiKeyData() == null) {
+            return Future.succeededFuture();
+        }
+        return getUsageStats(context).transform(result -> {
+            if (result.failed()) {
+                log.warn("Failed to read whether a secured pass is below span {}", context.getSpanId(), result.cause());
+            } else {
+                context.addSecuredBelow(result.result().securedBelow());
+            }
+            return Future.succeededFuture();
         });
     }
 
@@ -194,7 +216,12 @@ public class TokenStatsTracker {
         // the root span is a background Responses job: the record gets the background TTL
         boolean background;
 
-        void addSpan(ProxyContext context) {
+        /**
+         * Adds the context's span, and marks it and its ancestors when the pass is secured.
+         *
+         * @return whether the caller's span was already marked: a secured pass started below the caller before this one
+         */
+        boolean addSpan(ProxyContext context) {
             String spanId = context.getSpanId();
             String parentSpanId = context.getParentSpanId();
             // a router names no span: it is never charged limits, so what its calls cost goes to no aggregated-cost record
@@ -209,9 +236,12 @@ public class TokenStatsTracker {
                 tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
                 spans.put(spanId, tokenStats);
             }
-            if (context.isAnalyticsSecured()) {
+            TokenStats parent = parentSpanId == null ? null : spans.get(parentSpanId);
+            boolean callerSecuredBelow = parent != null && parent.securedBelow;
+            if (context.isAnalyticsSecured() || callerSecuredBelow) {
                 markSecuredBelow(spanId, tokenStats);
             }
+            return callerSecuredBelow;
         }
 
         /**

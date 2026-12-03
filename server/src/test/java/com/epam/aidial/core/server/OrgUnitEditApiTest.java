@@ -228,7 +228,7 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
         assertFalse(fresh.getBoolean("forward_auth_token", false), fresh.encode());
     }
 
-    // config-store "Admin-managed application fields", scenario "User edit keeps an admin's flag"
+    // config-store "Admin-managed application and toolset fields", scenario "User edit keeps an admin's flag"
 
     @Test
     void testUnitWriteKeepsAnalyticsSecured() {
@@ -243,6 +243,20 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
         JsonObject stored = new JsonObject(send(HttpMethod.GET, "/v1/applications/public/Acme/conf-app", null, null, "authorization", "admin").body());
         assertEquals("http://example.com/v2/completions", stored.getString("endpoint"));
         assertEquals(true, stored.getBoolean("analytics_secured"), stored.encode());
+    }
+
+    // config-store "Admin-managed application and toolset fields", scenario "Non-admin move drops analyticsSecured"
+
+    @Test
+    void testUnitMoveDropsAnalyticsSecured() {
+        assertEquals(200, send(HttpMethod.PUT, "/v1/toolsets/public/Acme/conf-tools", null, """
+                {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "analyticsSecured": true}
+                """, "authorization", "admin").status());
+
+        Response moved = operation("move", "toolsets/public/Acme/conf-tools", "toolsets/public/Acme/moved-tools", EDITOR);
+        assertEquals(200, moved.status(), moved.body());
+        JsonObject stored = new JsonObject(send(HttpMethod.GET, "/v1/toolsets/public/Acme/moved-tools", null, null, "authorization", "admin").body());
+        assertFalse(stored.getBoolean("analytics_secured", false), stored.encode());
     }
 
     @Test

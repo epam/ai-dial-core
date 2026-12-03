@@ -34,6 +34,21 @@
   `ProxyContextTest`, `FileConfigApiTest`, `ConfigFileMigrateApiTest`, `AdminApplyApiTest`,
   `MergedConfigStoreReplicaUpdateTest`, `RuleMatcherTest`, `limiter.budget.*`, `BudgetAnalyticsLogApiTest`; all pass.
 
+## 2. PR review follow-up
+
+- [x] 2.1 `securedSubject` is a list of the generic `Rule`, moved from `server.data` to `config`;
+  `ValidSubjectValidator` checks it itself and passes its message as a Hibernate message parameter (no `$`, `#` or
+  brace in it is read as a template) → `ValidSubjectValidatorTest`,
+  `ConfigSettingsTest.testInvalidSecuredSubjectMessageKeepsTheAdminText`. `RuleMatcher` and `EffectiveBudgets` are back
+  as they were.
+- [x] 2.2 `GfLogStore.isSecured`, called by `admit`, decides against the config in force when the row is saved;
+  `ProxyContext.isSecuredApiKey` and the row's and job record's `securedApiKey` are the key flag again; the row and the
+  record carry `userEmail` (absent from an older record). Subject changed while a background job runs →
+  `GfLogStoreTest.testSecuredSubjectFollowsTheConfigWhenTheRowIsSaved`; matching → `testSecuredSubjectQueuedWithoutBodies`,
+  `testEmptySecuredSubjectMatchesNobody`, `SecuredSubjectAnalyticsLogApiTest.testEmailRuleIgnoresCase`.
+- [x] 2.3 `Config.setAnalytics` and `GlobalSettings.setAnalytics` read `null` as the default → Null analytics →
+  `ConfigSettingsTest.testPutNullAnalyticsSecuresNobody`, `GfLogStoreTest.testNullAnalyticsSecuresNobody`.
+
 ## Workflow follow-up
 
 - Open a draft PR with proposal.md and the spec deltas before review.

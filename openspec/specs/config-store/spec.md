@@ -142,13 +142,18 @@ those types SHALL keep its file key (the key secret, the route name) and a blob 
 When the blob `settings/platform/global` exists and parses, Core SHALL take `globalInterceptors`,
 `retriableErrorCodes`, `rateLimitSchedule`, `spendingLimits` and `analytics` from it, a missing field reading as empty
 (`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`,
-`analytics` to `securedSubject: []`), instead of from the file. Deleting the blob SHALL restore the file values.
+`analytics` to `securedSubject: []`, as does `"analytics": null`), instead of from the file. Deleting the blob SHALL
+restore the file values.
 
 #### Scenario: Empty settings blob
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{}`
 - **THEN** `GET /v1/settings/platform/global` answers `globalInterceptors: []`, `retriableErrorCodes: []`,
   `rateLimitSchedule.timezone: "UTC"`, `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`, and
   `analytics.securedSubject: []`
+
+#### Scenario: Null analytics
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": null}`
+- **THEN** Core answers `200` and `GET /v1/settings/platform/global` answers `analytics.securedSubject: []`
 
 #### Scenario: Delete reverts to the file
 - **WHEN** an admin sends `DELETE /v1/settings/platform/global` after a `PUT`
@@ -582,11 +587,11 @@ authorized `GET`. `HEAD` and `PATCH` are not routed to the metadata API and fall
 - **WHEN** an admin sends `GET /v1/metadata/settings/platform/`
 - **THEN** Core answers `405` with `Allow: GET`
 
-### Requirement: Admin-managed application fields
+### Requirement: Admin-managed application and toolset fields
 For an application's `app_identity`, `allow_user_external_services` and `analyticsSecured`, and a toolset's
 `analyticsSecured`, a config-API `PUT` to `platform` and an admin apply SHALL take the body value (absent clears it);
-an admin `PUT` to `public` SHALL take the fields present and keep the absent ones. Every other write SHALL keep the
-stored values on update and drop them on create.
+an admin `PUT` to `public` SHALL take the fields present and keep the absent ones. A move by a DIAL admin SHALL keep the
+source's `analyticsSecured`. Every other write SHALL keep the stored values on update and drop them on create.
 
 #### Scenario: Omitted fields survive an admin edit
 - **WHEN** an admin applied app `applications/public/gov-edit-app` with `app_identity` and
@@ -615,6 +620,16 @@ stored values on update and drop them on create.
 - **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app`, and a user allowed to write it
   sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: false`
 - **THEN** a GET of it has `analytics_secured: true`
+
+#### Scenario: Admin move keeps analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app` and moves it to
+  `applications/public/conf-app-v2` with `POST /v1/ops/resource/move`
+- **THEN** a GET of `applications/public/conf-app-v2` has `analytics_secured: true`
+
+#### Scenario: Non-admin move drops analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on toolset `toolsets/public/conf-tools`, and a user allowed to write
+  it moves it within the shared space
+- **THEN** a GET of the moved toolset has no `analytics_secured`
 
 ### Requirement: External services on write
 A Resource-API application `PUT` that omits `external_services` SHALL keep the stored services. When the body has the

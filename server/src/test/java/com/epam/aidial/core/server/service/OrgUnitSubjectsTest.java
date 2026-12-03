@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.data.orgunit.RoleAssignment;
 import com.epam.aidial.core.server.data.orgunit.Subject;
 import com.epam.aidial.core.server.security.ExtractedClaims;

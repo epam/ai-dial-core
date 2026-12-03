@@ -11,7 +11,7 @@ hiding every other conversation of the same users.
 
 - A new field on every deployment, `analyticsSecured` (default `false`): models, applications, toolsets,
   interceptors, routers and aliases in the dynamic config, and custom applications and toolsets stored as resources.
-- A pass that serves an `analyticsSecured` deployment is a secured pass. Its row has no `request.body`,
+- A pass that serves a `analyticsSecured` deployment is a secured pass. Its row has no `request.body`,
   `response.body` or `assembled_response`; every other field (user, deployment, tokens, cost, execution path) is still
   written.
 - The rule goes down and up the call chain. Down: the deployment's interceptors and every pass reached with its

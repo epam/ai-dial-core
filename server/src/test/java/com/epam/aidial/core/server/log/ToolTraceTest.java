@@ -14,11 +14,6 @@ class ToolTraceTest {
     private static final String NOTIFICATION = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}";
 
     @Test
-    void testRowNotSecured() {
-        assertNull(ToolTrace.of(mcp(RESULT).secured(false).build()));
-    }
-
-    @Test
     void testRowWithBodiesOmitted() {
         assertNull(ToolTrace.of(mcp(RESULT).bodiesOmitted(true).build()));
     }
@@ -133,6 +128,6 @@ class ToolTraceTest {
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder row() {
-        return AnalyticsLogContext.builder().secured(true).responseStatusCode(200);
+        return AnalyticsLogContext.builder().responseStatusCode(200);
     }
 }
