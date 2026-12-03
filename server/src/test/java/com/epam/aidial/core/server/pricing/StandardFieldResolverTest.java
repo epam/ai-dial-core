@@ -7,6 +7,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,7 +29,6 @@ class StandardFieldResolverTest {
         assertEquals(50, resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.CACHED_WRITE_TOKENS, root).asLong());
         assertEquals(150000, resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.PROMPT_TOKENS, root).asLong());
         assertEquals("flex", resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.SERVICE_TIER, root).asText());
-        assertTrue(resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.TTL, root).isMissingNode());
     }
 
     @Test
@@ -65,18 +66,24 @@ class StandardFieldResolverTest {
         // derivation: input_tokens + cache_read + cache_creation = 249500 + 400 + 100 = 250000
         assertEquals(250000, resolve(InterfaceType.ANTHROPIC_MESSAGES, StandardField.PROMPT_TOKENS, root).asLong());
         assertEquals("standard", resolve(InterfaceType.ANTHROPIC_MESSAGES, StandardField.SERVICE_TIER, root).asText());
-        assertEquals("1h", resolve(InterfaceType.ANTHROPIC_MESSAGES, StandardField.TTL, root).asText());
     }
 
     @Test
-    void anthropicTtlPrefers1hOver5mAndMissesWhenNeitherPresent() throws JsonProcessingException {
-        JsonNode fiveMinute = tree("""
-                { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 10, "ephemeral_1h_input_tokens": 0 } } }
+    void cacheWriteBucketsSplitByTtlOnlyForAnthropicMessages() throws JsonProcessingException {
+        JsonNode root = tree("""
+                { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 30000, "ephemeral_1h_input_tokens": 20000 } } }
                 """);
-        assertEquals("5m", resolve(InterfaceType.ANTHROPIC_MESSAGES, StandardField.TTL, fiveMinute).asText());
+        assertEquals(
+                List.of(new TtlBucket("1h", 20000), new TtlBucket("5m", 30000)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, root));
+        assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_CHAT_COMPLETIONS, root).isEmpty());
 
-        JsonNode neither = tree("{ \"usage\": {} }");
-        assertTrue(resolve(InterfaceType.ANTHROPIC_MESSAGES, StandardField.TTL, neither).isMissingNode());
+        JsonNode oneEmpty = tree("""
+                { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 } } }
+                """);
+        assertEquals(List.of(new TtlBucket("1h", 100)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, oneEmpty));
+        assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, tree("{ \"usage\": {} }")).isEmpty());
     }
 
     @Test

@@ -6,24 +6,32 @@ import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 
+import java.util.List;
 import java.util.Optional;
+import javax.annotation.Nullable;
 
 /**
  * The usage data a pricing decision tree is evaluated against for one call, resolving requirement
  * 4/5's translation-vs-passthrough priority (a {@code custom_fields.upstream_usage} envelope, when
  * present, is authoritative) and requirement 6's two JSON Path roots ({@code $.usage}/{@code $.upstream_usage}).
+ * The {@code ttl} field exists only in a context scoped to one cache-write bucket, see {@link #forBucket}.
  */
 public final class UsageEvalContext {
 
     private final InterfaceType activeInterface;
     private final JsonNode aliasRoot;
     private final JsonNode jsonPathRoot;
+    @Nullable
+    private final TtlBucket cacheWriteBucket;
 
-    private UsageEvalContext(InterfaceType activeInterface, JsonNode aliasRoot, JsonNode jsonPathRoot) {
+    private UsageEvalContext(InterfaceType activeInterface, JsonNode aliasRoot, JsonNode jsonPathRoot,
+            @Nullable TtlBucket cacheWriteBucket) {
         this.activeInterface = activeInterface;
         this.aliasRoot = aliasRoot;
         this.jsonPathRoot = jsonPathRoot;
+        this.cacheWriteBucket = cacheWriteBucket;
     }
 
     public static UsageEvalContext build(InterfaceType nativeInterface, JsonNode nativeRoot) {
@@ -39,7 +47,22 @@ public final class UsageEvalContext {
         pathRoot.set("usage", nativeRoot.path("usage"));
         pathRoot.set("upstream_usage", upstreamUsage.path("usage"));
 
-        return new UsageEvalContext(active, aliasRoot, pathRoot);
+        return new UsageEvalContext(active, aliasRoot, pathRoot, null);
+    }
+
+    /**
+     * The cache-write tokens of this call split by cache TTL, longest TTL first;
+     * empty when the upstream shape reports no such split.
+     */
+    public List<TtlBucket> cacheWriteBuckets() {
+        return StandardFieldResolver.cacheWriteBuckets(activeInterface, aliasRoot);
+    }
+
+    /**
+     * A copy of this context scoped to the given bucket, whose TTL is then what {@code ttl} resolves to.
+     */
+    public UsageEvalContext forBucket(TtlBucket bucket) {
+        return new UsageEvalContext(activeInterface, aliasRoot, jsonPathRoot, bucket);
     }
 
     private static InterfaceType tryParseInterface(String value) {
@@ -61,6 +84,9 @@ public final class UsageEvalContext {
         StandardField standardField = StandardField.fromFieldName(field).orElse(null);
         if (standardField == null) {
             return Optional.empty();
+        }
+        if (standardField == StandardField.TTL) {
+            return cacheWriteBucket == null ? Optional.empty() : Optional.of(TextNode.valueOf(cacheWriteBucket.ttl()));
         }
         JsonNode node = StandardFieldResolver.resolve(activeInterface, standardField, aliasRoot);
         return node.isMissingNode() || node.isNull() ? Optional.empty() : Optional.of(node);

@@ -8,6 +8,7 @@ import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.StandardField;
 import com.epam.aidial.core.server.pricing.PricingRateEvaluator;
+import com.epam.aidial.core.server.pricing.TtlBucket;
 import com.epam.aidial.core.server.pricing.UsageEvalContext;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -70,7 +71,6 @@ public class ModelCostCalculator {
                 .orElseGet(() -> details == null ? 0 : details.getCacheWriteTokens());
 
         String cacheReadRate = resolveRate(pricing.getCacheRead(), evalContext, promptRate);
-        String cacheWriteRate = resolveRate(pricing.getCacheWrite(), evalContext, promptRate);
 
         BigDecimal cost = null;
         if (promptRate != null) {
@@ -79,8 +79,7 @@ public class ModelCostCalculator {
         }
         cost = addCost(cost, completionRate, tokenUsage.getCompletionTokens());
         cost = addCost(cost, cacheReadRate, cachedTokens);
-        cost = addCost(cost, cacheWriteRate, cacheWriteTokens);
-        return cost;
+        return addCacheWriteCost(cost, pricing.getCacheWrite(), evalContext, promptRate, cacheWriteTokens);
     }
 
     private static BigDecimal calculate(ModelType modelType, Buffer requestBody, Buffer responseBody, String promptRate, String completionRate) {
@@ -125,6 +124,24 @@ public class ModelCostCalculator {
         }
         BigDecimal delta = new BigDecimal(tokens).multiply(new BigDecimal(rate));
         return cost == null ? delta : cost.add(delta);
+    }
+
+    /**
+     * Prices each cache TTL bucket at the rate its own TTL selects; the tokens the buckets don't cover are priced
+     * with no TTL.
+     */
+    private static BigDecimal addCacheWriteCost(BigDecimal cost, @Nullable PricingRate cacheWrite, UsageEvalContext evalContext,
+            @Nullable String promptRate, long cacheWriteTokens) {
+        long uncovered = cacheWriteTokens;
+        for (TtlBucket bucket : evalContext.cacheWriteBuckets()) {
+            String rate = resolveRate(cacheWrite, evalContext.forBucket(bucket), promptRate);
+            cost = addCost(cost, rate, bucket.tokens());
+            uncovered -= bucket.tokens();
+        }
+        if (uncovered > 0) {
+            cost = addCost(cost, resolveRate(cacheWrite, evalContext, promptRate), uncovered);
+        }
+        return cost;
     }
 
     private static int getResponseContentLength(ModelType modelType, Buffer responseBody, boolean isStreamingResponse) {

@@ -5,9 +5,10 @@ import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
-import com.fasterxml.jackson.databind.node.TextNode;
 import lombok.experimental.UtilityClass;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -35,8 +36,10 @@ class StandardFieldResolver {
                     StandardField.CACHED_READ_TOKENS, r -> r.path("usage").path("cache_read_input_tokens"),
                     StandardField.CACHED_WRITE_TOKENS, r -> r.path("usage").path("cache_creation_input_tokens"),
                     StandardField.PROMPT_TOKENS, StandardFieldResolver::anthropicPromptTokens,
-                    StandardField.SERVICE_TIER, r -> r.path("usage").path("service_tier"),
-                    StandardField.TTL, StandardFieldResolver::anthropicTtl));
+                    StandardField.SERVICE_TIER, r -> r.path("usage").path("service_tier")));
+
+    private static final Map<InterfaceType, Function<JsonNode, List<TtlBucket>>> CACHE_WRITE_BUCKETS = Map.of(
+            InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
 
     static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
         if (type == null) {
@@ -45,6 +48,31 @@ class StandardFieldResolver {
         return TABLE.getOrDefault(type, Map.of())
                 .getOrDefault(field, r -> MissingNode.getInstance())
                 .apply(root);
+    }
+
+    /**
+     * The cache-write tokens of a call split by cache TTL, longest TTL first, for the upstream shapes that report
+     * such a split; only buckets with a positive count are returned. Empty for any other shape.
+     */
+    static List<TtlBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
+        if (type == null) {
+            return List.of();
+        }
+        return CACHE_WRITE_BUCKETS.getOrDefault(type, r -> List.of()).apply(root);
+    }
+
+    private static List<TtlBucket> anthropicCacheWriteBuckets(JsonNode root) {
+        JsonNode creation = root.path("usage").path("cache_creation");
+        List<TtlBucket> buckets = new ArrayList<>(2);
+        addBucket(buckets, "1h", creation.path("ephemeral_1h_input_tokens"));
+        addBucket(buckets, "5m", creation.path("ephemeral_5m_input_tokens"));
+        return buckets;
+    }
+
+    private static void addBucket(List<TtlBucket> buckets, String ttl, JsonNode tokens) {
+        if (tokens.isNumber() && tokens.asLong() > 0) {
+            buckets.add(new TtlBucket(ttl, tokens.asLong()));
+        }
     }
 
     private static JsonNode anthropicPromptTokens(JsonNode root) {
@@ -56,16 +84,5 @@ class StandardFieldResolver {
                 + usage.path("cache_read_input_tokens").asLong(0)
                 + usage.path("cache_creation_input_tokens").asLong(0);
         return LongNode.valueOf(total);
-    }
-
-    private static JsonNode anthropicTtl(JsonNode root) {
-        JsonNode creation = root.path("usage").path("cache_creation");
-        if (creation.path("ephemeral_1h_input_tokens").asLong(0) > 0) {
-            return TextNode.valueOf("1h");
-        }
-        if (creation.path("ephemeral_5m_input_tokens").asLong(0) > 0) {
-            return TextNode.valueOf("5m");
-        }
-        return MissingNode.getInstance();
     }
 }
