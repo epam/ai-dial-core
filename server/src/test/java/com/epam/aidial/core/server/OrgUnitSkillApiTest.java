@@ -113,27 +113,24 @@ public class OrgUnitSkillApiTest extends ResourceBaseTest {
                 new String[]{risk, acme}, new String[]{"files/public/plain.txt", acme}, new String[]{acme, "files/public/plain.txt"})) {
             String destination = pair[1].replace("a.txt", "copied.txt");
             String request = new JsonObject().put("sourceUrl", pair[0]).put("destinationUrl", destination).put("overwrite", true).encode();
-            String destinationRoute = (destination.startsWith("files/") ? "/v1/" : "/v2/") + destination;
-            Response previousTarget = send(HttpMethod.GET, destinationRoute, null, null, "authorization", "admin");
+            Response previousTarget = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
             Response refused = send(HttpMethod.POST, "/v1/ops/resource/move", null, request, "authorization", "admin");
             assertEquals(409, refused.status(), refused.body());
             assertTrue(refused.body().contains("org unit"), refused.body());
-            Response unchangedTarget = send(HttpMethod.GET, destinationRoute, null, null, "authorization", "admin");
+            Response unchangedTarget = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
             assertEquals(previousTarget.status(), unchangedTarget.status());
             assertEquals(previousTarget.body(), unchangedTarget.body());
-            Response original = send(HttpMethod.GET, (pair[0].startsWith("files/") ? "/v1/" : "/v2/") + pair[0], null, null,
-                    "authorization", "admin");
+            Response original = send(HttpMethod.GET, "/v1/" + pair[0], null, null, "authorization", "admin");
             assertEquals(200, original.status(), original.body());
             Response copied = send(HttpMethod.POST, "/v1/ops/resource/copy", null, request, "authorization", "admin");
             assertEquals(200, copied.status(), copied.body());
-            Response target = send(HttpMethod.GET, (destination.startsWith("files/") ? "/v1/" : "/v2/") + destination, null, null,
-                    "authorization", "admin");
+            Response target = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
             assertEquals(200, target.status(), target.body());
             assertEquals(original.body(), target.body());
         }
         String withinUnit = new JsonObject().put("sourceUrl", acme).put("destinationUrl", acme.replace("a.txt", "renamed.txt")).encode();
         assertEquals(200, send(HttpMethod.POST, "/v1/ops/resource/move", null, withinUnit, "authorization", "admin").status());
-        assertEquals(404, send(HttpMethod.GET, "/v2/" + acme, null, null, "authorization", "admin").status());
+        assertEquals(404, send(HttpMethod.GET, "/v1/" + acme, null, null, "authorization", "admin").status());
     }
 
     private Response publish(String targetUrl) {
