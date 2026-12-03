@@ -18088,7 +18088,7 @@ components:
         securedSubject:
           type: array
           items:
-            $ref: "#/components/schemas/PolicySubjectRule"
+            $ref: "#/components/schemas/Rule"
     AnthropicErrorData:
       type: object
       properties:

@@ -1,7 +1,9 @@
 package com.epam.aidial.core.config.validation;
 
-import com.epam.aidial.core.config.policy.PolicySubjectRule;
+import com.epam.aidial.core.config.Rule;
 import jakarta.validation.ConstraintValidatorContext;
+import org.hibernate.validator.constraintvalidation.HibernateConstraintValidatorContext;
+import org.hibernate.validator.constraintvalidation.HibernateConstraintViolationBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -23,17 +25,21 @@ class ValidSubjectValidatorTest {
     @Mock
     private ConstraintValidatorContext context;
     @Mock
-    private ConstraintValidatorContext.ConstraintViolationBuilder constraintViolationBuilder;
+    private HibernateConstraintValidatorContext hibernateContext;
+    @Mock
+    private HibernateConstraintViolationBuilder constraintViolationBuilder;
 
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        when(context.buildConstraintViolationWithTemplate(any())).thenReturn(constraintViolationBuilder);
+        when(context.unwrap(HibernateConstraintValidatorContext.class)).thenReturn(hibernateContext);
+        when(hibernateContext.addMessageParameter(any(), any())).thenReturn(hibernateContext);
+        when(hibernateContext.buildConstraintViolationWithTemplate(any())).thenReturn(constraintViolationBuilder);
         validator = new ValidSubjectValidator();
     }
 
-    private static PolicySubjectRule rule(String source, PolicySubjectRule.Function function, String... targets) {
-        PolicySubjectRule rule = new PolicySubjectRule();
+    private static Rule rule(String source, Rule.Function function, String... targets) {
+        Rule rule = new Rule();
         rule.setSource(source);
         rule.setFunction(function);
         rule.setTargets(List.of(targets));
@@ -52,20 +58,22 @@ class ValidSubjectValidatorTest {
 
     @Test
     void acceptsValidRules() {
-        assertTrue(validator.isValid(List.of(rule("roles", PolicySubjectRule.Function.EQUAL, "legal"),
-                rule("user_name", PolicySubjectRule.Function.REGEX, "test-user.*")), context));
-        verify(context, never()).buildConstraintViolationWithTemplate(any());
+        assertTrue(validator.isValid(List.of(rule("roles", Rule.Function.EQUAL, "legal"),
+                rule("user_name", Rule.Function.REGEX, "test-user.*")), context));
+        verify(context, never()).unwrap(any());
     }
 
     @Test
     void rejectsRuleWithoutSource() {
-        assertFalse(validator.isValid(List.of(rule(null, PolicySubjectRule.Function.EQUAL, "test-user")), context));
-        verify(context).buildConstraintViolationWithTemplate("every subject rule needs a source");
+        assertFalse(validator.isValid(List.of(rule(null, Rule.Function.EQUAL, "test-user")), context));
+        verify(hibernateContext).addMessageParameter("error", "every subject rule needs a source");
     }
 
     @Test
-    void escapesTheAdminTextInTheMessage() {
-        assertFalse(validator.isValid(List.of(rule("${x}", PolicySubjectRule.Function.REGEX, "(")), context));
-        verify(context).buildConstraintViolationWithTemplate("subject rule REGEX on '\\$\\{x\\}' has an invalid pattern '('");
+    void passesTheAdminTextAsParameter() {
+        assertFalse(validator.isValid(List.of(rule("#{x}${y}", Rule.Function.REGEX, "(")), context));
+        // a parameter's value is not read as a template, so neither EL form is evaluated
+        verify(hibernateContext).addMessageParameter("error", "subject rule REGEX on '#{x}${y}' has an invalid pattern '('");
+        verify(hibernateContext).buildConstraintViolationWithTemplate("{error}");
     }
 }

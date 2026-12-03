@@ -37,7 +37,7 @@ class AnalyticsSecuredAdminFieldApiTest extends ResourceBaseTest {
                     "content-type", "application/json", "api-key", "proxyKey1"), 200);
         }
         AnalyticsLogContext row = awaitAnalyticsRows(1).getFirst();
-        assertFalse(row.isSecured());
+        assertFalse(analyticsStore.isSecured(row));
         assertTrue(row.getRequestBody().toString().contains("\"messages\""));
     }
 

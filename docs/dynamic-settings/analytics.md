@@ -13,14 +13,14 @@ the analytics log writes for whom.
 The callers whose analytics log rows carry no request body, response body or assembled streamed response, as the rows of a
 [secured key](keys.md#keyscore_key) (`keys.<key>.secured`) do. All other fields of the rows are still written.
 
-`securedSubject` is a list of rules written as a policy assignment's `subject`. The rules are
-OR-composed: a caller is secured when it matches any of them. Each rule has:
+`securedSubject` is a list of rules in the format of the admin and publication rules. The rules are OR-composed: a
+caller is secured when it matches any of them. Each rule has:
 
 * `source`: `roles`, `email`, or a claim path such as `user_name` or `org.dept`.
 * `function`: `EQUAL` and `CONTAIN` (both ignore case), `REGEX`, `TRUE` or `FALSE`.
 * `targets`: the values the `function` compares the source with.
 
-Default `[]`, which matches nobody. A `PUT /v1/settings/platform/global` with an invalid rule (no `source` or `function`,
+Default `[]`, which matches nobody; `"analytics": null` reads as the default. A `PUT /v1/settings/platform/global` with an invalid rule (no `source` or `function`,
 a `REGEX` target that does not compile) or with `securedSubject: null` answers `400`.
 
 ### Matching
@@ -32,8 +32,10 @@ a `REGEX` target that does not compile) or with `securedSubject: null` answers `
 ### The call chain
 
 The decision follows the call chain: an application called by a secured user writes its own calls without bodies too,
-to models, applications, toolsets (MCP) and interceptors alike, and so do the rows of calls that fail. A background
-Responses API job keeps the decision made when it was submitted.
+to models, applications, toolsets (MCP) and interceptors alike, and so do the rows of calls that fail.
+
+Core decides when it saves a row, against the settings in force at that moment, so a change applies from the next row
+saved. A background Responses API job's row is decided when the job completes, not when it was submitted.
 
 The chain is followed through the per-request key only: Core sends it to the deployment, and a call made with it
 carries the roles and claims of the user who started the chain. Core no longer knows that user, and writes the bodies,

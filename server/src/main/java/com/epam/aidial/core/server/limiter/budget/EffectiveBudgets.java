@@ -1,12 +1,12 @@
 package com.epam.aidial.core.server.limiter.budget;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -270,7 +270,7 @@ public class EffectiveBudgets {
                 .filter(rule -> caller.isKey() ? isKeyCallerSource(rule.getSource()) : !PolicyAssignmentValidator.KEY_SOURCE.equals(rule.getSource()))
                 // a TRUE rule says "everyone on this cost object", which only an attested cost object proves
                 .filter(rule -> isCostObjectAttested || rule.getFunction() != PolicySubjectRule.Function.TRUE)
-                .map(RuleMatcher::toRule)
+                .map(EffectiveBudgets::toRule)
                 .toList();
         // RuleMatcher matches everybody on no rules: only an empty subject on an attested cost object means that for a
         // JWT caller; otherwise the rules that named the caller were all left out
@@ -287,6 +287,14 @@ public class EffectiveBudgets {
 
     private static boolean isKeyCallerSource(String source) {
         return PolicyAssignmentValidator.KEY_SOURCE.equals(source) || PolicyAssignmentValidator.ROLES_SOURCE.equals(source);
+    }
+
+    private Rule toRule(PolicySubjectRule subjectRule) {
+        Rule rule = new Rule();
+        rule.setSource(subjectRule.getSource());
+        rule.setFunction(Rule.Function.valueOf(subjectRule.getFunction().name()));
+        rule.setTargets(subjectRule.getTargets());
+        return rule;
     }
 
     private void meterAmbiguousPriority(List<BudgetInstance> candidates, String costObject) {

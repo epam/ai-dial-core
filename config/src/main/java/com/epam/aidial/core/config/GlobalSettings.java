@@ -19,4 +19,9 @@ public class GlobalSettings {
     private SpendingLimits spendingLimits = new SpendingLimits();
     @Valid
     private AnalyticsConfig analytics = new AnalyticsConfig();
+
+    // an explicit "analytics": null in a file or a manifest means the default: nobody is secured
+    public void setAnalytics(AnalyticsConfig analytics) {
+        this.analytics = analytics == null ? new AnalyticsConfig() : analytics;
+    }
 }

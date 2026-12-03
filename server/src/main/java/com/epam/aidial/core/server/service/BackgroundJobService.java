@@ -258,7 +258,7 @@ public class BackgroundJobService {
                         if (!hasUsage) {
                             // the router row's cost is what the job's span rolled up, and a secured pass below the
                             // job's span hides the job row's bodies: a secured job without a router row needs neither
-                            return jobRecord.securedApiKey() && jobRecord.routerHop() == null
+                            return (jobRecord.securedApiKey() || jobRecord.analyticsSecured()) && jobRecord.routerHop() == null
                                     ? Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY)
                                     : tokenStatsTracker.getUsageStats(traceId, spanId).otherwise(TokenStatsTracker.UsageStats.EMPTY);
                         }

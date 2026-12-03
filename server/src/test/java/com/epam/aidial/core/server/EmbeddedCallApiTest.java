@@ -376,8 +376,8 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
                 "X-Test-Call", "/openai/deployments/" + LIMITED_MODEL + "/chat/completions"), 200);
 
         List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
-        assertTrue(rowOf(rows, "app").isSecured());
-        assertTrue(rowOf(rows, LIMITED_MODEL).isSecured());
+        assertTrue(analyticsStore.isSecured(rowOf(rows, "app")));
+        assertTrue(analyticsStore.isSecured(rowOf(rows, LIMITED_MODEL)));
     }
 
     // deployment-origin "Client gone before the plugin answers"

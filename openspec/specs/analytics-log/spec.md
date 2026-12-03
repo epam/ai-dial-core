@@ -389,10 +389,10 @@ key has no root.
 
 ### Requirement: Secured callers
 Core SHALL treat a pass's caller as secured when its API key is `secured`, or when it matches
-`analytics.securedSubject`: rules OR'd together on `roles`, `email` or a claim path, as a policy assignment's `subject`
-is matched. An empty list SHALL match nobody, and a claim whose value is not text or an array of text SHALL never match.
-A pass reached with a per-request key SHALL have the caller of the request that started the chain, matched against the
-config in force when the pass writes its row.
+`analytics.securedSubject`: rules OR'd together on `roles`, `email` or a claim path. An empty list SHALL match nobody,
+and a claim that is not text or an array of text SHALL never match. A pass reached with a per-request key SHALL have
+the caller that started the chain. Core SHALL match when it saves the row, against the config then in force, a
+background job's row included.
 
 #### Scenario: Role rule
 - **WHEN** `analytics.securedSubject` is `[{"source": "roles", "function": "EQUAL", "targets": ["legal"]}]` and a
@@ -450,6 +450,11 @@ config in force when the pass writes its row.
 - **WHEN** a user matching `analytics.securedSubject` sends a Responses API request with `background: true`, and the
   job completes
 - **THEN** the job's row has no `request.body` or `response.body`
+
+#### Scenario: Subject changed while a background job runs
+- **WHEN** a user with role `legal` submits a background Responses API job while `analytics.securedSubject` has a rule
+  on role `legal`, and an admin empties the subject before the job completes
+- **THEN** the job's row has its `request.body`
 
 #### Scenario: Settings blob without a subject
 - **WHEN** the file's `analytics.securedSubject` has a rule on role `legal`, an admin sends

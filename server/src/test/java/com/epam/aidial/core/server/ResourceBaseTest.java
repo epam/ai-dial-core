@@ -3,11 +3,13 @@ package com.epam.aidial.core.server;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
+import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.security.AccessTokenValidator;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -75,6 +77,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -138,6 +141,8 @@ public class ResourceBaseTest {
     long time = 0;
     // every analytics row this test's Core wrote, in order
     final List<AnalyticsLogContext> analyticsRows = new CopyOnWriteArrayList<>();
+    // the store the rows go on to; it decides whether a row is written without bodies
+    GfLogStore analyticsStore;
     long id = 123;
 
     int serverPort;
@@ -235,6 +240,10 @@ public class ResourceBaseTest {
                             return Future.succeededFuture(createClaimsOf(authorization.substring("claims:".length())));
                         }
 
+                        if (authorization.startsWith("email:")) {
+                            return Future.succeededFuture(createEmailClaims(authorization.substring("email:".length())));
+                        }
+
                         if (authorization.startsWith("roles:")) {
                             return Future.succeededFuture(createRolesClaims(authorization.substring("roles:".length()).split(",")));
                         }
@@ -269,8 +278,9 @@ public class ResourceBaseTest {
 
             dial = new AiDial() {
                 @Override
-                protected LogStore createLogStore(AnalyticsSettings analyticsSettings) {
-                    LogStore store = super.createLogStore(analyticsSettings);
+                protected LogStore createLogStore(AnalyticsSettings analyticsSettings, Supplier<Config> config) {
+                    LogStore store = super.createLogStore(analyticsSettings, config);
+                    analyticsStore = (GfLogStore) store;
                     return new LogStore() {
                         @Override
                         public void save(AnalyticsLogContext logContext) {
@@ -328,6 +338,11 @@ public class ResourceBaseTest {
     // User "user" whose token carries the given roles ("roles:legal,dev").
     static ExtractedClaims createRolesClaims(String... roles) {
         return new ExtractedClaims("user", List.of(roles), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", null);
+    }
+
+    // User "user" with no roles whose identity provider gives the address ("email:boss@example.com").
+    static ExtractedClaims createEmailClaims(String email) {
+        return new ExtractedClaims("user", List.of(), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", email);
     }
 
     // User "user" with no roles whose token carries the given claim payload ("claims:{\"user_name\":\"test-user\"}").
