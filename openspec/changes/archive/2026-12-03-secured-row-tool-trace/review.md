@@ -28,8 +28,15 @@
 - The parsing lives in a new class, `ToolTrace`, with its own unit test, `ToolTraceTest`.
 - The writer-cost measurement (task 2.3) was a one-off benchmark, not a test kept in `GfLogStoreTest`: a timing
   assertion would be flaky in CI.
-- The API tests read the trace with `ToolTrace.of` on the captured row; the written JSON (no error message, no body)
+- The API tests read the fields with `ToolTrace.mcp` and `ToolTrace.toolCalls` on the captured row; the written JSON (no error message, no body)
   is checked in `GfLogStoreTest`.
+
+- After the archive, D1 was revised (tasks section 4): `mcp` is written on every MCP row, because the analytics
+  "failed" count reads only the HTTP status and misses a JSON-RPC error or a tool error answered with `200`, and the
+  method and tool name cost nothing. `tool_calls` stays on secured rows: no consumer reads it from an unsecured row,
+  and parsing every chat answer would cost the writer about a third more per row. The requirement was split into "MCP
+  call in a row" and "Tool calls in a secured row". A secured row is now decided in `GfLogStore.isSecured` (merged
+  from `feat/issue-2425`), so `admit` marks the row it keeps the answer of `traceOnly`.
 
 ## Not done
 

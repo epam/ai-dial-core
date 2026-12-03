@@ -564,11 +564,10 @@ the same trace written after it started, error and MCP rows included, without `r
   that is not secured calls `m`
 - **THEN** `m`'s row has its `request.body` and `response.body`
 
-### Requirement: Tool trace in a secured row
-Core SHALL write a secured row (a secured caller's, or a row "Secured deployments" names) with `mcp` for an MCP pass
-and `tool_calls` for a chat completions pass, unless the log writer is behind. `mcp` SHALL hold the JSON-RPC `method`,
-the `tool` name of a `tools/call`, and from a 2xx answer the `outcome` and an error's `error_code`. `tool_calls` SHALL
-list the names of the answer's tool calls. Neither field SHALL hold arguments, results or error messages.
+### Requirement: MCP call in a row
+Core SHALL write every MCP row with `mcp`, secured or not, with or without bodies. `mcp` SHALL hold the JSON-RPC
+`method`, the `tool` name of a `tools/call`, and, when the row still has a 2xx answer, the `outcome` and an error's
+`error_code`. It SHALL NOT hold arguments, results or error messages.
 
 #### Scenario: Secured tool call that succeeds
 - **WHEN** a secured caller sends toolset `t` `{"method": "tools/call", "params": {"name": "search", "arguments":
@@ -600,6 +599,21 @@ list the names of the answer's tool calls. Neither field SHALL hold arguments, r
 - **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `500`
 - **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search"}` and `response.status` `500`
 
+#### Scenario: Tool call row that keeps its bodies
+- **WHEN** a caller that is not secured sends toolset `t` a `tools/call` of tool `search`, no deployment of the trace
+  has `analyticsSecured: true`, and `t` answers `200` with a `result`
+- **THEN** `t`'s row has its `request.body` and `response.body`, and `mcp`
+  `{"method": "tools/call", "tool": "search", "outcome": "success"}`
+
+#### Scenario: MCP row while the log writer is behind
+- **WHEN** the bodies waiting to be written reach the limit, and a `tools/call` of tool `search` writes its row
+- **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search"}`, no `request.body` and no `response.body`
+
+### Requirement: Tool calls in a secured row
+Core SHALL write a secured chat completions row (a secured caller's, or a row "Secured deployments" names) with
+`tool_calls`, the names of the answer's tool calls, unless the log writer is behind. A row that keeps its bodies SHALL
+NOT have `tool_calls`. `tool_calls` SHALL NOT hold ids or arguments.
+
 #### Scenario: Secured chat completion that calls tools
 - **WHEN** a secured caller sends model `m` a chat completion, and `m` answers with tool calls of `search` and then
   `lookup`
@@ -623,12 +637,7 @@ list the names of the answer's tool calls. Neither field SHALL hold arguments, r
   model `m` with its per-request key, and `m` answers with a tool call of `search`
 - **THEN** `agent`'s row and `m`'s row have no bodies, and `m`'s row has `tool_calls` `["search"]`
 
-#### Scenario: Row that keeps its bodies
-- **WHEN** a caller that is not secured sends toolset `t` a `tools/call` of tool `search`, and no deployment of the
-  trace has `analyticsSecured: true`
-- **THEN** `t`'s row has its `request.body` and `response.body`, and no `mcp`
-
-#### Scenario: Secured row while the log writer is behind
-- **WHEN** the bodies waiting to be written reach the limit, and a secured caller's `tools/call` of tool `search`
-  writes its row
-- **THEN** the row has no `mcp`, no `request.body` and no `response.body`
+#### Scenario: Chat completion row that keeps its bodies
+- **WHEN** a caller that is not secured sends model `m` a chat completion, no deployment of the trace has
+  `analyticsSecured: true`, and `m` answers with a tool call of `search`
+- **THEN** `m`'s row has its `request.body` and `response.body`, and no `tool_calls`

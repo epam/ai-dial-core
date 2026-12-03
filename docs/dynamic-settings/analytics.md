@@ -12,7 +12,7 @@ the analytics log writes for whom.
 
 The callers whose analytics log rows carry no request body, response body or assembled streamed response, as the rows of a
 [secured key](keys.md#keyscore_key) (`keys.<key>.secured`) do. All other fields of the rows are still written, and
-the rows keep a [tool trace](#tool-trace-in-secured-rows).
+the rows keep a [tool trace](#tool-trace).
 
 `securedSubject` is a list of rules in the format of the admin and publication rules. The rules are OR-composed: a
 caller is secured when it matches any of them. Each rule has:
@@ -65,7 +65,7 @@ A deployment with `analyticsSecured: true` (or `analytics_secured`) has the conv
 analytics log, whoever calls it, while the log still records that the call happened. Its rows have no request body,
 response body or assembled streamed response, as the rows of a [secured key](keys.md#keyscore_key) do. Every other
 field is still written: user, deployment, execution path, token usage and cost, and the rows keep a
-[tool trace](#tool-trace-in-secured-rows).
+[tool trace](#tool-trace).
 
 Every deployment type takes the field: [models](models.md), [applications](applications.md),
 [toolsets](toolsets.md), [interceptors](interceptors.md), [routers](routers.md) and [aliases](aliases.md). The config in
@@ -121,30 +121,32 @@ on every custom application and toolset that has it (a stored resource leaves ou
 }
 ```
 
-## Tool trace in secured rows
+## Tool trace
 
-A secured row (of a secured key, of a caller matching `analytics.securedSubject`, or one of the rows
-[secured deployments](#secured-deployments) hide) keeps which tools were used, and whether an MCP tool worked, without
-the tools' inputs and outputs:
+The analytics log keeps which tools were used, and whether an MCP tool worked, without the tools' inputs and outputs:
 
-* An MCP row has `mcp`:
+* Every MCP row has `mcp`, secured or not:
   * `method`: the JSON-RPC method of the request, for example `tools/call` or `tools/list`;
   * `tool`: the tool name of a `tools/call`;
   * `outcome`, for a `2xx` answer with a JSON-RPC response, plain JSON or an event stream: `success`, `tool_error`
     (the tool answered a result with `isError: true`) or `error` (a JSON-RPC error), and the JSON-RPC `error_code` of
-    an `error`. For any other answer, `response.status` says what happened.
-* A chat completions row has `tool_calls`: the names of the tool calls in the answer, streamed or not, in order, at
-  most 32, each cut at 256 characters. It is left out when the answer has none.
+    an `error`. For any other answer, `response.status` says what happened. A tool that failed often answers `200`,
+    so count failures by `outcome` as well as by status.
+* A secured chat completions row (of a secured key, of a caller matching `analytics.securedSubject`, or one of the
+  rows [secured deployments](#secured-deployments) hide) has `tool_calls`: the names of the tool calls in the answer,
+  streamed or not, in order, at most 32, each cut at 256 characters. It is left out when the answer has none. A row
+  that keeps its bodies has no `tool_calls`: its response body holds them.
 
 The arguments, the results, the ids of the tool calls and the JSON-RPC error message are never written. The names
 come from the tools the toolset or the request declares: choose names that do not themselves hold confidential data.
 
-The trace is not written:
+`outcome` and `tool_calls` are read from the answer, so they are not written:
 
-* for the Responses API and the Anthropic Messages API, background Responses jobs included;
-* for rows that keep their bodies, whose bodies already hold this;
-* for rows written without bodies because the log writer is behind, and for alias and router rows;
+* for rows written without bodies because the log writer is behind, and for alias and router rows: their MCP rows
+  have `mcp` with `method` and `tool` only;
 * for an answer that does not parse, such as a compressed one.
+
+Neither field is written for the Responses API and the Anthropic Messages API, background Responses jobs included.
 
 **Example** of a secured MCP row (the other fields are left out):
 

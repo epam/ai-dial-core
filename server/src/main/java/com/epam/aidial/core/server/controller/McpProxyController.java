@@ -209,7 +209,7 @@ public class McpProxyController implements Controller {
     }
 
     /**
-     * Keeps the JSON-RPC method and the tools/call tool name for the tool trace of a secured analytics row.
+     * Keeps the JSON-RPC method and the tools/call tool name for the {@code mcp} field of the analytics row.
      */
     private void keepMcpCall(JsonNode tree) {
         JsonNode method = tree.get("method");

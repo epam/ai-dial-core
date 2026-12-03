@@ -804,10 +804,22 @@ public class GfLogStoreTest {
     }
 
     @Test
-    public void testRowWithBodiesHasNoToolTrace() {
-        JsonNode log = logOf(mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}").build());
+    public void testMcpRowWithBodiesWritesTheMcpCallToo() {
+        JsonNode log = logOf(mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true}}").build());
 
-        assertFalse(log.has("mcp"));
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"tool_error\"}", log.get("mcp").toString());
+        assertTrue(log.get("request").has("body"));
+        assertTrue(log.get("response").has("body"));
+    }
+
+    @Test
+    public void testChatCompletionsRowWithBodiesHasNoToolCalls() {
+        JsonNode log = logOf(row("m", "{\"messages\":[]}")
+                .requestUri("/openai/deployments/m/chat/completions")
+                .responseBody(Buffer.buffer("{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"search\"}}]}}]}"))
+                .build());
+
+        assertFalse(log.has("tool_calls"));
         assertTrue(log.get("response").has("body"));
     }
 
@@ -866,14 +878,14 @@ public class GfLogStoreTest {
     }
 
     @Test
-    public void testSecuredRowWhileWriterBehindHasNoToolTrace() {
+    public void testSecuredRowWhileWriterBehindHasNoOutcome() {
         GfLogStore store = store(percentOfHeap(10));
         store.admit(row("a", "x".repeat(2000)).build());
 
         AnalyticsLogContext queued = store.admit(mcpRow("{\"result\":{}}").securedApiKey(true).build());
 
         JsonNode log = logOf(queued);
-        assertFalse(log.has("mcp"));
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", log.get("mcp").toString());
         assertFalse(log.get("request").has("body"));
         assertFalse(log.get("response").has("body"));
     }

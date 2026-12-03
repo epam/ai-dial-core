@@ -101,7 +101,7 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         assertTrue(analyticsStore.isSecured(awaitRow("sapp")));
         AnalyticsLogContext model = awaitRow("m");
         assertTrue(analyticsStore.isSecured(model));
-        assertEquals(List.of("search"), ToolTrace.of(model).toolCalls());
+        assertEquals(List.of("search"), ToolTrace.toolCalls(model));
     }
 
     @Test

@@ -14,19 +14,28 @@ class ToolTraceTest {
     private static final String NOTIFICATION = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}";
 
     @Test
-    void testRowWithBodiesOmitted() {
-        assertNull(ToolTrace.of(mcp(RESULT).bodiesOmitted(true).build()));
+    void testMcpRowWithoutBodiesHasNoOutcome() {
+        AnalyticsLogContext row = mcp(RESULT).build().withoutBodies();
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", null, null), ToolTrace.mcp(row));
+    }
+
+    @Test
+    void testChatRowWithoutBodiesHasNoToolCalls() {
+        String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
+        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).build().withoutBodies()));
     }
 
     @Test
     void testPassThatIsNeitherMcpNorChatCompletions() {
-        assertNull(ToolTrace.of(row().requestUri("/openai/deployments/e/embeddings").responseBody(Buffer.buffer("{}")).build()));
+        AnalyticsLogContext row = row().requestUri("/openai/deployments/e/embeddings").responseBody(Buffer.buffer("{}")).build();
+        assertNull(ToolTrace.mcp(row));
+        assertEquals(List.of(), ToolTrace.toolCalls(row));
     }
 
     @Test
     void testJsonRpcErrorWithoutCode() {
         assertEquals(new ToolTrace.Mcp("tools/call", "search", "error", null),
-                ToolTrace.of(mcp("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"boom\"}}").build()).mcp());
+                ToolTrace.mcp(mcp("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"message\":\"boom\"}}").build()));
     }
 
     @Test
@@ -74,49 +83,49 @@ class ToolTraceTest {
 
     @Test
     void testNon2xxAnswerHasNoOutcome() {
-        assertNull(ToolTrace.of(mcp(RESULT).responseStatusCode(502).build()).mcp().outcome());
+        assertNull(ToolTrace.mcp(mcp(RESULT).responseStatusCode(502).build()).outcome());
     }
 
     @Test
     void testToolNameIsCut() {
         String name = "t".repeat(300);
-        assertEquals(256, ToolTrace.of(mcp(RESULT).mcpTool(name).build()).mcp().tool().length());
+        assertEquals(256, ToolTrace.mcp(mcp(RESULT).mcpTool(name).build()).tool().length());
     }
 
     @Test
     void testToolCallsOfEveryChoiceInOrder() {
         String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}},{\"function\":{\"name\":\"b\"}}]}},"
                 + "{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"c\"}},{\"function\":{\"arguments\":\"{}\"}}]}}]}";
-        assertEquals(List.of("a", "b", "c"), ToolTrace.of(chat().responseBody(Buffer.buffer(answer)).build()).toolCalls());
+        assertEquals(List.of("a", "b", "c"), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).build()));
     }
 
     @Test
     void testToolCallsFromTheMergedStreamFirst() {
         String merged = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"merged\"}}]}}]}";
         AnalyticsLogContext row = chat().responseBody(Buffer.buffer("data: {}\n\n")).assembledStreamingResponse(merged).build();
-        assertEquals(List.of("merged"), ToolTrace.of(row).toolCalls());
+        assertEquals(List.of("merged"), ToolTrace.toolCalls(row));
     }
 
     @Test
     void testToolCallsOfAnAnswerThatDoesNotParse() {
-        assertNull(ToolTrace.of(chat().responseBody(Buffer.buffer("{not json")).build()));
+        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer("{not json")).build()));
     }
 
     @Test
     void testToolCallsOfFailedAnswer() {
         String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
-        assertNull(ToolTrace.of(chat().responseBody(Buffer.buffer(answer)).responseStatusCode(500).build()));
+        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).responseStatusCode(500).build()));
     }
 
     @Test
     void testChatCompletionsPathWithQuery() {
         String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
         AnalyticsLogContext row = chat().requestUri("/openai/deployments/m/chat/completions?api-version=1").responseBody(Buffer.buffer(answer)).build();
-        assertEquals(List.of("a"), ToolTrace.of(row).toolCalls());
+        assertEquals(List.of("a"), ToolTrace.toolCalls(row));
     }
 
     private static String outcome(String answer) {
-        return ToolTrace.of(mcp(answer).build()).mcp().outcome();
+        return ToolTrace.mcp(mcp(answer).build()).outcome();
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder mcp(String answer) {

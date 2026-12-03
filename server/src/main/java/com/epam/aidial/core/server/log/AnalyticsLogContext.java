@@ -93,7 +93,7 @@ public class AnalyticsLogContext {
     private final String routeName;
     private final String routeType;
 
-    // the JSON-RPC method and the tools/call tool name of an MCP pass, for the tool trace of a secured row (see ToolTrace)
+    // the JSON-RPC method and the tools/call tool name of an MCP pass, for the row's mcp field (see ToolTrace)
     private final String mcpMethod;
     private final String mcpTool;
 

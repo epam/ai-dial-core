@@ -13,17 +13,23 @@ in a `200`.
 
 ## Decisions
 
-### D1. Only secured rows get the trace
-A row that keeps its bodies already holds the tool names and outcomes, so the fields would repeat them, and the
-writer would parse every MCP and chat completions answer to write them.
-**Rejected: the two fields on every row** - a parse of every answer on the single writer thread, and a row format
-change for every consumer, for data the bodies already carry.
+### D1. `mcp` on every MCP row, `tool_calls` on secured rows only
+The MCP method and tool name are on the context of every MCP pass, so writing them costs nothing, and a row without
+bodies (secured, or the writer is behind) has them too. The outcome takes one parse of an MCP answer, which is usually
+small, and gives analytics a failure count the HTTP status misses: a JSON-RPC error or `isError: true` comes in a
+`200`. Tool calls take a parse of every chat answer, about 108 µs for a 100 KiB answer on the single writer thread, for
+names no consumer reads from an unsecured row; its bodies hold them.
+**Rejected: both fields on every row** - the chat answer parse on every chat row, and `tool_calls` still cannot say
+"no tools": the Responses and Anthropic Messages APIs, rows written while the writer is behind and compressed answers
+have none.
+**Rejected: both fields on secured rows only** - a consumer of `mcp` would have to derive the same data from the
+bodies of the other rows (an event-stream parser of its own), and rows without bodies would have no tool name.
 
 ### D2. The log writer reads the trace from the response body, off the request path
 A secured MCP or chat completions row keeps its response body (and `assembled_response`) when it is queued, and
 drops the request body as today. The writer parses the answer, writes the two fields, and never writes the body. The
 kept bytes count toward `analytics.maxPendingBodyHeapPercent` like any other waiting body; when the writer is behind,
-the row is queued with no bodies, as today, and gets no trace. The trace is worked out at the start of writing the
+the row is queued with no bodies, as today, and gets `mcp` without `outcome` and no `tool_calls`. The trace is worked out at the start of writing the
 row and logs nothing, because nothing may log while a log entry is open.
 **Rejected: parsing the answer on the request path** - one more parse of every secured answer on the worker threads
 that serve requests, and the MCP pass would need a new response hook for event streams.
@@ -53,9 +59,9 @@ one.
 
 | What | Today | After | Requirement |
 |---|---|---|---|
-| Secured MCP row | no trace of the call | `mcp` with method, tool, outcome, error code | Tool trace in a secured row |
-| Secured chat completions row | no trace of tool calls | `tool_calls` with the names | Tool trace in a secured row |
-| Response body of a secured MCP or chat completions row | dropped when queued | kept until written, never written | Tool trace in a secured row |
+| MCP row | no `mcp` | `mcp` with method, tool, and from a 2xx answer outcome and error code | MCP call in a row |
+| Secured chat completions row | no trace of tool calls | `tool_calls` with the names | Tool calls in a secured row |
+| Response body of a secured MCP or chat completions row | dropped when queued | kept until written, never written | MCP call in a row, Tool calls in a secured row |
 
 ## Effect per request
 
@@ -64,6 +70,7 @@ one.
 | Request path | - | unchanged (two strings kept on an MCP pass's context) | code review |
 | Secured MCP or chat completions row, writer thread | ~52 µs per row | ~160 µs per row; a row that keeps the body: ~297 µs | a one-off benchmark of `GfLogStore.append`, 100 KiB answer |
 | Heap while a secured row waits | no bodies | its response body, counted in `dial_analytics_log_pending_body_bytes` | `GfLogStoreTest` |
+| MCP row that keeps its bodies, writer thread | - | one more parse of the answer, about 1 µs per KiB | the same benchmark |
 | Other rows | - | unchanged | - |
 
 No Redis or blob round trips.
@@ -81,16 +88,18 @@ No Redis or blob round trips.
 
 ## Migration Plan
 
-None. The two fields are new, on secured rows only; a consumer that ignores unknown fields reads the rows as before.
+None. The two fields are new: `mcp` on MCP rows, `tool_calls` on secured chat completions rows; a consumer that
+ignores unknown fields reads the rows as before.
 Rollback: deploy the previous Core.
 
 ## Code map
 
 - `GfLogStore.java:admit` - where a secured row drops its bodies; keep the response body of an MCP or chat
   completions row (D2). `countBodyBytes` and `release` count what it keeps.
-- `ToolTrace.java` (new) - `of` works out a row's trace, `isTraced` says which secured rows keep their response body.
-- `GfLogStore.java:append` - takes the trace first, writes `mcp` and `tool_calls` (`appendToolTrace`); `withBodies`
-  keeps the body out. `GfLogStore.java:truncate` cuts the names.
+- `ToolTrace.java` (new) - `mcp` and `toolCalls` read a row's fields, `isTraced` says which secured rows keep their
+  response body, `keepAnswerOnly` marks such a row `traceOnly`.
+- `GfLogStore.java:append` - reads the fields first, writes `mcp` for every MCP row and `tool_calls` for a `traceOnly`
+  row (`appendToolTrace`); `withBodies` keeps the body of a `traceOnly` row out. `GfLogStore.java:truncate` cuts the names.
 - `AnalyticsLogContext.java:withoutBodies` - `ToolTrace.java:keepAnswerOnly` keeps only the answer the trace reads (the merged stream of a streamed answer, nothing for a non-2xx one); `AnalyticsLogContext.java:from`
   takes the MCP method and tool name from the context.
 - `AnalyticsLogContext.java:assembleStreamingChatCompletionsResponse` - how a stream is split into `data:` chunks; reuse
@@ -99,6 +108,6 @@ Rollback: deploy the previous Core.
   the context (`ProxyContext.mcpMethod`, `mcpTool`) (D3). `McpProxyController.java:handleResponse` (both overloads) - where the answer is set on the context.
 - `ProxyContext.java:assembledChatCompletionsResponse` - the merged stream the row already carries.
 - `BaseChatCompletionController.java:completeProxyResponse` - where a chat completions row is saved.
-- `ProxyContext.java:isSecured`, `ProxyContext.java:isAnalyticsSecured` - what makes a row secured.
+- `GfLogStore.java:isSecured` - what makes a row secured.
 - Tests to extend: `GfLogStoreTest.java`, `SecuredSubjectAnalyticsLogApiTest.java`,
   `SecuredDeploymentAnalyticsLogApiTest.java`.

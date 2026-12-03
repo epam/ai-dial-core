@@ -187,7 +187,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredToolCallThatSucceeds() {
         AnalyticsLogContext row = callToolAnswered(200, TOOL_ANSWER, "application/json");
         assertTrue(analyticsStore.isSecured(row));
-        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.of(row).mcp());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.mcp(row));
     }
 
     @Test
@@ -196,7 +196,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
         AnalyticsLogContext row = callToolAnswered(200,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"no access\"}]}}",
                 "application/json");
-        assertEquals(new ToolTrace.Mcp("tools/call", "search", "tool_error", null), ToolTrace.of(row).mcp());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "tool_error", null), ToolTrace.mcp(row));
     }
 
     @Test
@@ -204,7 +204,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredToolCallWithJsonRpcError() {
         AnalyticsLogContext row = callToolAnswered(200,
                 "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}", "application/json");
-        assertEquals(new ToolTrace.Mcp("tools/call", "search", "error", -32602L), ToolTrace.of(row).mcp());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "error", -32602L), ToolTrace.mcp(row));
     }
 
     @Test
@@ -213,7 +213,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
         String stream = "event: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progress\":1}}\n\n"
                 + "event: message\ndata: " + TOOL_ANSWER + "\n\n";
         AnalyticsLogContext row = callToolAnswered(200, stream, "text/event-stream");
-        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.of(row).mcp());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.mcp(row));
     }
 
     @Test
@@ -225,7 +225,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             verify(send(HttpMethod.POST, TOOLSET_PATH, null, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
                     "content-type", "application/json", "accept", "application/json, text/event-stream",
                     "authorization", "roles:legal"), 200);
-            assertEquals(new ToolTrace.Mcp("tools/list", null, "success", null), ToolTrace.of(awaitRows("t", 1).getFirst()).mcp());
+            assertEquals(new ToolTrace.Mcp("tools/list", null, "success", null), ToolTrace.mcp(awaitRows("t", 1).getFirst()));
         }
     }
 
@@ -234,7 +234,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredToolCallRefusedByTheToolsetOrigin() {
         AnalyticsLogContext row = callToolAnswered(500, "{\"detail\":\"failed\"}", "application/json");
         assertEquals(500, row.getResponseStatusCode());
-        assertEquals(new ToolTrace.Mcp("tools/call", "search", null, null), ToolTrace.of(row).mcp());
+        assertEquals(new ToolTrace.Mcp("tools/call", "search", null, null), ToolTrace.mcp(row));
     }
 
     @Test
@@ -245,6 +245,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             AnalyticsLogContext row = awaitRows("t", 1).getFirst();
             assertFalse(analyticsStore.isSecured(row));
             assertEquals(TOOL_CALL, row.getRequestBody().toString());
+            assertEquals(new ToolTrace.Mcp("tools/call", "search", "success", null), ToolTrace.mcp(row));
         }
     }
 
@@ -253,8 +254,8 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredChatCompletionThatCallsTools() {
         AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer("search", "lookup"), "application/json");
         assertTrue(analyticsStore.isSecured(row));
-        assertEquals(List.of("search", "lookup"), ToolTrace.of(row).toolCalls());
-        assertNull(ToolTrace.of(row).mcp());
+        assertEquals(List.of("search", "lookup"), ToolTrace.toolCalls(row));
+        assertNull(ToolTrace.mcp(row));
     }
 
     @Test
@@ -269,7 +270,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
         AnalyticsLogContext row = callModelAnswered("{\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
                 stream, "text/event-stream");
         assertNotNull(row.getAssembledStreamingResponse());
-        assertEquals(List.of("search"), ToolTrace.of(row).toolCalls());
+        assertEquals(List.of("search"), ToolTrace.toolCalls(row));
     }
 
     @Test
@@ -280,7 +281,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             names[i] = "tool" + i;
         }
         AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer(names), "application/json");
-        assertEquals(List.of(names).subList(0, 32), ToolTrace.of(row).toolCalls());
+        assertEquals(List.of(names).subList(0, 32), ToolTrace.toolCalls(row));
     }
 
     @Test
@@ -288,7 +289,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     void testSecuredChatCompletionWithoutToolCalls() {
         AnalyticsLogContext row = callModel("authorization", "roles:legal");
         assertTrue(analyticsStore.isSecured(row));
-        assertNull(ToolTrace.of(row));
+        assertEquals(List.of(), ToolTrace.toolCalls(row));
     }
 
     @Test

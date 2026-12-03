@@ -227,8 +227,9 @@ public class GfLogStore implements LogStore {
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
         boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted()
                 && !logContext.isTraceOnly();
-        // only a secured row admit kept the answer of writes a trace; a row with its bodies has the tools in them
-        ToolTrace toolTrace = logContext.isTraceOnly() ? ToolTrace.of(logContext) : null;
+        ToolTrace.Mcp mcp = ToolTrace.mcp(logContext);
+        // only a secured row admit kept the answer of writes its tool calls; a row with its bodies has them there
+        List<String> toolCalls = logContext.isTraceOnly() ? ToolTrace.toolCalls(logContext) : List.of();
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -364,9 +365,7 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
         }
 
-        if (toolTrace != null) {
-            appendToolTrace(entry, toolTrace);
-        }
+        appendToolTrace(entry, mcp, toolCalls);
 
         append(entry, ",\"operation_duration_ms\":", false);
         append(entry, Long.toString(logContext.getOperationDurationMs()), true);
@@ -672,10 +671,9 @@ public class GfLogStore implements LogStore {
     }
 
     /**
-     * Appends the {@code mcp} object and the {@code tool_calls} list of a secured row's tool trace, each when it has one.
+     * Appends the {@code mcp} object of an MCP row and the {@code tool_calls} list of a secured row, each when it has one.
      */
-    private static void appendToolTrace(LogEntry entry, ToolTrace toolTrace) throws JsonProcessingException {
-        ToolTrace.Mcp mcp = toolTrace.mcp();
+    private static void appendToolTrace(LogEntry entry, @Nullable ToolTrace.Mcp mcp, List<String> toolCalls) throws JsonProcessingException {
         if (mcp != null) {
             append(entry, ",\"mcp\":{\"method\":\"", false);
             append(entry, mcp.method(), true);
@@ -688,9 +686,9 @@ public class GfLogStore implements LogStore {
             }
             append(entry, "}", false);
         }
-        if (!toolTrace.toolCalls().isEmpty()) {
+        if (!toolCalls.isEmpty()) {
             append(entry, ",\"tool_calls\":", false);
-            append(entry, ProxyUtil.MAPPER.writeValueAsString(toolTrace.toolCalls()), false);
+            append(entry, ProxyUtil.MAPPER.writeValueAsString(toolCalls), false);
         }
     }
 

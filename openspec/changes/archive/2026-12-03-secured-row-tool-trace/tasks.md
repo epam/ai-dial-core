@@ -4,15 +4,15 @@
 
 - [x] 1.1 Add tests to `SecuredSubjectAnalyticsLogApiTest.java` for `Secured tool call that succeeds`, `Secured tool
       call with a tool error`, `Secured tool call with a JSON-RPC error`, `Secured tool call answered as an event
-      stream`, `Secured MCP call that is not a tool call`, `Secured tool call refused by the toolset's origin` and `Row
-      that keeps its bodies`. They read the row's MCP method and tool name from the captured row and the written
+      stream`, `Secured MCP call that is not a tool call`, `Secured tool call refused by the toolset's origin` and `Tool
+      call row that keeps its bodies`. They read the row's MCP method and tool name from the captured row and the written
       fields from `GfLogStore` output (see 1.4). Verify they fail before 1.2.
 - [x] 1.2 Keep the JSON-RPC `method` and `params.name` (text only) on the MCP pass's context in
       `McpProxyController.java:handleRequestBody`, and carry them into the row in `AnalyticsLogContext.java:from`;
       verify the method and tool name assertions of 1.1 pass.
 - [x] 1.3 In `GfLogStore.java:admit`, queue a secured MCP row with its response body and without its request body
       (count the kept bytes); verify in `GfLogStoreTest.java` that the pending gauge counts them and drops back to 0
-      after the row is written, and that `Secured row while the log writer is behind` holds.
+      after the row is written, and that `MCP row while the log writer is behind` holds.
 - [x] 1.4 Work out the MCP outcome in `GfLogStore.java:doSave` before the log entry starts (JSON answer, or the last
       `data:` message of an event stream with `result` or `error`; `2xx` only), and write `mcp` in
       `GfLogStore.java:append`; verify in `GfLogStoreTest.java` the written JSON for each outcome, that no
@@ -43,6 +43,15 @@
       the secured-caller section (what a secured row keeps, that tool names are kept, which APIs are not covered); in
       `docs/dynamic-settings/keys.md`, say a secured key's rows keep the tool trace. Verify the links resolve and
       `npx -y @fission-ai/openspec@1.14.3 validate --all --strict` passes.
+
+## 4. `mcp` on every MCP row
+
+- [x] 4.1 Split `ToolTrace.of` into `ToolTrace.mcp` (every row with an MCP method; the outcome from a 2xx answer the
+      row still has) and `ToolTrace.toolCalls`; in `GfLogStore.java:append`, write `mcp` for every MCP row and
+      `tool_calls` only for a row `admit` marked `traceOnly`. Verify in `ToolTraceTest.java`, `GfLogStoreTest.java`
+      and `SecuredSubjectAnalyticsLogApiTest.java` that `Tool call row that keeps its bodies`, `MCP row while the log
+      writer is behind` and `Chat completion row that keeps its bodies` hold.
+- [x] 4.2 Update `docs/dynamic-settings/analytics.md` and `keys.md`; run the checks of 1.5.
 
 ## Workflow follow-up
 
