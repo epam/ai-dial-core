@@ -159,6 +159,17 @@ public class ProxyContext {
      * roles it admits.
      */
     private Alias callingAlias;
+    /**
+     * The url of the deployment a delegated link grants this pass ({@code DeploymentGrants.urlOf}): the candidate a
+     * router in decision mode has a link to, or the deployment a holder's request names. Null when nothing is granted.
+     */
+    private String linkGrant;
+    /**
+     * The caller's roles that count for the limits of a granted deployment that admits none of them by its own rule:
+     * those the deployment the client called first admits. Null when that rule leaves the caller a role, or the
+     * deployment is not granted.
+     */
+    private List<String> entryLimitRoles;
     // the tree the chain serialised into requestBody, kept for the plugin of an embedded interface until it is called
     private ObjectNode requestTree;
     // the hosts of the in-process calls this pass's plugin makes, one per attempt
@@ -334,6 +345,13 @@ public class ProxyContext {
 
     public boolean isSecuredApiKey() {
         return key != null && key.isSecured();
+    }
+
+    /**
+     * The user's address from the identity provider's {@code userEmailPath}, or null for API key authentication.
+     */
+    public String getUserEmail() {
+        return extractedClaims == null ? null : extractedClaims.userEmail();
     }
 
     /**

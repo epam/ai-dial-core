@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.Publication;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;

@@ -301,6 +301,34 @@ class RouterApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void platformRouterKeepsItsDelegatedLinks() throws Exception {
+        String link = "{\"kind\": \"dial.resourceLink\", \"link_id\": \"l1\", \"target\": {\"url\": \"models/platform/hidden-model\"},"
+                + " \"delegate\": true, \"access\": [\"read\"]}";
+        verify(send(HttpMethod.PUT, "/v1/routers/platform/r-plt", null, "{\"baseUrl\": \"http://localhost:4848\", \"mode\": \"decision\","
+                + " \"interfaces\": {\"openaiChatCompletions\": {}}, \"resource_dependencies\": [" + link + "]}", "authorization", "admin"), 200);
+
+        Response router = send(HttpMethod.GET, "/v1/routers/platform/r-plt", null, "", "authorization", "admin");
+        verify(router, 200);
+        // the router API answers in the config file's spelling
+        JsonNode entry = ProxyUtil.MAPPER.readTree(router.body()).path("resourceDependencies").path(0);
+        assertEquals(ProxyUtil.MAPPER.readTree(link.replace("[\"read\"]", "[\"READ\"]")), entry, router.body());
+
+        // hidden-model admits nobody: only the link lets r-plt choose it
+        List<RecordedRequest> received = Collections.synchronizedList(new ArrayList<>());
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            received.add(request);
+            String body = request.getPath().endsWith("/decide") ? "{\"candidates\": [\"hidden-model\"]}" : COMPLETION;
+            return TestWebServer.createResponse(200, body, "content-type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/r-plt/chat/completions", null, CHAT_BODY,
+                    "content-type", "application/json"), 200);
+        }
+        assertTrue(received.stream().anyMatch(request -> request.getPath().equals("/openai/deployments/hidden-model/chat/completions")),
+                received::toString);
+    }
+
+    @Test
     @DialConfigLocation(CONFIG)
     void listingFilteredByRole() throws Exception {
         Response response = send(HttpMethod.GET, "/v1/routers", null, null, "api-key", "proxyKey2");

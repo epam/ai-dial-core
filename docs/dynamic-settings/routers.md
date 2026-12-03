@@ -36,9 +36,10 @@ An object containing the routers and their [parameters](#routersrouter_name).
 * `displayName`, `displayVersion`, `iconUrl`, `description`, `intro`, `reference`, `descriptionKeywords`, `author`, `createdAt`, `updatedAt`: Display fields, as for a model.
 * `features`, `defaults`, `defaultHeaders`, `overrideName`, `forwardAuthToken`, `maxRetryAttempts`: As for a model.
 * `applicationTypeSchemaId`, `applicationProperties`: An app-type schema and the properties it validates, as for a schema-rich application. Set both or neither. See [Type schema and properties](#type-schema-and-properties).
+* `resourceDependencies` (or `resource_dependencies`): The router's [delegated links](#delegated-links), the deployments it may reach whatever the caller's rights on them.
 * `editorUrl` (or `editor_url`): The URL of the router's admin UI, which DIAL Admin can embed on the router's page. DIAL Core does not validate it and never calls it. It is returned with the router by the [Configuration API](#configuration-api) and the file config endpoints, and not by the [listings](#listing). A DIAL Core version without this field rejects a router that sets it, so remove the field before a downgrade.
 
-A router declares nothing of another deployment kind. DIAL Core rejects a router that has `upstreams`, `limits`, `pricing`, any other application field, `interceptors` (`A router declares no interceptors`), or `endpoint` / `responsesEndpoint` (`A router declares interfaces, not endpoint`).
+A router declares nothing of another deployment kind. DIAL Core rejects a router that has `upstreams`, `limits`, `pricing`, any other application field (`resourceDependencies` holds delegated links only), `interceptors` (`A router declares no interceptors`), or `endpoint` / `responsesEndpoint` (`A router declares interfaces, not endpoint`).
 
 ## Type schema and properties
 
@@ -175,7 +176,7 @@ DIAL Core ignores other fields. A body without a non-empty `candidates` array, `
 
 ### Serving the chosen deployment
 
-DIAL Core serves the first usable candidate as if the client had called it: the caller's roles, consent and per-request-key access to it, its limits against the caller, its interceptors, one per-request key, its `defaultHeaders`, `defaults` and `overrideName`. On `/openai/v1/chat/completions`, `/openai/v1/responses` and `/anthropic/v1/messages` (`count_tokens` included) DIAL Core sets the body `model` to the candidate's name before applying its `overrideName`, and sends the candidate's name in `X-DIAL-DEPLOYMENT-ID` on Messages.
+DIAL Core serves the first usable candidate as if the client had called it: the caller's roles, consent and per-request-key access to it (unless the router has a [delegated link](#delegated-links) to it), its limits against the caller, its interceptors, one per-request key, its `defaultHeaders`, `defaults` and `overrideName`. On `/openai/v1/chat/completions`, `/openai/v1/responses` and `/anthropic/v1/messages` (`count_tokens` included) DIAL Core sets the body `model` to the candidate's name before applying its `overrideName`, and sends the candidate's name in `X-DIAL-DEPLOYMENT-ID` on Messages.
 
 The client sees the router's name in the answer's `model`, or the alias's name when it called the router through an [alias](aliases.md): DIAL Core replaces the `model` of chat completions, Responses and Messages answers, streamed and buffered, with that name, and does the same when a stored response is read back. Analytics still names the deployment that served, in `deployment`. Embeddings, a buffered legacy completion and a buffered answer relayed through the chosen deployment's interceptors keep the upstream's `model`, because DIAL Core passes those bodies through unparsed.
 
@@ -230,3 +231,34 @@ A decided request is one pass, and it writes two analytics rows: the row of the 
 ```
 
 `attempts` lists each try before the one that served: `status` is what DIAL Core would have answered for it, `reason` one of `forbidden`, `not_found`, `limit`, `unavailable` (skipped before the call), `connect`, `upstream`, `body` or `stream` (skipped after the call). `received: true` marks a try whose upstream had already answered. For a request that needed more than one decide request, `decisions` says how many, `candidates` lists every verdict's candidates in order, and `decide_ms` is their sum. For a background Responses job served through a decision, DIAL Core writes both rows when the job ends.
+
+## Delegated links
+
+A delegated link lets a router reach a deployment that its callers may not call themselves. So an operator can offer one routed name and keep the models behind it hidden. Each link names one deployment by its url:
+
+```json
+{
+  "routers": {
+    "r-tier": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "opus", "target": {"url": "aliases/platform/opus"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "m", "target": {"url": "models/platform/m"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  }
+}
+```
+
+* A target is `<models|applications|routers|aliases>/platform/<name>` for a config deployment, or `aliases/public/<name>` for a stored alias. Every entry must have `delegate: true`, `access: ["read"]` and no `required`, with at most 100 entries; any other entry is rejected (`Invalid resource dependencies`). DIAL Core does not check that the target exists.
+* **Decision mode**: a candidate the router has a link to is served without the caller's checks: its `userRoles`, what an alias without `userRoles` takes from its target, and `accessibleByPerRequestKey`. A candidate without a link is checked as before. A link to a router does nothing here: a router is never a candidate.
+* **Proxy mode**: the links grant the calls the router makes back to DIAL Core with the key it received, for the deployment the call names.
+* **Trust**: DIAL Core does not ask why the router chose a linked deployment. A client's header wins over the router's `defaultHeaders` on the decide request, so a router that reads headers can be steered by the caller. Where the choice must depend on who calls, take it from something the caller cannot set, or give each audience its own router.
+* An [application](applications.md#applicationsapplication_nameresourcedependencies) with its own link to the router can call it, and the router then grants its candidates by its own links.
+* **Limits**: a linked deployment that admits none of the caller's roles takes the caller's roles that the deployment the client called first admits, or all of them when it has no `userRoles`.
+* **Stored responses** of a linked candidate are read back while the router is reached as a call reaches it and still has the link.
+* Links need no admin consent.
+* **Upgrade**: a DIAL Core version without links cannot load a config that declares them. Declare links after every node runs this version, and remove them before a downgrade.

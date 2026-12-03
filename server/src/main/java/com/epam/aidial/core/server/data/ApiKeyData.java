@@ -100,6 +100,7 @@ public class ApiKeyData {
     private boolean madeByAliasPass;
     // deployment triggers interceptors
     private String initialDeployment;
+    // the interface Core called the interceptor on; the Anthropic route continues only a chain of its own
     private String initialDeploymentApi;
     // Original HTTP headers to be stored during an interceptor invocation chain
     private Map<String, String> httpHeaders = new HashMap<>();
@@ -232,6 +233,14 @@ public class ApiKeyData {
             if (url != null && DeploymentGrants.isGranted(apiKeyData, url)) {
                 proxyApiKeyData.grant(url, ResourceAccessType.READ_ONLY);
                 proxyApiKeyData.setAliasName(apiKeyData.getAliasName());
+            }
+        }
+        if (context.getLinkGrant() != null && !(context.getDeployment() instanceof AliasPass)) {
+            // the deployment a delegated link granted this pass, for its interceptors and its own callbacks; only the
+            // deployment the key is minted for, and with no alias name: a link has no alias in front
+            String url = DeploymentGrants.urlOf(context.getConfig(), servedDeployment(context, receiver));
+            if (context.getLinkGrant().equals(url)) {
+                proxyApiKeyData.grant(url, ResourceAccessType.READ_ONLY);
             }
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));

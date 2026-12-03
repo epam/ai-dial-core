@@ -73,6 +73,11 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
             log.warn("Interceptor is not found: {}", interceptorName);
             return respond(HttpStatus.NOT_FOUND, "Interceptor is not found");
         }
+        if (DeploymentEndpointUtil.resolveServingEndpoint(interceptor, interfaceType(), context.getConfig().getTranslators()) == null) {
+            // it declares the interface but nothing serves it, e.g. a translator that is not registered: fail, never bypass it
+            log.warn("Interceptor {} has nothing serving {}", interceptorName, interfaceType().getValue());
+            return respond(HttpStatus.SERVICE_UNAVAILABLE, "Interceptor is not available");
+        }
         context.setTraceOperation("Send request to %s interceptor".formatted(interceptorName));
         // read while the pass still holds what the client called: once it serves the interceptor, the interceptor comes first
         String rootDeployment = ApiKeyData.resolveRootDeployment(context);
@@ -81,6 +86,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);
         proxyApiKeyData.setInterceptors(interceptors);
         proxyApiKeyData.setInitialDeployment(context.getInitialDeployment());
+        proxyApiKeyData.setInitialDeploymentApi(interfaceType().getValue());
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
         proxyApiKeyData.setRootDeployment(rootDeployment);

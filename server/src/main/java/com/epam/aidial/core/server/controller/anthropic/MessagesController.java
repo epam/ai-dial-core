@@ -131,7 +131,8 @@ public class MessagesController extends MessagesBaseController {
                             @ApiResponse(code = 400),
                             @ApiResponse(code = 402, description = "With enforced budgets, no budget for the model, to the client's own request, "
                                     + "directly or through an alias: `billing_error` with a message naming the model and the cost object, "
-                                    + "`x-should-retry: false` and no `retry-after`",
+                                    + "`x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, "
+                                    + "global interceptors included, the client gets what the interceptor answers",
                                     body = @ApiSchema(implementation = AnthropicErrorData.class)),
                             @ApiResponse(code = 403),
                             @ApiResponse(code = 404),
@@ -328,5 +329,10 @@ public class MessagesController extends MessagesBaseController {
     @Override
     protected InterfaceType interfaceType() {
         return InterfaceType.ANTHROPIC_MESSAGES;
+    }
+
+    @Override
+    protected boolean isIntercepted() {
+        return true;
     }
 }

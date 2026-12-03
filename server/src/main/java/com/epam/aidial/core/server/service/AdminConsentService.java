@@ -49,7 +49,7 @@ public class AdminConsentService {
      */
     public ConsentGrant grantAdminConsent(ProxyContext context, String deploymentId, List<Consent.ResourceEntry> reviewed) {
         Application application = requireDeclaringApplication(context, deploymentId);
-        List<Consent.ResourceEntry> declared = Consent.toResourceEntries(application.getResourceDependencies());
+        List<Consent.ResourceEntry> declared = Consent.toResourceEntries(ResourceDependencyValidator.requestsOf(application));
         if (!declared.equals(reviewed)) {
             throw new HttpException(CONFLICT, "The declaration changed since it was reviewed: " + deploymentId);
         }
@@ -78,7 +78,7 @@ public class AdminConsentService {
         if (stored == null) {
             return new AdminConsentStatus().setConsented(false);
         }
-        boolean matches = matches(stored, application.getResourceDependencies());
+        boolean matches = matches(stored, ResourceDependencyValidator.requestsOf(application));
         return new AdminConsentStatus()
                 .setConsented(matches)
                 .setStale(!matches)
@@ -163,7 +163,8 @@ public class AdminConsentService {
         if (!deploymentService.isApprovableLocation(context, deploymentId)) {
             throw new HttpException(FORBIDDEN, "Only an application in the public, a review or your own bucket can be approved: " + deploymentId);
         }
-        if (application.getResourceDependencies() == null || application.getResourceDependencies().isEmpty()) {
+        // a delegated link needs no approval, so an application with links only declares nothing to approve
+        if (ResourceDependencyValidator.requestsOf(application).isEmpty()) {
             throw new HttpException(BAD_REQUEST, "Application declares no resource dependencies: " + deploymentId);
         }
         return application;

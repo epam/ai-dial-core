@@ -152,6 +152,10 @@ public class DeploymentPostController extends BaseChatCompletionController {
     }
 
     private Future<?> handleDeployment(String deploymentId) {
+        if (context.getDecision() != null) {
+            // the path of embeddings re-enters here per candidate
+            decisions.grantCurrentCandidate();
+        }
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
             BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
@@ -177,7 +181,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
                     context.setTraceOperation("Send request to %s deployment".formatted(dep.getName()));
                     context.setDeployment(dep);
-                    List<String> interceptors = resolveInterceptors(dep);
+                    List<String> interceptors = resolveInterceptors(dep, InterfaceType.OPENAI_CHAT_COMPLETIONS);
                     context.setInterceptors(interceptors);
                     return dep;
                 })

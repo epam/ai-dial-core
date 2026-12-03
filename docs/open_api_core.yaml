@@ -222,7 +222,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "402":
-          description: "With enforced budgets, no budget for the model, to the client's own request, directly or through an alias: `billing_error` with a message naming the model and the cost object, `x-should-retry: false` and no `retry-after`"
+          description: "With enforced budgets, no budget for the model, to the client's own request, directly or through an alias: `billing_error` with a message naming the model and the cost object, `x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers"
           content:
             application/json:
               schema:
@@ -18772,6 +18772,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/McpTool"
+    AnalyticsConfig:
+      type: object
+      properties:
+        securedSubject:
+          type: array
+          items:
+            $ref: "#/components/schemas/Rule"
     AnthropicErrorData:
       type: object
       properties:
@@ -20246,6 +20253,8 @@ components:
           $ref: "#/components/schemas/MapStringAlias"
         routers:
           $ref: "#/components/schemas/MapStringRouter"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     ConfigFileMigrateRequest:
       type: object
       properties:
@@ -21054,6 +21063,8 @@ components:
           $ref: "#/components/schemas/RateLimitSchedule"
         spendingLimits:
           $ref: "#/components/schemas/SpendingLimits"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     GrantAdminConsentRequest:
       type: object
       properties:
@@ -22355,6 +22366,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -22821,6 +22834,10 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
     RouterData:
       type: object
       properties:

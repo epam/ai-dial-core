@@ -242,6 +242,7 @@ public class ResponsesController extends BaseDeploymentPostController {
      */
     private Future<Void> serveCandidate(ResponsesApiRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
@@ -304,7 +305,7 @@ public class ResponsesController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
-        List<String> interceptors = resolveInterceptors(deployment);
+        List<String> interceptors = resolveInterceptors(deployment, InterfaceType.OPENAI_RESPONSES);
         context.setInterceptors(interceptors);
 
         return null;
