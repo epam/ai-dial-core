@@ -38,6 +38,5 @@
 
 ## Not done
 
-- Task 3.4: no API test for "The user may no longer call the application" through a delegated link.
 - Task 6.2: the effect per request is estimated from the code path, not counted.
 - The `access.admin.rules: []` case of "Administrator's rights are read only" is covered by #2445's unit tests only.

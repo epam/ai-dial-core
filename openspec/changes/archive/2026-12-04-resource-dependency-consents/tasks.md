@@ -68,10 +68,9 @@ each group lists the new and changed ones.
   passes (`AliasPass`) skipped; the per-entry cover in place of the all-or-nothing admin check; the star split off before
   `resolveEntry`; the call right through the alias of the call when there is one; `initiatorAccess` in `ApiKeyData`
   (`@JsonInclude(NON_NULL)`, `InitiatorAccess` with `coveredBy` as an enum).
-- [ ] 3.4 Scenario "The user may no longer call the application" (a delegated-link call without the user's own right)
-  (deferred: needs a call through a delegated link by a user without their own right; the shared check
-  `DeploymentService.mayInitiatorCall` is exercised by "Alias that admits the user", "Through an alias that admits the
-  user" and `UserResourceConsentApiTest.GlobalReader.testGlobalReaderOnAnotherUsersApplication`).
+- [x] 3.4 Scenario "The user may no longer call the application": `DelegatedLinkApiTest.userWhoMayNoLongerCallGetsNoStarThroughLink`
+  (a consent stored earlier covers no call made through a delegated link when the user's own roles no longer admit them;
+  fails with the call-right check removed).
 - [x] 3.5 Verify: checkstyle and `--tests` for `ResourceCoverTest`, `ResolveResourceDependenciesFnTest`, `ApiKeyDataTest`,
   `ResourceDependencyResolutionApiTest`, `UserResourceConsentApiTest`, `DelegatedLinkApiTest`.
 
