@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,10 +23,14 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
     private static final String CONFIG = "dial-config/secured-subject.json";
     private static final String MODEL_PATH = "/openai/deployments/m/chat/completions";
     private static final String APP_PATH = "/openai/deployments/app/chat/completions";
+    private static final String TOOLSET_PATH = "/v1/toolset/t/mcp";
     private static final String SETTINGS_URL = "/v1/settings/platform/global";
     private static final String CHAT_BODY = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
     private static final String CHAT_ANSWER = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\","
             + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
+    private static final String TOOL_CALL = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
+            + "\"params\":{\"name\":\"search\",\"arguments\":{\"q\":\"board minutes\"}}}";
+    private static final String TOOL_ANSWER = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"found\"}]}}";
 
     @Test
     @DialConfigLocation(CONFIG)
@@ -127,6 +132,55 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testToolsetCalledBySecuredUser() {
+        try (TestWebServer server = upstream()) {
+            verify(callTool("authorization", "roles:legal"), 200);
+            assertTrue(analyticsStore.isSecured(awaitRows("t", 1).getFirst()));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testToolsetCalledByUserNotSecured() {
+        try (TestWebServer server = upstream()) {
+            verify(callTool("authorization", "roles:dev"), 200);
+            assertFalse(analyticsStore.isSecured(awaitRows("t", 1).getFirst()));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testApplicationOfSecuredUserCallsToolset() {
+        AtomicReference<Response> inner = new AtomicReference<>();
+        try (TestWebServer server = upstream()) {
+            server.map(HttpMethod.POST, APP_PATH, request -> {
+                inner.set(callTool("api-key", request.getHeader("Api-Key")));
+                return TestWebServer.createResponse(200, CHAT_ANSWER, "Content-Type", "application/json");
+            });
+
+            verify(send(HttpMethod.POST, APP_PATH, null, CHAT_BODY,
+                    "content-type", "application/json", "authorization", "roles:legal"), 200);
+            verify(inner.get(), 200);
+
+            assertTrue(analyticsStore.isSecured(awaitRows("t", 1).getFirst()));
+            assertTrue(analyticsStore.isSecured(awaitRows("app", 1).getFirst()));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testErrorRowOfSecuredUser() {
+        // a 400 Core answers itself keeps its request body for a caller that is not secured, see ErrorRowsApiTest
+        verify(send(HttpMethod.POST, MODEL_PATH, null, "{not json",
+                "content-type", "application/json", "authorization", "roles:legal"), 400);
+
+        AnalyticsLogContext row = awaitRows("m", 1).getFirst();
+        assertEquals(400, row.getResponseStatusCode());
+        assertTrue(analyticsStore.isSecured(row));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testSettingsBlobReplacesTheSubject() {
         try (TestWebServer server = upstream()) {
             // the blob has no analytics, so its subject is empty: nobody is secured
@@ -148,6 +202,11 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
         }
     }
 
+    private Response callTool(String header, String value) {
+        return send(HttpMethod.POST, TOOLSET_PATH, null, TOOL_CALL,
+                "content-type", "application/json", "accept", "application/json, text/event-stream", header, value);
+    }
+
     private Response postChat(String header, String value) {
         return send(HttpMethod.POST, MODEL_PATH, null, CHAT_BODY, "content-type", "application/json", header, value);
     }
@@ -167,6 +226,7 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
         TestWebServer server = new TestWebServer(4848);
         server.map(HttpMethod.POST, MODEL_PATH,
                 request -> TestWebServer.createResponse(200, CHAT_ANSWER, "Content-Type", "application/json"));
+        server.map(HttpMethod.POST, "/t/mcp", 200, TOOL_ANSWER, "Content-Type", "application/json");
         return server;
     }
 }

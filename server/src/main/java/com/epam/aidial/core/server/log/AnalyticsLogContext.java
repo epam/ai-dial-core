@@ -58,6 +58,8 @@ public class AnalyticsLogContext {
     private final String sessionId;
     private final String jobTitle;
     private final boolean securedApiKey;
+    // the pass is secured or above a secured one (see ProxyContext#isAnalyticsSecured): written without bodies
+    private final boolean securedDeployment;
     // what the pre-call budget check found for a JWT caller's model call; null when budgets were not considered
     private final BudgetCheck budgetCheck;
 
@@ -130,6 +132,7 @@ public class AnalyticsLogContext {
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
+                .securedDeployment(context.isAnalyticsSecured() || context.isSecuredBelow())
                 .budgetCheck(context.getBudgetCheck())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
@@ -166,7 +169,13 @@ public class AnalyticsLogContext {
         return context.getDeployment() instanceof AliasPass ? row.withoutBodies() : row;
     }
 
-    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel) {
+    /**
+     * The row of a background job, written when it ends.
+     *
+     * @param securedBelow the usage read before the row found the job's span marked by a secured pass at or below it
+     */
+    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel,
+                                           boolean securedBelow) {
         return AnalyticsLogContext.builder()
                 .traceId(record.traceId())
                 .spanId(record.spanId())
@@ -179,6 +188,7 @@ public class AnalyticsLogContext {
                 .sessionId(record.sessionId())
                 .jobTitle(record.jobTitle())
                 .securedApiKey(record.securedApiKey())
+                .securedDeployment(record.analyticsSecured() || securedBelow)
                 .userId(record.userId())
                 .userRoles(record.userRoles())
                 .userEmail(record.userEmail())

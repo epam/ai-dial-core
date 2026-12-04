@@ -395,6 +395,22 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertTrue(analyticsStore.isSecured(routerRow(rows)));
     }
 
+    // analytics-log "Secured deployments", scenario "Background job of a secured model"
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void backgroundJobOfSecuredModelHasNoBodies() throws Exception {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"secured-gpt\",\"background\":true,\"input\":\"hi\"}",
+                    "content-type", "application/json"), 200);
+            awaitRows(rows, 1);
+        }
+        AnalyticsLogContext row = row(rows, "secured-gpt");
+        assertTrue(analyticsStore.isSecured(row));
+        assertEquals(200, row.getResponseStatusCode());
+    }
+
     @Test
     @DialConfigLocation(CONFIG)
     void messagesBodyModelRewritten() throws Exception {

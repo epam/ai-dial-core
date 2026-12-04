@@ -996,7 +996,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        AnalyticsLogContext serving = AnalyticsLogContext.from(record, null, null);
+        AnalyticsLogContext serving = AnalyticsLogContext.from(record, null, null, false);
         JsonNode servingLog = logOf(serving);
         assertNull(servingLog.get("decision"));
         assertEquals("routerspan", servingLog.get("trace").get("core_parent_span_id").asText());
@@ -1020,7 +1020,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertFalse(logOf(AnalyticsLogContext.from(record, null, null)).has("decision"));
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("decision"));
     }
 
     @Test
@@ -1030,7 +1030,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertEquals("session-1", AnalyticsLogContext.from(record, null, null).getSessionId());
+        assertEquals("session-1", AnalyticsLogContext.from(record, null, null, false).getSessionId());
     }
 
     @Test
@@ -1109,7 +1109,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        AnalyticsLogContext row = AnalyticsLogContext.from(record, null, null);
+        AnalyticsLogContext row = AnalyticsLogContext.from(record, null, null, false);
 
         assertEquals("ORG", row.getCostObject());
         assertEquals(CostObject.Source.DEFAULT, row.getCostObjectSource());
@@ -1120,7 +1120,7 @@ public class GfLogStoreTest {
         BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\"}", BackgroundJobRecord.class);
 
         assertNull(record.costObject());
-        assertFalse(logOf(AnalyticsLogContext.from(record, null, null)).has("cost_object"));
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("cost_object"));
     }
 
     @Test
@@ -1187,7 +1187,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        AnalyticsLogContext context = AnalyticsLogContext.from(record, null, null);
+        AnalyticsLogContext context = AnalyticsLogContext.from(record, null, null, false);
 
         assertNull(context.getBudgetCheck());
         assertFalse(logOf(context).has("spending_limits"));
@@ -1270,7 +1270,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertEquals("r3", logOf(AnalyticsLogContext.from(record, null, null)).get("root_deployment").asText());
+        assertEquals("r3", logOf(AnalyticsLogContext.from(record, null, null, false)).get("root_deployment").asText());
     }
 
     @Test
@@ -1281,7 +1281,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertEquals("a", logOf(AnalyticsLogContext.from(record, null, null)).get("response").get("upstream_id").asText());
+        assertEquals("a", logOf(AnalyticsLogContext.from(record, null, null, false)).get("response").get("upstream_id").asText());
     }
 
     @Test
@@ -1290,7 +1290,7 @@ public class GfLogStoreTest {
                 BackgroundJobRecord.class);
 
         assertNull(record.upstreamId());
-        JsonNode response = logOf(AnalyticsLogContext.from(record, null, null)).get("response");
+        JsonNode response = logOf(AnalyticsLogContext.from(record, null, null, false)).get("response");
         assertEquals("http://up-a/v1", response.get("upstream_uri").asText());
         assertFalse(response.has("upstream_id"));
     }
@@ -1320,7 +1320,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertTrue(AnalyticsLogContext.from(record, null, null).getOperationDurationMs() >= 60_000);
+        assertTrue(AnalyticsLogContext.from(record, null, null, false).getOperationDurationMs() >= 60_000);
     }
 
     @Test
@@ -1331,7 +1331,7 @@ public class GfLogStoreTest {
                 .build();
         ResponsesApiClient.TerminalResult result = new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null);
 
-        assertTrue(AnalyticsLogContext.from(record, result, null).getOperationDurationMs() >= 600_000);
+        assertTrue(AnalyticsLogContext.from(record, result, null, false).getOperationDurationMs() >= 600_000);
     }
 
     @SneakyThrows

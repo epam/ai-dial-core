@@ -144,12 +144,13 @@ public class GfLogStore implements LogStore {
     }
 
     /**
-     * Whether the row is written without bodies: its caller's original key is {@code secured}, or the caller matches
+     * Whether the row is written without bodies: its caller's original key is {@code secured}, its pass is secured or
+     * above a secured one (deployments with {@code analyticsSecured}), or the caller matches
      * {@code analytics.securedSubject} of the config in force when the row is saved, so a settings change applies from
      * the next saved row, a background job's included. An empty subject matches nobody.
      */
     public boolean isSecured(AnalyticsLogContext logContext) {
-        if (logContext.isSecuredApiKey()) {
+        if (logContext.isSecuredApiKey() || logContext.isSecuredDeployment()) {
             return true;
         }
         List<Rule> subject = config.get().getAnalytics().getSecuredSubject();
@@ -219,7 +220,7 @@ public class GfLogStore implements LogStore {
 
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
-        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isBodiesOmitted();
+        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted();
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);

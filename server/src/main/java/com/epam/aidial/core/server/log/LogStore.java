@@ -33,11 +33,17 @@ public interface LogStore {
     default void saveErrorResponse(ProxyContext context) {
         int statusCode = context.getResponse().getStatusCode();
         if (statusCode < 200 || statusCode >= 300) {
-            // the refusal is a 400 on /openai/v1/responses, whose message Codex CLI shows, and the body did not cause it
-            BudgetCheck budgetCheck = context.getBudgetCheck();
-            boolean refusedByBudget = budgetCheck != null && budgetCheck.isRefusal();
-            // a 422 is how most surfaces answer a body they could not parse
-            saveErrorRow(context, (statusCode == 400 || statusCode == 422 || statusCode == 500) && !refusedByBudget);
+            saveErrorRow(context, isErrorResponseWithBodies(context));
         }
+    }
+
+    /** Whether the row {@link #saveErrorResponse} writes for the context's answer keeps its bodies. */
+    default boolean isErrorResponseWithBodies(ProxyContext context) {
+        int statusCode = context.getResponse().getStatusCode();
+        // the refusal is a 400 on /openai/v1/responses, whose message Codex CLI shows, and the body did not cause it
+        BudgetCheck budgetCheck = context.getBudgetCheck();
+        boolean refusedByBudget = budgetCheck != null && budgetCheck.isRefusal();
+        // a 422 is how most surfaces answer a body they could not parse
+        return (statusCode == 400 || statusCode == 422 || statusCode == 500) && !refusedByBudget;
     }
 }
