@@ -55,8 +55,6 @@ public class ResponseItemController implements Controller {
     private final ProxyContext context;
     private final String dialResponseId;
     private final Operation operation;
-    // what the id carries: the upstream, the origin's response id and the deployment
-    private ResponseIdUtil.ResponseIdParts idParts;
 
     @Override
     @ApiOperations({
@@ -148,11 +146,7 @@ public class ResponseItemController implements Controller {
     }
 
     private ResponseMetadata loadMetadata() {
-        // the id is decoded before anything is read: an id that is not a response id of Core never reaches storage
-        idParts = ResponseIdUtil.unwrapResponseId(dialResponseId);
-        if (idParts == null) {
-            throw notFoundException(dialResponseId);
-        }
+        // reads nothing for an id that is not a response id of Core, so such an id never reaches storage
         ResponseMetadata metadata = proxy.getResponseMetadataService().getMetadata(dialResponseId);
         if (metadata == null) {
             throw notFoundException(dialResponseId);
@@ -200,6 +194,10 @@ public class ResponseItemController implements Controller {
     }
 
     private Future<Void> forwardToUpstream(ResponseMetadata metadata, Deployment deployment) {
+        ResponseIdUtil.ResponseIdParts idParts = ResponseIdUtil.unwrapResponseId(dialResponseId);
+        if (idParts == null) {
+            return Future.failedFuture(notFoundException(dialResponseId));
+        }
         // pinned only to a configured upstream: an id without one, or a deployment that no longer has any, balances
         String pinnedUpstreamId = EncryptedContentAffinityUtil.hasConfiguredUpstreams(deployment) ? idParts.upstreamId() : null;
         return proxy.getTaskExecutor().submit(() -> {
@@ -223,32 +221,34 @@ public class ResponseItemController implements Controller {
             String targetUrl = DeploymentEndpointUtil.resolveResponseItemUri(deployment,
                     context.getConfig().getTranslators(), operation.pathMapping, idParts.originResponseId(),
                     context.getRequest().query());
-            return sendRequest(metadata, targetUrl, context.getUpstreamRoute().get(), context.getProxyApiKeyData().getPerRequestKey());
+            return sendRequest(metadata, idParts.originResponseId(), targetUrl, context.getUpstreamRoute().get(),
+                    context.getProxyApiKeyData().getPerRequestKey());
         })
         .eventually(this::finalizeRequest);
     }
 
-    private Future<Void> sendRequest(ResponseMetadata metadata, String targetUrl, Upstream upstream, String perRequestKey) {
+    private Future<Void> sendRequest(ResponseMetadata metadata, String originResponseId, String targetUrl, Upstream upstream,
+                                     String perRequestKey) {
         return proxy.getResponsesApiClient().send(targetUrl, operation.method, context.getDeployment().getName(), upstream, perRequestKey, context)
                 .compose(response -> {
                     context.setProxyResponse(response);
                     String contentType = response.getHeader(HttpHeaders.CONTENT_TYPE);
                     if (operation == Operation.GET
                             && Strings.CI.contains(contentType, Proxy.HEADER_CONTENT_TYPE_TEXT_EVENT_STREAM)) {
-                        return collectAndForwardStreaming(response, metadata);
+                        return collectAndForwardStreaming(response, metadata, originResponseId);
                     }
-                    return collectAndForward(response, metadata);
+                    return collectAndForward(response, metadata, originResponseId);
                 });
     }
 
-    private Future<Void> collectAndForward(ProxyResponse proxyResponse, ResponseMetadata metadata) {
+    private Future<Void> collectAndForward(ProxyResponse proxyResponse, ResponseMetadata metadata, String originResponseId) {
         return proxyResponse.body()
                 .compose(body -> {
                     if (proxyResponse.statusCode() != 200) {
                         return sendResponse(proxyResponse, body);
                     }
                     return proxy.getTaskExecutor()
-                            .submit(() -> rewriteId(body, metadata))
+                            .submit(() -> rewriteId(body, metadata, originResponseId))
                             .compose(rewritten -> {
                                 if (operation == Operation.DELETE) {
                                     return proxy.getTaskExecutor().submit(() -> {
@@ -284,7 +284,7 @@ public class ResponseItemController implements Controller {
         return serverResponse.end(body).mapEmpty();
     }
 
-    private Buffer rewriteId(Buffer body, ResponseMetadata metadata) {
+    private Buffer rewriteId(Buffer body, ResponseMetadata metadata, String originResponseId) {
         if (body.length() == 0) {
             return body;
         }
@@ -297,7 +297,7 @@ public class ResponseItemController implements Controller {
                     metadata.getDeploymentName());
         }
         JsonNode idNode = object.path("id");
-        if (idNode.isTextual() && idParts.originResponseId().equals(idNode.asText())) {
+        if (idNode.isTextual() && originResponseId.equals(idNode.asText())) {
             object.put("id", dialResponseId);
         }
         if (metadata.getRouter() != null) {
@@ -315,9 +315,9 @@ public class ResponseItemController implements Controller {
         }
     }
 
-    private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMetadata metadata) {
+    private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMetadata metadata, String originResponseId) {
         CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
-        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, idParts.originResponseId());
+        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, originResponseId);
         EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context);
         BufferingReadStream responseStream = new BufferingReadStream(
                 proxyResponse,

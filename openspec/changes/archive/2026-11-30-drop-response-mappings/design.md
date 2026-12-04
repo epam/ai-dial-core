@@ -119,8 +119,8 @@ storage and are not read; the bucket can be deleted by the operator. A rollback 
   `cleanExpiredMetadata`: the two-field record, `NEW_ONLY` write and the recursive expiry scan.
 - `ResponsesController.java:rewriteResponseId`, `ReplaceResponseIdFn.java`: build the id and write the metadata where the
   mapping was written.
-- `ResponseItemController.java:loadMetadata`, `forwardToUpstream`, `rewriteId`: decode the id, read the owner, pin the
-  upstream, restore the id.
+- `ResponseItemController.java:loadMetadata`, `forwardToUpstream`, `rewriteId`: read the owner (`getMetadata` reads
+  nothing for an id that does not decode), decode the id and pin the upstream, restore the id.
 - `BackgroundJobService.java:saveJobRecord`, `loadJobData`, `processResult`, `tryComplete`: take the owner from the job
   record.
 - `BackgroundJobRecord.java`: the new `initiatorBucket` component.

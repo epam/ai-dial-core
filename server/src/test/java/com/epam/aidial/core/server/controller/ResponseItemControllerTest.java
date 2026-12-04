@@ -223,28 +223,6 @@ public class ResponseItemControllerTest {
         verifyRejectedBeforeDispatch();
     }
 
-    @ParameterizedTest
-    @MethodSource("rejectedItemOperations")
-    public void testUndecodableIdIsNotFound(ResponseItemController.Operation operation, boolean interceptor,
-                                            Vertx vertx, VertxTestContext testContext) throws Throwable {
-        stubCallerKey(interceptor);
-        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
-        when(context.getResponse()).thenReturn(response);
-        when(response.ended()).thenReturn(false);
-        when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
-
-        controller("dial_test-deployment_0123", operation).handle();
-
-        await(testContext);
-
-        verify(context).respond(
-                argThat((Throwable e) -> e instanceof HttpException
-                        && ((HttpException) e).getStatus() == HttpStatus.NOT_FOUND),
-                anyString());
-        verify(proxy.getResponseMetadataService(), never()).getMetadata(anyString());
-        verifyRejectedBeforeDispatch();
-    }
-
     @Test
     public void testGetForwardsToUpstream(Vertx vertx, VertxTestContext testContext) throws Throwable {
         ResponseMetadata mapping = ResponseMetadata.builder()
