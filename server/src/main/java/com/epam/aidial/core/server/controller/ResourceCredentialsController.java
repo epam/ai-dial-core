@@ -76,6 +76,9 @@ public class ResourceCredentialsController {
                     @ApiResponse(code = 500)
             })
     public Future<?> signIn() {
+        if (refusedForStarKey()) {
+            return Future.succeededFuture();
+        }
         context.getRequest()
                 .body()
                 .compose(body -> {
@@ -127,6 +130,9 @@ public class ResourceCredentialsController {
                     @ApiResponse(code = 500)
             })
     public Future<?> signOut() {
+        if (refusedForStarKey()) {
+            return Future.succeededFuture();
+        }
         context.getRequest()
                 .body()
                 .compose(body -> taskExecutor.submit(() -> {
@@ -188,6 +194,17 @@ public class ResourceCredentialsController {
         verifyAliasCredentialsLevel(request.getCredentialsLevel());
         request.setUrl(target.id());
         return securedResourceService.signOut(context, target.toolSet(), request);
+    }
+
+    /**
+     * A key with the star reaches the user's own toolsets; their credentials stay with the user's own token.
+     */
+    private boolean refusedForStarKey() {
+        if (context.getApiKeyData().getInitiatorAccess() == null) {
+            return false;
+        }
+        context.respond(HttpStatus.FORBIDDEN, "A key with the star cannot sign in to or out of a toolset");
+        return true;
     }
 
     // organization-level credentials of a target are the admin's to set, as for the target itself

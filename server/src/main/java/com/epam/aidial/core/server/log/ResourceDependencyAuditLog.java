@@ -34,11 +34,24 @@ public final class ResourceDependencyAuditLog {
      */
     public static void consent(ProxyContext context, String applicationId, String action,
                                List<Consent.ResourceEntry> declaration, Throwable error) {
-        String targets = declaration == null ? "" : targetsOf(declaration);
-        String accessTypes = declaration == null ? "" : accessTypesOf(declaration);
-        AUDIT.info("event=resource_dependency_consent action={} outcome={} actor={} admin_user_id={} "
-                        + "application_id={} targets={} access_types={} trace_id={}{}",
-                sanitizeToken(action), outcomeOf(error), actorEvidence(context),
+        logDecision("resource_dependency_consent", "admin_user_id", context, applicationId, action, declaration, error);
+    }
+
+    /**
+     * One event per user decision on an application's resource entries: the entries decided on a decision, the
+     * entries removed on a revocation.
+     */
+    public static void userConsent(ProxyContext context, String applicationId, String action,
+                                   List<Consent.ResourceEntry> entries, Throwable error) {
+        logDecision("resource_dependency_user_consent", "user_id", context, applicationId, action, entries, error);
+    }
+
+    private static void logDecision(String event, String deciderField, ProxyContext context, String applicationId, String action,
+                                    List<Consent.ResourceEntry> entries, Throwable error) {
+        String targets = entries == null ? "" : targetsOf(entries);
+        String accessTypes = entries == null ? "" : accessTypesOf(entries);
+        AUDIT.info("event={} action={} outcome={} actor={} {}={} application_id={} targets={} access_types={} trace_id={}{}",
+                event, sanitizeToken(action), outcomeOf(error), actorEvidence(context), deciderField,
                 sanitizeToken(context.getInitiatorId()), sanitizeToken(applicationId),
                 targets, accessTypes, context.getTraceId(), reasonOf(error));
     }

@@ -63,6 +63,38 @@ public class ResourceDependencyValidatorTest {
         assertDoesNotThrow(() -> validateShape(appWith(dependency("prompts/public/my-prompt"))));
     }
 
+    // ---- shape: the star ----
+
+    @Test
+    void acceptsTheStarWithReadAndWrite() {
+        ResourceDependency star = dependency("*").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE));
+
+        assertDoesNotThrow(() -> validateShape(appWith(star, dependency("files/public/folder/").setLinkId("lnk_2"))));
+        assertTrue(ResourceDependencyValidator.isStar(star));
+        assertFalse(ResourceDependencyValidator.isStar(dependency("files/public/*/")));
+    }
+
+    @Test
+    void rejectsSecondStar() {
+        Application application = appWith(dependency("*"), dependency("*").setLinkId("lnk_2"));
+
+        assertTrue(validatorShapeMessage(application).contains("resourceDependencies[1]: a section holds at most one star"));
+    }
+
+    @Test
+    void rejectsDelegatedStar() {
+        Application application = appWith(dependency("*").setDelegate(true));
+
+        assertEquals("Invalid resource dependencies: resourceDependencies[0]: the star is never a delegated link",
+                ResourceDependencyValidator.findShapeError(application, true));
+    }
+
+    @Test
+    void rejectsStarInsidePath() {
+        assertTrue(validatorShapeMessage(appWith(dependency("files/public/*"))).contains("wildcards are not allowed"));
+        assertTrue(validatorShapeMessage(appWith(dependency("/*"))).contains("target must start with a declarable resource type"));
+    }
+
     // ---- shape: record fields ----
 
     @Test

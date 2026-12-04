@@ -8,6 +8,7 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.server.ProxyContext;
@@ -508,6 +509,27 @@ public class DeploymentService {
         }
 
         return resource;
+    }
+
+    /**
+     * Whether the initiator may call the application with their own rights along the path of the call: through the
+     * alias the call came by when there is one, else the application's own. A delegated link and the calling key's
+     * grants never count, nor global-reader rights: the roles and the initiator's reach decide.
+     */
+    public boolean mayInitiatorCall(ProxyContext context, Application application, @Nullable Alias alias) {
+        if (alias != null && alias.getUserRoles() != null) {
+            return alias.hasAccess(context.getUserRoles());
+        }
+        if (context.getConfig().selectDeployment(application.getName()) != null) {
+            return application.hasAccess(context.getUserRoles());
+        }
+        try {
+            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(application.getName(), encryptionService);
+            return accessService.lookupInitiatorPermissions(Set.of(descriptor), context)
+                    .getOrDefault(descriptor, Set.of()).contains(ResourceAccessType.READ);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private static void throwForbiddenDeploymentError(String deploymentId) {

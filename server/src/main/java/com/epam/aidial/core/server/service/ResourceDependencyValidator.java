@@ -64,6 +64,9 @@ public class ResourceDependencyValidator {
 
     private static final String ISSUES_PREFIX = "Invalid resource dependencies: ";
 
+    /** The star: a token for every resource the initiator reaches, not a path or a pattern. */
+    public static final String STAR = "*";
+
     /**
      * @param platform whether the application is of the platform bucket, the only bucket a write may hold delegated
      *                 links in
@@ -96,6 +99,11 @@ public class ResourceDependencyValidator {
                 && collectLinkIssues("", dependency).isEmpty();
     }
 
+    /** Whether {@code dependency} targets the star. */
+    public static boolean isStar(@Nullable ResourceDependency dependency) {
+        return dependency != null && STAR.equals(readTargetUrl(dependency));
+    }
+
     /** The entries of {@code application} that are requests: every entry but the delegated links, in their order. */
     public static List<ResourceDependency> requestsOf(Application application) {
         List<ResourceDependency> section = application.getResourceDependencies();
@@ -119,6 +127,7 @@ public class ResourceDependencyValidator {
             return List.of("resourceDependencies: the section exceeds " + MAX_DECLARED_DEPENDENCIES + " entries");
         }
         Set<String> seenLinkIds = new HashSet<>();
+        boolean starSeen = false;
         for (int i = 0; i < section.size(); i++) {
             ResourceDependency dependency = section.get(i);
             String at = "resourceDependencies[" + i + "]";
@@ -134,6 +143,16 @@ public class ResourceDependencyValidator {
                 issues.add(at + ": linkId is required");
             } else if (!seenLinkIds.add(linkId)) {
                 issues.add(at + ": duplicate linkId '" + linkId + "'");
+            }
+            if (isStar(dependency)) {
+                if (dependency.isDelegate()) {
+                    issues.add(at + ": the star is never a delegated link");
+                    continue;
+                }
+                if (starSeen) {
+                    issues.add(at + ": a section holds at most one star");
+                }
+                starSeen = true;
             }
             if (dependency.isDelegate()) {
                 issues.addAll(mayHoldLinks ? collectLinkIssues(at, dependency)
@@ -162,6 +181,9 @@ public class ResourceDependencyValidator {
         }
         if (!url.equals(url.strip())) {
             return List.of(at + ": target.url must not have surrounding whitespace");
+        }
+        if (STAR.equals(url)) {
+            return List.of();
         }
         try {
             String[] segments = checkTarget(url);

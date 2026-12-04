@@ -710,6 +710,9 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
         verify(document, 200);
         assertTrue(document.body().contains("skills/{current-user}/"), document.body());
         assertFalse(document.body().contains("hidden-model"), document.body());
-        verify(send(HttpMethod.GET, "/v1/consent/links-only-plt", null, "", "authorization", "user"), 200, "{\"accepted\":true}");
+        Response linksOnly = send(HttpMethod.GET, "/v1/consent/links-only-plt", null, "", "authorization", "user");
+        verify(linksOnly, 200);
+        assertTrue(new JsonObject(linksOnly.body()).getBoolean("accepted"), linksOnly.body());
+        assertFalse(linksOnly.body().contains("hidden-model"), linksOnly.body());
     }
 }
