@@ -812,7 +812,16 @@ public class RateLimiter {
         ResourceDescriptor resourceDescription = getResourceDescription(context, tokensPath);
         // pass array to hold rate limit result returned by the function to compute the resource
         RateLimitResult[] result = new RateLimitResult[1];
-        resourceService.computeResourceWithoutLock(resourceDescription, json -> updateRequestLimit(json, schedule, limit, result));
+        resourceService.computeResourceWithoutLock(resourceDescription, json -> {
+            // the wait for the pod's turn may outlast the client: it is not charged, the unchanged value skips the write,
+            // and the non-OK result stops every caller before the upstream call
+            if (context.getResponse().closed()) {
+                result[0] = new RateLimitResult(HttpStatus.CLIENT_CLOSED_REQUEST,
+                        "Client closed the connection", "Client closed the connection", -1);
+                return json;
+            }
+            return updateRequestLimit(json, schedule, limit, result);
+        });
         return result[0];
     }
 

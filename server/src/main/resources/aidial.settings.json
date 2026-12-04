@@ -157,7 +157,8 @@
     "collectFailedRequests": true
   },
   "proxy": {
-    "additionalHopByHopHeaders": []
+    "additionalHopByHopHeaders": [],
+    "maxInFlightRequests": 0
   },
   "backgroundJob": {
     "initialPollIntervalMs": 10000,

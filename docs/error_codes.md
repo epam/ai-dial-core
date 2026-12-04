@@ -98,6 +98,10 @@ On the Responses routes (`/openai/v1/responses`, `/openai/responses`) a reached 
 
 With `spendingLimits.mode: enforce`, a caller signed in with a JWT, or an API key, gets these spend-cap answers on both routes when the budgets that cover the model (for a key, its bound budget) are used up. Where the answer has the DIAL error body instead (every other route, and a used-up budget whose cap is not reported), its `code` is `budget_exhausted` and `retry-after` says when the budget can pay again. A used-up standalone cap gives `code` `cap_exhausted` with `retry-after` of the time until every used-up window of the caps has reset, on every route before any budget is looked at; an attached cap that is used up makes its budget used up, so it gives `budget_exhausted`. Neither message names the cap. On the Messages and Responses routes both are answered in the formats above. When no budget covers the model, a call made with a per-request key gets a 429 with the DIAL error body, `code` `no_budget`, a message that names the model and the cost object, `x-should-retry: false` and no `retry-after`. A client's own request gets the 402 above on the Anthropic routes, and the 400 above on the Responses routes. On every other route a call that no budget covers gets 403 with `code` `no_budget`; see 403 above.
 
+#### 499 CLIENT CLOSED REQUEST
+
+The client closed the connection before Core called the upstream, so Core dropped the request. No client receives this status: it appears only in logs and traces.
+
 #### 500 INTERNAL SERVER ERROR
 
 The status code indicates that the server encountered an unexpected condition that prevented it from fulfilling the request. This error is a generic "catch-all" response to server issues, indicating that the server cannot find a more appropriate 5XX error to respond with.
@@ -116,6 +120,7 @@ Common causes are that a server is down for maintenance or overloaded. During ma
 In overload cases, some server-side applications will reject requests with a 503 status when resource thresholds like memory, CPU, or connection pool limits are met.
 
 - All retries to upstream servers are returned with 429 error
+- The pod already serves `proxy.maxInFlightRequests` requests; the response carries `Retry-After: 1`
 - The application controller is not available
 - Code interpreter is not available
 

@@ -484,7 +484,8 @@ public class AiDial {
                     TracingSettings.from(settings("tracing")), blockingCallTracer,
                     adminSystemExportService, adminSystemExportSettings, orgUnitService,
                     adminSystemImportService, adminSystemImportSettings, proxyClient,
-                    new DefaultBudgetService(resourceService));
+                    new DefaultBudgetService(resourceService),
+                    settings("proxy").getInteger("maxInFlightRequests", 0));
 
             HttpServerOptions serverOptions = new HttpServerOptions(serverSettings);
             // each instance listens on the same port from its own event loop; Vert.x hands new connections to them in turn

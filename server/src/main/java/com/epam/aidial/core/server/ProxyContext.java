@@ -136,6 +136,8 @@ public class ProxyContext {
     private String userDisplayName;
     private CacheBreakpointContext cacheBreakpointContext;
     private ServerWebSocket serverWebSocket;
+    // gives back the request's in-flight slot (see Proxy.admit); a no-op when the request is not counted
+    private Runnable releaseInFlightSlot = () -> { };
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
     // set once the job record of a streamed background request is being saved: from then on its poller writes the terminal row
