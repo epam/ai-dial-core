@@ -531,7 +531,6 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
         @Override
         protected JsonObject additionalSettingsOverrides() {
             return new JsonObject()
-                    .put("applications", new JsonObject().put("allowUserAuthoredDependencies", true))
                     .put("access", new JsonObject()
                             .put("admin", new JsonObject().put("rules", new JsonArray()
                                     .add(new JsonObject().put("source", "roles").put("function", "EQUAL").put("targets", new JsonArray().add("admin")))))
@@ -591,11 +590,6 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
 
     /** A user's application is approved when it is published; in the user's bucket it is out of an administrator's reach. */
     public static class UserAuthoredApplications extends ResourceBaseTest {
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject().put("applications", new JsonObject().put("allowUserAuthoredDependencies", true));
-        }
 
         @Test
         void testPublishedUserApplicationIsApprovedAndResolves() {

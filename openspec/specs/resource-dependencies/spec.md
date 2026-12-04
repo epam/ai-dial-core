@@ -100,50 +100,6 @@ element that is not a valid encoded resource name.
 - **WHEN** an admin validates a manifest whose application has an entry targeting `users/bob/files/f/`
 - **THEN** `POST /v1/admin/validate` reports it `FAILED`
 
-### Requirement: Who may declare resource dependencies
-While the static setting `applications.allowUserAuthoredDependencies` is `false`, a write of an application by a caller
-without explicit admin access that submits a `resource_dependencies` section **different from the stored one** SHALL be
-answered `403` after the shape rules are checked (a malformed section is `400`). An empty section equals an absent one.
-An admin's write is not gated. With the setting `true` (the default), a user's section SHALL pass the same shape rules
-as an admin's.
-
-#### Scenario: User creates an application with an empty section
-- **WHEN** a user sends `PUT /v1/applications/<own bucket>/app` with `"resource_dependencies": []`, the setting off
-- **THEN** Core answers `200`
-
-#### Scenario: User declares with the setting left at its default
-- **WHEN** the setting is not configured and a user sends `PUT /v1/applications/<own bucket>/app` with a valid section
-  declaring `skills/{current-user}/`
-- **THEN** Core answers `200`
-
-### Requirement: An omitted or unchanged section is inherited
-With the setting off, a non-admin write that omits `resource_dependencies` SHALL keep the stored list, and a write that
-submits the same list as stored SHALL be accepted.
-
-#### Scenario: Editor leaves the list out
-- **WHEN** an org-unit editor PUTs an approved application without `resource_dependencies`, the setting off
-- **THEN** Core answers `200`, and the stored list and the approval are kept
-
-#### Scenario: User with the setting off — valid section
-- **WHEN** a user sends `PUT /v1/applications/<own bucket>/app` with a valid section and no stored list, the setting off
-- **THEN** Core answers `403`
-
-#### Scenario: User with the setting off — malformed section
-- **WHEN** a user sends `PUT /v1/applications/<own bucket>/app` with a malformed section
-- **THEN** Core answers `400`
-
-#### Scenario: Admin in their own bucket
-- **WHEN** an admin writes an application with a valid section to the admin's own bucket, the setting off
-- **THEN** Core answers `200`
-
-#### Scenario: User with the setting on
-- **WHEN** `applications.allowUserAuthoredDependencies` is `true` and a user writes a valid section to the own bucket
-- **THEN** Core answers `200`, and a section declaring `{current-user}/` is answered `400`
-
-#### Scenario: No admin rules
-- **WHEN** no admin rules are configured and a user writes a valid section, the setting off
-- **THEN** Core answers `403`
-
 ### Requirement: Admin consent is for administrators
 An approval is the admin consent of an application's list. `GET`, `POST` and `DELETE /v1/admin-consent/{deployment_id}`
 SHALL be answered `403` for a caller without explicit admin access, a per-request key included, before the id is
@@ -1241,3 +1197,21 @@ declared entry and for a consented star, with `url`, `access` (declared; for an 
 - **WHEN** a user consented to the star of an application without `resource_dependencies` and reads
   `GET /v1/consent/<id>`
 - **THEN** the document has no `resources` and `resourceConsentStatus.entries` holds only the star, consented and covered
+
+### Requirement: Inheritance of the section
+A non-admin write that omits `resource_dependencies` SHALL keep the stored list. A user's write that changes the list
+SHALL pass the same shape rules as an admin's; the removed setting `applications.allowUserAuthoredDependencies` SHALL be
+ignored where it is still configured.
+
+#### Scenario: Editor leaves the list out
+- **WHEN** an org-unit editor PUTs an approved application without `resource_dependencies`
+- **THEN** Core answers `200`, and the stored list and the approval are kept
+
+#### Scenario: Editor changes the approved list
+- **WHEN** an org-unit editor PUTs an approved application with another list
+- **THEN** Core answers `200` and the approval is withdrawn
+
+#### Scenario: Removed setting ignored
+- **WHEN** `applications.allowUserAuthoredDependencies` is configured `false` and a user sends
+  `PUT /v1/applications/<own bucket>/app` with a valid section and no stored list
+- **THEN** Core answers `200`
