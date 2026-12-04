@@ -472,8 +472,14 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   token. Each is either a flat rate string (same convention as `prompt`/`completion`) or a
   decision-tree object that picks a rate based on the call's own usage data — the field is
   either a standard name (`cachedReadTokens`, `cachedWriteTokens`, `promptTokens`, `serviceTier`,
-  `ttl`) or a `$`-prefixed JSON Path expression. Left unset, cache tokens are billed at the
-  `prompt` rate, exactly as if caching weren't split out at all.
+  `ttl`) or a `$`-prefixed JSON Path expression. `ttl` is defined only in `cacheWrite`, where it is
+  evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
+  `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
+  own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
+  billed as if `ttl` were unresolved. In `prompt`, `completion` and `cacheRead`, `ttl` is never
+  resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.
+  Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
+  all.
 
 **Example**
 
