@@ -94,6 +94,6 @@ Rollback: deploy the previous Core.
 - `AnalyticsLogContext.java:assembleStreamingChatCompletionsResponse` - how a stream is split into `data:` chunks; reuse
   its delimiter for the MCP event stream.
 - `McpProxyController.java:handleRequestBody` - reads `method` and, in `keepMcpCall`, keeps it and `params.name` on
-  the context (`ProxyContext.mcpMethod`, `mcpTool`) (D3). `McpProxyController.java:handleResponse` (both overloads) - where the answer is set on the context.
+  the context (`ProxyContext.mcpCall`, a `McpCall` record) (D3). `McpProxyController.java:handleResponse` (both overloads) - where the answer is set on the context.
 - `GfLogStore.java:isSecured` - what makes a row secured.
 - Tests to extend: `GfLogStoreTest.java`, `SecuredSubjectAnalyticsLogApiTest.java`, `ToolTraceTest.java`.

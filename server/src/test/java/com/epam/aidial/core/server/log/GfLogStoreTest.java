@@ -1492,8 +1492,7 @@ public class GfLogStoreTest {
     private static AnalyticsLogContext.AnalyticsLogContextBuilder mcpRow(String answer) {
         return row("t", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"q\":\"x\"}}}")
                 .requestUri("/v1/toolset/t/mcp")
-                .mcpMethod("tools/call")
-                .mcpTool("search")
+                .mcpCall(new McpCall("tools/call", "search"))
                 .responseBody(Buffer.buffer(answer));
     }
 

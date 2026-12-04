@@ -80,7 +80,7 @@ class ToolTraceTest {
     @Test
     void testToolNameIsCut() {
         String name = "t".repeat(300);
-        assertEquals(256, ToolTrace.mcp(mcp(RESULT).mcpTool(name).build()).tool().length());
+        assertEquals(256, ToolTrace.mcp(mcp(RESULT).mcpCall(new McpCall("tools/call", name)).build()).tool().length());
     }
 
     @Test
@@ -101,7 +101,7 @@ class ToolTraceTest {
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder mcp(String answer) {
-        return row().requestUri("/v1/toolset/t/mcp").mcpMethod("tools/call").mcpTool("search").responseBody(Buffer.buffer(answer));
+        return row().requestUri("/v1/toolset/t/mcp").mcpCall(new McpCall("tools/call", "search")).responseBody(Buffer.buffer(answer));
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder row() {

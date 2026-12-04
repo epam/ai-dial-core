@@ -38,10 +38,11 @@ public final class ToolTrace {
         if (row.getTracedMcp() != null) {
             return row.getTracedMcp();
         }
-        if (row.getMcpMethod() == null) {
+        McpCall call = row.getMcpCall();
+        if (call == null) {
             return null;
         }
-        Mcp mcp = new Mcp(cut(row.getMcpMethod()), row.getMcpTool() == null ? null : cut(row.getMcpTool()), null, null);
+        Mcp mcp = new Mcp(cut(call.method()), call.tool() == null ? null : cut(call.tool()), null, null);
         JsonNode answer = is2xx(row) ? findJsonRpcAnswer(row.getResponseBody()) : null;
         return answer == null ? mcp : withOutcome(mcp, answer);
     }
@@ -51,7 +52,7 @@ public final class ToolTrace {
      * pass is an MCP pass.
      */
     static boolean isTraced(AnalyticsLogContext row) {
-        return !row.isBodiesOmitted() && row.getMcpMethod() != null;
+        return !row.isBodiesOmitted() && row.getMcpCall() != null;
     }
 
     /**

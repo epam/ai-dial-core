@@ -94,8 +94,7 @@ public class AnalyticsLogContext {
     private final String routeType;
 
     // the JSON-RPC method and the tools/call tool name of an MCP pass, for the row's mcp field (see ToolTrace)
-    private final String mcpMethod;
-    private final String mcpTool;
+    private final McpCall mcpCall;
 
     private final int responseStatusCode;
     private final Buffer responseBody;
@@ -165,8 +164,7 @@ public class AnalyticsLogContext {
                 .upstreamId(resolveUpstreamId(context))
                 .routeName(route == null ? null : route.getName())
                 .routeType(routeType == null ? null : routeType.getValue())
-                .mcpMethod(context.getMcpMethod())
-                .mcpTool(context.getMcpTool())
+                .mcpCall(context.getMcpCall())
                 .responseStatusCode(context.getResponse().getStatusCode())
                 .responseBody(responseBody)
                 .assembledStreamingResponse(assembledStreamingResponse)

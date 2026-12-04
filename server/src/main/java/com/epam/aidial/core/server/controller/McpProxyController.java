@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.mcp.McpClientUtils;
 import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
 import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
@@ -216,11 +217,9 @@ public class McpProxyController implements Controller {
         if (method == null || !method.isTextual()) {
             return;
         }
-        context.setMcpMethod(method.textValue());
         JsonNode tool = tree.path("params").get("name");
-        if ("tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual()) {
-            context.setMcpTool(tool.textValue());
-        }
+        boolean toolCall = "tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual();
+        context.setMcpCall(new McpCall(method.textValue(), toolCall ? tool.textValue() : null));
     }
 
     protected List<BaseRequestFunction<ObjectNode>> getRequestEnhancementFunctions() {
