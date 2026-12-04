@@ -30,7 +30,6 @@ import static com.epam.aidial.core.storage.http.HttpStatus.FORBIDDEN;
 /**
  * Write-time shape rules for the {@code resourceDependencies} section.
  * Declaring needs no permission on the target; the user's reach is checked per request.
- * The user-authored ceiling is enforced in {@link ApplicationService#inheritOrGuardDependencies}.
  */
 public class ResourceDependencyValidator {
 
