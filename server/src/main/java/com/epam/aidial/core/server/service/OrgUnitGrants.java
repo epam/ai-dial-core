@@ -18,7 +18,8 @@ import java.util.Set;
  * unit's folder with only its child units in it. A caller also lists the folder of each unit above one where they hold a
  * role, with only the child units on the way there. A resource belongs to the nearest unit above it, so a child unit's
  * content needs roles at the child unit. Inside a unit roles are all there is: the read rules decide only what lies
- * under no unit. An application reads through its user's roles and gets nothing else.
+ * under no unit. An application reads through its user's roles and gets nothing else; what its user reaches through
+ * them, writes included, decides which resource-dependency entries its key is granted.
  */
 @RequiredArgsConstructor
 public class OrgUnitGrants {
@@ -47,11 +48,22 @@ public class OrgUnitGrants {
     }
 
     /**
+     * As {@link #access}, with writes also for an application acting for its user.
+     */
+    public Map<ResourceDescriptor, Set<ResourceAccessType>> initiatorAccess(ProxyContext context, Set<ResourceDescriptor> resources) {
+        return access(context, resources, false);
+    }
+
+    /**
      * The access per resource. Reads the unit tree at most once and each unit's policy at most once, every unit's
      * policy only for a unit folder the caller's roles there don't open, and nothing at all when no resource is
      * shared-space content.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> access(ProxyContext context, Set<ResourceDescriptor> resources) {
+        return access(context, resources, !OrgUnitSubjects.isRoleHolder(context));
+    }
+
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> access(ProxyContext context, Set<ResourceDescriptor> resources, boolean readOnly) {
         List<ResourceDescriptor> candidates = candidates(context, resources);
         if (candidates.isEmpty()) {
             return Map.of();
@@ -59,7 +71,6 @@ public class OrgUnitGrants {
 
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
         CallerUnitRoles caller = orgUnits.callerRoles(context, units);
-        boolean readOnly = !OrgUnitSubjects.isRoleHolder(context);
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         for (ResourceDescriptor resource : candidates) {
             String key = OrgUnitService.ownerOf(units, resource);
@@ -86,18 +97,33 @@ public class OrgUnitGrants {
      * when no unit owns anything there, which leaves the folder to the rules.
      */
     public boolean readsEveryUnitUnder(ProxyContext context, ResourceDescriptor folder) {
+        return accessInEveryUnitUnder(context, folder).contains(ResourceAccessType.READ);
+    }
+
+    /**
+     * What roles grant on the folder's content in every unit it spans, as a grant on the folder reaches them all. Every
+     * right when no unit owns anything there, which leaves the folder to the rules.
+     */
+    public Set<ResourceAccessType> accessInEveryUnitUnder(ProxyContext context, ResourceDescriptor folder) {
         if (!isEnabled() || !folder.isPublic()) {
-            return true;
+            return ResourceAccessType.ALL;
         }
 
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
         List<String> spanned = spanned(units, folder);
         if (spanned.isEmpty()) {
-            return true;
+            return ResourceAccessType.ALL;
         }
 
         CallerUnitRoles caller = orgUnits.callerRoles(context, units);
-        return spanned.stream().allMatch(key -> granted(caller, key, folder).contains(ResourceAccessType.READ));
+        Set<ResourceAccessType> access = new HashSet<>(ResourceAccessType.ALL);
+        for (String key : spanned) {
+            access.retainAll(granted(caller, key, folder));
+            if (access.isEmpty()) {
+                break;
+            }
+        }
+        return Set.copyOf(access);
     }
 
     /**

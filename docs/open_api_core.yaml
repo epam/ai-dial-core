@@ -222,7 +222,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "402":
-          description: "With enforced budgets, no budget for the model, to the client's own request, directly or through an alias: `billing_error` with a message naming the model and the cost object, `x-should-retry: false` and no `retry-after`"
+          description: "With enforced budgets, no budget for the model, to the client's own request, directly or through an alias: `billing_error` with a message naming the model and the cost object, `x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers"
           content:
             application/json:
               schema:
@@ -8240,6 +8240,85 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /v1/metadata/projects/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/metadata/projects/{bucket}/{path}/files/{filePath}"
+      operationId: getProjectFileMetadataV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path or folder ending in /
+        required: true
+        schema:
+          type: string
+      - name: token
+        in: query
+        description: Continuation token from the previous folder listing
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: "Page size, default 100, range 0..1000"
+        required: false
+        schema:
+          type: integer
+      - name: recursive
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: permissions
+        in: query
+        description: Include owning-resource permissions on every node
+        required: false
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "File metadata with file ETag and owning resource reference, or a folder listing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/metadata/prompts/{bucket}/{path}:
     get:
       tags:
@@ -8684,6 +8763,85 @@ paths:
               required: false
               schema:
                 type: string
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+  /v1/metadata/skills/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/metadata/skills/{bucket}/{path}/files/{filePath}"
+      operationId: getSkillFileMetadataV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path or folder ending in /
+        required: true
+        schema:
+          type: string
+      - name: token
+        in: query
+        description: Continuation token from the previous folder listing
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: "Page size, default 100, range 0..1000"
+        required: false
+        schema:
+          type: integer
+      - name: recursive
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: permissions
+        in: query
+        description: Include owning-resource permissions on every node
+        required: false
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "File metadata with file ETag and owning resource reference, or a folder listing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
         "500":
           description: The server had an error while processing your request.
           content:
@@ -11177,6 +11335,8 @@ paths:
       - Prompts
       - Applications
       - Toolsets
+      - Skills
+      - Projects
       summary: /v1/ops/resource/copy
       description: |
         Copies the source resource to the destination.
@@ -11222,6 +11382,8 @@ paths:
                 $ref: "#/components/schemas/ErrorData"
         "409":
           description: The copy would put a skill or project on an org unit's folder
+        "413":
+          description: A complex file operation exceeds a configured file or total byte limit
         "500":
           description: The server had an error while processing your request.
           content:
@@ -11240,6 +11402,8 @@ paths:
       - Prompts
       - Applications
       - Toolsets
+      - Skills
+      - Projects
       summary: /v1/ops/resource/move
       operationId: moveResource
       requestBody:
@@ -11283,6 +11447,8 @@ paths:
                 $ref: "#/components/schemas/ErrorData"
         "409":
           description: "A move inside the shared space would change which org unit owns the resource (into, out of or between units), or put a skill or project on an org unit's folder"
+        "413":
+          description: A complex file operation exceeds a configured file or total byte limit
         "500":
           description: The server had an error while processing your request.
           content:
@@ -13197,6 +13363,269 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/projects/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: downloadProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag cache condition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag
+              required: false
+              schema:
+                type: string
+            Content-Type:
+              description: Stored file MIME type
+              required: false
+              schema:
+                type: string
+            Content-Length:
+              description: File size
+              required: false
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not Modified
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    put:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: uploadProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Existing owning resource path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: "File ETag precondition, not the resource ETag"
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: Use * to create only an absent file
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              required:
+              - file
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Written file ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Committed owning resource ETag
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Create the owning resource with its whole-resource v2 PUT API first
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "413":
+          description: Payload Too Large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    delete:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: deleteProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Empty success response
+          headers:
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag after deletion
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/prompts/{bucket}/{prompt_path}:
     get:
       tags:
@@ -14685,6 +15114,269 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/skills/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: downloadSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag cache condition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag
+              required: false
+              schema:
+                type: string
+            Content-Type:
+              description: Stored file MIME type
+              required: false
+              schema:
+                type: string
+            Content-Length:
+              description: File size
+              required: false
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not Modified
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    put:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: uploadSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Existing owning resource path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: "File ETag precondition, not the resource ETag"
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: Use * to create only an absent file
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              required:
+              - file
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Written file ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Committed owning resource ETag
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Create the owning resource with its whole-resource v2 PUT API first
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "413":
+          description: Payload Too Large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    delete:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: deleteSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Empty success response; entrypoint deletion remains subject to resource validation
+          headers:
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag after deletion
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/toolset/{toolset_name}/allowed-tools:
     get:
       tags:
@@ -15725,6 +16417,31 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/user/budgets:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets
+      operationId: getUserBudgets
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBudgets"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/user/budgets/default:
     get:
       tags:
@@ -18032,6 +18749,8 @@ components:
           type: array
           items:
             type: string
+        analyticsSecured:
+          type: boolean
     AliasPresentation:
       type: string
       enum:
@@ -18055,6 +18774,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/McpTool"
+    AnalyticsConfig:
+      type: object
+      properties:
+        securedSubject:
+          type: array
+          items:
+            $ref: "#/components/schemas/Rule"
     AnthropicErrorData:
       type: object
       properties:
@@ -18235,6 +18961,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceDependency"
+        analyticsSecured:
+          type: boolean
     ApplicationData:
       type: object
       properties:
@@ -18423,6 +19151,10 @@ components:
             type: string
         slice:
           type: string
+        packages:
+          type: array
+          items:
+            type: string
     CacheBreakpoint:
       type: object
       properties:
@@ -18447,6 +19179,10 @@ components:
           type: array
           items:
             type: string
+        moderation:
+          type: boolean
+        transcription:
+          type: boolean
     CatalogSchema:
       required:
       - $id
@@ -19444,10 +20180,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -19519,6 +20257,8 @@ components:
           $ref: "#/components/schemas/MapStringAlias"
         routers:
           $ref: "#/components/schemas/MapStringRouter"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     ConfigFileMigrateRequest:
       type: object
       properties:
@@ -20237,10 +20977,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -20257,6 +20999,15 @@ components:
             $ref: "#/components/schemas/ShareMetadata"
         updatedAt:
           type: integer
+        url:
+          type: string
+        resource:
+          $ref: "#/components/schemas/FileMetadataResourceReference"
+    FileMetadataResourceReference:
+      type: object
+      properties:
+        etag:
+          type: string
         url:
           type: string
     FunctionMapping:
@@ -20316,6 +21067,8 @@ components:
           $ref: "#/components/schemas/RateLimitSchedule"
         spendingLimits:
           $ref: "#/components/schemas/SpendingLimits"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     GrantAdminConsentRequest:
       type: object
       properties:
@@ -20405,6 +21158,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     InterfaceConfigData:
       type: object
       properties:
@@ -20511,6 +21266,18 @@ components:
             type: string
         secured:
           type: boolean
+        budget:
+          $ref: "#/components/schemas/KeyBudget"
+        id:
+          type: string
+          writeOnly: true
+    KeyBudget:
+      type: object
+      properties:
+        costObject:
+          type: string
+        policy:
+          type: string
     Limit:
       type: object
       properties:
@@ -20887,6 +21654,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ModelData:
       type: object
       properties:
@@ -20977,6 +21746,8 @@ components:
       - CHAT
       - COMPLETION
       - EMBEDDING
+      - MODERATION
+      - TRANSCRIPTION
     MoveResourcesRequest:
       type: object
       properties:
@@ -21248,10 +22019,15 @@ components:
             $ref: "#/components/schemas/PolicySubjectRule"
         ticket:
           type: string
+        attachedTo:
+          type: string
+        displayName:
+          type: string
     PolicyKind:
       type: string
       enum:
       - budget
+      - cap
     PolicyObjectSet:
       type: object
       oneOf:
@@ -21341,9 +22117,13 @@ components:
       type: object
       properties:
         ifFalse:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         ifTrue:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         rate:
           type: string
         test:
@@ -21594,6 +22374,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -21631,17 +22413,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MetadataBase"
+          nullable: true
         name:
           type: string
+          nullable: true
         nextToken:
           type: string
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - FOLDER
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21671,13 +22455,14 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
-          $ref: "#/components/schemas/NodeType"
           type: string
           enum:
           - ITEM
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -22057,6 +22842,12 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
+        analyticsSecured:
+          type: boolean
     RouterData:
       type: object
       properties:
@@ -22511,6 +23302,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ToolSetData:
       type: object
       properties:
@@ -22733,6 +23526,85 @@ components:
         secretExtraData:
           type: string
           writeOnly: true
+    UserBudgets:
+      type: object
+      properties:
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
+        budgets:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsBudget"
+        defaultBudget:
+          type: string
+    UserBudgetsBudget:
+      type: object
+      properties:
+        budget:
+          type: string
+        caps:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsCap"
+        costObject:
+          type: string
+        default:
+          type: boolean
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsCap:
+      type: object
+      properties:
+        attached:
+          type: boolean
+        cap:
+          type: string
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsSlice:
+      type: object
+      properties:
+        slice:
+          type: string
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsWindows:
+      type: object
+      properties:
+        day:
+          $ref: "#/components/schemas/CostItemLimitStats"
+        month:
+          $ref: "#/components/schemas/CostItemLimitStats"
     UserInfoResponse:
       type: object
       properties:

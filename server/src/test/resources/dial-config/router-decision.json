@@ -45,9 +45,53 @@
       "mode": "decision",
       "userRoles": [],
       "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "anthropicMessages": {}}
+    },
+    "r-grant": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}, "openaiEmbeddings": {}, "openaiResponses": {}, "anthropicMessages": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l2", "target": {"url": "models/platform/hidden-b"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l3", "target": {"url": "models/platform/hidden-embed"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l4", "target": {"url": "models/platform/hidden-translated"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l5", "target": {"url": "models/platform/hidden-int"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l6", "target": {"url": "aliases/platform/hidden-alias"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l7", "target": {"url": "aliases/platform/open-as-target"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l8", "target": {"url": "aliases/public/hidden-v1"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l9", "target": {"url": "applications/platform/relay-app"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l10", "target": {"url": "routers/platform/r-hidden"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "r-hidden": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "anthropicMessages": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l2", "target": {"url": "models/platform/hidden-b"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l3", "target": {"url": "models/platform/closed-model"}, "delegate": true, "access": ["read"]},
+        {"kind": "dial.resourceLink", "linkId": "l4", "target": {"url": "aliases/platform/hidden-alias"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "r-default": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": ["default-user"],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "anthropicMessages": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+      ]
     }
   },
   "models": {
+    "secured-gpt": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}},
+      "analyticsSecured": true
+    },
     "gpt-4": {
       "type": "chat",
       "baseUrl": "http://localhost:4848",
@@ -115,16 +159,62 @@
       "baseUrl": "http://localhost:4848",
       "userRoles": ["nobody"],
       "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}
+    },
+    "hidden-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "anthropicMessages": {}}
+    },
+    "hidden-b": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "hidden-embed": {
+      "type": "embedding",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interfaces": {"openaiEmbeddings": {}}
+    },
+    "closed-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "features": {"accessibleByPerRequestKey": false},
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "hidden-translated": {
+      "type": "chat",
+      "userRoles": [],
+      "interfaces": {
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"},
+        "anthropicMessages": {
+          "mode": "translator",
+          "translator": {"out": "openaiChatCompletions", "baseUrl": "http://localhost:4848/translator"}
+        }
+      }
+    },
+    "hidden-int": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interceptors": ["i2"],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
     }
   },
   "interceptors": {
     "i2": {
-      "endpoint": "http://localhost:4848/openai/deployments/i2/chat/completions"
+      "endpoint": "http://localhost:4848/openai/deployments/i2/chat/completions",
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/i2"}}
     }
   },
   "applications": {
     "app": {
       "endpoint": "http://localhost:4848/openai/deployments/app/chat/completions"
+    },
+    "relay-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/relay-app/chat/completions"
     }
   },
   "roles": {
@@ -133,7 +223,16 @@
         "gpt-4": {"requestHour": 1}
       }
     },
-    "plain": {}
+    "plain": {},
+    "default-user": {},
+    "limited-user": {
+      "limits": {
+        "hidden-model": {"day": "1"}
+      }
+    }
+  },
+  "analytics": {
+    "securedSubject": [{"source": "roles", "function": "EQUAL", "targets": ["legal"]}]
   },
   "aliases": {
     "alias-m1": {
@@ -159,11 +258,41 @@
       "presentAs": "model",
       "userRoles": ["analysts"],
       "target": {"path": "routers/r3"}
+    },
+    "front": {
+      "presentAs": "model",
+      "userRoles": ["default-user"],
+      "target": {"path": "routers/r-hidden"}
+    },
+    "front-both": {
+      "presentAs": "model",
+      "userRoles": ["default-user", "limited-user"],
+      "target": {"path": "routers/r-hidden"}
+    },
+    "plain-front": {
+      "presentAs": "model",
+      "target": {"path": "routers/r-grant"}
+    },
+    "hidden-alias": {
+      "presentAs": "model",
+      "userRoles": [],
+      "target": {"path": "models/hidden-model"}
+    },
+    "open-as-target": {
+      "presentAs": "model",
+      "target": {"path": "models/hidden-model"}
+    },
+    "relay-alias": {
+      "userRoles": ["default-user"],
+      "target": {"path": "applications/relay-app"}
     }
   },
   "keys": {
     "proxyKey1": {"project": "p1", "role": "analysts"},
     "securedKey1": {"project": "p1", "role": "analysts", "secured": true},
-    "plainKey1": {"project": "p1", "role": "plain"}
+    "plainKey1": {"project": "p1", "role": "plain"},
+    "default-key": {"project": "p-default", "role": "default-user"},
+    "limited-key": {"project": "p-limited", "role": "limited-user"},
+    "mixed-key": {"project": "p-mixed", "roles": ["default-user", "limited-user"]}
   }
 }

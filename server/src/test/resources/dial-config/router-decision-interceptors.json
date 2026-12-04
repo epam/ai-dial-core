@@ -17,6 +17,14 @@
       "mode": "decision",
       "userRoles": [],
       "interfaces": {"openaiChatCompletions": {}}
+    },
+    "r-grant": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+      ]
     }
   },
   "models": {
@@ -24,6 +32,17 @@
       "type": "chat",
       "baseUrl": "http://localhost:4848",
       "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+    },
+    "hidden-model": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "userRoles": [],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+    },
+    "guard": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}}
     }
   },
   "aliases": {

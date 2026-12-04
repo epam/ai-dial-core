@@ -1257,26 +1257,35 @@ public class ResourceService implements AutoCloseable {
         Pair<String, String> sortedPair = toOrderedPair(fromRedisKey, toRedisKey);
         try (LockService.Lock ignored1 = lockService.lock(sortedPair.getLeft());
              LockService.Lock ignored2 = lockService.lock(sortedPair.getRight())) {
-            ResourceItemMetadata fromMetadata = getResourceMetadata(from);
-            if (fromMetadata == null) {
-                return false;
-            }
+            return copyResourceLocked(from, to, userMetadata, overwrite);
+        }
+    }
 
-            ResourceItemMetadata toMetadata = getResourceMetadata(to);
-            if (toMetadata == null || overwrite) {
-                flushToBlobStore(fromRedisKey);
-                flushToBlobStore(toRedisKey);
-                blobStore.copy(blobKey(from), blobKey(to), toUserMetaData(userMetadata));
+    /** Same as {@link #copyResource(ResourceDescriptor, ResourceDescriptor, UserMetadata, boolean)} for a caller that holds both record locks. */
+    public boolean copyResourceLocked(ResourceDescriptor from, ResourceDescriptor to, UserMetadata userMetadata, boolean overwrite) {
+        if (from.equals(to)) {
+            return overwrite;
+        }
 
-                ResourceEvent.Action action = toMetadata == null
-                        ? ResourceEvent.Action.CREATE
-                        : ResourceEvent.Action.UPDATE;
-                publishEvent(to, action, time(), fromMetadata.getEtag());
-                return true;
-            }
-
+        ResourceItemMetadata fromMetadata = getResourceMetadata(from);
+        if (fromMetadata == null) {
             return false;
         }
+
+        ResourceItemMetadata toMetadata = getResourceMetadata(to);
+        if (toMetadata == null || overwrite) {
+            flushToBlobStore(redisKey(from));
+            flushToBlobStore(redisKey(to));
+            blobStore.copy(blobKey(from), blobKey(to), toUserMetaData(userMetadata));
+
+            ResourceEvent.Action action = toMetadata == null
+                    ? ResourceEvent.Action.CREATE
+                    : ResourceEvent.Action.UPDATE;
+            publishEvent(to, action, time(), fromMetadata.getEtag());
+            return true;
+        }
+
+        return false;
     }
 
     @Nullable

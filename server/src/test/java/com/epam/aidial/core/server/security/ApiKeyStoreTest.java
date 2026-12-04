@@ -42,6 +42,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -287,6 +288,7 @@ public class ApiKeyStoreTest {
         CyclicBarrier start = new CyclicBarrier(2);
         CountDownLatch writerDone = new CountDownLatch(1);
         AtomicReference<Throwable> failure = new AtomicReference<>();
+        AtomicInteger written = new AtomicInteger();
 
         // Rebuild-style thread: rebuilds the key map from the (live) blob store and atomically swaps
         // the reference, exactly as a full merged-config rebuild does via addProjectKeys. Production's
@@ -296,10 +298,20 @@ public class ApiKeyStoreTest {
         // locked addProjectKeys call — so a point-write that committed its blob before acquiring the lock
         // is visible to the scan, and one that blocks on the lock applies to the post-swap map. Passing
         // the live map (not a pre-call snapshot) is what keeps the scan inside the lock.
+        // The mutation lock is not fair, so a rebuilder relocking in a tight loop can starve the writer;
+        // it rebuilds again only once the writer has committed another key, which still races each
+        // rebuild against the next write.
         Thread rebuilder = new Thread(() -> {
             try {
                 start.await();
+                int seen = -1;
                 while (writerDone.getCount() > 0) {
+                    int now = written.get();
+                    if (now == seen) {
+                        Thread.onSpinWait();
+                        continue;
+                    }
+                    seen = now;
                     store.addProjectKeys(blobStore, Map.of());
                 }
             } catch (Throwable t) {
@@ -323,6 +335,7 @@ public class ApiKeyStoreTest {
                     ApiKeyData data = new ApiKeyData();
                     data.setOriginalKey(key);
                     store.addOrUpdateKey(secret, data);
+                    written.incrementAndGet();
                 }
             } catch (Throwable t) {
                 failure.set(t);
@@ -333,7 +346,6 @@ public class ApiKeyStoreTest {
 
         rebuilder.start();
         writer.start();
-        // the rebuilder holds the lock most of the time, so on a slow runner the writes take seconds;
         // checking while the writer still runs would report its pending keys as lost
         writer.join(60_000);
         writerDone.countDown();

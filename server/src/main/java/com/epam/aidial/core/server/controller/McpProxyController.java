@@ -40,6 +40,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientRequest;
@@ -122,7 +123,8 @@ public class McpProxyController implements Controller {
                 throw new HttpException(HttpStatus.FORBIDDEN, "Only admin is allowed to view all tools");
             }
             BudgetHeaders.verifyRootCall(context);
-            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId);
+            // a delegated link does not cover the MCP endpoint: it keeps checking the caller's own rights
+            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId, false);
             consentService.verifyUserConsent(context, deployment);
             validateDeployment(deployment);
             return deployment;
@@ -361,8 +363,9 @@ public class McpProxyController implements Controller {
         Buffer proxyResponseBody = responseStream.getContent();
         context.setResponseBody(proxyResponseBody);
         context.setResponseBodyTimestamp(System.currentTimeMillis());
-        finalizeRequest();
-        logStore.save(AnalyticsLogContext.from(context, null));
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        saveRow().onComplete(rowSaved);
     }
 
     private void handleResponse(int responseStatus, Buffer proxyResponseBody, List<String> contentEncodings) {
@@ -395,8 +398,10 @@ public class McpProxyController implements Controller {
         future.onSuccess(result -> {
             context.setResponseBody(result);
             context.setResponseBodyTimestamp(System.currentTimeMillis());
-            respond(responseStatus, result);
-            logStore.save(AnalyticsLogContext.from(context, null));
+            Promise<Void> rowSaved = Promise.promise();
+            finalizeRequest(rowSaved.future());
+            context.respond(responseStatus, result);
+            saveRow().onComplete(rowSaved);
         }).onFailure(error -> {
             log.error("Failed to handle MCP response body", error);
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to handle MCP response body");
@@ -446,6 +451,9 @@ public class McpProxyController implements Controller {
     }
 
     private Future<?> handleRateLimitSuccess(Deployment deployment) {
+        // the span starts before the pass sets its deployment, so it credits no aggregated cost; a secured toolset still
+        // marks it and its ancestors
+        context.markAnalyticsSecured(deployment);
         return tokenStatsTracker.startSpan(context).map(ignore -> {
             UpstreamRoute upstreamRoute = upstreamRouteProvider.get(deployment, null, this::getUpstreamEndpoint);
             if (!canRetry(upstreamRoute)) {
@@ -552,26 +560,48 @@ public class McpProxyController implements Controller {
         finalizeRequest();
     }
 
-    // relays the origin's answer, whatever its status, and its callers save the row after it: no row is written here
-    private void respond(int status, Buffer result) {
-        finalizeRequest();
-        context.respond(status, result);
+    /**
+     * Saves the row of the origin's answer once it has read whether a secured pass is below this one: the toolset's
+     * server may have called a deployment with the per-request key.
+     */
+    private Future<Void> saveRow() {
+        return tokenStatsTracker.readSecuredBelow(context).map(ignore -> {
+            logStore.save(AnalyticsLogContext.from(context, null));
+            return null;
+        });
     }
 
     private void respond(HttpStatus status, String result) {
-        finalizeRequest();
-        context.respond(status, result);
-        logStore.saveErrorResponse(context);
+        respondWithErrorRow(() -> context.respond(status, result));
     }
 
     private void respond(HttpException exception) {
-        finalizeRequest();
-        context.respond(exception);
-        logStore.saveErrorResponse(context);
+        respondWithErrorRow(() -> context.respond(exception));
+    }
+
+    // the span ends after the error row has read the trace's record, which the root's endSpan deletes
+    private void respondWithErrorRow(Runnable respond) {
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        respond.run();
+        Future<Void> read = logStore.isErrorRowsEnabled() && logStore.isErrorResponseWithBodies(context)
+                ? tokenStatsTracker.readSecuredBelow(context) : Future.succeededFuture();
+        read.<Void>map(ignore -> {
+            logStore.saveErrorResponse(context);
+            return null;
+        }).onComplete(rowSaved);
     }
 
     protected void finalizeRequest() {
-        tokenStatsTracker.endSpan(context).onFailure(error -> log.error("Error occurred at completing span", error));
+        finalizeRequest(Future.succeededFuture());
+    }
+
+    /**
+     * @param rowSaved completes when the pass's row is saved: the root's endSpan deletes the record it reads
+     */
+    private void finalizeRequest(Future<Void> rowSaved) {
+        rowSaved.onComplete(ignore -> tokenStatsTracker.endSpan(context)
+                .onFailure(error -> log.error("Error occurred at completing span", error)));
         ApiKeyData proxyApiKeyData = context.getProxyApiKeyData();
         if (proxyApiKeyData != null) {
             apiKeyStore.invalidatePerRequestApiKey(proxyApiKeyData)

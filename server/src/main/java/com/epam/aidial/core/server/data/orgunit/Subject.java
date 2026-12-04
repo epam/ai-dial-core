@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.data.orgunit;
 
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.config.Rule;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;

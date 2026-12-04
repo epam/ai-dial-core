@@ -1,10 +1,13 @@
 package com.epam.aidial.core.server.limiter.budget;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
+import com.epam.aidial.core.config.policy.PolicyKind;
 import com.epam.aidial.core.server.FileUtil;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.service.policy.PolicyRecordCodec;
@@ -41,6 +44,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 
@@ -216,6 +220,53 @@ class BudgetCounterSweepServiceTest {
     }
 
     @Test
+    void testClosedRowOfBoundKeyIsKept() {
+        charge("key:imf-app", "key:imf-app");
+        resourceService.putResource(ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, "imf-app"), """
+                {"key": "secret", "project": "P", "role": "r", "budget": {"policy": "p", "costObject": "%s"}}
+                """.formatted(COST_OBJECT), EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testClosedRowOfDeletedOrReboundKeyIsDeleted() {
+        charge("key:imf-app", "key:imf-app");
+        charge("key:edu-app", "key:edu-app");
+        resourceService.putResource(ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY, ResourceDescriptor.PLATFORM_BUCKET,
+                ResourceDescriptor.PLATFORM_LOCATION, "edu-app"), """
+                {"key": "secret", "project": "P", "role": "r", "budget": {"policy": "p", "costObject": "other"}}
+                """, EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(0, countRows());
+    }
+
+    @Test
+    void testClosedRowOfBoundFileKeyIsKept() {
+        KeyBudget budget = new KeyBudget();
+        budget.setPolicy("p");
+        budget.setCostObject(COST_OBJECT);
+        Key fileKey = new Key();
+        fileKey.setId("keys/platform/file-app");
+        fileKey.setBudget(budget);
+        Config config = new Config();
+        config.setKeys(Map.of("file-secret", fileKey));
+        ConfigStore configStore = mock(ConfigStore.class);
+        when(configStore.get()).thenReturn(config);
+        sweeper = newSweeper(new LockService(redissonClient, null), configStore, 500);
+        charge("key:file-app", "key:file-app");
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
     void testOnlyRowsOfWithdrawnBudgetAreDeleted() {
         charge("g1", "alice");
         charge("g2", "alice");
@@ -339,5 +390,98 @@ class BudgetCounterSweepServiceTest {
 
     private static BudgetInstance instance(String assignmentId) {
         return new BudgetInstance(COST_OBJECT + "/" + assignmentId, "p", new Policy(), null, null);
+    }
+
+    private static BudgetInstance cap(String id, String attachedTo, List<String> per) {
+        Policy policy = new Policy();
+        policy.setKind(PolicyKind.CAP);
+        policy.setPer(per);
+        PolicyAssignment assignment = null;
+        if (id.indexOf('/') >= 0) {
+            assignment = new PolicyAssignment();
+            assignment.setAttachedTo(attachedTo);
+        }
+        return new BudgetInstance(id, "p", policy, assignment, null);
+    }
+
+    private void chargeCap(BudgetInstance cap, String object) {
+        store.chargeCap(cap, "alice", object, BigDecimal.ONE, DAY1, SCHEDULE).result();
+    }
+
+    @Test
+    void testClosedRowOfDeletedAttachedCapIsDeleted() {
+        chargeCap(cap(COST_OBJECT + "/opus", COST_OBJECT + "/g1", List.of("subject")), null);
+        putAssignment("g1", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(0, countRows());
+    }
+
+    @Test
+    void testClosedRowOfAttachedCapOfDeletedHostIsDeleted() {
+        chargeCap(cap(COST_OBJECT + "/opus", COST_OBJECT + "/g1", List.of("subject")), null);
+        putAssignment("opus", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(0, countRows());
+    }
+
+    @Test
+    void testClosedRowOfLiveAttachedCapIsKept() {
+        chargeCap(cap(COST_OBJECT + "/opus", COST_OBJECT + "/g1", List.of("subject", "object")), "strong");
+        putAssignment("opus", null);
+        putAssignment("g1", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testOpenRowOfDeletedAttachedCapIsKept() {
+        chargeCap(cap(COST_OBJECT + "/opus", COST_OBJECT + "/g1", List.of("subject")), null);
+
+        sweeper.tick(DAY2);
+
+        assertEquals(1, countRows());
+    }
+
+    @Test
+    void testClosedRowsOfStandaloneCapsFollowTheirOwner() {
+        chargeCap(cap(COST_OBJECT + "/ceiling", null, List.of()), null);
+        chargeCap(cap(COST_OBJECT + "/tiers", null, List.of("object")), "strong");
+        chargeCap(cap("company", null, List.of()), null);
+        resourceService.putResource(PolicyService.describe(ResourceTypes.POLICY, COST_OBJECT + "/ceiling"),
+                PolicyRecordCodec.write(new Policy()), EtagHeader.ANY, null);
+        resourceService.putResource(PolicyService.describe(ResourceTypes.POLICY, "company"),
+                PolicyRecordCodec.write(new Policy()), EtagHeader.ANY, null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(2, countRows());
+    }
+
+    @Test
+    void testBudgetRowsBesideCapRowsAreNotConfused() {
+        charge("g1", "alice");
+        chargeCap(cap(COST_OBJECT + "/opus", COST_OBJECT + "/g1", List.of("subject")), null);
+        putAssignment("g1", null);
+        putAssignment("opus", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(2, countRows());
+    }
+
+    @Test
+    void testRowOfSubjectCalledCapsBelongsToItsBudget() {
+        store.charge(COST_OBJECT, instance("g1"), "caps", null, "gpt", BigDecimal.ONE, DAY1, SCHEDULE).result();
+        putAssignment("g1", null);
+
+        sweeper.tick(NEXT_MONTH);
+
+        assertEquals(1, countRows());
     }
 }

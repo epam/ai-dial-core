@@ -251,7 +251,7 @@ public class ConfigPluginApiTest extends ResourceBaseTest {
     void testProviderWithoutMetadataListed() {
         JsonNode item = listedProvider(this, "test-echo");
 
-        assertEquals(ProxyUtil.MAPPER.readTree("{\"id\": \"test-echo\", \"targets\": [\"model\", \"application\", \"router\", \"translator\"]}"), item);
+        assertEquals(ProxyUtil.MAPPER.readTree("{\"id\": \"test-echo\", \"targets\": [\"model\", \"application\", \"router\", \"translator\", \"interceptor\"]}"), item);
     }
 
     @Test

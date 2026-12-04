@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
+import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.plugin.Caller;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.Request;
@@ -188,14 +189,15 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
                 failure = e;
             }
         }
-        if (failure != null && clientGone && !aliasHop) {
+        if (failure != null && clientGone && !aliasHop && !(proxyContext.getDeployment() instanceof Interceptor)) {
             // ponytail: the pass ends here, as after a client gone from an application: no retry, no row, no
             // finalize; the per-request key and the trace's usage record expire by their TTL. Its attempts close,
             // so that their calls end
             proxyContext.closeHostDelegates();
         } else if (failure != null) {
-            // for an alias hop with its client gone too: the alias pass's connect-failure path tries no other candidate
-            // for a closed client, and its finalize writes the router row and ends the pass, as the HTTP hop did
+            // for an alias hop or an interceptor's pass with its client gone too: the pass's failure path tries no
+            // other candidate for a closed client, and its finalize deletes the key and writes the router row, as the
+            // HTTP hop did
             fail(promise, failure);
         } else if (reset) {
             response = answer;

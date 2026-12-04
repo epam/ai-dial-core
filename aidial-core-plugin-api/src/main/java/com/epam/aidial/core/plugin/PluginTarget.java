@@ -20,5 +20,9 @@ public enum PluginTarget {
     /**
      * The base url of a translator.
      */
-    TRANSLATOR
+    TRANSLATOR,
+    /**
+     * The base url of an interceptor or of one of its interfaces.
+     */
+    INTERCEPTOR
 }

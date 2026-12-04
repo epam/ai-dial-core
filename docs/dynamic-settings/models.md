@@ -23,7 +23,7 @@ A list of deployed models and their [parameters](#modelsmodel_name).
 
 An object containing parameters for each [model](#models).
 
-* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema.
+* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema. Two more values describe what a chat model is for: `moderation` and `transcription`. DIAL Core serves them exactly as `chat` (chat completions, cost and limits, the `chat` interface of the deployment listing); the model listing reports them with `capabilities.chat_completion` and `capabilities.moderation` or `capabilities.transcription` set to `true`. Older DIAL Core versions cannot read a config that uses these two values, so set them only after every instance runs a version that supports them.
 * `iconUrl`: A string with the URL with the icon location to display for the model on UI.
 * `description`: A string with a brief model description.
 * `intro`: A string with a short introductory/onboarding text for the model, shown to end users separately from `description`.
@@ -56,6 +56,7 @@ An object containing parameters for each [model](#models).
 * `defaultHeaders`: HTTP headers DIAL Core adds to a request that doesn't already carry them, for every interface the model serves. Refer to [models.<model_name>.defaultHeaders](#modelsmodel_namedefaultheaders).
 * `baseUrl`: The root URL shared by every `interfaces` entry that declares no `base_url` of its own. Refer to [models.<model_name>.interfaces](#modelsmodel_nameinterfaces).
 * `interfaces`: An alternative to the flat `endpoint`/`responsesEndpoint` fields for declaring routing targets, keyed by interface type. Both shapes are first-class — pick whichever you prefer per model. Refer to [models.<model_name>.interfaces](#modelsmodel_nameinterfaces).
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the analytics log rows of the calls to the model, of the calls its interceptors make, and of the callers above it in the same trace are written without request and response bodies, as for a [secured key](keys.md#keyscore_key). Refer to [Secured deployments](analytics.md#secured-deployments).
 * `interceptors`: A list of interceptors to be triggered for the given model. Refer to [Interceptors](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/6.interceptors.md) to learn more.
 * `fieldsHashingOrder`: **Deprecated, no longer has any effect.** It used to let `POST /openai/deployments/{deployment_name}/chat/completions` customize the order in which request components are hashed for upstream-cache pinning. DIAL Core now always uses a built-in, non-configurable order per interface, fixed by that API's wire format — the same mechanism `POST /anthropic/v1/messages` and `POST /openai/v1/responses` use:
   - OpenAI Chat Completions: `prefix.body.tools`, `prefix.body.messages`.
@@ -471,8 +472,14 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   token. Each is either a flat rate string (same convention as `prompt`/`completion`) or a
   decision-tree object that picks a rate based on the call's own usage data — the field is
   either a standard name (`cachedReadTokens`, `cachedWriteTokens`, `promptTokens`, `serviceTier`,
-  `ttl`) or a `$`-prefixed JSON Path expression. Left unset, cache tokens are billed at the
-  `prompt` rate, exactly as if caching weren't split out at all.
+  `ttl`) or a `$`-prefixed JSON Path expression. `ttl` is defined only in `cacheWrite`, where it is
+  evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
+  `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
+  own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
+  billed as if `ttl` were unresolved. In `prompt`, `completion` and `cacheRead`, `ttl` is never
+  resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.
+  Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
+  all.
 
 **Example**
 

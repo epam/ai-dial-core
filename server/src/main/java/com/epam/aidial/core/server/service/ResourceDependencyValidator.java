@@ -58,22 +58,60 @@ public class ResourceDependencyValidator {
     /** WRITE on these would let an application re-point the caller's deployments, and with them later calls and stored credentials. */
     private static final Set<ResourceTypes> READ_ONLY_RESOURCE_TYPES = Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET);
 
-    public static void validateShape(Application application) {
-        String error = findShapeError(application);
+    /** The types a delegated link may target in the platform bucket; a stored alias is linked under the public one. */
+    private static final Set<String> LINK_PLATFORM_GROUPS = Set.of(ResourceTypes.MODEL.group(), ResourceTypes.APPLICATION.group(),
+            ResourceTypes.ROUTER.group(), ResourceTypes.ALIAS.group());
+
+    private static final String ISSUES_PREFIX = "Invalid resource dependencies: ";
+
+    /**
+     * @param platform whether the application is of the platform bucket, the only bucket a write may hold delegated
+     *                 links in
+     */
+    public static void validateShape(Application application, boolean platform) {
+        String error = findShapeError(application, platform);
         if (error != null) {
             throw new HttpException(BAD_REQUEST, error);
         }
     }
 
     /** The shape violations as one message, or null when there are none. */
-    public static String findShapeError(Application application) {
-        List<String> issues = collectShapeIssues(application);
-        return issues.isEmpty() ? null : "Invalid resource dependencies: " + String.join("; ", issues);
+    public static String findShapeError(Application application, boolean platform) {
+        return joinIssues(collectShapeIssues(application.getResourceDependencies(), false, platform));
     }
 
-    private static List<String> collectShapeIssues(Application application) {
-        List<String> issues = new ArrayList<>();
+    /** The violations of a router's section, where every entry must be a delegated link, as one message, or null. */
+    @Nullable
+    public static String findRouterError(@Nullable List<ResourceDependency> section) {
+        return joinIssues(collectShapeIssues(section, true, true));
+    }
+
+    /**
+     * Whether {@code dependency} is a delegated link that passes the link rules: the only entry that grants by the
+     * holder's authority. A link that breaks them, in a config-file application, grants nothing.
+     */
+    public static boolean isValidLink(@Nullable ResourceDependency dependency) {
+        return dependency != null && dependency.isDelegate() && ResourceDependency.KIND.equals(dependency.getKind())
+                && dependency.getLinkId() != null && !dependency.getLinkId().isBlank()
+                && collectLinkIssues("", dependency).isEmpty();
+    }
+
+    /** The entries of {@code application} that are requests: every entry but the delegated links, in their order. */
+    public static List<ResourceDependency> requestsOf(Application application) {
         List<ResourceDependency> section = application.getResourceDependencies();
+        if (section == null || section.isEmpty()) {
+            return List.of();
+        }
+        return section.stream().filter(dependency -> dependency == null || !dependency.isDelegate()).toList();
+    }
+
+    @Nullable
+    private static String joinIssues(List<String> issues) {
+        return issues.isEmpty() ? null : ISSUES_PREFIX + String.join("; ", issues);
+    }
+
+    private static List<String> collectShapeIssues(@Nullable List<ResourceDependency> section, boolean router, boolean mayHoldLinks) {
+        List<String> issues = new ArrayList<>();
         if (section == null || section.isEmpty()) {
             return issues;
         }
@@ -96,6 +134,15 @@ public class ResourceDependencyValidator {
                 issues.add(at + ": linkId is required");
             } else if (!seenLinkIds.add(linkId)) {
                 issues.add(at + ": duplicate linkId '" + linkId + "'");
+            }
+            if (dependency.isDelegate()) {
+                issues.addAll(mayHoldLinks ? collectLinkIssues(at, dependency)
+                        : List.of(at + ": a delegated link is allowed only in an application of the platform bucket"));
+                continue;
+            }
+            if (router) {
+                issues.add(at + ": a router declares delegated links only");
+                continue;
             }
             issues.addAll(collectUrlIssues(at, dependency));
             // An explicit JSON null defeats the field default, so guard for null alongside empty.
@@ -125,6 +172,46 @@ public class ResourceDependencyValidator {
         } catch (IllegalArgumentException e) {
             return List.of(at + ": " + e.getMessage() + ": " + url);
         }
+    }
+
+    private static List<String> collectLinkIssues(String at, ResourceDependency dependency) {
+        List<String> issues = new ArrayList<>();
+        String url = readTargetUrl(dependency);
+        if (url == null) {
+            issues.add(at + ": target.url is required");
+        } else if (!url.equals(url.strip())) {
+            issues.add(at + ": target.url must not have surrounding whitespace");
+        } else {
+            try {
+                checkLinkTarget(url);
+            } catch (IllegalArgumentException e) {
+                issues.add(at + ": " + e.getMessage() + ": " + url);
+            }
+        }
+        if (!Set.of(ResourceAccessType.READ).equals(dependency.getAccess())) {
+            issues.add(at + ": a delegated link has read access only");
+        }
+        if (dependency.isRequired()) {
+            issues.add(at + ": a delegated link is never required");
+        }
+        return issues;
+    }
+
+    /** A link names one deployment by its encoded url: {@code <models|applications|routers|aliases>/platform/<name>} or {@code aliases/public/<name>}. */
+    private static void checkLinkTarget(String url) {
+        String[] segments = url.split(ResourceDescriptor.PATH_SEPARATOR, -1);
+        boolean config = segments.length > 1 && ResourceDescriptor.PLATFORM_BUCKET.equals(segments[1])
+                && LINK_PLATFORM_GROUPS.contains(segments[0]);
+        boolean storedAlias = segments.length > 1 && ResourceDescriptor.PUBLIC_BUCKET.equals(segments[1])
+                && ResourceTypes.ALIAS.group().equals(segments[0]);
+        if (!config && !storedAlias) {
+            throw new IllegalArgumentException("a delegated link targets <models|applications|routers|aliases>/platform/<name> or aliases/public/<name>");
+        }
+        // a config name and a stored alias's name hold no '/': a folder or a nested path names no deployment
+        if (segments.length != 3 || segments[2].isEmpty()) {
+            throw new IllegalArgumentException("a delegated link targets one deployment, not a folder or a path below one");
+        }
+        parseTarget(() -> ResourceDescriptorFactory.fromAnyUrl(url, null));
     }
 
     /** Whether {@code access} may be declared on a target of {@code type}; the write side and the read side share the rule. */

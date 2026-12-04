@@ -131,6 +131,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
      */
     private Future<Void> serveCandidate(ChatCompletionRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
@@ -169,6 +170,8 @@ public class ChatCompletionsController extends BaseChatCompletionController {
     private Void setupDeployment(String model) {
         BudgetHeaders.verifyRootCall(context);
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
+        // secured from here on: an error row written before setDeployment must not keep the bodies either
+        context.markAnalyticsSecured(deployment);
         proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.OPENAI_CHAT_COMPLETIONS);
 
         Features features = deployment.resolveFeatures(InterfaceType.OPENAI_CHAT_COMPLETIONS);
@@ -190,7 +193,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
-        context.setInterceptors(resolveInterceptors(deployment));
+        context.setInterceptors(resolveInterceptors(deployment, InterfaceType.OPENAI_CHAT_COMPLETIONS));
         return null;
     }
 
