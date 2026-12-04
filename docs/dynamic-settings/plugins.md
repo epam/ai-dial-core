@@ -67,7 +67,7 @@ Any interface type can be served by a plugin: chat completions, embeddings, the 
 * **Platform deployments only.** A plugin runs platform code, so only the platform config (the config files and the `platform` bucket) can name one. A custom application in any other bucket with a plugin URL in its `baseUrl`, an interface's `base_url` or an inline translator's `baseUrl` is refused with `422`, and is never served by a plugin.
 * **Rollout.** Deploy the DIAL Core image that carries the plugin before writing config that names it: an older DIAL Core does not serve an interface by a plugin. Roll back by writing the HTTP base URL back in place of the plugin URL.
 
-Plugin code runs on DIAL Core's event loop, on a Vert.x context of the plugin's own (see [Layout](#layout)). It must not block, and must answer and stream its body on the context it was called on.
+Plugin code runs on DIAL Core's event loop, on a Vert.x context of the plugin's own (see [Rules for plugin code](#rules-for-plugin-code)). It must not block, and must answer and stream its body on the context it was called on.
 
 ### Calling another deployment
 
@@ -133,14 +133,7 @@ Shared classes come from DIAL Core's own class loader; every other class comes f
 
 Kotlin is plugin-private. A plugin using reflection bundles compatible `kotlin-stdlib` and `kotlin-reflect` together; DIAL Core's own Kotlin is not visible to it.
 
-Service discovery through a plugin loader reads only that directory's `META-INF/services` descriptors. DIAL Core runs plugin code on Vert.x contexts of the plugin's own, whose class loader is the plugin's loader, and Vert.x sets a context's class loader as the thread context class loader whenever it runs something on it:
-
-* `create` runs on the plugin's context of the event loop it is called on. What the plugin sets up there (timers, clients) keeps that context, which belongs to no request.
-* `handle` runs on a fresh context of the plugin's on the request's event loop, holding a copy of the request's context data (its trace, the request the log records name), and DIAL Core's calls into the answer and its body run there too. Complete the answer and emit its body on that context, the one `Vertx.currentContext()` returns in `handle`.
-* So everything the plugin schedules on Vert.x from its code runs under its loader: timers, `runOnContext`, `executeBlocking`, the event bus, its own Vert.x HTTP clients, the futures of `HostDelegate.call` and `HostDelegate.cancelled`, and the handlers set on the body of an answer to a call. So do threads created while plugin code runs, which inherit the loader of the thread that creates them.
-* What a provider declares, `validate` and `close` run under the plugin's loader too.
-
-Threads created outside plugin code do not get the plugin's loader: shared pools such as `ForkJoinPool.commonPool` (`CompletableFuture.*Async` without an executor, parallel streams), and global threads of shared libraries, such as Netty's `GlobalEventExecutor`. Prefer Vert.x for asynchronous work; where a library uses such a pool, reapply the plugin's loader there for context-loader discovery, or configure an explicit loader. This includes Jackson finding a plugin class by name (polymorphic types, `findAndRegisterModules`). For blocking work, use `executeBlocking` with `ordered` set to `false`: the ordered default runs the blocking tasks of every request on an event loop one at a time. Native libraries remain subject to JVM and library-specific loading limitations.
+Service discovery through a plugin loader reads only that directory's `META-INF/services` descriptors. How plugin code runs, and where the plugin's class loader does not reach, is in [Rules for plugin code](#rules-for-plugin-code).
 
 DIAL Core does not start when:
 
@@ -154,6 +147,75 @@ DIAL Core does not start when:
 At start DIAL Core logs each plugin directory, `Loaded plugin directory custom/translator: ids [...]` or `Excluded plugin directory builtin/echo`. New plugin code needs a restart of DIAL Core; the `plugins` entries and their settings reload with the rest of the config.
 
 Moving from an earlier version: move each plugin's jars into `<plugins.dir>/<group>/<plugin>/` in the rollout that brings this version. The earlier version reads only the flat directory, so a rollback takes the old layout back with it.
+
+### Rules for plugin code
+
+A plugin's class loader keeps its libraries apart from DIAL Core's and from other plugins'. It is not a sandbox: plugin code runs in DIAL Core's JVM, on DIAL Core's threads, with DIAL Core's permissions. This section says where the plugin's loader applies, the ways code leaves it, and what it does not isolate at all.
+
+#### Threads and the context class loader
+
+Many libraries find classes, services and resources through the thread's context class loader: `ServiceLoader.load(type)` with one argument, Jackson's `findAndRegisterModules()` and class-name type ids, the provider discovery of cloud SDKs. They find the plugin's classes only while the plugin's loader is the context class loader.
+
+DIAL Core runs plugin code on Vert.x contexts of the plugin's own, created with the plugin's loader, and Vert.x sets a context's class loader whenever it runs something on it:
+
+* `create` runs on the plugin's context of the event loop it is called on. What the plugin sets up there (timers, clients) keeps that context, which belongs to no request.
+* `handle` runs on a fresh context of the plugin's on the request's event loop, holding a copy of the request's context data: its trace, and the request the log records name. DIAL Core's calls into the answer and its body run there too. Complete the answer and emit its body on that context, the one `Vertx.currentContext()` returns in `handle`.
+* What a provider declares, `validate` and `close` run with the plugin's loader set, on no context of the plugin's.
+
+| Code | The plugin's loader is set |
+| --- | --- |
+| `create`, `handle`, `close`, `validate`, what a provider declares, DIAL Core's calls into the answer and its body | yes |
+| What the plugin schedules on Vert.x from that code: timers, `runOnContext`, `executeBlocking` (on Vert.x's worker threads), the event bus, its own Vert.x clients' callbacks | yes |
+| The futures of `HostDelegate.call` and `HostDelegate.cancelled`, and the handlers set on the body of a call's answer | yes |
+| Threads the plugin creates while its code runs, platform or virtual, and the pools that create threads on demand from plugin code: a new thread takes the context class loader of the thread that creates it | yes |
+| `ForkJoinPool.commonPool`: `CompletableFuture.*Async` without an executor, parallel streams, and libraries that use it | **no**: its threads always take DIAL Core's loader |
+| Threads that existed before the plugin's code ran, or that DIAL Core or another plugin started: global threads of shared libraries, such as Netty's `GlobalEventExecutor` | **no** |
+| A thread created with `Thread.Builder.inheritInheritableThreadLocals(false)` | **no**: it takes DIAL Core's loader |
+| A Vert.x context the plugin creates on a thread of its own (`vertx.getOrCreateContext()` there, deploying a verticle from there) | only if that thread has the plugin's loader |
+
+Rules:
+
+* Do asynchronous work through Vert.x, from plugin code. Pass an executor of the plugin's own to `CompletableFuture.*Async`, and avoid parallel streams.
+* Run blocking work with `vertx.executeBlocking(task, false)`. The default, `ordered` set to `true`, runs the blocking tasks of every request on an event loop one at a time.
+* Where a library runs plugin code on a thread from the **no** rows, set the plugin's loader around it and restore the previous one afterwards, or hand the library a loader explicitly (`ServiceLoader.load(type, loader)`, `ObjectMapper.findAndRegisterModules()` replaced by `registerModules(ObjectMapper.findModules(loader))`).
+* A library that sets the context class loader itself owns what follows; set it back if the library does not.
+* Stop in `close` every thread, pool and timer the plugin started. Its contexts are never closed: a timer left running keeps firing after a settings change has replaced the plugin, beside the timers of its replacement.
+
+#### Ways out of the plugin's classes
+
+The plugin's loader decides which classes the plugin's own code sees. Code can still reach other classes:
+
+| Way | What it reaches | Rule |
+| --- | --- | --- |
+| A thread from the **no** rows above | DIAL Core's loader, for every context-loader lookup | as above |
+| A lookup inside a shared library, which DIAL Core's loader defines: Jackson resolving a class-name type id or finding modules, Vert.x JSON mapping | DIAL Core's loader, when the context class loader does not find the class: DIAL Core's copy of a library, or nothing | keep such lookups on threads with the plugin's loader, or give the library the plugin's loader. Map JSON with an `ObjectMapper` of the plugin's own, not `JsonObject.mapTo` or `Json.decodeValue`, which use DIAL Core's mapper |
+| `ClassLoader.getSystemClassLoader()`, the class loader of a shared object (`vertx.getClass().getClassLoader()`), reflection on DIAL Core's objects | every class of DIAL Core | never. DIAL Core's private classes have no compatibility promise, and the isolation is not a security boundary |
+| Handing a plugin-private object to DIAL Core or to a shared library's global state: across the plugin API, or by registering a module, codec or provider with a shared singleton such as Vert.x's `DatabindCodec.mapper()` | DIAL Core holds the plugin's classes; other plugins may meet them | only shared types cross the plugin API; keep plugin-private objects out of shared singletons |
+
+#### What the class loader does not isolate
+
+These are one per JVM, shared by DIAL Core and every plugin. A plugin that changes them changes them for all:
+
+* the shared packages' own static state: Vert.x's JSON mapper (`DatabindCodec`), Netty's settings (`ResourceLeakDetector.setLevel`, its `io.netty.*` system properties);
+* system properties and environment;
+* JDK-wide defaults: security providers (`Security.addProvider`), `SSLContext.setDefault`, `HttpsURLConnection` defaults, `Authenticator`, `ProxySelector`, `CookieHandler`, `URL.setURLStreamHandlerFactory`, the default `Locale` and `TimeZone`, the default uncaught exception handler, `java.util.logging` configuration;
+* the process: `System.exit` and `Runtime.halt` stop DIAL Core, and shutdown hooks run only when the JVM ends;
+* logging: a plugin logs through DIAL Core's SLF4J backend and configuration; it cannot bring a backend or configuration of its own. The MDC is per thread, and the event loop's threads are DIAL Core's: a value a plugin puts in the MDC shows in DIAL Core's log records on that thread until the plugin removes it;
+* OpenTelemetry: DIAL Core registers no `GlobalOpenTelemetry`, so a plugin gets the trace context but no tracer from the global.
+
+Leave these alone. Configure what a library needs on the library's own objects: its `SSLContext`, its proxy, its mapper.
+
+#### Native libraries
+
+* The JVM loads a native library into one class loader only. A second loader that loads the same library file gets `UnsatisfiedLinkError` (`already loaded in another classloader`). Two plugins, or a plugin and DIAL Core, that load one library from the same path collide; a library that extracts its native code to a file of its own per loader does not.
+* Netty's native code (transports, `netty-tcnative`) is shared: a plugin gets DIAL Core's, or none. DIAL Core leaves out the epoll transport, so `Epoll.isAvailable()` is `false` and Netty-based libraries fall back to NIO.
+* A native library stays loaded until DIAL Core stops: plugin loaders are never closed.
+
+#### Lifetime
+
+* DIAL Core loads plugin code once, at start, and never closes a plugin's loader. New plugin code needs a restart. Do not replace the jars of a running DIAL Core: its loaders keep them open and read classes from them on first use.
+* A plugin's own copies of libraries stay in memory for the JVM's life, in every plugin that bundles them.
+* A missing class fails on the first request that needs it (`NoClassDefFoundError`), not at start. Test the built jar as DIAL Core loads it: in a class loader of its own that sees only the JDK and the shared packages.
 
 ### Settings schema
 
