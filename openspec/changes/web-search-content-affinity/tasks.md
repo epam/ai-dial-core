@@ -61,16 +61,16 @@
 
 ## 5. Chat completions path
 
-- [ ] 5.1 Tests first, in `ChatCompletionApiTest`: "Chat answer of the Anthropic adapter" (`testWebSearchStateStamped`),
+- [x] 5.1 Tests first, in `ChatCompletionApiTest`: "Chat answer of the Anthropic adapter" (`testWebSearchStateStamped`),
       the same for a JSON answer (`testWebSearchStateStampedInJson`), "Second chat turn goes back to its upstream"
       (`testWebSearchStateSecondTurnPinned`), "Removal inside the chat completion state"
       (`testWebSearchStateBlocksDropped`)
-- [ ] 5.2 D2, D3: `ResolveEncryptedContentAffinityFn` for `ChatCompletionRequest` in
+- [x] 5.2 D2, D3: `ResolveEncryptedContentAffinityFn` for `ChatCompletionRequest` in
       `BaseChatCompletionController.buildEnhancementFunctions`, returning `true` on a change;
       `processChatCompletionsRequestBody` uses the resolved upstream after the header
-- [ ] 5.3 D7: `EncryptedContentWrapFn` in the `ChatCompletionSseListener` functions; the stamp in
+- [x] 5.3 D7: `StampWebSearchContentFn` in the `ChatCompletionSseListener` functions; the stamp in
       `handleNonStreamingChatCompletionResponse` behind the byte check, before the body is stored and sent
-- [ ] 5.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*ChatCompletionApiTest"
+- [x] 5.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*ChatCompletionApiTest"
       --tests "*ResponsesApiTest"`
 
 ## 6. Provider check and docs
