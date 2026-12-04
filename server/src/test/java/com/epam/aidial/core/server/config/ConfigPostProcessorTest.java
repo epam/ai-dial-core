@@ -1625,6 +1625,25 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void testWebSearchAffinityRequiresUpstreamIds() {
+        Model model = new Model();
+        model.setName("model");
+        Upstream withId = new Upstream();
+        withId.setId("up-a");
+        Upstream withoutId = new Upstream();
+        model.setUpstreams(List.of(withId, withoutId));
+
+        List<ValidationWarning> warnings = new ArrayList<>();
+        ConfigPostProcessor.validateModelInvariants(model, Map.of(), warnings);
+        assertEquals(List.of(), warnings);
+
+        model.setWebSearchAffinity(true);
+        ConfigPostProcessor.validateModelInvariants(model, Map.of(), warnings);
+        assertEquals(1, warnings.size());
+        assertEquals("upstreams[1].id", warnings.get(0).getField());
+    }
+
+    @Test
     void testValidateCrossReferencesReportsOnlyItsOwnWarnings() {
         Config config = newMutableConfig();
         config.getInterceptors().put("known", new Interceptor());

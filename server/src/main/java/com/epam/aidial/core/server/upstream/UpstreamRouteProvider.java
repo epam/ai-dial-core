@@ -156,6 +156,27 @@ public class UpstreamRouteProvider {
         return new UpstreamRoute(taskExecutor, upstreamCacheService, wrapper.balancer, result, context);
     }
 
+    /**
+     * Whether the model's upstream can take a request now on this Core instance: it is configured with a weight above 0
+     * and is not cooling down, in the model's balancer or in the balancer of requests pinned to it.
+     */
+    public boolean isUpstreamAvailable(Model model, String upstreamId) {
+        Upstream upstream = model.getUpstreams().stream()
+                .filter(candidate -> upstreamId.equals(candidate.getId()))
+                .findFirst()
+                .orElse(null);
+        if (upstream == null) {
+            return false;
+        }
+        String key = getKey(model);
+        return isAvailable(key, upstream) && isAvailable(key + ":upstream:" + upstreamId, upstream);
+    }
+
+    private boolean isAvailable(String key, Upstream upstream) {
+        BalancerWrapper wrapper = balancers.get(key);
+        return wrapper == null ? upstream.getWeight() > 0 : wrapper.balancer.isAvailable(upstream);
+    }
+
     private List<Upstream> getUpstreams(Deployment deployment, Function<Deployment, String> endpointSupplier) {
         if (deployment instanceof Model model && !model.getUpstreams().isEmpty()) {
             return model.getUpstreams();

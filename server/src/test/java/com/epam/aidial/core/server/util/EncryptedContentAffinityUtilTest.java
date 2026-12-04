@@ -2,12 +2,21 @@ package com.epam.aidial.core.server.util;
 
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.security.EncryptionService;
+import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil.WebSearchResolution;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.vertx.core.json.JsonObject;
+import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -330,5 +339,174 @@ public class EncryptedContentAffinityUtilTest {
 
         // missing output field resolves to a MissingNode - must be a no-op, not throw
         EncryptedContentAffinityUtil.wrapOutputArray(ProxyUtil.MAPPER.missingNode(), "upstream-a", "deploy-x");
+    }
+
+    private static final UnaryOperator<String> HASH =
+            new EncryptionService(new JsonObject().put("secret", "s").put("key", "k"))::upstreamHash;
+    private static final Model SEARCH_MODEL = model("m", "up-a", "up-b");
+
+    @Test
+    void webSearchValuesRoundTrip() {
+        ArrayNode content = searchTurn("1");
+        assertTrue(EncryptedContentAffinityUtil.stampWebSearch(content, "up-a", "m", HASH));
+
+        String stampedResult = content.get(1).path("content").get(0).path("encrypted_content").asText();
+        String stampedCitation = content.get(2).path("citations").get(0).path("encrypted_index").asText();
+        assertTrue(stampedResult.startsWith("dialenc:") && stampedResult.endsWith(";cipher-1"));
+        assertTrue(stampedCitation.startsWith("dialenc:") && stampedCitation.endsWith(";idx-1"));
+
+        WebSearchResolution resolution = resolve(List.of(content), null, id -> true);
+
+        assertEquals("up-a", resolution.upstreamId());
+        assertTrue(resolution.changed());
+        assertEquals(searchTurn("1"), content);
+    }
+
+    @Test
+    void webSearchStampWithoutUpstreamId() {
+        ArrayNode content = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(content, null, "m", HASH);
+
+        JsonNode payload = payloadOf(content.get(1).path("content").get(0).path("encrypted_content").asText());
+        assertFalse(payload.has("h"));
+        assertEquals("m", payload.path("d").asText());
+
+        WebSearchResolution resolution = EncryptedContentAffinityUtil.resolveWebSearch(
+                List.of(content), model("m"), null, id -> true, HASH);
+
+        assertNull(resolution.upstreamId());
+        assertEquals(searchTurn("1"), content);
+    }
+
+    @Test
+    void webSearchStampHidesUpstreamId() {
+        ArrayNode content = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(content, "region-1:project-x", "m", HASH);
+
+        String stamped = content.get(1).path("content").get(0).path("encrypted_content").asText();
+        assertFalse(stamped.contains("region-1:project-x"));
+        assertFalse(payloadOf(stamped).toString().contains("region-1:project-x"));
+    }
+
+    @Test
+    void webSearchBlocksFoundInState() {
+        ObjectNode state = (ObjectNode) json("{\"claude_message_content\":" + searchTurn("1") + ",\"extra\":{\"deep\":["
+                + "{\"type\":\"web_search_result\",\"encrypted_content\":\"cipher-2\"}]}}");
+        EncryptedContentAffinityUtil.stampWebSearch(state, "up-a", "m", HASH);
+
+        assertTrue(state.path("extra").path("deep").get(0).path("encrypted_content").asText().startsWith("dialenc:"));
+
+        WebSearchResolution resolution = resolve(List.of(state), null, id -> true);
+
+        assertEquals("up-a", resolution.upstreamId());
+        assertEquals("cipher-2", state.path("extra").path("deep").get(0).path("encrypted_content").asText());
+        assertEquals(searchTurn("1"), state.path("claude_message_content"));
+    }
+
+    @Test
+    void webSearchResultDroppedWithItsToolUse() {
+        ArrayNode first = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(first, "up-a", "m", HASH);
+        ArrayNode second = searchTurn("2");
+        EncryptedContentAffinityUtil.stampWebSearch(second, "up-b", "m", HASH);
+        first.add(json("{\"type\":\"server_tool_use\",\"id\":\"srv_other\",\"name\":\"web_search\"}"));
+
+        WebSearchResolution resolution = resolve(List.of(first, second), "up-b", id -> true);
+
+        assertEquals("up-b", resolution.upstreamId());
+        assertEquals(2, first.size());
+        assertEquals("text", first.get(0).path("type").asText());
+        assertFalse(first.get(0).has("citations"));
+        assertEquals("srv_other", first.get(1).path("id").asText());
+        assertEquals(searchTurn("2"), second);
+    }
+
+    @Test
+    void webSearchCitationDropped() {
+        ArrayNode content = (ArrayNode) json("[{\"type\":\"text\",\"text\":\"a\",\"citations\":["
+                + "{\"type\":\"web_search_result_location\",\"encrypted_index\":\"idx-1\"},"
+                + "{\"type\":\"web_search_result_location\",\"encrypted_index\":\"idx-2\"}]}]");
+        ArrayNode citations = (ArrayNode) content.get(0).path("citations");
+        EncryptedContentAffinityUtil.stampWebSearch(citations.get(0), "up-a", "m", HASH);
+        EncryptedContentAffinityUtil.stampWebSearch(citations.get(1), "up-b", "m", HASH);
+
+        resolve(List.of(content), "up-b", id -> true);
+
+        assertEquals(1, content.get(0).path("citations").size());
+        assertEquals("idx-2", content.get(0).path("citations").get(0).path("encrypted_index").asText());
+    }
+
+    @Test
+    void webSearchHeaderUpstreamWins() {
+        ArrayNode content = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(content, "up-a", "m", HASH);
+
+        WebSearchResolution resolution = resolve(List.of(content), "up-b", id -> true);
+
+        assertEquals("up-b", resolution.upstreamId());
+        assertTrue(resolution.changed());
+        assertEquals(1, content.size());
+    }
+
+    @Test
+    void webSearchLastAvailableUpstreamWins() {
+        ArrayNode first = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(first, "up-a", "m", HASH);
+        ArrayNode second = searchTurn("2");
+        EncryptedContentAffinityUtil.stampWebSearch(second, "up-b", "m", HASH);
+
+        assertEquals("up-b", resolve(List.of(first.deepCopy(), second.deepCopy()), null, id -> true).upstreamId());
+
+        WebSearchResolution fallback = resolve(List.of(first, second), null, id -> !id.equals("up-b"));
+        assertEquals("up-a", fallback.upstreamId());
+        assertEquals(searchTurn("1"), first);
+        assertEquals(1, second.size());
+    }
+
+    @Test
+    void webSearchUnstampedContentKept() {
+        ArrayNode content = searchTurn("1");
+
+        WebSearchResolution resolution = resolve(List.of(content), null, id -> true);
+
+        assertNull(resolution.upstreamId());
+        assertFalse(resolution.changed());
+        assertEquals(searchTurn("1"), content);
+    }
+
+    @Test
+    void webSearchFromAnotherModelOrRemovedUpstreamDropped() {
+        ArrayNode otherModel = searchTurn("1");
+        EncryptedContentAffinityUtil.stampWebSearch(otherModel, "up-a", "other", HASH);
+        ArrayNode removedUpstream = searchTurn("2");
+        EncryptedContentAffinityUtil.stampWebSearch(removedUpstream, "up-old", "m", HASH);
+
+        WebSearchResolution resolution = resolve(List.of(otherModel, removedUpstream), null, id -> true);
+
+        assertNull(resolution.upstreamId());
+        assertEquals(1, otherModel.size());
+        assertEquals(1, removedUpstream.size());
+    }
+
+    private static WebSearchResolution resolve(List<? extends JsonNode> roots, String preferred, Predicate<String> available) {
+        return EncryptedContentAffinityUtil.resolveWebSearch(roots, SEARCH_MODEL, preferred, available, HASH);
+    }
+
+    private static JsonNode payloadOf(String stamped) {
+        String encoded = stamped.substring("dialenc:".length(), stamped.indexOf(';'));
+        return json(new String(Base64.getUrlDecoder().decode(encoded), StandardCharsets.UTF_8));
+    }
+
+    private static ArrayNode searchTurn(String suffix) {
+        return (ArrayNode) json("[{\"type\":\"server_tool_use\",\"id\":\"srv_" + suffix + "\",\"name\":\"web_search\"},"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_" + suffix + "\",\"content\":["
+                + "{\"type\":\"web_search_result\",\"url\":\"u\",\"encrypted_content\":\"cipher-" + suffix + "\"}]},"
+                + "{\"type\":\"text\",\"text\":\"t\",\"citations\":["
+                + "{\"type\":\"web_search_result_location\",\"encrypted_index\":\"idx-" + suffix + "\"}]}]");
+    }
+
+    @SneakyThrows
+    private static JsonNode json(String value) {
+        return ProxyUtil.MAPPER.readTree(value);
     }
 }

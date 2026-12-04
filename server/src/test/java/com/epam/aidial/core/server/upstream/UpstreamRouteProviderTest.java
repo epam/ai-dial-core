@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -294,5 +295,34 @@ public class UpstreamRouteProviderTest {
             logger.setLevel(previous);
             logger.detachAppender(appender);
         }
+    }
+
+    @Test
+    public void testNarrowedRouteFailureMakesUpstreamUnavailable() {
+        Model model = new Model();
+        model.setName("model");
+        Upstream upstreamA = new Upstream();
+        upstreamA.setId("up-a");
+        upstreamA.setEndpoint("a");
+        Upstream upstreamB = new Upstream();
+        upstreamB.setId("up-b");
+        upstreamB.setEndpoint("b");
+        Upstream drained = new Upstream();
+        drained.setId("up-c");
+        drained.setEndpoint("c");
+        drained.setWeight(0);
+        model.setUpstreams(List.of(upstreamA, upstreamB, drained));
+        UpstreamRouteProvider provider = new UpstreamRouteProvider(vertx, taskExecutor, () -> generator, upstreamCacheService);
+
+        assertTrue(provider.isUpstreamAvailable(model, "up-a"));
+        assertFalse(provider.isUpstreamAvailable(model, "up-c"));
+        assertFalse(provider.isUpstreamAvailable(model, "unknown"));
+
+        UpstreamRoute route = provider.get(model, null, Deployment::getEndpoint, "up-a");
+        route.next();
+        route.fail(HttpStatus.SERVICE_UNAVAILABLE);
+
+        assertFalse(provider.isUpstreamAvailable(model, "up-a"));
+        assertTrue(provider.isUpstreamAvailable(model, "up-b"));
     }
 }
