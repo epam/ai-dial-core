@@ -2,7 +2,8 @@ package com.epam.aidial.core.plugin;
 
 /**
  * A place in the config where a plugin url {@code dial-plugin://<name>} may name an entry of a provider: a hint for the
- * admin console, which offers a provider's entries there. Core does not check a plugin url against it.
+ * admin console, which offers a provider's entries there. Core does not check a plugin url against it. No value names
+ * interceptors: Core accepts an interceptor naming the entry of any provider.
  */
 public enum PluginTarget {
     /**

@@ -543,13 +543,6 @@ public class BaseDeploymentPostController {
     }
 
     /**
-     * Low-level: build and issue the proxy request to an already-resolved absolute URI, over HTTP.
-     */
-    protected Future<ProxyRequest> createProxyRequest(String absoluteUri) {
-        return createProxyRequest(absoluteUri, null);
-    }
-
-    /**
      * Low-level: build and issue the proxy request to an already-resolved absolute URI: a call to {@code plugin} when an
      * interface names one, an HTTP request otherwise.
      */

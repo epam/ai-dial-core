@@ -90,7 +90,6 @@ import javax.annotation.Nullable;
 @Slf4j
 public final class ConfigPostProcessor {
 
-    private static final String NO_PLUGIN_FOR_INTERCEPTOR = "A plugin is not supported for an interceptor";
     private static final String NAMELESS_PLUGIN_URL = "A plugin name cannot be blank";
     private static final String UNSERVED_PLUGIN_URL = "A plugin url is only accepted in a base url";
 
@@ -962,18 +961,14 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Validates the plugin urls of an interface entry, its own {@code base_url} and its inline translator's. Interceptor
-     * hops are always sent over HTTP, so an interceptor cannot name a plugin. A name no {@code plugins} entry has leaves
-     * the interface unserved, not the deployment invalid, as for a translator; an empty name is a defect.
+     * Validates the plugin urls of an interface entry, its own {@code base_url} and its inline translator's. A name no
+     * {@code plugins} entry has leaves the interface unserved, not the deployment invalid, as for a translator; an empty
+     * name is a defect.
      */
     private static void validatePluginReference(Deployment deployment, DeploymentInterface declared, String field,
                                                 List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
         String translatorUrl = inlineTranslatorBaseUrl(declared);
-        if (deployment instanceof Interceptor && (DeploymentEndpointUtil.isPluginUrl(declared.getBaseUrl()) || DeploymentEndpointUtil.isPluginUrl(translatorUrl))) {
-            warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), NO_PLUGIN_FOR_INTERCEPTOR)));
-            return;
-        }
         if (namesNoPlugin(declared.getBaseUrl()) || namesNoPlugin(translatorUrl)) {
             warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), NAMELESS_PLUGIN_URL)));
         }
@@ -981,15 +976,13 @@ public final class ConfigPostProcessor {
 
     /**
      * Validates the plugin urls a deployment declares outside its interface entries. Its {@code baseUrl} may name a
-     * plugin, which then serves the entries declaring no {@code base_url}, except on an interceptor. {@code endpoint}
-     * and {@code responsesEndpoint} name an origin no plugin serves: a plugin url there would reach the HTTP client and
+     * plugin, which then serves the entries declaring no {@code base_url}. {@code endpoint} and
+     * {@code responsesEndpoint} name an origin no plugin serves: a plugin url there would reach the HTTP client and
      * fail at request time. A router rejects both fields whatever they hold.
      */
     private static void validateDeploymentPluginUrls(Deployment deployment, List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
-        if (deployment instanceof Interceptor && DeploymentEndpointUtil.isPluginUrl(deployment.getBaseUrl())) {
-            warnings.add(new ValidationWarning("baseUrl", messageWithEntityPrefix(entityLabel, deployment.getName(), NO_PLUGIN_FOR_INTERCEPTOR)));
-        } else if (namesNoPlugin(deployment.getBaseUrl())) {
+        if (namesNoPlugin(deployment.getBaseUrl())) {
             warnings.add(new ValidationWarning("baseUrl", messageWithEntityPrefix(entityLabel, deployment.getName(), NAMELESS_PLUGIN_URL)));
         }
         if (deployment instanceof Router) {
