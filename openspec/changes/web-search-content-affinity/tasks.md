@@ -79,10 +79,10 @@
       a conversation whose search result pair and citations were removed gets `200` on the other project and on
       Bedrock; record whether a citation alone, with its result removed, is rejected. On a surprise, correct D4 and the
       spec in place (deferred: needs provider access)
-- [ ] 6.2 `docs/dynamic-settings/models.md`: `webSearchAffinity` - what it stamps, that restoring runs for every model,
+- [x] 6.2 `docs/dynamic-settings/models.md`: `webSearchAffinity` - what it stamps, that restoring runs for every model,
       the precedence of the pins, setting it on every deployment a router can pick for one conversation, and the
       rollout and rollback rules of the Migration Plan
-- [ ] 6.3 After the push, check that CI regenerated `docs/open_api_core.yaml` with `webSearchAffinity` in the `Model`
-      schema (deferred: needs the CI run)
-- [ ] 6.4 `./gradlew checkstyleMain checkstyleTest`, then
+- [x] 6.3 `docs/open_api_core.yaml` regenerated with `webSearchAffinity` in the `Model`
+      schema (`:openapi-generator:replaceSpec`; `checkOpenApiDiff` is clean)
+- [x] 6.4 `./gradlew checkstyleMain checkstyleTest`, then
       `npx -y @fission-ai/openspec@1.14.3 validate web-search-content-affinity --strict`
