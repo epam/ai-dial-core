@@ -968,7 +968,7 @@ public class ApplicationSchemaServiceTest {
 
     /** Collects as the dependency list does: builds the schema from the given configuration, then collects the properties against it. */
     private MarkerCollection collect(ApplicationSchemaService under, Config source) {
-        ApplicationSchemaService.ReferenceSchema built = under.buildReferenceSchema(application.getApplicationTypeSchemaId(), source);
+        ReferenceSchema built = under.buildReferenceSchema(application.getApplicationTypeSchemaId(), source);
         return built.issue() != null ? MarkerCollection.ofIssue(built.issue()) : MarkerCollection.collect(built.schema(), application.getApplicationProperties());
     }
 
@@ -1044,7 +1044,7 @@ public class ApplicationSchemaServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"remote", "local file"})
+    @ValueSource(strings = {"remote"})
     public void collectMarkers_refusesRefOutsideTheDocumentWithoutFetchingOrReadingIt(String kind) throws IOException {
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

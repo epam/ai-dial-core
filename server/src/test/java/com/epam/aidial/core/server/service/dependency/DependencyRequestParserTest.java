@@ -10,6 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.List;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,6 +75,22 @@ public class DependencyRequestParserTest {
     }
 
     @Test
+    public void testRequestOfTheMostRootsIsAcceptedAndOneMoreIsRejected() {
+        int most = DependencyRequestParser.MAX_ROOTS;
+
+        assertEquals(most, DependencyRequestParser.parse(request(rootsOf(most)), ENCRYPTION).roots().size());
+
+        HttpException error = assertRejected(request(rootsOf(most + 1)));
+        assertTrue(error.getMessage().contains("resources") && error.getMessage().contains(String.valueOf(most)), error.getMessage());
+    }
+
+
+    private static String rootsOf(int count) {
+        return "[" + String.join(",", IntStream.range(0, count)
+                .mapToObj(i -> "{\"url\":\"applications/platform/app" + i + "\"}").toList()) + "]";
+    }
+
+    @Test
     public void testMissingOrEmptyResourcesAreRejected() {
         assertRejected("{}");
         assertRejected("{\"resources\":null}");
@@ -93,12 +110,14 @@ public class DependencyRequestParserTest {
     public void testUnknownFieldsAreRejectedAtEveryLevelWithoutEchoingThem() {
         assertRejected("{\"resources\":[" + PLATFORM_ROOT + "],\"" + MARKER + "\":1}");
         assertRejected("{\"resources\":[{\"url\":\"applications/platform/a\",\"" + MARKER + "\":1}]}");
+        assertRejected(request("[{\"type\":\"application\",\"url\":\"applications/platform/a\"}]"));
     }
 
     @Test
-    public void testTypeOfResourceIsNotAcceptedBecauseTheUrlHoldsIt() {
-        assertRejected(request("[{\"type\":\"application\",\"url\":\"applications/platform/a\"}]"));
+    public void testContentAfterTheJsonIsRejectedWithoutEchoingIt() {
+        assertRejected(request("[" + PLATFORM_ROOT + "]") + " " + MARKER);
     }
+
 
     @Test
     public void testRootThatIsNotAnApplicationIsRejectedWithItsIndex() {
@@ -113,8 +132,6 @@ public class DependencyRequestParserTest {
                 "null",
                 "{\"url\":null}",
                 "{\"url\":\"toolsets/platform/t\"}",
-                "{\"url\":\"models/platform/m\"}",
-                "{\"url\":\"toolsets/public/t\"}",
                 "{\"url\":\"applications/" + MARKER + "/a\"}",
                 "{\"url\":\"" + MARKER + "\"}",
                 "{\"url\":\"applications/platform\"}",

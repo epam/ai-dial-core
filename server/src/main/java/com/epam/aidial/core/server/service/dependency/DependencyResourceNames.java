@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 
 import java.nio.charset.StandardCharsets;
@@ -14,7 +15,7 @@ final class DependencyResourceNames {
 
     static final String PUBLIC = "public";
     static final String PLATFORM = "platform";
-    static final String FILE = "file";
+    static final String FILE = FileConfigEntities.BUCKET;
     static final String PRIVATE = "private";
 
     private DependencyResourceNames() {
@@ -49,10 +50,8 @@ final class DependencyResourceNames {
     }
 
     private static String resolvePath(ResourceDescriptor descriptor) {
-        if (FileConfigEntities.isFile(descriptor) || descriptor.getParentPath() == null) {
-            return descriptor.getName();
-        }
-        return descriptor.getParentPath() + ResourceDescriptor.PATH_SEPARATOR + descriptor.getName();
+        return FileConfigEntities.isFile(descriptor) ? descriptor.getName()
+                : MergedConfigStore.relativePath(descriptor.getParentPath(), descriptor.getName());
     }
 
     private static String escapePath(String path) {

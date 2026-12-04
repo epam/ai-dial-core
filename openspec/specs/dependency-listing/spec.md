@@ -6,7 +6,7 @@ The list of resources that selected Applications reach through their references:
 ## Requirements
 
 ### Requirement: The dependency list is the list-dependencies operation of POST /v1/ops/resource
-Core SHALL serve the list on `POST /v1/ops/resource/list-dependencies`, the operation of the route that serves `move`, `copy` and `subscribe`, and on no other path. The request body is required.
+Core SHALL serve the list on `POST /v1/ops/resource/list-dependencies`, the operation of the route that serves `move`, `copy` and `subscribe`, and on no other path. The request body is required. A refusal or a failure SHALL be answered with its message as plain text.
 
 #### Scenario: The route answers
 - **WHEN** an authenticated user sends `POST /v1/ops/resource/list-dependencies` with a valid body
@@ -16,8 +16,12 @@ Core SHALL serve the list on `POST /v1/ops/resource/list-dependencies`, the oper
 - **WHEN** a caller sends `POST /v1/ops/dependency/list`
 - **THEN** the route does not exist
 
+#### Scenario: A message is plain text
+- **WHEN** a caller names a root that does not exist
+- **THEN** the response is `404` and its body is the message `A selected Application does not exist`, as plain text
+
 ### Requirement: The request names the root Applications
-The body SHALL be a JSON object that holds `resources` only: a non-empty list of `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, not a folder. The same Application named twice SHALL be listed once.
+The body SHALL be a JSON object that holds `resources` only: a non-empty list of at most 100 items `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, not a folder. The same Application named twice SHALL be listed once.
 
 #### Scenario: Root named twice
 - **WHEN** the same Application is named twice in `resources`
@@ -28,11 +32,19 @@ The body SHALL be a JSON object that holds `resources` only: a non-empty list of
 - **THEN** the answer holds two root entries, in the order of the request
 
 ### Requirement: An invalid request is refused with 400
-Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON, a field other than `resources`, a missing or empty `resources`, a field other than `url` in an item (a `type` included), a URL that does not parse, a URL of another resource type, and a folder. The message SHALL name at most `resources` or the index of an item and SHALL hold no submitted value.
+Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON (text after the JSON included), a field other than `resources`, a missing or empty `resources`, more than 100 items in `resources`, a field other than `url` in an item (a `type` included), a URL that does not parse, a URL of another resource type, and a folder. The message SHALL name at most `resources` or the index of an item and say what is wrong with it, and SHALL hold no submitted value.
 
 #### Scenario: Body that is not a selection
 - **WHEN** a caller sends no body, a body of only whitespace, a body that is not valid JSON, or `{"resources":[]}`
 - **THEN** the response is `400`
+
+#### Scenario: Text after the JSON
+- **WHEN** a valid selection is followed by other text
+- **THEN** the response is `400` and the message does not contain that text
+
+#### Scenario: Too many roots
+- **WHEN** `resources` holds 101 items, whoever the caller is
+- **THEN** the response is `400`, no root is read, and the message names `resources` and the limit of 100 and holds no submitted value
 
 #### Scenario: Field that is not part of the request
 - **WHEN** the body holds a field besides `resources`, for example `"extra":"sk-abc123"`, or an item holds a `type`
@@ -41,6 +53,25 @@ Core SHALL answer `400` for an empty or whitespace-only body, a body that is not
 #### Scenario: Root that is not an Application
 - **WHEN** an item's URL names a Model or a folder
 - **THEN** the response is `400` and the message does not contain the URL
+
+### Requirement: A body larger than the limit is refused with 413
+Core SHALL answer `413` to a request whose body is larger than 409600 bytes (100 items of 4 KiB), before it parses the body, and before it reads the body when the request declares its length. The message SHALL name the limit and SHALL hold no submitted value. A body of exactly the limit SHALL be served. A caller that holds a per-request key SHALL still be refused with `403` first.
+
+#### Scenario: Declared length over the limit
+- **WHEN** a request declares a `Content-Length` over the limit
+- **THEN** the response is `413` and the body is not read
+
+#### Scenario: Declared length that does not fit in 32 bits
+- **WHEN** a request declares a `Content-Length` of `99999999999`
+- **THEN** the response is `413` and the body is not read
+
+#### Scenario: Body over the limit with no declared length
+- **WHEN** a body sent in chunks turns out larger than the limit
+- **THEN** the response is `413` and the body is not parsed, so a body that would be a `400` for another reason is a `413`
+
+#### Scenario: Body of exactly the limit
+- **WHEN** the body is exactly 409600 bytes and otherwise valid
+- **THEN** the response is `200`
 
 ### Requirement: A caller that holds a per-request key is refused
 Core SHALL answer `403` to a caller that authenticates with a per-request key (an application, not a person), before it reads the body. Every other authenticated caller SHALL be served, and the caller's standing decides what the answer holds.
@@ -99,7 +130,6 @@ The `dependencies` of a root SHALL list every resource reachable from that root 
 - **WHEN** a root depends on `x` and `y`, and `x` depends on `z`
 - **THEN** its `dependencies` list `x`, `y`, `z` in that order
 
-
 ### Requirement: url is the resource URL the caller can send back
 `url` SHALL be the URL of the resource, in the form that the endpoint accepts as a root: for a resource in a user bucket the bucket is in its encrypted form, never the decrypted location. A deployment in `platform/` SHALL have its URL for every caller, and so SHALL an Interceptor and a schema. `url` SHALL be `null` only for an entity of the file configuration, which has no path in the storage.
 
@@ -157,15 +187,30 @@ For an application type schema, a catalog schema, a File, a Skill and a Prompt, 
 - **THEN** the answer is `200` and holds no element for it
 
 ### Requirement: A stored body that cannot be bound to its type
-A stored Application, Model, Interceptor or ToolSet whose body is not a JSON object, or does not bind to the entity of its type, SHALL end the walk with `500` when it is a root, and SHALL be listed with no references followed when it is a dependency. Core SHALL name the resource and nothing of the body in the message and in the log record, and SHALL keep no exception cause, because the message of the parser can quote a value of the body.
+A stored Application, Model, Interceptor or ToolSet whose body is not a JSON object, or does not bind to the entity of its type, SHALL end the walk with `500` when it is a root, and SHALL be listed with no references followed when it is a dependency. A log record SHALL name the resource and nothing of the body, and the answer to a root SHALL hold neither the resource nor any part of the body. Core SHALL keep no exception cause, because the message of the parser can quote a value of the body.
 
 #### Scenario: Root with an unreadable body
 - **WHEN** a root's stored body is `{ sk-abc123 not json`
-- **THEN** the response is `500`, and neither the message nor a log line holds `sk-abc123`
+- **THEN** the response is `500`, a log record names the root, and neither the message nor a log line holds `sk-abc123`
 
 #### Scenario: Dependency with an unreadable body
 - **WHEN** an Application names a dependency whose stored body cannot be bound
 - **THEN** the answer is `200`, the dependency is listed, nothing it refers to is listed through it, and the log holds one WARN record with its key
+
+#### Scenario: Body with a field that its type does not have
+- **WHEN** a Model body holds a field that a Model does not have, such as `application_type_schema_id`, and names an Application in `dependencies`
+- **THEN** the Model is listed, neither the field nor the Application is read as a reference, and the log holds one WARN record with its key
+
+#### Scenario: Unreadable body in a user bucket
+- **WHEN** the root is in a user bucket and its stored body cannot be bound
+- **THEN** the response is `500`, the log record is at DEBUG and no WARN record is written for it
+
+### Requirement: Any other failure is answered with 500 and logged by its class
+A failure of the request that is not an HTTP error SHALL be answered with `500` and SHALL be logged at ERROR with the class of the error only, because the message of an error can quote a value.
+
+#### Scenario: Failure of another kind
+- **WHEN** the walk fails with an error that is not an HTTP error, whose message holds a value
+- **THEN** the response is `500` and the log holds one ERROR record with the class of the error, no message and no stack trace
 
 ### Requirement: References come from fixed fields and schema markers
 For every Deployment it examines, Core SHALL find references in `interceptors`, `dependencies`, `catalog_schema_id`, `icon_url` and the values under `dial:resource` and `dial:file` markers of `catalog_properties`. For an Application it SHALL also examine `application_type_schema_id` and the markers of `application_properties`. It SHALL NOT examine `function.source_folder`, `user_roles`, `interfaces.*.translator` or inline `routes`.
@@ -187,7 +232,7 @@ For every Deployment it examines, Core SHALL find references in `interceptors`, 
 - **THEN** it is not read as a reference
 
 ### Requirement: A reference value is classified in a fixed order
-Core SHALL classify a value of `dependencies`, of a marker or of `icon_url` in this order: a blank value is malformed; an absolute URL is external and is never fetched; a value with an empty, `.` or `..` path segment, also percent-encoded, is malformed and never read; a value that parses as a resource URL names its resource; a value without `/` is a short name; any other value is malformed.
+Core SHALL classify a value of `dependencies`, of a marker or of `icon_url` in this order: a blank value is malformed; an absolute URL is external and is never fetched; a value without `/` is a short name, which is only looked up by name; a value with an empty, `.` or `..` path segment, also percent-encoded, is malformed and never read; a value that parses as a resource URL names its resource; any other value is malformed.
 
 #### Scenario: External URL
 - **WHEN** a marked value is `https://example.com/x`
@@ -213,7 +258,7 @@ A reference in URL form, such as `applications/platform/x`, SHALL be taken as th
 - **THEN** nothing is listed for it and its references are not followed
 
 ### Requirement: A short name is resolved against one configuration pair
-Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker against the merged configuration and the skipped-entity records of one publication, read together, and the file-sourced configuration read after them. It SHALL look up an `interceptors` entry among interceptors only and any other short name among the Deployment types.
+Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker against the merged configuration, the file-sourced configuration that it was merged from and the skipped-entity records of one publication, read together. It SHALL look up an `interceptors` entry among interceptors only and any other short name among the Deployment types.
 
 #### Scenario: Platform-only entity
 - **WHEN** a short name is held only by a platform blob that the merged configuration holds
@@ -262,13 +307,13 @@ When a valid platform blob and an entity of the file configuration share a type 
 - **THEN** it is listed as an item without a URL, with `origin` `file`
 
 ### Requirement: A schema is located by its $id
-A schema SHALL be identified by its body `$id`; its blob name is arbitrary. For `application_type_schema_id` and `catalog_schema_id` Core SHALL find the platform blobs of the schema type by the `$id` in an index that the configuration store keeps, and then apply the origin rules of a short name. A full rebuild SHALL fill the index as it reads the blobs. A write of one entity SHALL leave the indexes of the other types as they are; the next reader SHALL scan the type written.
+A schema SHALL be identified by its body `$id`; its blob name is arbitrary. For `application_type_schema_id` and `catalog_schema_id` Core SHALL find the platform blobs of the schema type by the `$id` in the platform blob paths that the configuration store publishes, and then apply the origin rules of a short name. A full rebuild SHALL fill the paths as it reads the blobs. A write of one entity SHALL leave the paths of the other types as they are; the next reader SHALL scan the type written.
 
 #### Scenario: Blob name differs from the schema id
 - **WHEN** an Application's `application_type_schema_id` names a schema whose platform blob has another name
 - **THEN** the schema is located by its `$id` and listed
 
-#### Scenario: Index of a rebuild
+#### Scenario: Paths of a rebuild
 - **WHEN** the store has rebuilt its configuration and a walk names an application type schema and a catalog schema
 - **THEN** the walk lists no platform schema blob and reads none
 
@@ -313,6 +358,18 @@ A reference that is missing, unsupported, external, an unresolved short name, of
 - **WHEN** a marked value is `sk-abc123` and no entity holds it
 - **THEN** the log record holds the pointer and the reason `unresolved-short-name` and not the value
 
+#### Scenario: External URL
+- **WHEN** a dependency of a platform Application is `https://example.com/x`
+- **THEN** the log holds one INFO record with the key, the pointer and the reason `external`
+
+#### Scenario: Missing resource that several references name
+- **WHEN** two references, in one resource or in two, name a resource that does not exist
+- **THEN** the log holds one record for it, with the key and the pointer of the first reference that named it
+
+#### Scenario: Value that does not match its schema
+- **WHEN** a value of `application_properties` does not match its schema
+- **THEN** the answer is `200` and the log holds one WARN record that the references of the resource may be incomplete, with the reason `instance-invalid` and the pointer, and not the value
+
 ### Requirement: A finding about a user's own resource is not written for the operator
 When the resource that holds a reference that is not followed is in a user bucket, its log record SHALL be at DEBUG, because the user wrote the reference and the operator is not the one to fix it. A resource of `public/`, `platform/` or the file configuration SHALL keep the level of the previous requirement, whoever reached it.
 
@@ -325,7 +382,7 @@ When the resource that holds a reference that is not followed is in a user bucke
 - **THEN** the log record about the Model is at WARN
 
 ### Requirement: An explicit admin walks public, platform and the file configuration
-For a caller with explicit admin access (`access.admin.rules`), Core SHALL accept roots in `public/` and `platform/` and SHALL list dependencies in `public/`, in `platform/` and in the file configuration. It SHALL NOT check the `user_roles` of a deployment. Any other location, such as a user bucket, a review bucket or an app bucket, SHALL be unsupported.
+For a caller with explicit admin access (`access.admin.rules`), Core SHALL accept roots in `public/` and `platform/` and SHALL list dependencies in `public/`, in `platform/` and in the file configuration. It SHALL NOT check the `user_roles` of a deployment. Any other location, such as a user bucket, a review bucket or an app bucket, SHALL be unsupported. A root there SHALL be refused with `400`, and the message SHALL name its index and say that it must be in `public/` or `platform/`.
 
 #### Scenario: Platform dependency
 - **WHEN** an explicit admin lists an Application that depends on the platform Model `m`
@@ -337,7 +394,7 @@ For a caller with explicit admin access (`access.admin.rules`), Core SHALL accep
 
 #### Scenario: User bucket for an admin
 - **WHEN** an explicit admin names a root, or an Application references a resource, in a user bucket
-- **THEN** a root is refused with `400` and a reference produces no element
+- **THEN** a root is refused with `400`, the message names the index of the root and says that it must be in `public/` or `platform/` and holds no submitted value, and a reference produces no element
 
 ### Requirement: Any other caller walks what they may read
 For a caller who is not an explicit admin, Core SHALL accept a root in the caller's own bucket, in a bucket shared with the caller, or in `public/`, when the caller may read it, and SHALL list a resource by URL only when the caller may read it. A resource that the caller may not read SHALL be left out without a trace: not read, not checked for existence, and with no change to the status.
@@ -381,8 +438,15 @@ For a caller who is not an explicit admin, Core SHALL list a Model, an Applicati
 - **WHEN** an Application names an Interceptor
 - **THEN** the Interceptor is listed
 
+### Requirement: A short name that several platform blobs hold admits no caller by roles
+For a caller who is not an explicit admin, Core SHALL NOT list a `platform/` Model, Application or ToolSet whose short name more than one platform blob holds, and SHALL NOT follow it, because the roles that decide are those of the entity that the configuration holds under the short name, and which of those blobs that entity is, is not established.
+
+#### Scenario: Short name held by two blobs
+- **WHEN** a user's Application names, by URL, the Model `restricted/m` whose `user_roles` the user does not hold, and the blob `open/m` of the same short name is the one that the configuration holds
+- **THEN** neither blob is listed for the user and neither is followed
+
 ### Requirement: A root is authorized before it is looked up
-For a caller who is not an explicit admin, Core SHALL answer `403` for a root the caller may not read, whether or not the resource exists, and SHALL answer `404` only for a root the caller may read and that does not exist. A root in `platform/` SHALL be refused with `403`. A root that passed that check and no longer exists when the walk reads it, because it was deleted meanwhile, SHALL be answered with `404` too.
+For a caller who is not an explicit admin, Core SHALL answer `403` for a root the caller may not read, whether or not the resource exists, and SHALL answer `404` only for a root the caller may read and that does not exist. A root in `platform/` SHALL be refused with `403`. A root that passed that check and no longer exists when the walk reads it, because it was deleted meanwhile, SHALL be answered with `404` too. An explicit admin SHALL be answered with `404` for a root that does not exist.
 
 #### Scenario: Another user's Application
 - **WHEN** a user names an Application in a bucket that is not theirs and not shared with them
@@ -390,6 +454,10 @@ For a caller who is not an explicit admin, Core SHALL answer `403` for a root th
 
 #### Scenario: Missing root the caller may read
 - **WHEN** a user names `applications/public/gone` that the folder rules let them read, and it does not exist
+- **THEN** the response is `404`
+
+#### Scenario: Missing root for an administrator
+- **WHEN** an explicit admin names `applications/platform/gone` and it does not exist
 - **THEN** the response is `404`
 
 #### Scenario: Platform root
@@ -414,17 +482,36 @@ An element SHALL NOT carry the body of a resource, a secret, an endpoint, an ups
 - **WHEN** a listed Application has an `endpoint`, routes with upstream keys and `user_roles`
 - **THEN** no field of the answer holds them
 
-### Requirement: The walk takes no bucket lock
-Core SHALL NOT take a bucket lock for the walk, so a write of an administered resource SHALL NOT wait for it on a bucket lock and SHALL NOT make it fail. Core SHALL read the merged configuration and the skipped-entity records together under the configuration publication lock, for those two reads only. The list is not a snapshot: a write that lands while it runs may or may not be in it.
+### Requirement: The walk takes no bucket lock and holds no lock on the configuration
+Core SHALL NOT take a bucket lock for the walk, so a write of an administered resource SHALL NOT wait for it on a bucket lock and SHALL NOT make it fail. Core SHALL read the merged and the file configuration it came from, the skipped-entity records and the platform blob paths of one publication in one piece and SHALL NOT take a lock for that, so a rebuild or an apply in progress does not delay a walk. The list is not a snapshot: a write that lands while it runs may or may not be in it.
 
 #### Scenario: Concurrent admin write
 - **WHEN** an admin write that takes the bucket locks runs while a walk is in progress
 - **THEN** neither waits for the other, and the walk answers `200`
 
 #### Scenario: Configuration publication in progress
-- **WHEN** a walk starts while a configuration publication (a rebuild, an apply, or the write or delete of one entity) holds the publication lock
-- **THEN** the walk waits for it to end, then answers `200`, and a publication that starts meanwhile waits only for the two reads of the walk
+- **WHEN** a walk starts while a configuration publication (a rebuild, an apply, or the write or delete of one entity) is in progress
+- **THEN** the walk does not wait for it, answers `200`, and works on the state of the last publication that has finished
 
-#### Scenario: The lock covers two reads
-- **WHEN** a walk reads the merged configuration and the skipped-entity records
-- **THEN** it holds the publication lock for those two reads only, and has released it before it reads the file configuration or any resource
+#### Scenario: One publication
+- **WHEN** a walk reads the configuration while publications go on
+- **THEN** the merged configuration, the file-sourced configuration, the skipped-entity records and the platform blob paths that it uses are of one publication
+
+#### Scenario: File reloaded before the rebuild
+- **WHEN** the file configuration has been reloaded and the rebuild that follows it has not finished, and a walk starts
+- **THEN** the walk pairs the merged configuration with the file configuration that it was merged from, not with the reloaded one
+
+### Requirement: A walk that reaches more than 1000 resources is refused with 400
+Core SHALL count the distinct resources that a request makes it read or check, the selected Applications included and whether or not a resource exists, and SHALL answer `400` before it reads the 1001st. The message SHALL name the limit and SHALL hold no submitted value, and no partial list SHALL be answered.
+
+#### Scenario: Walk of exactly the limit
+- **WHEN** the selected Application and what it reaches are 1000 resources
+- **THEN** the response is `200` and lists the 999 dependencies
+
+#### Scenario: Walk over the limit
+- **WHEN** the selected Application and what it reaches are 1001 resources
+- **THEN** the response is `400`, the 1001st resource is not read, and the message names the limit of 1000
+
+#### Scenario: Resource that does not exist
+- **WHEN** the walk meets more than 1000 resources of which some do not exist
+- **THEN** the missing ones count too, and the response is `400`

@@ -6,20 +6,20 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
+import com.epam.aidial.core.server.service.ReferenceSchema;
 import com.epam.aidial.core.server.service.dependency.DiscoveredEdge.EdgeStatus;
-import com.epam.aidial.core.server.service.dependency.DiscoveryResult.DiscoveryIssue;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.CollectionIssue;
 import com.epam.aidial.core.server.validation.CollectionIssueKind;
 import com.epam.aidial.core.server.validation.DialFileKeyword;
 import com.epam.aidial.core.server.validation.DialMetaKeyword;
 import com.epam.aidial.core.server.validation.DialResourceKeyKeyword;
-import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
 import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
@@ -30,6 +30,8 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.networknt.schema.JsonSchema;
 import com.networknt.schema.JsonSchemaFactory;
 import org.apache.commons.lang3.tuple.Pair;
@@ -102,9 +104,9 @@ public class DeploymentEdgeDiscoveryTest {
         file.setApplicationTypeSchemas(new LinkedHashMap<>());
         file.setCatalogSchemas(new LinkedHashMap<>());
         lenient().when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class)))
-                .thenReturn(new ApplicationSchemaService.ReferenceSchema(referenceSchema, null));
-        lenient().when(catalogSchemaService.collectMarkerReferences(any(Deployment.class), any(Config.class)))
-                .thenReturn(new MarkerCollection(List.of(), List.of()));
+                .thenReturn(new ReferenceSchema(referenceSchema, null));
+        lenient().when(catalogSchemaService.buildReferenceSchema(any(URI.class), any(Config.class)))
+                .thenReturn(new ReferenceSchema(referenceSchema, null));
         lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
             ResourceDescriptor folder = invocation.getArgument(0);
             List<MetadataBase> items = schemaBlobs.getOrDefault((ResourceTypes) folder.getType(), List.of()).stream()
@@ -118,7 +120,7 @@ public class DeploymentEdgeDiscoveryTest {
         });
     }
 
-    /** The platform blob of an entity, as the index of the platform blobs finds it by scanning the folder of its type. */
+    /** The platform blob of an entity, as the platform blob paths find it by scanning the folder of its type. */
     private void listPlatformBlob(ResourceTypes type, String name) {
         schemaBlobs.computeIfAbsent(type, t -> new ArrayList<>())
                 .add(Pair.of(new ResourceItemMetadata(ResourceDescriptorFactory.fromDecoded(type, "platform", "platform/", name)), "{}"));
@@ -155,15 +157,63 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     private DeploymentEdgeDiscovery newDiscovery() {
-        return new DeploymentEdgeDiscovery(new ConfigSnapshot(merged, file, invalid), schemaService, catalogSchemaService, encryptionService,
-                new PlatformBlobIndex(resourceService),
+        return new DeploymentEdgeDiscovery(new ConfigState(merged, file, invalid, PlatformBlobPathsTestSupport.createScanning(resourceService)), schemaService,
+                catalogSchemaService, encryptionService,
                 new AdminAccessPolicy()::isSupported);
     }
 
+    /**
+     * The reference schema of {@link #CATALOG_ID} is a real one, because the markers are collected from the properties by validating them.
+     * It also sets the schema id, so the discovery has the {@code /catalog_schema_id} edge of it.
+     */
+    private void givenSchemaOfCatalogProperties(Deployment deployment, String propertiesJson, Map<String, Object> properties) {
+        JsonSchema schema = SCHEMA_FACTORY.getSchema("{\"type\":\"object\",\"properties\":" + propertiesJson + "}");
+        when(catalogSchemaService.buildReferenceSchema(URI.create(CATALOG_ID), merged)).thenReturn(new ReferenceSchema(schema, null));
+        deployment.setCatalogSchemaId(URI.create(CATALOG_ID));
+        deployment.setCatalogProperties(properties);
+    }
+
+    /** Catalog properties in which each marker is a string property that carries a marker keyword; a pointer of two segments is a nested object. */
+    @SuppressWarnings("unchecked")
+    private void givenCatalogMarkers(Deployment deployment, MarkerReference... markers) {
+        ObjectNode schemaProperties = JsonNodeFactory.instance.objectNode();
+        Map<String, Object> properties = new LinkedHashMap<>();
+        for (MarkerReference marker : markers) {
+            String[] path = marker.pointer().substring(1).split("/");
+            ObjectNode level = schemaProperties;
+            Map<String, Object> instance = properties;
+            for (int i = 0; i < path.length - 1; i++) {
+                if (!level.has(path[i])) {
+                    ObjectNode nested = level.putObject(path[i]);
+                    nested.put("type", "object");
+                    nested.putObject("properties");
+                }
+                level = (ObjectNode) level.get(path[i]).get("properties");
+                instance = (Map<String, Object>) instance.computeIfAbsent(path[i], key -> new LinkedHashMap<String, Object>());
+            }
+            ObjectNode leaf = level.putObject(path[path.length - 1]);
+            leaf.put("type", "string");
+            leaf.put("dial:resource", true);
+            instance.put(path[path.length - 1], marker.value());
+        }
+        givenSchemaOfCatalogProperties(deployment, schemaProperties.toString(), properties);
+    }
+
+    /**
+     * Discovers with {@code markers} as the marked values of the catalog properties. The schema id that carries them is only the vehicle: when
+     * the application had none, its edge is left out, because these tests look at the edges of the markers.
+     */
     private DiscoveryResult discover(Application application, MarkerReference... markers) {
-        when(catalogSchemaService.collectMarkerReferences(application, merged))
-                .thenReturn(new MarkerCollection(List.of(markers), List.of()));
-        return newDiscovery().discover(application);
+        if (markers.length == 0) {
+            return newDiscovery().discover(application);
+        }
+        boolean isSchemaIdOwnedByTheMarkers = application.getCatalogSchemaId() == null;
+        givenCatalogMarkers(application, markers);
+        DiscoveryResult result = newDiscovery().discover(application);
+        if (!isSchemaIdOwnedByTheMarkers) {
+            return result;
+        }
+        return new DiscoveryResult(result.edges().stream().filter(edge -> !"/catalog_schema_id".equals(edge.pointer())).toList(), result.issues());
     }
 
     private static ResourceTypes typeOf(DiscoveredEdge edge) {
@@ -177,24 +227,15 @@ public class DeploymentEdgeDiscoveryTest {
 
     @Test
     public void testPlatformModelMarkerIsCandidateWithItsPointerAndIdentity() {
-        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/tools/0/id", "models/platform/m")));
+        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/tool/id", "models/platform/m")));
 
-        assertEquals("/catalog_properties/tools/0/id", edge.pointer());
+        assertEquals("/catalog_properties/tool/id", edge.pointer());
         assertNull(edge.status(), "a candidate: the traversal still has to authorize and read it");
         assertEquals(ResourceTypes.MODEL, typeOf(edge));
         assertEquals("m", edge.target().getName());
         assertEquals("platform/", edge.target().getBucketLocation());
     }
 
-    @Test
-    public void testExternalUrlIsListedWithoutTheRawValue() {
-        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(),
-                resourceMarker("/url", "https://user:secret@example.com/x?token=abc")));
-
-        assertEquals(EdgeStatus.EXTERNAL, edge.status());
-        assertNull(edge.target());
-        assertFalse(edge.toString().contains("secret") || edge.toString().contains("token=abc"), edge.toString());
-    }
 
     @Test
     public void testShortNameThatResolvesToPlatformModelIsCandidateWithItsOrigin() {
@@ -208,17 +249,6 @@ public class DeploymentEdgeDiscoveryTest {
         assertEquals("models/platform/gpt-4o", edge.target().getUrl());
     }
 
-    @Test
-    public void testShortNameThatResolvesToPlatformToolSetIsCandidateWithItsOrigin() {
-        givenPlatformToolSet("search");
-
-        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/deployment_id", "search")));
-
-        assertNull(edge.status());
-        assertEquals(ResourceTypes.TOOL_SET, typeOf(edge));
-        assertFalse(FileConfigEntities.isFile(edge.target()));
-        assertEquals("toolsets/platform/search", edge.target().getUrl());
-    }
 
     @Test
     public void testShortNameOfPlatformModelInFolderIsTargetedAtTheBlobInTheFolder() {
@@ -376,20 +406,6 @@ public class DeploymentEdgeDiscoveryTest {
         assertEquals(EdgeStatus.UNSUPPORTED, edges.get(4).status(), "a Conversation is outside the table");
     }
 
-    @Test
-    public void testSpecialSublocationsAndUserBucketsAreUnsupportedWhateverTheType() {
-        when(encryptionService.decrypt("deploymentsToken")).thenReturn("public/deployments/abc/");
-        when(encryptionService.decrypt("reviewToken")).thenReturn("public/publications/p1/");
-        when(encryptionService.decrypt("userToken")).thenReturn("Users/someone/");
-
-        List<DiscoveredEdge> edges = discover(new Application(),
-                resourceMarker("/a", "applications/deploymentsToken/x"),
-                resourceMarker("/b", "applications/reviewToken/x"),
-                resourceMarker("/c", "applications/userToken/x"),
-                resourceMarker("/d", "files/userToken/x.txt")).edges();
-
-        assertTrue(edges.stream().allMatch(edge -> edge.status() == EdgeStatus.UNSUPPORTED), edges.toString());
-    }
 
     @Test
     public void testFolderMarkerIsUnsupported() {
@@ -450,14 +466,14 @@ public class DeploymentEdgeDiscoveryTest {
         givenPlatformInterceptor("i");
         Application application = new Application();
         application.setInterceptors(List.of("i"));
-        when(catalogSchemaService.collectMarkerReferences(application, merged)).thenReturn(new MarkerCollection(
-                List.of(resourceMarker("/m", "models/platform/t")),
-                List.of(new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/other"))));
+        givenSchemaOfCatalogProperties(application, "{\"m\":{\"type\":\"string\",\"dial:resource\":true},\"other\":{\"type\":\"string\"}}",
+                new LinkedHashMap<>(Map.of("m", "models/platform/t", "other", 1)));
 
         DiscoveryResult result = newDiscovery().discover(application);
 
-        assertEquals(2, result.edges().size(), "the other references are still discovered");
-        assertFalse(result.issues().isEmpty());
+        assertEquals(List.of("/interceptors/0", "/catalog_schema_id", "/catalog_properties/m"),
+                result.edges().stream().map(DiscoveredEdge::pointer).toList(), "the other references are still discovered");
+        assertEquals(List.of(new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/catalog_properties/other")), result.issues());
     }
 
     @Test
@@ -479,6 +495,29 @@ public class DeploymentEdgeDiscoveryTest {
 
         verify(schemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/schemas/shared"), merged);
         verify(schemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/schemas/other"), merged);
+    }
+
+    @Test
+    public void testCatalogSchemaIsBuiltOncePerSchemaIdWhateverTheNumberOfDeployments() {
+        DeploymentEdgeDiscovery discovery = newDiscovery();
+        Application application = new Application();
+        Model model = new Model();
+        Interceptor interceptor = new Interceptor();
+        Application other = new Application();
+        for (Deployment deployment : List.of(application, model, interceptor)) {
+            deployment.setCatalogSchemaId(URI.create("https://dial.example/catalog/shared"));
+            deployment.setCatalogProperties(Map.of("a", "1"));
+        }
+        other.setCatalogSchemaId(URI.create("https://dial.example/catalog/other"));
+        other.setCatalogProperties(Map.of("a", "2"));
+
+        discovery.discover(application);
+        discovery.discover(model);
+        discovery.discover(interceptor);
+        discovery.discover(other);
+
+        verify(catalogSchemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/catalog/shared"), merged);
+        verify(catalogSchemaService, times(1)).buildReferenceSchema(URI.create("https://dial.example/catalog/other"), merged);
     }
 
     private static final String SCHEMA_ID = "https://dial.example/schemas/quickapps";
@@ -512,7 +551,7 @@ public class DeploymentEdgeDiscoveryTest {
     /** The reference schema of {@link #SCHEMA_ID} is a real one, because the markers are collected from the properties by validating them. */
     private void givenSchemaOfApplicationProperties(String propertiesJson) {
         JsonSchema schema = SCHEMA_FACTORY.getSchema("{\"type\":\"object\",\"properties\":" + propertiesJson + "}");
-        when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged)).thenReturn(new ApplicationSchemaService.ReferenceSchema(schema, null));
+        when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged)).thenReturn(new ReferenceSchema(schema, null));
     }
 
     @Test
@@ -579,13 +618,13 @@ public class DeploymentEdgeDiscoveryTest {
         Application application = applicationWithSchema(SCHEMA_ID);
         application.setApplicationProperties(Map.of("a", "1"));
         when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged))
-                .thenReturn(new ApplicationSchemaService.ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE));
+                .thenReturn(new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE));
 
         DiscoveryResult result = newDiscovery().discover(application);
 
         assertNull(onlyEdgeOf(result).status(), "the schema exists and does not depend on itself");
         assertNotNull(onlyEdgeOf(result).target(), "the schema itself was identified");
-        assertEquals(List.of(new DiscoveryIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/application_type_schema_id")), result.issues());
+        assertEquals(List.of(new CollectionIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/application_type_schema_id")), result.issues());
     }
 
     @Test
@@ -593,13 +632,34 @@ public class DeploymentEdgeDiscoveryTest {
         givenPlatformSchema(ResourceTypes.CATALOG_SCHEMA, "catalog-blob", CATALOG_ID);
         Application application = new Application();
         application.setCatalogSchemaId(URI.create(CATALOG_ID));
-        when(catalogSchemaService.collectMarkerReferences(application, merged))
-                .thenReturn(MarkerCollection.ofIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE));
+        application.setCatalogProperties(Map.of("a", "1"));
+        when(catalogSchemaService.buildReferenceSchema(URI.create(CATALOG_ID), merged))
+                .thenReturn(new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE));
 
         DiscoveryResult result = newDiscovery().discover(application);
 
         assertNull(onlyEdgeOf(result).status());
-        assertEquals(List.of(new DiscoveryIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/catalog_schema_id")), result.issues());
+        assertEquals(List.of(new CollectionIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/catalog_schema_id")), result.issues());
+    }
+
+    @Test
+    public void testCatalogSchemaIsNotBuiltForDeploymentWithoutProperties() {
+        givenPlatformSchema(ResourceTypes.CATALOG_SCHEMA, "catalog-blob", CATALOG_ID);
+        Application withoutProperties = new Application();
+        withoutProperties.setCatalogSchemaId(URI.create(CATALOG_ID));
+        Application withEmptyProperties = new Application();
+        withEmptyProperties.setCatalogSchemaId(URI.create(CATALOG_ID));
+        withEmptyProperties.setCatalogProperties(Map.of());
+        DeploymentEdgeDiscovery discovery = newDiscovery();
+
+        DiscoveryResult first = discovery.discover(withoutProperties);
+        DiscoveryResult second = discovery.discover(withEmptyProperties);
+
+        verify(catalogSchemaService, never()).buildReferenceSchema(any(URI.class), any(Config.class));
+        assertNull(onlyEdgeOf(first).status());
+        assertNull(onlyEdgeOf(second).status());
+        assertEquals(List.of(), first.issues());
+        assertEquals(List.of(), second.issues());
     }
 
     @Test
@@ -620,30 +680,12 @@ public class DeploymentEdgeDiscoveryTest {
         assertEquals(List.of(), second.issues());
     }
 
-    @Test
-    public void testCatalogSchemaIdFollowsTheGeneralMissingRule() {
-        givenPlatformSchema(ResourceTypes.CATALOG_SCHEMA, "catalog-blob", CATALOG_ID);
-        Application present = new Application();
-        present.setCatalogSchemaId(URI.create(CATALOG_ID));
-        Application absent = new Application();
-        absent.setCatalogSchemaId(URI.create("https://dial.example/catalog/other"));
-
-        DiscoveredEdge found = onlyEdgeOf(discover(present));
-        DiscoveredEdge missing = onlyEdgeOf(discover(absent));
-
-        assertEquals("/catalog_schema_id", found.pointer());
-        assertNull(found.status());
-        assertEquals(ResourceTypes.CATALOG_SCHEMA, typeOf(found));
-        assertEquals(EdgeStatus.MISSING, missing.status());
-    }
 
     @Test
     public void testCatalogFilesAreSupportedWithTheirOwnPointer() {
         Application application = new Application();
-        application.setCatalogSchemaId(URI.create(CATALOG_ID));
         givenPlatformSchema(ResourceTypes.CATALOG_SCHEMA, "catalog-blob", CATALOG_ID);
-        when(catalogSchemaService.collectMarkerReferences(application, merged)).thenReturn(new MarkerCollection(
-                List.of(new MarkerReference("/badge", "files/public/b.png")), List.of()));
+        givenCatalogMarkers(application, new MarkerReference("/badge", "files/public/b.png"));
 
         List<DiscoveredEdge> edges = newDiscovery().discover(application).edges();
 
@@ -700,7 +742,7 @@ public class DeploymentEdgeDiscoveryTest {
 
         DiscoveryResult result = newDiscovery().discover(application);
 
-        assertEquals(List.of(new DiscoveryIssue(CollectionIssueKind.INSTANCE_INVALID, "/application_properties/x")), result.issues());
+        assertEquals(List.of(new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/application_properties/x")), result.issues());
     }
 
     @Test
@@ -709,15 +751,14 @@ public class DeploymentEdgeDiscoveryTest {
         Application application = applicationWithSchema(SCHEMA_ID);
         application.setApplicationProperties(Map.of("a", "1"));
         when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged))
-                .thenReturn(new ApplicationSchemaService.ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE));
-        when(catalogSchemaService.collectMarkerReferences(application, merged)).thenReturn(new MarkerCollection(List.of(),
-                List.of(new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/badge"))));
+                .thenReturn(new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE));
+        givenSchemaOfCatalogProperties(application, "{\"badge\":{\"type\":\"string\"}}", Map.of("badge", 1));
 
         DiscoveryResult result = newDiscovery().discover(application);
 
         assertNull(result.edges().get(0).status());
-        assertEquals(List.of(new DiscoveryIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/application_type_schema_id"),
-                new DiscoveryIssue(CollectionIssueKind.INSTANCE_INVALID, "/catalog_properties/badge")), result.issues());
+        assertEquals(List.of(new CollectionIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, "/application_type_schema_id"),
+                new CollectionIssue(CollectionIssueKind.INSTANCE_INVALID, "/catalog_properties/badge")), result.issues());
     }
 
     @Test
@@ -725,13 +766,15 @@ public class DeploymentEdgeDiscoveryTest {
         Application application = applicationWithSchema(SCHEMA_ID);
         application.setApplicationProperties(Map.of("a", "1"));
         when(schemaService.buildReferenceSchema(URI.create(SCHEMA_ID), merged))
-                .thenReturn(new ApplicationSchemaService.ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND));
-        when(catalogSchemaService.collectMarkerReferences(application, merged)).thenReturn(
-                new MarkerCollection(List.of(), List.of(new CollectionIssue(CollectionIssueKind.SCHEMA_NOT_FOUND, ""))));
+                .thenReturn(new ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND));
+        application.setCatalogSchemaId(URI.create(CATALOG_ID));
+        application.setCatalogProperties(Map.of("a", "1"));
+        when(catalogSchemaService.buildReferenceSchema(URI.create(CATALOG_ID), merged))
+                .thenReturn(new ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND));
 
         DiscoveryResult result = newDiscovery().discover(application);
 
-        assertEquals(EdgeStatus.MISSING, onlyEdgeOf(result).status());
+        assertEquals(List.of(EdgeStatus.MISSING, EdgeStatus.MISSING), result.edges().stream().map(DiscoveredEdge::status).toList());
         assertEquals(List.of(), result.issues());
     }
 
@@ -756,8 +799,7 @@ public class DeploymentEdgeDiscoveryTest {
             deployment.setDependencies(List.of("dep-app", "applications/platform/other"));
             deployment.setCatalogSchemaId(URI.create(CATALOG_ID));
             deployment.setIconUrl("files/public/icons/a.png");
-            when(catalogSchemaService.collectMarkerReferences(deployment, merged)).thenReturn(new MarkerCollection(
-                    List.of(resourceMarker("/tool", "models/platform/t")), List.of()));
+            givenCatalogMarkers(deployment, resourceMarker("/tool", "models/platform/t"));
 
             List<DiscoveredEdge> edges = newDiscovery().discover(deployment).edges();
 

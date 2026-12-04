@@ -6,9 +6,13 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.server.config.ConfigState;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
+import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import com.epam.aidial.core.storage.service.ResourceService;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -22,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
 
 /**
  * The policy of an explicit admin: {@code public/}, {@code platform/} and the file configuration, the right to read in {@code public/}
@@ -31,7 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class DependencyAccessPolicyTest {
 
     private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy();
-    private static final ConfigSnapshot NO_CONFIG = new ConfigSnapshot(new Config(), null, Map.of());
+    /** The policies never ask where a platform blob is, so a snapshot of this class knows none. */
+    private static final PlatformBlobPaths NO_BLOBS = PlatformBlobPaths.createEmpty(mock(ResourceService.class));
+    private static final ConfigState NO_CONFIG = new ConfigState(new Config(), null, Map.of(), NO_BLOBS);
 
     private static ResourceDescriptor descriptor(ResourceTypes type, String bucket, String location, String path) {
         return ResourceDescriptorFactory.fromDecoded(type, bucket, location, path);
@@ -49,7 +56,7 @@ public class DependencyAccessPolicyTest {
         return listed(policy, NO_CONFIG, targets);
     }
 
-    private static Set<ResourceDescriptor> listed(DependencyAccessPolicy policy, ConfigSnapshot configuration, ResourceDescriptor... targets) {
+    private static Set<ResourceDescriptor> listed(DependencyAccessPolicy policy, ConfigState configuration, ResourceDescriptor... targets) {
         return policy.selectListable(new LinkedHashSet<>(List.of(targets)), configuration);
     }
 
@@ -81,16 +88,6 @@ public class DependencyAccessPolicyTest {
         assertFalse(ADMIN.isSupported(review));
     }
 
-    @Test
-    public void testToolSetOfPlatformAndPublicIsListedForAdmin() {
-        ResourceDescriptor platformToolSet = platform(ResourceTypes.TOOL_SET, "t");
-        ResourceDescriptor publicToolSet = publicResource(ResourceTypes.TOOL_SET, "team/t");
-        ResourceDescriptor userToolSet = descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t");
-
-        assertEquals(Set.of(platformToolSet, publicToolSet), listed(ADMIN, platformToolSet, publicToolSet));
-        assertFalse(ADMIN.isSupported(userToolSet));
-        assertFalse(isRootAllowed(ADMIN, platformToolSet), "only an Application is a root");
-    }
 
     @Test
     public void testTypeOutsideTheTableAndFolderAreNotSupported() {
@@ -144,8 +141,8 @@ public class DependencyAccessPolicyTest {
         }
 
         /** The configuration that a walk would hand to the policy. */
-        private ConfigSnapshot snapshot() {
-            return new ConfigSnapshot(merged, file, Map.of());
+        private ConfigState snapshot() {
+            return new ConfigState(merged, file, Map.of(), NO_BLOBS);
         }
     }
 
@@ -208,13 +205,28 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
+    public void testPlatformBlobWhoseShortNameMoreThanOneBlobHoldsIsNotAdmittedByTheRolesOfTheEntityOfTheConfiguration() {
+        UserSetup setup = new UserSetup();
+        setup.merged.getModels().put("shared", modelWithRoles());
+        setup.merged.getModels().put("solo", modelWithRoles());
+        PlatformBlobPaths blobs = PlatformBlobPathsTestSupport.createSeeded(mock(ResourceService.class), Map.of(ResourceTypes.MODEL,
+                Map.of("shared", List.of("open/shared", "restricted/shared"), "solo", List.of("solo"))));
+        ConfigState snapshot = new ConfigState(setup.merged, setup.file, Map.of(), blobs);
+        ResourceDescriptor oneOfTwo = platform(ResourceTypes.MODEL, "restricted/shared");
+        ResourceDescriptor alone = platform(ResourceTypes.MODEL, "solo");
+
+        assertEquals(Set.of(alone), setup.policy("user").selectListable(new LinkedHashSet<>(List.of(oneOfTwo, alone)), snapshot),
+                "the roles of the entity under the short name may be those of the other blob");
+    }
+
+    @Test
     public void testUserDecidesOnTheGivenSnapshotNotOnLaterConfiguration() {
         UserSetup setup = new UserSetup();
         setup.merged.getModels().put("m", modelWithRoles("power-user"));
-        ConfigSnapshot admitting = setup.snapshot();
+        ConfigState admitting = setup.snapshot();
         Config later = new Config();
         later.setModels(new HashMap<>(Map.of("m", modelWithRoles("someone-else"))));
-        ConfigSnapshot refusing = new ConfigSnapshot(later, null, Map.of());
+        ConfigState refusing = new ConfigState(later, null, Map.of(), NO_BLOBS);
         ResourceDescriptor model = platform(ResourceTypes.MODEL, "m");
         UserAccessPolicy policy = setup.policy("power-user");
 

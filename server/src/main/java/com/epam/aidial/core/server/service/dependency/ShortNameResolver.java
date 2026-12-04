@@ -2,9 +2,10 @@ package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -30,13 +31,13 @@ final class ShortNameResolver {
     private final Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities;
     @Nullable
     private final Config fileConfig;
-    private final PlatformBlobIndex platformBlobIndex;
+    private final PlatformBlobPaths platformBlobPaths;
 
-    ShortNameResolver(ConfigSnapshot snapshot, PlatformBlobIndex platformBlobIndex) {
-        this.merged = snapshot.merged();
+    ShortNameResolver(ConfigState snapshot) {
+        this.merged = snapshot.config();
         this.invalidEntities = snapshot.invalidEntities();
-        this.fileConfig = snapshot.file();
-        this.platformBlobIndex = platformBlobIndex;
+        this.fileConfig = snapshot.fileConfig();
+        this.platformBlobPaths = snapshot.platformBlobPaths();
     }
 
     /**
@@ -73,7 +74,7 @@ final class ShortNameResolver {
      * one name in two folders do not say which of them the merged map holds, so none is chosen.
      */
     private ShortNameResolution resolveHeld(ResourceTypes type, String name, Set<ResourceTypes> skipped) {
-        List<String> blobPaths = listPlatformBlobPaths(type, name);
+        List<String> blobPaths = platformBlobPaths.listBlobPaths(type, name);
         if (!blobPaths.isEmpty() && !skipped.contains(type)) {
             if (blobPaths.size() > 1) {
                 return new ShortNameResolution(Outcome.ORIGIN_UNKNOWN, type, name, null, null);
@@ -105,7 +106,7 @@ final class ShortNameResolver {
         for (ResourceTypes type : candidates) {
             Map<String, InvalidEntityRecord> invalidOfType = invalidEntities.getOrDefault(type, Map.of());
             if (invalidOfType.containsKey(buildPlatformCanonicalId(type, name))
-                    || listPlatformBlobPaths(type, name).stream().anyMatch(path -> invalidOfType.containsKey(buildPlatformCanonicalId(type, path)))) {
+                    || platformBlobPaths.listBlobPaths(type, name).stream().anyMatch(path -> invalidOfType.containsKey(buildPlatformCanonicalId(type, path)))) {
                 skipped.add(type);
             }
         }
@@ -113,15 +114,10 @@ final class ShortNameResolver {
     }
 
     private boolean hasPlatformBlob(ResourceTypes type, String name) {
-        return !listPlatformBlobPaths(type, name).isEmpty();
-    }
-
-    private List<String> listPlatformBlobPaths(ResourceTypes type, String name) {
-        return platformBlobIndex.listBlobPaths(type, merged).getOrDefault(name, List.of());
+        return !platformBlobPaths.listBlobPaths(type, name).isEmpty();
     }
 
     private static String buildPlatformCanonicalId(ResourceTypes type, String name) {
         return MergedConfigStore.canonicalId(type, ResourceDescriptor.PLATFORM_BUCKET, name);
     }
 }
-

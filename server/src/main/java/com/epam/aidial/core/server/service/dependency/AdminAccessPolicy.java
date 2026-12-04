@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 
 import java.util.LinkedHashSet;
@@ -29,8 +30,7 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
     }
 
     @Override
-    public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration) {
+    public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigState configuration) {
         return targets;
     }
 }
-

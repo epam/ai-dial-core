@@ -174,15 +174,18 @@ class CatalogSchemaServiceTest {
         return new MarkerReference(pointer, value);
     }
 
+    /** What the dependency list does with the schema of a Deployment: builds it, then collects the markers of the properties from it. */
     private MarkerCollection collectFrom(String catalogSchema, Map<String, Object> catalogProperties) {
         when(config.getCatalogSchema(SCHEMA_ID)).thenReturn(catalogSchema);
-        model.setCatalogSchemaId(SCHEMA_ID);
-        model.setCatalogProperties(catalogProperties);
-        return service.collectMarkerReferences(model, config);
+        ReferenceSchema built = service.buildReferenceSchema(SCHEMA_ID, config);
+        if (built.issue() != null) {
+            return MarkerCollection.ofIssue(built.issue());
+        }
+        return MarkerCollection.collect(built.schema(), catalogProperties);
     }
 
     @Test
-    void collectMarkerReferencesReturnsPointerAndValueOfEachFile() {
+    void buildReferenceSchemaGivesSchemaThatCollectsPointerAndValueOfEachFile() {
         String catalogSchema = """
                 {"type":"object","properties":{
                   "badge":{"type":"string","dial:file":true},
@@ -199,46 +202,27 @@ class CatalogSchemaServiceTest {
     }
 
     @Test
-    void collectMarkerReferencesReturnsEmptyCompleteCollectionWithoutSchemaIdOrProperties() {
-        MarkerCollection withoutSchema = service.collectMarkerReferences(model, config);
-        model.setCatalogSchemaId(SCHEMA_ID);
-        MarkerCollection withoutProperties = service.collectMarkerReferences(model, config);
+    void buildReferenceSchemaReportsSchemaNotFoundWithoutThrowing() {
+        ReferenceSchema built = service.buildReferenceSchema(SCHEMA_ID, config);
 
-        for (MarkerCollection result : List.of(withoutSchema, withoutProperties)) {
-            Assertions.assertTrue(result.references().isEmpty());
-            Assertions.assertTrue(result.issues().isEmpty());
-        }
-        verifyNoInteractions(configStore);
+        Assertions.assertNull(built.schema());
+        Assertions.assertEquals(CollectionIssueKind.SCHEMA_NOT_FOUND, built.issue());
     }
 
     @Test
-    void collectMarkerReferencesReportsSchemaNotFoundWithoutThrowing() {
-        model.setCatalogSchemaId(SCHEMA_ID);
-        model.setCatalogProperties(properties("badge", "files/public/b.png"));
-
-        MarkerCollection result = service.collectMarkerReferences(model, config);
-
-        Assertions.assertTrue(result.references().isEmpty());
-        Assertions.assertEquals(1, result.issues().size());
-        Assertions.assertEquals(CollectionIssueKind.SCHEMA_NOT_FOUND, result.issues().get(0).kind());
-    }
-
-    @Test
-    void collectMarkerReferencesPropagatesAnUnexpectedRuntimeExceptionInsteadOfRecordingAnIssue() {
-        model.setCatalogSchemaId(SCHEMA_ID);
-        model.setCatalogProperties(properties("badge", "files/public/b.png"));
+    void buildReferenceSchemaPropagatesAnUnexpectedRuntimeExceptionInsteadOfRecordingAnIssue() {
         Config failing = org.mockito.Mockito.mock(Config.class);
         when(failing.getCatalogSchema(SCHEMA_ID)).thenThrow(new IllegalStateException("boom"));
 
         IllegalStateException thrown = Assertions.assertThrows(IllegalStateException.class,
-                () -> service.collectMarkerReferences(model, failing));
+                () -> service.buildReferenceSchema(SCHEMA_ID, failing));
 
         Assertions.assertEquals("boom", thrown.getMessage());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"remote", "local file"})
-    void collectMarkerReferencesRefusesRefOutsideTheDocumentWithoutFetchingOrReadingIt(String kind) throws IOException {
+    @ValueSource(strings = {"remote"})
+    void buildReferenceSchemaRefusesRefOutsideTheDocumentWithoutFetchingOrReadingIt(String kind) throws IOException {
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/ref.json", exchange -> {

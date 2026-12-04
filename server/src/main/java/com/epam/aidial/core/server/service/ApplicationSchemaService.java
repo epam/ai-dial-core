@@ -96,7 +96,6 @@ public class ApplicationSchemaService {
             .defaultMetaSchemaIri(DIAL_META_SCHEMA.getIri())
             .build();
 
-    /** The dependency list's factory: it refuses every {@code $ref} that is not local to the document, so a schema cannot make Core fetch anything. */
     private static final JsonSchemaFactory REFERENCE_SCHEMA_FACTORY = ReferenceSchemaFactory.of(DIAL_META_SCHEMA);
 
     private static final TypeReference<LinkedHashMap<String, Route>> APP_ROUTE_TYPE_REF = new TypeReference<>() {
@@ -632,16 +631,6 @@ public class ApplicationSchemaService {
     public List<ResourceDescriptor> getDeployments(Application application) {
         return getApplicationResources(application, Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET),
                 ListCollector.ResourceCollectorType.ALL_RESOURCES, false);
-    }
-
-    /**
-     * The schema of an application as the dependency list holds it: evaluable, or the reason why it is not.
-     *
-     * @param schema {@code null} when there is an issue
-     * @param issue  {@code SCHEMA_NOT_FOUND} when nothing holds the id, {@code SCHEMA_UNAVAILABLE} when the schema or its Runner's document
-     *               cannot be evaluated
-     */
-    public record ReferenceSchema(@Nullable JsonSchema schema, @Nullable CollectionIssueKind issue) {
     }
 
     /**

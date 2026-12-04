@@ -15,8 +15,8 @@ import javax.annotation.Nullable;
  */
 final class FileConfigEntities {
 
-    private static final String BUCKET = "file";
-    private static final String FILE_LOCATION = "file/";
+    static final String BUCKET = "file";
+    private static final String FILE_LOCATION = BUCKET + ResourceDescriptor.PATH_SEPARATOR;
 
     private FileConfigEntities() {
     }
@@ -36,9 +36,7 @@ final class FileConfigEntities {
         return FILE_LOCATION.equals(descriptor.getBucketLocation());
     }
 
-    /**
-     * @return the segment of the key and the entry name of a schema: the first 16 bytes of the digest of its {@code $id}, as hex
-     */
+    /** The first 16 bytes of the SHA-256 of the {@code $id}, as hex. */
     static String computeSchemaDigest(String schemaId) {
         return HashUtil.sha256Hex(schemaId).substring(0, 32);
     }

@@ -1,10 +1,10 @@
 ## What shipped
 
-`POST /v1/ops/dependency/list` (`x-preview`) lists, for each Application named in `roots`, the flat list of the resources it reaches, for an
+`POST /v1/ops/resource/list-dependencies` (`x-preview`) lists, for each Application named in `resources`, the flat list of the resources it reaches, for an
 explicit admin (`public/`, `platform/` and the file configuration, no role check) and for any other caller (own bucket, shared buckets and `public/`
 by the right to read, configuration Models and Applications by `user_roles`, Interceptors and schemas listed). The graph is explored once for all roots, each
 resource is read once and only its references are kept, the walk takes no bucket lock, and an element the caller may not see is left out without a
-trace. A per-request key is `403`; a root is authorized before it is looked up. Docs: `docs/dependency-list.md` and `docs/error_codes.md`. `docs/open_api_core.yaml` is generated and committed by CI, so this branch does not change it.
+trace. A per-request key is `403`; a root is authorized before it is looked up. Docs: `docs/dependency-list.md` and `docs/error_codes.md`. `docs/open_api_core.yaml` is regenerated with `./gradlew replaceSpec`.
 
 ## Verification
 
@@ -20,11 +20,19 @@ trace. A per-request key is `403`; a root is authorized before it is looked up. 
   (one per File), 3 policy calls (one per level), and no body kept after its references are found.
 - `DependencyListApiTest.testWalkDoesNotWaitForAnAdminWriteThatHoldsTheBucketLocks` runs a walk while the test holds the bucket locks of every admin write;
   it answers `200` without a lock wait.
-- `DependencyWalkerTest.testWalkWaitsForConfigurationPublicationThatHoldsTheLock` and `testPublicationLockIsHeldForTheTwoConfigurationReadsOnly`: the
-  walk queues on the publication lock while another thread holds it and answers after the release, and it holds the lock for the two configuration
-  reads only.
+- `ConfigStatePublicationTest.testSnapshotDoesNotWaitForPublicationThatHoldsTheLock` and `testSnapshotNeverPairsConfigurationOfOnePublicationWithSkippedEntitiesOfAnother`: a
+  snapshot is taken while another thread holds the publication lock, without waiting for it, and it never pairs the configuration of one publication
+  with the skipped entities of another.
+- `ConfigStatePublicationTest.testSnapshotHoldsTheFileConfigurationThatTheMergedOneWasBuiltFromNotTheLiveOne` and `testPublicationsThatDoNotReadTheFilePassItOn`: the
+  file configuration is a part of the state, so after a reload of the file and before the rebuild a snapshot pairs the merged configuration with the
+  file it came from; on the throughput test of the walk under a full rebuild every 100 ms the lock-free read kept about 0.9 of the throughput of reads
+  alone, against about 0.6 with the publication lock.
+- `DependencyRequestParserTest.testRequestOfTheMostRootsIsAcceptedAndOneMoreIsRejected` and `DependencyListApiTest.testRequestOfTheMostRootsIsAnsweredAndOneMoreIsRefusedBeforeAnyWalk`:
+  100 roots are answered and a 101st is a `400` for an administrator and for a user, before any root is read; the walk is limited to 1000 resources (D12, task 6.1).
 - Task 4.1: an Application in a user bucket is read by URL through `ApplicationService.getApplication` (`ResourceService.getResourceWithMetadata`), the
   same stored body that the walker reads with `ResourceService.getResource`; recorded in the design Code map.
+- Task 6.1: a walk of 1000 resources took 10-16 s cold and about 1 s warm in the API test (embedded Redis, blobs on the local disk, not production); the limit is one
+  constant, `DependencyWalker.MAX_RESOURCES`.
 
 ## Drift from design.md
 
@@ -33,6 +41,8 @@ trace. A per-request key is `403`; a root is authorized before it is looked up. 
 - The spec says `url` is null for "a deployment of the configuration" listed for a caller who is not an admin. It is read as a Model or an Application, so
   an Interceptor and a schema of `platform/` keep their URL. Recorded in the Code map.
 - A user bucket is followed for an Application, a File, a Prompt and a Skill; the other types are configuration entities.
+- The classification order of D10 puts a value without `/` before the unsafe-segment check; nothing observable differs, because a name is only looked up.
+- A body with a field that its type does not have is unbound, as in the rebuild of the configuration; the spec says so.
 
 ## Not done
 
@@ -40,3 +50,5 @@ trace. A per-request key is `403`; a root is authorized before it is looked up. 
 - The full suite runs in CI after the push.
 - No test starts an admin write while a walk is in progress; the walk holding no lock is tested, and a write cannot wait for a lock that is never taken.
 - The draft PR with `proposal.md` and the spec delta that `CLAUDE.md` asks for before the code is not opened; nothing is committed.
+- No deadline of a walk, a level is read one resource at a time, and the answer is not capped (at most 100 roots times 999 resources).
+- The 5 second timeout of a Runner is not asserted (task 6.6).

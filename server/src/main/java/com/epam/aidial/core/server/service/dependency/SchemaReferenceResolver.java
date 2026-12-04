@@ -1,9 +1,10 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -17,7 +18,7 @@ import javax.annotation.Nullable;
 
 /**
  * Resolves an application type schema or a catalog schema by its {@code $id}, with the same three signals as {@link ShortNameResolver}.
- * The blob name of a schema is arbitrary, so the platform-blob signal is {@link PlatformBlobIndex}, asked with the merged configuration of the snapshot.
+ * The blob name of a schema is arbitrary, so the platform-blob signal is {@link PlatformBlobPaths} of the snapshot.
  */
 final class SchemaReferenceResolver {
 
@@ -33,13 +34,13 @@ final class SchemaReferenceResolver {
     private final Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities;
     @Nullable
     private final Config fileConfig;
-    private final PlatformBlobIndex platformBlobIndex;
+    private final PlatformBlobPaths platformBlobPaths;
 
-    SchemaReferenceResolver(ConfigSnapshot snapshot, PlatformBlobIndex platformBlobIndex) {
-        this.merged = snapshot.merged();
+    SchemaReferenceResolver(ConfigState snapshot) {
+        this.merged = snapshot.config();
         this.invalidEntities = snapshot.invalidEntities();
-        this.fileConfig = snapshot.file();
-        this.platformBlobIndex = platformBlobIndex;
+        this.fileConfig = snapshot.fileConfig();
+        this.platformBlobPaths = snapshot.platformBlobPaths();
     }
 
     /**
@@ -51,7 +52,7 @@ final class SchemaReferenceResolver {
      */
     SchemaResolution resolve(ResourceTypes type, String schemaId) {
         String mergedBody = MergedConfigStore.getSchemaMapOf(merged, type).get(schemaId);
-        List<String> blobNames = platformBlobIndex.listBlobPaths(type, merged).getOrDefault(schemaId, List.of());
+        List<String> blobNames = platformBlobPaths.listBlobPaths(type, schemaId);
         Map<String, InvalidEntityRecord> invalidOfType = invalidEntities.getOrDefault(type, Map.of());
         boolean hasSkipped = false;
         List<String> validBlobNames = new ArrayList<>();
@@ -85,4 +86,3 @@ final class SchemaReferenceResolver {
         return UNKNOWN;
     }
 }
-

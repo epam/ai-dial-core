@@ -12,7 +12,7 @@ answer holds only what that caller may see. It is the single implementation of t
 ## What Changes
 
 - `list-dependencies` is a new operation of the route `POST /v1/ops/resource/{operation}`, next to `move`, `copy` and `subscribe`. It takes
-  `resources`, a list of `{"url":...}` that name Applications, and answers `200` with `{"resources":[...]}`. The operation and every class
+  `resources`, a list of at most 100 `{"url":...}` that name Applications, and answers `200` with `{"resources":[...]}`. The operation and every class
   that serves it are new.
 - The answer has one entry per selected resource, with its `url` and a flat `dependencies` list of everything it reaches. An item holds its
   `url` and nothing else, because the type, the name and the origin of a resource are the segments of its URL. An entity of the file
@@ -21,16 +21,15 @@ answer holds only what that caller may see. It is the single implementation of t
   list.
 - The graph is explored once, breadth first, for all roots: each resource is read once and only what it refers to is kept, never its body.
   Each root's list is then taken from those references.
-- `MergedConfigStore` keeps `PlatformBlobIndex`, where the platform blobs of the Deployment and schema types are, by short name and by schema `$id`: a full rebuild fills it from what it reads, and a write of one entity passes on the indexes of the other types. The walk asks it instead of probing or scanning the storage.
+- `MergedConfigStore` publishes the merged configuration, the file-sourced configuration it was merged from, the skipped entities and `PlatformBlobPaths` (where the platform blobs of the Deployment and schema types are) as one immutable `ConfigState`: a full rebuild fills the paths from what it reads, and a write of one entity shares the paths of the other types. The walk takes the state in one read, without a lock, instead of probing or scanning the storage.
 - The reference discovery is added: it finds references in the fixed fields and under the schema markers of an Application, a Model and an
   Interceptor, resolves short names against the merged configuration with their origin, and locates schemas by `$id`.
 - Two access policies share one walk and one answer format. An explicit admin walks `public/`, `platform/` and the file configuration.
   Any other authenticated caller walks the resources they may read (their own bucket, resources shared with them, `public/` under the folder
   rules) and the deployments their roles allow, and an element they may not see is left out without a trace. A caller that holds a per-request
   key gets `403`.
-- The walk takes no bucket lock. It reads the merged configuration and the skipped-entity records together, under the lock that every
-  configuration publication holds, so that short names resolve against one publication. It therefore waits for a rebuild or an apply that is in
-  progress.
+- The walk takes no bucket lock and no lock on the configuration: it reads the merged configuration, the skipped entities and the platform blob
+  paths of one publication in one piece, so a rebuild or an apply that is in progress does not delay it.
 - The answer never holds a body, a secret, an endpoint, a key, a role or an absolute storage path. A reference that is not followed is one
   server log record with the resource key, the JSON pointer and a reason, never the value.
 
@@ -40,7 +39,8 @@ The shape of the request and the answer, with an example, is in `design.md` (D1)
 
 - A response that lists references (edges), warnings, a per-element reason or a count. The answer is each root with its flat list of dependencies.
 - Roots other than Applications. The root check is one flag per type in `DependencyTypePolicy`, so a later type of root needs no new operation.
-- A limit on the number of elements. The walk is bounded by the size of the graph that the caller may reach.
+- A deadline of a walk, reading a level in parallel and a cap on the size of an answer. A request is limited by the number of its roots (100), the size of its
+  body (409600 bytes) and the resources that its walk reaches (1000, D12 of the design).
 - Copy and share on the same walk. Those flows keep their own collectors.
 - Reverse lookup ("who uses this resource") and folder expansion.
 - Scanning the content of schemas, Prompts, Files and Skills for references.
@@ -68,10 +68,9 @@ deployment) and `resource-dependencies` (the initiator's reach). It does not cha
   `DependencyResourceNames`, `FileConfigEntities`, `DeploymentEdgeDiscovery`, `DiscoveredEdge`, `DiscoveryResult`, `ShortNameResolver`,
   `ShortNameResolution`, `SchemaReferenceResolver`, and the `validation` marker classes (`MarkerCollection`, `MarkerRecorder`, the issue types).
 - Existing code changed, additively: `ApplicationSchemaService` (`buildReferenceSchema`, a 30-second cache of the documents of the Runners, a `quiet` flag on the
-  schema download that only this feature sets) and `CatalogSchemaService.collectMarkerReferences`; `MergedConfigStore` (the index of the platform blobs, filled by the rebuild and passed on by every publication); `DialFileKeyword`,
+  schema download that only this feature sets) and `CatalogSchemaService.buildReferenceSchema`; `MergedConfigStore` (the paths of the platform blobs, filled by the rebuild and derived at every other publication); `DialFileKeyword`,
   `DialResourceKeyKeyword` and `CatalogFileKeyword` call `MarkerRecorder.record`, which does nothing unless a recorder is registered.
   Request-time behavior of these classes is unchanged. `ControllerSelector`, `RouteTemplate` and the OpenAPI collector get the route.
-- Admin writes: none waits for a bucket lock of the walk, because it takes none. A configuration write waits for the two reads that the walk makes
-  under the publication lock, and the walk waits for a rebuild or an apply that holds that lock.
+- Admin writes: none waits for the walk, because it takes no bucket lock and no lock on the configuration, and the walk waits for none.
 - Docs: `docs/dependency-list.md`, `docs/error_codes.md`; `docs/open_api_core.yaml` is generated and committed by CI. No setting is added.
 - Motivation: the need to see what an Application depends on before it is moved, copied or shared. This change covers the list and the reference discovery.

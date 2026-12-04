@@ -6,7 +6,7 @@ DIAL Core server cannot or will not process the request due to something that is
  - Resource URL is malformed
  - Both API key and Authorization headers are provided
  - Folder can't be downloaded
- - The body of `POST /v1/ops/resource/list-dependencies` is missing or empty, has a field other than `resources`, or is not a valid selection of Applications (see [Dependency list](dependency-list.md))
+ - The body of `POST /v1/ops/resource/list-dependencies` is missing or empty, has a field other than `resources`, holds more than 100 items, or is not a valid selection of Applications, which for an administrator includes an Application outside `public/` and `platform/`, or whose walk reaches more than 1000 resources (see [Dependency list](dependency-list.md))
  - A user's request to a deployment with a malformed budget header, in every `spendingLimits.mode`: `code` `invalid_budget_indication` for an `X-DIAL-BUDGET` that is not `<costObject>/<id>`, `invalid_cost_object` for an `X-DIAL-COST-OBJECT` that is not one name. `cost_object_mismatch` when the indicated budget is on another cost object than the call's, where the identity provider sets `costObjectPath`; `budget_indication_required` when `spendingLimits.budgetMandatory` is on and the request indicates no budget. These come with the DIAL error body on every route
  - With `spendingLimits.mode: enforce`, no budget covers the model on the Responses routes (`/openai/v1/responses`, `/openai/responses`): the client's own request gets the message as `text/plain`, with `x-should-retry: false`, because Codex CLI shows the message of a 400 and hides that of a 429. This holds directly and through an alias, but not for a background request through an alias, which gets the 429 below, as a call made with a per-request key does. With an interceptor in front of the model, global interceptors included, the refusal is made on the interceptor's call, and the client gets what the interceptor answers.
 
@@ -73,6 +73,7 @@ In that case, the request (usually an upload or a modification of a resource) ca
 The status code indicates that the request entity was larger than limits defined by server:
 - `maxUploadedFileSize` defined in storage settings if content type is `multipart/form-data`. The default value is 512 Mb.
 - `maxSize` defined in resource settings. The default value is 67 Mb. It does not apply to the archive sent to `POST /v1/admin/system-import`.
+- 409600 bytes for the body of `POST /v1/ops/resource/list-dependencies`, which is not configurable (see [Dependency list](dependency-list.md)).
 
 #### 415 UNSUPPORTED_MEDIA_TYPE
 

@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 
 import java.util.Set;
@@ -22,5 +23,5 @@ public interface DependencyAccessPolicy {
      *
      * @param configuration the snapshot of the walk
      */
-    Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration);
+    Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigState configuration);
 }

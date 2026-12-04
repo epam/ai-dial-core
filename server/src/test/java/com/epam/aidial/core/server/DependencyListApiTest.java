@@ -3,14 +3,26 @@ package com.epam.aidial.core.server;
 import ch.qos.logback.classic.Level;
 import com.epam.aidial.core.server.DependencyListApiSupport.Logs;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
+import com.epam.aidial.core.server.service.dependency.DependencyWalker;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.io.entity.InputStreamEntity;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,6 +40,14 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
     private Response list(String token, String body) {
         return send(HttpMethod.POST, PATH, null, body, "authorization", token);
+    }
+
+    /** The client does not know the length of a stream, so it sends the body in chunks and no Content-Length: the size is known once it is read. */
+    private Response listChunked(String token, String body) throws Exception {
+        HttpUriRequest request = new HttpUriRequestBase("POST", URI.create("http://127.0.0.1:" + serverPort + PATH));
+        request.setHeader("authorization", token);
+        request.setEntity(new InputStreamEntity(new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)), -1, ContentType.APPLICATION_JSON));
+        return client.execute(request, ResourceBaseTest::toResponse);
     }
 
     private void store(String blobPath, String json) {
@@ -140,18 +160,62 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRequestOfTheMostRootsIsAnsweredAndOneMoreIsRefusedBeforeAnyWalk() {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
+        String[] most = new String[DependencyRequestParser.MAX_ROOTS];
+        Arrays.fill(most, "applications/platform/root");
+        String[] oneMore = Arrays.copyOf(most, most.length + 1);
+        oneMore[most.length] = "applications/platform/root";
+
+        verify(list("admin", DependencyListApiSupport.rootsRequest(most)), 200);
+
+        Response refused = list("admin", DependencyListApiSupport.rootsRequest(oneMore));
+        assertEquals(400, refused.status());
+        assertTrue(refused.body().contains("resources must hold at most " + DependencyRequestParser.MAX_ROOTS), refused.body());
+        assertEquals(400, list("user", DependencyListApiSupport.rootsRequest(oneMore)).status(), "the caller's standing does not matter");
+    }
+
+    @Test
+    void testBodyOverTheLimitIsRefusedBeforeItIsParsedWhateverItHolds() throws Exception {
+        // a field other than resources is a 400 for a body of the right size: the size is judged first
+        String oversized = "{\"resources\":[{\"url\":\"applications/platform/root\"}],\"pad\":\""
+                + "x".repeat(DependencyRequestParser.MAX_BODY_BYTES) + "\"}";
+
+        for (Response refused : List.of(list("admin", oversized), listChunked("admin", oversized))) {
+            assertEquals(413, refused.status(), refused.body());
+            assertTrue(refused.body().contains(String.valueOf(DependencyRequestParser.MAX_BODY_BYTES)), refused.body());
+            assertFalse(refused.body().contains("xxxx"), "the answer does not repeat the body");
+        }
+        assertEquals(413, list("user", oversized).status(), "the caller's standing does not matter");
+    }
+
+    @Test
+    void testBodyOfExactlyTheLimitIsAnswered() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
+        String request = DependencyListApiSupport.rootsRequest("applications/platform/root");
+        String atLimit = request + " ".repeat(DependencyRequestParser.MAX_BODY_BYTES - request.length()); // ASCII only, so bytes are chars
+
+        verify(list("admin", atLimit), 200);
+        verify(listChunked("admin", atLimit), 200);
+    }
+
+    @Test
     void testFindingsDoNotFailTheRequestAndTheLogHoldsNoValue() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"applications/platform/gone\","
                 + "\"models/public/not-supported\",\"https://user:secret@example.com/x?token=abc\",\"sk-abc123\"]}");
         Response response;
         String log;
+        List<String> infos;
         try (Logs logs = new Logs()) {
             response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
             log = logs.text();
+            infos = logs.lines(Level.INFO, "Dependency list: a reference is not followed");
         }
 
         verify(response, 200);
         assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        assertEquals(1, infos.size(), "an external URL is the one finding at INFO: " + infos);
+        assertTrue(infos.get(0).contains("pointer=/dependencies/2 reason=external"), infos.toString());
         assertTrue(log.contains("pointer=/dependencies/0 reason=missing"), log);
         assertTrue(log.contains("pointer=/dependencies/1 reason=unsupported"), log);
         assertTrue(log.contains("pointer=/dependencies/3 reason=missing"), log);
@@ -166,6 +230,8 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
         assertEquals(400, response.status());
         assertFalse(response.body().contains(userRoot), "the answer does not repeat the URL");
+        assertTrue(response.body().contains("resources[0] must be in public/ or platform/"),
+                "the Application is a valid one, so the message says what is wrong with its location: " + response.body());
     }
 
     @Test
@@ -194,8 +260,109 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRootThatDoesNotExistIsNotFound() {
-        verify(list("admin", DependencyListApiSupport.rootsRequest("applications/platform/gone")), 404);
+    void testRootThatCannotBeBoundIsAnsweredWith500AndTheLogNamesItButHoldsNoValueOfIt() throws Exception {
+        store("platform/applications/broken", "[\"BODY-VALUE-MARKER\"]");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/broken"));
+            log = logs.text();
+        }
+
+        assertEquals(500, response.status());
+        assertFalse(response.body().contains("BODY-VALUE-MARKER"), "the answer holds no value of the body");
+        assertTrue(log.contains("cannot be bound") && log.contains("broken"), "the operator is told which resource failed and why: " + log);
+        assertFalse(log.contains("BODY-VALUE-MARKER"), "the log holds no value of the body");
+    }
+
+    @Test
+    void testFormerPathIsGone() {
+        Response response = send(HttpMethod.POST, "/v1/ops/dependency/list", null,
+                DependencyListApiSupport.rootsRequest("applications/platform/root"), "authorization", "admin");
+
+        assertEquals(404, response.status());
+    }
+
+    @Test
+    void testCallerThatHoldsPerRequestKeyIsForbiddenAndNothingAboutTheRootsIsDisclosed() {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
+        ApiKeyData appKey = createAppKey("admin", Map.of());
+        apiKeyStore.assignPerRequestApiKey(appKey);
+
+        Response response = send(HttpMethod.POST, PATH, null, DependencyListApiSupport.rootsRequest("applications/platform/root"),
+                "api-key", appKey.getPerRequestKey());
+
+        assertEquals(403, response.status(), "an application, not a person, is refused whoever the key stands for");
+        assertFalse(response.body().contains("root"), response.body());
+    }
+
+    @Test
+    void testBodyThatIsEmptyOrOnlyWhitespaceIsBadRequest() {
+        assertEquals(400, list("admin", "").status());
+        assertEquals(400, list("admin", " \n\t ").status());
+    }
+
+    @Test
+    void testContentAfterTheJsonIsBadRequestAndEchoesNothing() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root") + " TRAILING-VALUE-MARKER");
+
+        assertEquals(400, response.status());
+        assertFalse(response.body().contains("TRAILING-VALUE-MARKER"));
+    }
+
+    @Test
+    void testSchemaWhoseRunnerDoesNotAnswerIsListedAndDoesNotFailTheRequest() throws Exception {
+        store("platform/app_type_schemas/runner-type", "{\"$schema\":\"https://dial.epam.com/application_type_schemas/schema#\","
+                + "\"$id\":\"https://dial.test/runner-type\",\"dial:applicationTypeDisplayName\":\"Runner type\","
+                + "\"dial:applicationTypeSchemaEndpoint\":\"http://127.0.0.1:1/runner-host-marker\"}");
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"application_type_schema_id\":\"https://dial.test/runner-type\","
+                + "\"application_properties\":{\"tier\":\"medium\"}}");
+        ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+            log = logs.text();
+        }
+
+        verify(response, 200);
+        assertEquals(List.of("schemas/platform/runner-type"), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        assertTrue(log.contains("may be incomplete"), "the operator is told that references may be missing: " + log);
+        assertFalse(log.contains("runner-host-marker") || log.contains("127.0.0.1:1"), "the log holds no endpoint of the Runner");
+    }
+
+    private static String applicationWithDependencies(int count) {
+        List<String> urls = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            urls.add("\"applications/platform/d" + i + "\"");
+        }
+        return "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[" + String.join(",", urls) + "]}";
+    }
+
+    @Test
+    void testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefused() throws Exception {
+        int most = DependencyWalker.MAX_RESOURCES;
+        for (int i = 0; i < most; i++) {
+            store("platform/applications/d" + i, "{\"endpoint\":\"http://d" + i + ".invalid\"}");
+        }
+        store("platform/applications/atLimit", applicationWithDependencies(most - 1));
+        store("platform/applications/overLimit", applicationWithDependencies(most));
+
+        Response atLimit = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/atLimit"));
+        Response overLimit = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/overLimit"));
+
+        verify(atLimit, 200);
+        assertEquals(most - 1, ProxyUtil.MAPPER.readTree(atLimit.body()).get("resources").get(0).get("dependencies").size());
+        assertEquals(400, overLimit.status(), "the root and 1000 dependencies are one resource more than the limit");
+        assertTrue(overLimit.body().contains(String.valueOf(most)), overLimit.body());
+    }
+
+    @Test
+    void testRootThatDoesNotExistIsNotFoundAndTheMessageIsPlainText() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/gone"));
+
+        assertEquals(404, response.status());
+        assertEquals("A selected Application does not exist", response.body());
     }
 
     @Test

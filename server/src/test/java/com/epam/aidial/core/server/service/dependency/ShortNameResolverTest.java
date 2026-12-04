@@ -2,8 +2,9 @@ package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -18,8 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The short-name resolver reports where a deployment name comes from (file, platform, skipped, not found or unknown) from the signals of a
- * real {@link MergedConfigStore}, which holds the index of the platform blobs that its rebuild saw. A lag between that index and the blob
- * storage is set up with {@link #scanningIndexOver}.
+ * real {@link MergedConfigStore}, which holds the platform blob paths that its rebuild saw. A lag between those paths and the blob
+ * storage is set up with {@link #scanningPathsOver}.
  */
 public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
 
@@ -27,12 +28,12 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         return newResolver(store).resolve(name);
     }
 
-    private ShortNameResolution resolve(MergedConfigStore store, PlatformBlobIndex index, String name) {
-        return new ShortNameResolver(new ConfigSnapshot(store.get(), store.getFileSourcedConfig(), store.getInvalidEntities()), index).resolve(name);
+    private ShortNameResolution resolve(MergedConfigStore store, PlatformBlobPaths paths, String name) {
+        return new ShortNameResolver(new ConfigState(store.get(), store.getFileSourcedConfig(), store.getInvalidEntities(), paths)).resolve(name);
     }
 
     private ShortNameResolution resolveWithoutFileConfiguration(MergedConfigStore store, String name) {
-        return new ShortNameResolver(new ConfigSnapshot(store.get(), null, store.getInvalidEntities()), store.getPlatformBlobIndex()).resolve(name);
+        return new ShortNameResolver(new ConfigState(store.get(), null, store.getInvalidEntities(), store.getState().platformBlobPaths())).resolve(name);
     }
 
     private ShortNameResolution resolveInterceptor(MergedConfigStore store, String name) {
@@ -40,8 +41,8 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     }
 
     private ShortNameResolver newResolver(MergedConfigStore store) {
-        return new ShortNameResolver(new ConfigSnapshot(store.get(), store.getFileSourcedConfig(), store.getInvalidEntities()),
-                store.getPlatformBlobIndex());
+        return new ShortNameResolver(new ConfigState(store.get(), store.getFileSourcedConfig(), store.getInvalidEntities(),
+                store.getState().platformBlobPaths()));
     }
 
     private static void assertFound(ShortNameResolution result, ResourceTypes type, Origin origin) {
@@ -65,6 +66,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
 
         assertFound(result, ResourceTypes.MODEL, Origin.FILE);
         assertEquals("m", result.name());
+        assertNull(result.blobPath());
     }
 
     @Test
@@ -77,6 +79,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
 
         assertFound(result, ResourceTypes.MODEL, Origin.PLATFORM);
     }
+
 
     @Test
     public void testPlatformBlobIsPlatformOriginWhileTheStoreHasNoFileConfiguration() {
@@ -112,26 +115,15 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     @Test
     public void testNameHeldByBlobsInTwoFoldersIsOriginUnknown() {
         Config merged = fileConfig(model(BLOB_ENDPOINT), "m");
-        PlatformBlobIndex index = scanningIndexOver(blob(ResourceTypes.MODEL, "a/m", modelBody(BLOB_ENDPOINT)),
+        PlatformBlobPaths paths = scanningPathsOver(blob(ResourceTypes.MODEL, "a/m", modelBody(BLOB_ENDPOINT)),
                 blob(ResourceTypes.MODEL, "b/m", modelBody(BLOB_ENDPOINT)));
 
-        ShortNameResolution result = newResolverOver(merged, new Config(), index).resolve("m");
+        ShortNameResolution result = newResolverOver(merged, new Config(), paths).resolve("m");
 
         assertOriginUnknown(result);
         assertNull(result.blobPath(), "none of the two blobs is chosen");
     }
 
-    @Test
-    public void testBlobPathIsNullForAnEntityOfTheFileConfiguration() {
-        fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
-        stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
-
-        ShortNameResolution result = resolve(store, "m");
-
-        assertFound(result, ResourceTypes.MODEL, Origin.FILE);
-        assertNull(result.blobPath());
-    }
 
     @Test
     public void testSkippedModelInFolderIsSkipped() {
@@ -191,7 +183,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         stubBlobs();
         MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
 
-        ShortNameResolution result = resolve(store, scanningIndexOver(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT))), "m");
+        ShortNameResolution result = resolve(store, scanningPathsOver(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT))), "m");
 
         assertFound(result, ResourceTypes.MODEL, Origin.PLATFORM);
     }
@@ -202,7 +194,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
         MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
 
-        assertOriginUnknown(resolve(store, scanningIndexOver(), "m"));
+        assertOriginUnknown(resolve(store, scanningPathsOver(), "m"));
     }
 
     @Test
@@ -246,7 +238,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         stubBlobs();
         MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
 
-        assertOriginUnknown(resolve(store, scanningIndexOver(blob(ResourceTypes.APPLICATION, "late", applicationBody(BLOB_ENDPOINT))), "late"));
+        assertOriginUnknown(resolve(store, scanningPathsOver(blob(ResourceTypes.APPLICATION, "late", applicationBody(BLOB_ENDPOINT))), "late"));
     }
 
     @Test
@@ -267,8 +259,8 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     }
 
     /** A snapshot that a rebuild would refuse because two types hold the name; only the replica path of a real store can leave it behind. */
-    private ShortNameResolver newResolverOver(Config merged, Config file, PlatformBlobIndex index) {
-        return new ShortNameResolver(new ConfigSnapshot(merged, file, Map.of()), index);
+    private ShortNameResolver newResolverOver(Config merged, Config file, PlatformBlobPaths paths) {
+        return new ShortNameResolver(new ConfigState(merged, file, Map.of(), paths));
     }
 
     @Test
@@ -276,10 +268,10 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         Config merged = fileConfig(model(FILE_ENDPOINT), "shared");
         merged.setApplications(new LinkedHashMap<>(Map.of("shared", appWithEndpoint(BLOB_ENDPOINT))));
         Config file = fileConfig(model(FILE_ENDPOINT), "shared");
-        PlatformBlobIndex withBlob = scanningIndexOver(blob(ResourceTypes.APPLICATION, "shared", applicationBody(BLOB_ENDPOINT)));
+        PlatformBlobPaths withBlob = scanningPathsOver(blob(ResourceTypes.APPLICATION, "shared", applicationBody(BLOB_ENDPOINT)));
 
         assertOriginUnknown(newResolverOver(merged, file, withBlob).resolve("shared"));
-        assertOriginUnknown(newResolverOver(merged, file, scanningIndexOver()).resolve("shared"));
+        assertOriginUnknown(newResolverOver(merged, file, scanningPathsOver()).resolve("shared"));
     }
 
     @Test
@@ -289,7 +281,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         interceptor.setEndpoint(BLOB_ENDPOINT);
         merged.setInterceptors(new LinkedHashMap<>(Map.of("shared", interceptor)));
         ShortNameResolver resolver = newResolverOver(merged, fileConfig(model(FILE_ENDPOINT), "shared"),
-                scanningIndexOver(blob(ResourceTypes.INTERCEPTOR, "shared", interceptorBody(BLOB_ENDPOINT))));
+                scanningPathsOver(blob(ResourceTypes.INTERCEPTOR, "shared", interceptorBody(BLOB_ENDPOINT))));
 
         assertOriginUnknown(resolver.resolve("shared"));
         assertFound(resolver.resolveInterceptor("shared"), ResourceTypes.INTERCEPTOR, Origin.PLATFORM);

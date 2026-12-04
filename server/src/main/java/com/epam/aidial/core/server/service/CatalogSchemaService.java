@@ -13,7 +13,6 @@ import com.epam.aidial.core.server.validation.CatalogFileKeyword;
 import com.epam.aidial.core.server.validation.CatalogSchemaValidationException;
 import com.epam.aidial.core.server.validation.CollectionIssueKind;
 import com.epam.aidial.core.server.validation.ListCollector;
-import com.epam.aidial.core.server.validation.MarkerCollection;
 import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceType;
@@ -58,7 +57,6 @@ public class CatalogSchemaService {
             .defaultMetaSchemaIri(CATALOG_DIAL_META_SCHEMA.getIri())
             .build();
 
-    /** The dependency list's factory: it refuses every {@code $ref} that is not local to the document, so a schema cannot make Core fetch anything. */
     private static final JsonSchemaFactory REFERENCE_SCHEMA_FACTORY = ReferenceSchemaFactory.of(CATALOG_DIAL_META_SCHEMA);
 
     private final ResourceService resourceService;
@@ -142,28 +140,20 @@ public class CatalogSchemaService {
     }
 
     /**
-     * Collects every {@code dial:file}-tagged value of the catalog properties without failing on an invalid one, as
-     * {@code MarkerCollection.collect} does for an application; the pointer is relative to {@code catalog_properties}. A missing or
-     * unusable schema is an issue; any other failure propagates. Issues carry no library message and no value.
+     * The catalog schema as the dependency list holds it: evaluable, or the reason why it is not. The counterpart of
+     * {@link ApplicationSchemaService#buildReferenceSchema}, without a Runner document, because a catalog schema is self-contained. A missing
+     * or unusable schema is a {@link ReferenceSchema} with an issue; any other failure propagates.
      */
-    public MarkerCollection collectMarkerReferences(Deployment deployment, Config config) {
-        URI schemaId = deployment.getCatalogSchemaId();
-        if (schemaId == null || deployment.getCatalogProperties() == null) {
-            return MarkerCollection.EMPTY;
-        }
+    public ReferenceSchema buildReferenceSchema(URI schemaId, Config config) {
         String schemaText = config.getCatalogSchema(schemaId);
         if (schemaText == null) {
-            return MarkerCollection.ofIssue(CollectionIssueKind.SCHEMA_NOT_FOUND);
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND);
         }
-
-        JsonSchema schema;
         try {
-            schema = REFERENCE_SCHEMA_FACTORY.getSchema(schemaText);
+            return new ReferenceSchema(REFERENCE_SCHEMA_FACTORY.getSchema(schemaText), null);
         } catch (JsonSchemaException e) {
-            return MarkerCollection.ofIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE);
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE);
         }
-
-        return MarkerCollection.collect(schema, deployment.getCatalogProperties());
     }
 
     /**

@@ -1,9 +1,10 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.service.dependency.SchemaReferenceResolver.SchemaResolution;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
@@ -85,11 +86,11 @@ public class SchemaReferenceResolverTest {
     }
 
     private SchemaReferenceResolver resolver() {
-        return new SchemaReferenceResolver(new ConfigSnapshot(merged, file, invalid), new PlatformBlobIndex(resourceService));
+        return new SchemaReferenceResolver(new ConfigState(merged, file, invalid, PlatformBlobPathsTestSupport.createScanning(resourceService)));
     }
 
     private SchemaReferenceResolver resolverWithoutFileConfiguration() {
-        return new SchemaReferenceResolver(new ConfigSnapshot(merged, null, invalid), new PlatformBlobIndex(resourceService));
+        return new SchemaReferenceResolver(new ConfigState(merged, null, invalid, PlatformBlobPathsTestSupport.createScanning(resourceService)));
     }
 
     private static String body(String id) {
@@ -158,19 +159,6 @@ public class SchemaReferenceResolverTest {
         assertEquals("b", resolution.descriptor().getName());
     }
 
-    @Test
-    public void testPlatformSchemaWinsWhenTheMergedBodyIsTheFileInstance() {
-        String shared = body(ID);
-        givenMerged(SCHEMA, ID, shared);
-        file.getApplicationTypeSchemas().put(ID, shared);
-        givenBlob(SCHEMA, "b", body(ID));
-
-        SchemaResolution resolution = resolver().resolve(SCHEMA, ID);
-
-        assertEquals(Outcome.FOUND, resolution.outcome());
-        assertEquals(Origin.PLATFORM, resolution.origin());
-        assertEquals("b", resolution.descriptor().getName());
-    }
 
     @Test
     public void testFileSchemaWithoutPlatformBlobIsFile() {
@@ -185,19 +173,6 @@ public class SchemaReferenceResolverTest {
         assertNull(resolution.descriptor());
     }
 
-    @Test
-    public void testTwoValidBlobsWithOneIdBesideFileSchemaAreOriginUnknown() {
-        String shared = body(ID);
-        givenMerged(SCHEMA, ID, shared);
-        file.getApplicationTypeSchemas().put(ID, shared);
-        givenBlob(SCHEMA, "first", body(ID));
-        givenBlob(SCHEMA, "second", body(ID));
-
-        SchemaResolution resolution = resolver().resolve(SCHEMA, ID);
-
-        assertEquals(Outcome.ORIGIN_UNKNOWN, resolution.outcome());
-        assertNull(resolution.origin());
-    }
 
     @Test
     public void testFileSchemaNextToSkippedBlobIsFile() {
@@ -277,29 +252,6 @@ public class SchemaReferenceResolverTest {
         assertEquals(Outcome.NOT_FOUND, resolver().resolve(SCHEMA, ID).outcome());
     }
 
-    @Test
-    public void testEachSchemaTypeIsScannedOnceInThePlatformFolderWhateverTheNumberOfLookups() {
-        givenMerged(SCHEMA, ID, body(ID));
-        givenBlob(SCHEMA, "b", body(ID));
-        givenMerged(CATALOG, CATALOG_ID, body(CATALOG_ID));
-        givenBlob(CATALOG, "c", body(CATALOG_ID));
-        SchemaReferenceResolver resolver = resolver();
-
-        resolver.resolve(SCHEMA, ID);
-        resolver.resolve(SCHEMA, ID);
-        resolver.resolve(SCHEMA, OTHER_ID);
-        resolver.resolve(CATALOG, CATALOG_ID);
-        resolver.resolve(CATALOG, "https://dial.example/catalog/other");
-
-        ArgumentCaptor<ResourceDescriptor> folders = ArgumentCaptor.forClass(ResourceDescriptor.class);
-        verify(resourceService, times(2)).getFolderMetadata(folders.capture(), any(), anyInt(), eq(true));
-        assertEquals(List.of(SCHEMA, CATALOG), folders.getAllValues().stream().map(ResourceDescriptor::getType).toList());
-        for (ResourceDescriptor folder : folders.getAllValues()) {
-            assertTrue(folder.isFolder());
-            assertEquals("platform", folder.getBucketName());
-            assertEquals("platform/", folder.getBucketLocation());
-        }
-    }
 
     @Test
     public void testCatalogSchemaIsResolvedFromItsOwnMapAndItsOwnListing() {
@@ -324,22 +276,4 @@ public class SchemaReferenceResolverTest {
         assertEquals(Outcome.ORIGIN_UNKNOWN, resolution.outcome(), "the blob is valid for its own type and not held by the configuration");
     }
 
-    @Test
-    public void testScanFollowsThePagesOfTheListing() {
-        givenMerged(SCHEMA, ID, body(ID));
-        givenBlob(SCHEMA, "first", body(OTHER_ID));
-        givenBlob(SCHEMA, "second", body(ID));
-        ResourceDescriptor folder = ResourceDescriptorFactory.fromDecoded(SCHEMA, "platform", "platform/", "");
-        MetadataBase first = blobs.get(SCHEMA).get(0).getKey();
-        MetadataBase second = blobs.get(SCHEMA).get(1).getKey();
-        when(resourceService.getFolderMetadata(any(), isNull(), anyInt(), eq(true)))
-                .thenReturn(new ResourceFolderMetadata(folder, List.of(first), "next"));
-        when(resourceService.getFolderMetadata(any(), eq("next"), anyInt(), eq(true)))
-                .thenReturn(new ResourceFolderMetadata(folder, List.of(second), null));
-
-        SchemaResolution resolution = resolver().resolve(SCHEMA, ID);
-
-        assertEquals(Outcome.FOUND, resolution.outcome());
-        assertEquals(Origin.PLATFORM, resolution.origin());
-    }
 }

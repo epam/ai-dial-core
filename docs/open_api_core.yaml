@@ -11223,7 +11223,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/DependencyRequestParserDependencyRequestBody"
+              $ref: "#/components/schemas/DependencyRequestBody"
         required: true
       responses:
         "200":
@@ -11233,11 +11233,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/DependencyListResponse"
         "400":
-          description: "The body is missing, holds a field other than resources, or is not a valid selection of Applications"
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the selected Applications reach more than 1000 resources"
         "403":
-          description: "The caller may not use a selected root, or authenticates with a per-request key"
+          description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
         "404":
           description: A selected Application does not exist
+        "413":
+          description: The body is larger than 409600 bytes
         "500":
           description: The server had an error while processing your request.
           content:
@@ -19868,7 +19870,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DependencyRootEntry"
-    DependencyRequestParserDependencyRequestBody:
+    DependencyRequestBody:
       type: object
       properties:
         resources:
@@ -19893,12 +19895,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DependencyResource"
-        name:
-          type: string
-        origin:
-          type: string
-        type:
-          type: string
         url:
           type: string
     DeploymentData:

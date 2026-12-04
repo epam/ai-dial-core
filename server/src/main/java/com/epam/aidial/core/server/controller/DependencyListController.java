@@ -11,19 +11,21 @@ import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.dependency.AdminAccessPolicy;
-import com.epam.aidial.core.server.service.dependency.ConfigSnapshotReader;
 import com.epam.aidial.core.server.service.dependency.DependencyAccessPolicy;
 import com.epam.aidial.core.server.service.dependency.DependencyListResponse;
+import com.epam.aidial.core.server.service.dependency.DependencyRequestBody;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser.DependencyRequest;
 import com.epam.aidial.core.server.service.dependency.DependencyWalker;
 import com.epam.aidial.core.server.service.dependency.UserAccessPolicy;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpHeaders;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.charset.StandardCharsets;
@@ -36,10 +38,13 @@ import java.util.function.Supplier;
  * {@code POST /v1/ops/resource/list-dependencies}: for each Application that the body names, the flat list of the resources that it reaches.
  *
  * <p>Every authenticated caller is served and the policy decides what the answer holds. A caller that holds a per-request key (an
- * application, not a person) is refused before the body is read. Every status is decided before the body of the answer.
+ * application, not a person) is refused before the body is read. A body larger than {@link DependencyRequestParser#MAX_BODY_BYTES} is refused
+ * with {@code 413} before it is parsed, and before it is read when its length is declared. Every status is decided before the body of the answer.
  */
 @Slf4j
 public class DependencyListController implements Controller {
+
+    private static final String BODY_TOO_LARGE = "The body must not exceed " + DependencyRequestParser.MAX_BODY_BYTES + " bytes";
 
     private final ProxyContext context;
     private final ConfigAuthorizationService authorizationService;
@@ -65,9 +70,8 @@ public class DependencyListController implements Controller {
 
     private static DependencyWalker newWalker(Proxy proxy) {
         MergedConfigStore store = (MergedConfigStore) proxy.getConfigStore();
-        ConfigSnapshotReader snapshots = new ConfigSnapshotReader(proxy.getApiKeyStore(), store);
-        return new DependencyWalker(snapshots, proxy.getResourceService(), proxy.getApplicationSchemaService(),
-                proxy.getCatalogSchemaService(), proxy.getEncryptionService(), proxy.getComplexResourceService(), store.getPlatformBlobIndex());
+        return new DependencyWalker(store::getState, proxy.getResourceService(), proxy.getApplicationSchemaService(),
+                proxy.getCatalogSchemaService(), proxy.getEncryptionService(), proxy.getComplexResourceService());
     }
 
     @Override
@@ -76,13 +80,17 @@ public class DependencyListController implements Controller {
             path = "/v1/ops/resource/list-dependencies",
             operationId = "listDependencies",
             tags = {"Dependencies"},
-            requestBody = @ApiSchema(implementation = DependencyRequestParser.DependencyRequestBody.class),
+            requestBody = @ApiSchema(implementation = DependencyRequestBody.class),
             responses = {
                     @ApiResponse(code = 200, description = "For each selected Application, the flat list of the resources it reaches",
                             body = @ApiSchema(implementation = DependencyListResponse.class), contentTypes = {"application/json"}),
-                    @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, or is not a valid selection of Applications"),
-                    @ApiResponse(code = 403, description = "The caller may not use a selected root, or authenticates with a per-request key"),
+                    @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
+                            + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications; "
+                            + "for an administrator, also a selected Application outside public/ and platform/; "
+                            + "the selected Applications reach more than " + DependencyWalker.MAX_RESOURCES + " resources"),
+                    @ApiResponse(code = 403, description = "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"),
                     @ApiResponse(code = 404, description = "A selected Application does not exist"),
+                    @ApiResponse(code = 413, description = "The body is larger than " + DependencyRequestParser.MAX_BODY_BYTES + " bytes"),
                     @ApiResponse(code = 500)
             },
             extensions = {
@@ -94,22 +102,45 @@ public class DependencyListController implements Controller {
             context.respond(HttpStatus.FORBIDDEN, "Forbidden");
             return Future.succeededFuture();
         }
+        if (isDeclaredOverTheLimit()) {
+            context.respond(HttpStatus.REQUEST_ENTITY_TOO_LARGE, BODY_TOO_LARGE);
+            return Future.succeededFuture();
+        }
         context.getRequest().body()
                 .recover(error -> Future.failedFuture(new HttpException(HttpStatus.BAD_REQUEST, "Failed to read the request body")))
                 .compose(this::list)
                 .onSuccess(response -> context.respond(HttpStatus.OK, response))
-                .onFailure(error -> context.respond(error, "Failed to build the dependency list"));
+                .onFailure(error -> {
+                    if (!(error instanceof HttpException)) {
+                        // the class only: the message of a parser or of a binder can quote a value of a body
+                        log.error("Dependency list failed: {}", error.getClass().getName());
+                    }
+                    context.respond(error, "Failed to build the dependency list");
+                });
         return Future.succeededFuture();
     }
 
+    /** A length that does not fit in an {@code int} is over the limit too, which {@link ProxyUtil#contentLength} would read as none. */
+    private boolean isDeclaredOverTheLimit() {
+        String declared = context.getRequest().headers().get(HttpHeaders.CONTENT_LENGTH);
+        try {
+            return declared != null && Long.parseLong(declared.trim()) > DependencyRequestParser.MAX_BODY_BYTES;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     private Future<DependencyListResponse> list(Buffer body) {
+        if (body.length() > DependencyRequestParser.MAX_BODY_BYTES) { // a body without Content-Length is only known once it has been read
+            throw new HttpException(HttpStatus.REQUEST_ENTITY_TOO_LARGE, BODY_TOO_LARGE);
+        }
         DependencyRequest request = DependencyRequestParser.parse(body.toString(StandardCharsets.UTF_8), encryptionService);
         boolean isAdmin = authorizationService.isAdmin(context);
         DependencyWalker walker = walkerSource.get();
         return taskExecutor.submit(() -> buildList(walker, request, isAdmin));
     }
 
-    /** Checks the roots, then walks; a root that does not exist ends the walk with 404. It blocks, so it runs on a task thread. */
+    /** Blocks: runs on a task thread. A root that does not exist ends the walk with 404. */
     private DependencyListResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
         DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy() : newUserPolicy();
         List<ResourceDescriptor> roots = request.roots();
@@ -117,7 +148,7 @@ public class DependencyListController implements Controller {
         for (int i = 0; i < roots.size(); i++) {
             if (!allowed.contains(roots.get(i))) {
                 // an admin is told what is wrong with the root; any other caller is told nothing that depends on whether it exists
-                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be an Application")
+                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/ or platform/")
                         : new HttpException(HttpStatus.FORBIDDEN, "Forbidden");
             }
         }

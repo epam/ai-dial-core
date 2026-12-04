@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 
@@ -60,7 +61,7 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
     }
 
     @Override
-    public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration) {
+    public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigState configuration) {
         Set<ResourceDescriptor> byRight = new LinkedHashSet<>();
         Set<ResourceDescriptor> byConfiguration = new LinkedHashSet<>();
         for (ResourceDescriptor target : targets) {
@@ -109,13 +110,24 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return readable;
     }
 
-    /** A Model, an Application or a ToolSet of the configuration needs a role that admits the caller; an Interceptor and a schema are listed. */
-    private boolean isAdmittedConfigurationEntity(ResourceDescriptor target, ConfigSnapshot configuration) {
-        if (!ROLE_CHECKED_TYPES.contains(DependencyTypePolicy.resolveType(target))) {
+    /**
+     * A Model, an Application or a ToolSet of the configuration needs a role that admits the caller; an Interceptor and a schema are listed. The
+     * roles are those of the entity that the merged configuration holds under the short name, so a platform blob whose short name more than one
+     * blob holds is not admitted: which of them that entity is, is not established, and the roles of another blob must not admit this one.
+     */
+    private boolean isAdmittedConfigurationEntity(ResourceDescriptor target, ConfigState configuration) {
+        ResourceTypes type = DependencyTypePolicy.resolveType(target);
+        if (!ROLE_CHECKED_TYPES.contains(type)) {
             return true;
         }
-        Deployment deployment = FileConfigEntities.isFile(target) ? FileConfigEntities.findDeployment(configuration.file(), target)
-                : DependencyTypePolicy.findDeployment(configuration.merged(), DependencyTypePolicy.resolveType(target), target.getName());
+        if (FileConfigEntities.isFile(target)) {
+            Deployment fileEntity = FileConfigEntities.findDeployment(configuration.fileConfig(), target);
+            return fileEntity != null && fileEntity.hasAccess(userRoles);
+        }
+        if (configuration.platformBlobPaths().listBlobPaths(type, target.getName()).size() > 1) {
+            return false;
+        }
+        Deployment deployment = DependencyTypePolicy.findDeployment(configuration.config(), type, target.getName());
         return deployment != null && deployment.hasAccess(userRoles);
     }
 }

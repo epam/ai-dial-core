@@ -10,12 +10,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Opt-in record of the marker keywords' evaluations. A caller that wants the location of every marked value registers an instance in
- * the {@link CollectorContext} under {@link #KEY} before it validates; the keywords write to it only then, so request-time collection
- * neither allocates nor behaves differently.
- *
- * <p>The same pointer and value visited more than once, as when several {@code oneOf} branches evaluate one location, is recorded
- * once. The same value at two pointers is two references.
+ * Opt-in record of marker evaluations: registered in the {@link CollectorContext} under {@link #KEY}, so that without one the keywords record
+ * nothing. The same pointer and value met twice (several {@code oneOf} branches on one location) is recorded once; the same value at two
+ * pointers is two references.
  */
 final class MarkerRecorder {
 

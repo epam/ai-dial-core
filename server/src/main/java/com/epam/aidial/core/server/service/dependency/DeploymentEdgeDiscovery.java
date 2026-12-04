@@ -3,12 +3,12 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
+import com.epam.aidial.core.server.service.ReferenceSchema;
 import com.epam.aidial.core.server.service.dependency.DiscoveredEdge.EdgeStatus;
-import com.epam.aidial.core.server.service.dependency.DiscoveryResult.DiscoveryIssue;
 import com.epam.aidial.core.server.service.dependency.ReferenceClassifier.ClassifiedReference;
 import com.epam.aidial.core.server.service.dependency.ReferenceClassifier.ReferenceForm;
 import com.epam.aidial.core.server.service.dependency.SchemaReferenceResolver.SchemaResolution;
@@ -26,17 +26,17 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
+import javax.annotation.Nullable;
 
 /**
- * Discovers the outgoing references of one Deployment and classifies each, without reading a body, authorizing, or checking that a
- * URL-form target exists. Short names go through the resolver, which reads the snapshot it was built from, so one walk looks every
- * name up in one generation.
+ * Discovers the outgoing references of one Deployment and classifies each, without reading a body, authorizing or checking that a URL-form
+ * target exists. Short names go through the resolver, so one walk looks every name up in one generation.
  *
- * <p>Covered: {@code interceptors}, {@code dependencies}, {@code icon_url}, {@code catalog_schema_id}, the markers of
- * {@code catalog_properties}, and for an Application its application type schema id and the markers of
- * {@code application_properties}. A schema edge is {@code missing} when no schema has the id and otherwise follows
- * {@link SchemaReferenceResolver}; a schema that cannot be evaluated is still a candidate and is reported as an issue.
+ * <p>Covered: {@code interceptors}, {@code dependencies}, {@code icon_url}, {@code catalog_schema_id}, the markers of {@code catalog_properties}
+ * and, for an Application, its application type schema id and the markers of {@code application_properties}. A schema that cannot be
+ * evaluated is still a candidate and is reported as an issue.
  */
 final class DeploymentEdgeDiscovery {
 
@@ -51,18 +51,20 @@ final class DeploymentEdgeDiscovery {
     private final EncryptionService encryptionService;
     private final Predicate<ResourceDescriptor> supportsTarget;
     // one build per schema id: it can download the document of the runner, and many Applications share one schema
-    private final Map<URI, ApplicationSchemaService.ReferenceSchema> builtSchemas = new HashMap<>();
+    private final Map<URI, ReferenceSchema> builtSchemas = new HashMap<>();
+    // the same for the catalog schemas, which Deployments of every kind share
+    private final Map<URI, ReferenceSchema> builtCatalogSchemas = new HashMap<>();
 
     /**
      * @param snapshot       the configuration that all lookups read, so that one walk sees one generation
      * @param supportsTarget whether a reference to a resource in a location is a candidate at all, which the access policy decides
      */
-    DeploymentEdgeDiscovery(ConfigSnapshot snapshot, ApplicationSchemaService schemaService,
-                            CatalogSchemaService catalogSchemaService, EncryptionService encryptionService, PlatformBlobIndex platformBlobIndex,
+    DeploymentEdgeDiscovery(ConfigState snapshot, ApplicationSchemaService schemaService,
+                            CatalogSchemaService catalogSchemaService, EncryptionService encryptionService,
                             Predicate<ResourceDescriptor> supportsTarget) {
-        this.snapshotConfig = snapshot.merged();
-        this.resolver = new ShortNameResolver(snapshot, platformBlobIndex);
-        this.schemaResolver = new SchemaReferenceResolver(snapshot, platformBlobIndex);
+        this.snapshotConfig = snapshot.config();
+        this.resolver = new ShortNameResolver(snapshot);
+        this.schemaResolver = new SchemaReferenceResolver(snapshot);
         this.schemaService = schemaService;
         this.catalogSchemaService = catalogSchemaService;
         this.encryptionService = encryptionService;
@@ -74,11 +76,14 @@ final class DeploymentEdgeDiscovery {
      */
     DiscoveryResult discover(Deployment deployment) {
         Application application = deployment instanceof Application candidate ? candidate : null;
-        MarkerCollection markers = application == null ? MarkerCollection.EMPTY : collectApplicationMarkers(application);
-        MarkerCollection catalogMarkers = catalogSchemaService.collectMarkerReferences(deployment, snapshotConfig);
+        MarkerCollection markers = application == null ? MarkerCollection.EMPTY
+                : collectMarkers(application.getApplicationTypeSchemaId(), application.getApplicationProperties(), builtSchemas,
+                        schemaService::buildReferenceSchema);
+        MarkerCollection catalogMarkers = collectMarkers(deployment.getCatalogSchemaId(), deployment.getCatalogProperties(), builtCatalogSchemas,
+                catalogSchemaService::buildReferenceSchema);
 
         List<DiscoveredEdge> edges = new ArrayList<>();
-        List<DiscoveryIssue> issues = new ArrayList<>();
+        List<CollectionIssue> issues = new ArrayList<>();
         if (application != null && application.getApplicationTypeSchemaId() != null) {
             addSchemaEdge(edges, issues, "/application_type_schema_id", ResourceTypes.APP_TYPE_SCHEMA,
                     application.getApplicationTypeSchemaId(), markers);
@@ -105,25 +110,30 @@ final class DeploymentEdgeDiscovery {
         return new DiscoveryResult(List.copyOf(edges), List.copyOf(issues));
     }
 
-    /** The marked values of {@code application_properties} and the issues of its schema; without properties there is nothing to mark. */
-    private MarkerCollection collectApplicationMarkers(Application application) {
-        URI schemaId = application.getApplicationTypeSchemaId();
-        Map<String, Object> properties = application.getApplicationProperties();
+    /**
+     * Without properties there is nothing to mark, so the schema is not built; a schema is built once per walk, whatever the number of
+     * Deployments that share it.
+     *
+     * @param referenceSchemasById the schemas of one kind already built in this walk; this method adds the ones it builds
+     * @param builder              builds the schema of the kind from the configuration of the snapshot
+     */
+    private MarkerCollection collectMarkers(@Nullable URI schemaId, @Nullable Map<String, Object> properties,
+                                            Map<URI, ReferenceSchema> referenceSchemasById,
+                                            BiFunction<URI, Config, ReferenceSchema> builder) {
         if (schemaId == null || properties == null || properties.isEmpty()) {
             return MarkerCollection.EMPTY;
         }
-        ApplicationSchemaService.ReferenceSchema built =
-                builtSchemas.computeIfAbsent(schemaId, key -> schemaService.buildReferenceSchema(key, snapshotConfig));
+        ReferenceSchema built = referenceSchemasById.computeIfAbsent(schemaId, key -> builder.apply(key, snapshotConfig));
         if (built.issue() != null) {
             return MarkerCollection.ofIssue(built.issue());
         }
         return MarkerCollection.collect(built.schema(), properties);
     }
 
-    private static void addIssues(List<DiscoveryIssue> issues, MarkerCollection collection, String basePointer) {
+    private static void addIssues(List<CollectionIssue> issues, MarkerCollection collection, String basePointer) {
         for (CollectionIssue issue : collection.issues()) {
             if (issue.kind() == CollectionIssueKind.INSTANCE_INVALID) {
-                issues.add(new DiscoveryIssue(issue.kind(), basePointer + issue.pointer()));
+                issues.add(new CollectionIssue(issue.kind(), basePointer + issue.pointer()));
             }
         }
     }
@@ -138,13 +148,13 @@ final class DeploymentEdgeDiscovery {
      * A schema that exists is a candidate whether or not it can be evaluated: it does not depend on itself. One that cannot be evaluated is
      * an issue, because the references under its markers may have been missed.
      */
-    private void addSchemaEdge(List<DiscoveredEdge> edges, List<DiscoveryIssue> issues, String pointer, ResourceTypes type, URI schemaId,
+    private void addSchemaEdge(List<DiscoveredEdge> edges, List<CollectionIssue> issues, String pointer, ResourceTypes type, URI schemaId,
                                MarkerCollection collection) {
         DiscoveredEdge edge = classifySchema(pointer, type, schemaId);
         edges.add(edge);
         boolean isUnavailable = collection.issues().stream().anyMatch(issue -> issue.kind() == CollectionIssueKind.SCHEMA_UNAVAILABLE);
         if (edge.status() == null && isUnavailable) {
-            issues.add(new DiscoveryIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, pointer));
+            issues.add(new CollectionIssue(CollectionIssueKind.SCHEMA_UNAVAILABLE, pointer));
         }
     }
 
@@ -212,4 +222,3 @@ final class DeploymentEdgeDiscovery {
                 resolution.blobPath());
     }
 }
-

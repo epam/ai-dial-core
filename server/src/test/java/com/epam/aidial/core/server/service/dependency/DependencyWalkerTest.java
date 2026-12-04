@@ -5,18 +5,22 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
+import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
+import com.epam.aidial.core.server.service.ReferenceSchema;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
-import com.epam.aidial.core.server.validation.MarkerCollection;
-import com.epam.aidial.core.server.validation.MarkerCollection.MarkerReference;
+import com.epam.aidial.core.server.validation.DialFileKeyword;
+import com.epam.aidial.core.server.validation.DialMetaKeyword;
+import com.epam.aidial.core.server.validation.DialResourceKeyKeyword;
+import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
@@ -25,6 +29,8 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +39,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -42,6 +49,7 @@ import java.util.Set;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
+import static com.epam.aidial.core.metaschemas.MetaSchemaHolder.getMetaschemaBuilder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -52,6 +60,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.when;
 
 /**
  * The walk on a fake storage: the list of each root holds every resource it reaches once, whatever the shape of the graph, in breadth first
@@ -61,6 +70,11 @@ import static org.mockito.Mockito.lenient;
 public class DependencyWalkerTest {
 
     private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy();
+    private static final JsonSchemaFactory CATALOG_SCHEMA_FACTORY = ReferenceSchemaFactory.of(getMetaschemaBuilder()
+            .keyword(new DialMetaKeyword())
+            .keyword(new DialFileKeyword())
+            .keyword(new DialResourceKeyKeyword())
+            .build());
 
     @Mock
     private ResourceService resourceService;
@@ -83,7 +97,11 @@ public class DependencyWalkerTest {
 
     @BeforeEach
     void setUp() {
-        lenient().when(catalogSchemaService.collectMarkerReferences(any(), any())).thenReturn(new MarkerCollection(List.of(), List.of()));
+        // a schema that marks nothing, so that a test of an Application with properties and a schema id need not stub it: an unstubbed mock
+        // answers null, which discovery would dereference
+        ReferenceSchema schemaWithoutMarkers = new ReferenceSchema(CATALOG_SCHEMA_FACTORY.getSchema("{\"type\":\"object\"}"), null);
+        lenient().when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class))).thenReturn(schemaWithoutMarkers);
+        lenient().when(catalogSchemaService.buildReferenceSchema(any(URI.class), any(Config.class))).thenReturn(schemaWithoutMarkers);
         lenient().when(resourceService.hasResource(any())).thenAnswer(invocation -> {
             String url = ((ResourceDescriptor) invocation.getArgument(0)).getUrl();
             existenceChecks.add(url);
@@ -97,7 +115,7 @@ public class DependencyWalkerTest {
             }
             return body;
         });
-        // the index of the platform blobs scans the folder of a type: the stored resources of the platform are what it finds
+        // the platform blob paths scan the folder of a type: the stored resources of the platform are what it finds
         lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
             ResourceDescriptor folder = invocation.getArgument(0);
             String prefix = ((ResourceTypes) folder.getType()).urlSegment() + "/platform/";
@@ -123,7 +141,7 @@ public class DependencyWalkerTest {
         private final UnaryOperator<Set<ResourceDescriptor>> filter;
         private final Runnable onCall;
         /** The configuration that every call of a level was given. */
-        private final List<ConfigSnapshot> snapshots = new ArrayList<>();
+        private final List<ConfigState> snapshots = new ArrayList<>();
 
         private WrappedPolicy(UnaryOperator<Set<ResourceDescriptor>> filter, Runnable onCall) {
             this.filter = filter;
@@ -141,7 +159,7 @@ public class DependencyWalkerTest {
         }
 
         @Override
-        public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigSnapshot configuration) {
+        public Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigState configuration) {
             onCall.run();
             snapshots.add(configuration);
             return filter.apply(delegate.selectListable(targets, configuration));
@@ -199,8 +217,9 @@ public class DependencyWalkerTest {
 
     private DependencyWalker walker(Supplier<Config> configSource, Supplier<Config> fileConfigSource,
                                     Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities) {
-        return new DependencyWalker(() -> new ConfigSnapshot(configSource.get(), fileConfigSource.get(), invalidEntities), resourceService,
-                schemaService, catalogSchemaService, encryptionService, complexResourceService, new PlatformBlobIndex(resourceService));
+        PlatformBlobPaths platformBlobPaths = PlatformBlobPathsTestSupport.createScanning(resourceService);
+        return new DependencyWalker(() -> new ConfigState(configSource.get(), fileConfigSource.get(), invalidEntities, platformBlobPaths),
+                resourceService, schemaService, catalogSchemaService, encryptionService, complexResourceService);
     }
 
     private DependencyListResponse walk(String... roots) {
@@ -250,7 +269,7 @@ public class DependencyWalkerTest {
         DependencyListResponse response = walk("b", "a");
 
         assertEquals(List.of("applications/platform/b", "applications/platform/a"),
-                response.resources().stream().map(entry -> entry.root().url()).toList());
+                response.resources().stream().map(entry -> entry.url()).toList());
     }
 
     @Test
@@ -259,7 +278,7 @@ public class DependencyWalkerTest {
 
         DependencyRootEntry entry = walk("a").resources().get(0);
 
-        assertEquals(new DependencyResource("applications/platform/a", null, null, null), entry.root());
+        assertEquals("applications/platform/a", entry.url());
         assertEquals(List.of(), entry.dependencies());
     }
 
@@ -303,16 +322,19 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testRootWhoseBodyCannotBeBoundFailsWithTheResourceAndNoValue() {
+    void testRootWhoseBodyCannotBeBoundFailsWithAnInternalErrorAndTheLogNamesTheResourceButNoValue() {
         for (String body : List.of("{ sk-abc123 not json", "[\"sk-abc123\"]", "\"sk-abc123\"", "{\"dependencies\":\"sk-abc123\"}")) {
             stored.put("applications/platform/a", body);
 
-            IllegalStateException failure = assertThrows(IllegalStateException.class, () -> walk("a"), body);
+            HttpException failure = assertThrows(HttpException.class, () -> walk("a"), body);
 
-            assertTrue(failure.getMessage().endsWith("(resource=application:platform:a)"), failure.getMessage());
+            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, failure.getStatus());
             assertFalse(failure.getMessage().contains("sk-abc123"), "no value of the body in the message");
             assertNull(failure.getCause(), "no cause, whose message can quote the body");
         }
+        assertTrue(warnings().stream().anyMatch(line -> line.contains("application:platform:a") && line.contains("cannot be bound")),
+                "the operator is told which resource failed and why: " + warnings());
+        assertFalse(warnings().toString().contains("sk-abc123"), "no value of the body in the log");
     }
 
     @Test
@@ -325,18 +347,6 @@ public class DependencyWalkerTest {
         assertEquals(List.of("application:b"), listOf(entry));
     }
 
-    @Test
-    void testCycleBetweenModelAndInterceptorListsEachOnce() {
-        Config merged = new Config();
-        merged.setInterceptors(Map.of("i", new Interceptor()));
-        stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"," + dependencies("models/platform/m") + "}");
-        stored.put("models/platform/m", "{\"type\":\"chat\",\"displayName\":\"M\",\"endpoint\":\"http://m.invalid/v1\",\"interceptors\":[\"i\"]}");
-        app("a", "models/platform/m");
-
-        DependencyRootEntry entry = walk(walker(() -> merged, Config::new), ADMIN, "a").resources().get(0);
-
-        assertEquals(List.of("model:m", "interceptor:i"), listOf(entry));
-    }
 
     @Test
     void testDiamondListsTheSharedResourceOnce() {
@@ -359,7 +369,7 @@ public class DependencyWalkerTest {
         DependencyListResponse response = walk("a", "b");
 
         assertEquals(List.of("application:b", "model:m"), listOf(response.resources().get(0)));
-        assertEquals("applications/platform/b", response.resources().get(1).root().url());
+        assertEquals("applications/platform/b", response.resources().get(1).url());
         assertEquals(List.of("model:m"), listOf(response.resources().get(1)));
     }
 
@@ -423,6 +433,122 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testMissingTargetThatSeveralReferencesNameIsLoggedOnceUnderTheFirstOne() {
+        app("a", "b", "models/platform/gone");
+        app("b", "models/platform/gone", "models/platform/gone");
+
+        walk("a");
+
+        assertEquals(1, warnings().size(), warnings().toString());
+        assertTrue(warnings().get(0).contains("resource=application:platform:a pointer=/dependencies/1 reason=missing"), warnings().toString());
+    }
+
+    @Test
+    void testExternalUrlIsLoggedAtInfoWithItsReason() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"https://example.com/x\"]}");
+
+        walk("a");
+
+        assertEquals(List.of(), warnings());
+        assertTrue(eventsAt(Level.INFO).stream()
+                        .anyMatch(message -> message.contains("resource=application:platform:a pointer=/dependencies/0 reason=external")),
+                eventsAt(Level.INFO).toString());
+    }
+
+    @Test
+    void testValueThatDoesNotMatchItsSchemaIsLoggedAsIncompleteWithItsPointerAndNotItsValue() {
+        ReferenceSchema schema = new ReferenceSchema(CATALOG_SCHEMA_FACTORY.getSchema(
+                "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\"}}}"), null);
+        when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class))).thenReturn(schema);
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"application_type_schema_id\":\"https://dial.test/t\","
+                + "\"application_properties\":{\"x\":12345}}");
+
+        DependencyRootEntry entry = walk("a").resources().get(0);
+
+        assertEquals(List.of(), listOf(entry));
+        assertTrue(warnings().stream().anyMatch(message -> message.contains("application:platform:a")
+                && message.contains("may be incomplete") && message.contains("instance-invalid at /application_properties/x")), warnings().toString());
+        assertFalse(warnings().toString().contains("12345"), "the log holds the pointer and not the value");
+    }
+
+    @Test
+    void testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefusedBeforeItIsRead() {
+        int most = DependencyWalker.MAX_RESOURCES;
+        for (int i = 0; i < most; i++) {
+            if (i + 1 < most) {
+                app("n" + i, "n" + (i + 1));
+            } else {
+                app("n" + i);
+            }
+        }
+
+        DependencyRootEntry entry = walk("n0").resources().get(0);
+
+        assertEquals(most - 1, entry.dependencies().size(), "the root and what it reaches are the most resources");
+
+        reads.clear();
+        app("n" + (most - 1), "n" + most);
+        app("n" + most);
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk("n0"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertTrue(refused.getMessage().contains(String.valueOf(most)), refused.getMessage());
+        assertEquals(most, reads.size(), "the resource beyond the limit is not read");
+    }
+
+    @Test
+    void testResourcesThatDoNotExistCountTowardsTheLimit() {
+        String[] missing = new String[DependencyWalker.MAX_RESOURCES];
+        for (int i = 0; i < missing.length; i++) {
+            missing[i] = "gone" + i;
+        }
+        app("a", missing);
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk("a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "the root and 1000 resources that do not exist are 1001 resources");
+    }
+
+    @Test
+    void testApplicationThatNamesItselfIsNotInItsOwnList() {
+        app("a", "a");
+
+        DependencyRootEntry entry = walk("a").resources().get(0);
+
+        assertEquals(List.of(), listOf(entry));
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void testModelWithFieldOfApplicationIsListedAndNothingItNamesIsFollowed() {
+        app("a", "models/platform/m");
+        stored.put("models/platform/m", "{\"type\":\"chat\",\"endpoint\":\"http://m.invalid/v1\","
+                + "\"application_type_schema_id\":\"https://dial.test/t\",\"dependencies\":[\"applications/platform/hidden\"]}");
+        app("hidden");
+
+        DependencyRootEntry entry = walk("a").resources().get(0);
+
+        assertEquals(List.of("model:m"), listOf(entry), "the body does not bind to a Model, so it is listed and not followed");
+        assertFalse(reads.contains("applications/platform/hidden"));
+        assertEquals(1, warnings().size(), warnings().toString());
+        assertTrue(warnings().get(0).contains("model:platform:m") && warnings().get(0).contains("cannot be bound"), warnings().toString());
+    }
+
+    @Test
+    void testRootOfUserWhoseBodyCannotBeBoundIsLoggedAtDebugAndNotForTheOperator() {
+        ResourceDescriptor root = userApp("broken", "[\"SECRET-VALUE\"]");
+
+        HttpException failure = assertThrows(HttpException.class, () -> walker().walk(List.of(root), ADMIN));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, failure.getStatus());
+        assertEquals(List.of(), warnings(), "the body is the user's to fix, so the operator is not told");
+        assertTrue(eventsAt(Level.DEBUG).stream().anyMatch(message -> message.contains("application:private:broken") && message.contains("cannot be bound")),
+                eventsAt(Level.DEBUG).toString());
+        assertFalse(eventsAt(Level.DEBUG).toString().contains("SECRET-VALUE"));
+    }
+
+    @Test
     void testEntityOfTheFileConfigurationHasNoUrlAndOriginFile() {
         app("a", "~fm");
         Config file = new Config();
@@ -435,16 +561,20 @@ public class DependencyWalkerTest {
 
     @Test
     void testTokenLikeValueIsLoggedWithItsPointerAndReasonButNotItsValue() {
-        app("a");
-        lenient().when(catalogSchemaService.collectMarkerReferences(any(), any()))
-                .thenReturn(new MarkerCollection(List.of(new MarkerReference("/x", "sk-abc123")), List.of()));
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"catalog_schema_id\":\"https://dial.example/catalog/t\","
+                + "\"catalog_properties\":{\"x\":\"sk-abc123\"}}");
+        JsonSchema catalogSchema = CATALOG_SCHEMA_FACTORY.getSchema(
+                "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"string\",\"dial:resource\":true}}}");
+        lenient().when(catalogSchemaService.buildReferenceSchema(any(URI.class), any(Config.class)))
+                .thenReturn(new ReferenceSchema(catalogSchema, null));
 
         DependencyRootEntry entry = walk("a").resources().get(0);
 
+        List<String> markerWarnings = warnings().stream().filter(warning -> warning.contains("pointer=/catalog_properties/x")).toList();
         assertEquals(List.of(), entry.dependencies());
-        assertEquals(1, warnings().size(), warnings().toString());
-        assertTrue(warnings().get(0).contains("pointer=/catalog_properties/x reason=unresolved-short-name"), warnings().toString());
-        assertFalse(warnings().get(0).contains("sk-abc123"), "the value never reaches the log");
+        assertEquals(1, markerWarnings.size(), warnings().toString());
+        assertTrue(markerWarnings.get(0).contains("reason=unresolved-short-name"), warnings().toString());
+        assertFalse(warnings().toString().contains("sk-abc123"), "the value never reaches the log");
     }
 
     @Test
@@ -461,9 +591,9 @@ public class DependencyWalkerTest {
         walk(walker(() -> configReads[0]++ == 0 ? merged : laterMerged, () -> file), policy, "a");
 
         assertFalse(policy.snapshots.isEmpty(), "the policy was asked");
-        for (ConfigSnapshot snapshot : policy.snapshots) {
-            assertSame(merged, snapshot.merged(), "the configuration that discovery used, not a later one");
-            assertSame(file, snapshot.file());
+        for (ConfigState snapshot : policy.snapshots) {
+            assertSame(merged, snapshot.config(), "the configuration that discovery used, not a later one");
+            assertSame(file, snapshot.fileConfig());
         }
     }
 

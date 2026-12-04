@@ -9,6 +9,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,14 +21,17 @@ import javax.annotation.Nullable;
  */
 public final class DependencyRequestParser {
 
-    /**
-     * @param roots Application descriptors, in the order submitted; the location of a root is for the access policy
-     */
-    public record DependencyRequest(List<ResourceDescriptor> roots) {
-    }
+    /** The most items that {@code resources} may hold: each root costs a walk of its own. The size of one walk is not limited. */
+    public static final int MAX_ROOTS = 100;
 
-    /** The body as submitted; {@link #parse} checks every field. Any field but {@code resources}, and any but {@code url} in an item, is refused. */
-    public record DependencyRequestBody(@Nullable List<ResourceLink> resources) {
+    /**
+     * The most bytes of a body: {@link #MAX_ROOTS} items of 4 KiB each, which a valid request never reaches (a URL path is at most 900 bytes,
+     * three times that percent-encoded). A larger body is refused with {@code 413} before it is parsed.
+     */
+    public static final int MAX_BODY_BYTES = MAX_ROOTS * 4096;
+
+    /** The roots in the order submitted; the access policy decides whether the caller may use each. */
+    public record DependencyRequest(List<ResourceDescriptor> roots) {
     }
 
     private DependencyRequestParser() {
@@ -40,12 +44,15 @@ public final class DependencyRequestParser {
     public static DependencyRequest parse(String body, EncryptionService encryptionService) {
         DependencyRequestBody raw;
         try {
-            raw = ProxyUtil.MAPPER.readValue(body, DependencyRequestBody.class);
+            raw = ProxyUtil.MAPPER.readerFor(DependencyRequestBody.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(body);
         } catch (JsonProcessingException e) {
             throw newBadRequestException("The request body is not valid for this endpoint");
         }
         if (raw == null || raw.resources() == null || raw.resources().isEmpty()) {
             throw newBadRequestException("resources must hold at least one Application");
+        }
+        if (raw.resources().size() > MAX_ROOTS) {
+            throw newBadRequestException("resources must hold at most " + MAX_ROOTS + " Applications");
         }
 
         List<ResourceDescriptor> roots = new ArrayList<>();

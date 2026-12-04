@@ -19,9 +19,11 @@ use it, and what the answer holds depends on who asks (see [Who sees what](#who-
 }
 ```
 
-`resources` is the only field and must not be empty. Each item is `{"url": "<resource URL>"}`, and the URL names an Application, not a folder.
+`resources` is the only field and must hold from 1 to 100 items. Each item is `{"url": "<resource URL>"}`, and the URL names an Application, not a folder.
 The same Application named twice is listed once. Any other field, including a `type` (the URL already holds it), a URL that does not parse or
-a URL of another resource type is a `400`.
+a URL of another resource type is a `400`. A body larger than 409600 bytes is a `413`, whatever it holds: it is refused before it is parsed, and
+before it is read when the request declares its length. The limit is not configurable. A request whose walk reaches more than 1000 resources, the selected Applications and the resources that do not
+exist included, is a `400`: it is refused before the 1001st is read, and no partial list is answered.
 
 ## Answer
 
@@ -68,8 +70,8 @@ The list of an entry follows these rules:
   of its own.
 - A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an absolute URL or at a type the list does not support gives no
   item. It does not fail the request.
-- A dependency whose stored body cannot be read as its type is listed, but what it refers to is not followed through it. It does not fail
-  the request either; a selected Application in that state does (see the statuses below).
+- A dependency whose stored body cannot be read as its type (a body with a field that the type does not have included) is listed, but what it
+  refers to is not followed through it. It does not fail the request either; a selected Application in that state does (see the statuses below).
 
 The answer has no flag, no count and no warning, and it never holds the body of a resource, a secret, an endpoint, a key, a role or an
 absolute storage path.
@@ -80,8 +82,8 @@ An administrator (a caller that matches `access.admin.rules`) and any other call
 resources.
 
 **An administrator** may name Applications in `public/` and `platform/` and gets the dependencies in `public/`, in `platform/` and in the file
-configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and an Application in a user
-bucket is a `400`.
+configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and an Application outside
+`public/` and `platform/`, a user bucket included, is a `400`.
 
 **Any other caller** may name an Application in their own bucket, in a bucket shared with them or in `public/`, and only when they may read it.
 Each dependency is checked on its own, so naming an Application never opens its dependencies:
@@ -91,7 +93,9 @@ Each dependency is checked on its own, so naming an Application never opens its 
   grants of a calling key do not widen the list.
 - A Model, an Application or a ToolSet of the configuration (a short name or a `platform/` URL) is listed only when its `user_roles` admit one of the
   roles of the caller, and its references are then followed, so the list shows what the Application uses at run time. One in `platform/` has its
-  `url`, as it has for an administrator; one that only `aidial.config.json` defines has none.
+  `url`, as it has for an administrator; one that only `aidial.config.json` defines has none. The roles are those of the entity that the
+  configuration holds under the short name, so a `platform/` deployment whose short name more than one platform blob holds is not listed for
+  the caller: which of those blobs the entity is, is not established.
 - An Interceptor and a schema of the configuration are listed.
 - A resource that the caller may not read, or a deployment that their roles do not admit, is left out without a trace: it is not read, not
   checked for existence, and the status does not change. A selected Application is checked for the right to read before it is looked up, so one
@@ -116,26 +120,28 @@ Core cannot establish is not followed. Schemas, Files, Skills and Prompts are li
 `function.source_folder`, `user_roles`, `interfaces.*.translator`, inline `routes`, Routers, Projects and Conversations are not examined.
 
 A reference that is not followed is one record in the server log with the key of the referring resource, the JSON pointer of the reference
-and a reason (`missing`, `unsupported`, `unresolved-short-name`, `origin-unknown` or `schema-unavailable`). The log never holds the value.
-A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the record is at DEBUG
-instead, because the user wrote the reference and the operator is not the one to fix it.
+and a reason (`missing`, `unsupported`, `external`, `unresolved-short-name` or `origin-unknown`). A resource that does not exist and that several
+references name is logged once, under the first of them. A schema that cannot be used (`schema-unavailable`) and a value that does not match its
+schema (`instance-invalid`) are logged as a record that the references of the resource may be incomplete, with the reason and the pointer. The log
+never holds the value. A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
+record is at DEBUG instead, as is the record about a body that cannot be read, because the user wrote it and the operator is not the one to fix it.
 
 ## Statuses
 
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON, holds a field other than `resources`, or an item is not a valid Application. The message names `resources` or the index of the item, never the submitted value |
-| `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application, or names an Application in `platform/` |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more than 1000 resources is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
+| `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application or names one in `platform/` |
 | `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
-| `500` | The walk failed, for example because the stored body of a selected Application cannot be read as an Application |
+| `413` | The body is larger than 409600 bytes. The message names the limit, never the body |
+| `500` | The walk failed, for example because the stored body of a selected Application cannot be read as an Application. The log holds a record that names the resource (at DEBUG for a resource in a user bucket) or, for any other failure, one ERROR record with the class of the error and nothing of its message |
 
-Every status is decided before the body of the answer. The walk takes no bucket lock, so it does not wait for an administrative write that
-holds the bucket locks, and such a write does not wait for it. It does take, for two reads, the lock that every configuration publication
-holds (the merged configuration and the skipped-entity records are read together, so that short names resolve against one publication). It
-therefore waits for any publication that is in progress: a configuration rebuild, an apply, or the write or delete of one configuration entity.
-A publication that starts meanwhile waits only for those two reads. The list is not a snapshot: a write that lands while it runs may or may not
-be in it.
+Every refusal and failure is answered with its message as plain text. Every status is decided before the body of the answer. The walk takes no bucket lock, so it does not wait for an administrative write that
+holds the bucket locks, and such a write does not wait for it. It takes no lock on the configuration either: the merged configuration, the file configuration it was merged from, the
+skipped-entity records and the platform blob paths come from one publication in one read, so a configuration rebuild, an apply, or the write or
+delete of one configuration entity that is in progress does not delay it. The list is not a snapshot: a write that lands while it runs may or may
+not be in it.
 
 ## Remote application type schemas
 

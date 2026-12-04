@@ -54,7 +54,7 @@ final class ReferenceClassifier {
     /**
      * A path segment that is empty, {@code .} or {@code ..}, raw or decoded (so also {@code %2e%2e}), is never a resource: it is refused
      * before anything is read or an entry name is built. Only a value with a slash is examined, and a single trailing slash, which names a
-     * folder, is allowed. A value that cannot be decoded is left to the parser, which refuses it.
+     * folder, is allowed. A value that cannot be decoded throws, and the caller treats it as malformed.
      */
     private static boolean hasUnsafeSegment(String value) {
         String[] segments = value.split("/", -1);
@@ -66,12 +66,7 @@ final class ReferenceClassifier {
                 }
                 return true;
             }
-            String decoded;
-            try {
-                decoded = UrlUtil.decodePath(segments[i]);
-            } catch (RuntimeException e) {
-                return false;
-            }
+            String decoded = UrlUtil.decodePath(segments[i]);
             for (String part : decoded.split("[/\\\\]", -1)) {
                 if (part.equals(".") || part.equals("..")) {
                     return true;

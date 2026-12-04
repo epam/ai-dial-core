@@ -482,15 +482,16 @@ public class MergedConfigStorePartialUpdateTest {
     }
 
     /**
-     * Reflective seed of {@code invalidEntities} — the field is otherwise written only inside
-     * {@code rebuild()} which we bypass here to test the partial-update resurrection path in isolation.
+     * Reflective seed of the skipped entities of the published state: they are otherwise written only inside {@code rebuild()}, which we
+     * bypass here to test the partial-update resurrection path in isolation.
      */
     private static void seedInvalidEntities(MergedConfigStore store,
                                             Map<ResourceTypes, Map<String, InvalidEntityRecord>> seed) {
         try {
-            java.lang.reflect.Field field = MergedConfigStore.class.getDeclaredField("invalidEntities");
+            java.lang.reflect.Field field = MergedConfigStore.class.getDeclaredField("state");
             field.setAccessible(true);
-            field.set(store, seed);
+            ConfigState current = store.getState();
+            field.set(store, new ConfigState(current.config(), current.fileConfig(), seed, current.platformBlobPaths()));
         } catch (Exception e) {
             throw new IllegalStateException("Failed to seed invalidEntities for test", e);
         }

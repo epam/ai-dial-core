@@ -1,8 +1,9 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.server.config.ConfigState;
+import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
 import com.epam.aidial.core.server.data.folder.FolderResourceMarker;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
@@ -10,8 +11,8 @@ import com.epam.aidial.core.server.service.CatalogSchemaService;
 import com.epam.aidial.core.server.service.config.ConfigEntityCodec;
 import com.epam.aidial.core.server.service.dependency.DependencyTypePolicy.Content;
 import com.epam.aidial.core.server.service.dependency.DiscoveredEdge.EdgeStatus;
-import com.epam.aidial.core.server.service.dependency.DiscoveryResult.DiscoveryIssue;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
+import com.epam.aidial.core.server.validation.CollectionIssue;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -36,40 +37,38 @@ import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
- * Lists, for each root, everything that it reaches through references. The graph is explored once for all the roots: each resource is
- * read once, and only its identity and the resources it refers to are kept, never its body. The list of a root is then a breadth-first
- * pass over those references, with no read.
+ * Lists, for each root, everything it reaches through references. The graph is explored once for all roots, keeping only identities and
+ * references, never a body; the list of a root is then a breadth-first pass over those references, with no read.
  *
- * <p>An {@link DependencyAccessPolicy} decides, once for a whole level of the walk, which targets may be listed. A target that is not
- * listed is left out without a trace. A reference that is not followed is one log record with the resource key, the JSON pointer and a
- * reason, never the value; it is at DEBUG when the resource that holds the reference is in a user bucket. The instance holds no state of a
- * walk.
+ * <p>The {@link DependencyAccessPolicy} decides, once per level, which targets may be listed; the others are left out without a trace. A
+ * reference that is not followed is one log record with the resource key, the pointer and a reason, never the value, at DEBUG when the
+ * holder is in a user bucket. The instance holds no state of a walk.
  */
 @Slf4j
 public final class DependencyWalker {
 
-    private final Supplier<ConfigSnapshot> snapshotSource;
+    /** The most resources that one request may make the walk read or check, the selected Applications and the ones that do not exist included. */
+    public static final int MAX_RESOURCES = 1000;
+
+    private final Supplier<ConfigState> snapshotSource;
     private final ResourceService resourceService;
     private final ApplicationSchemaService applicationSchemaService;
     private final CatalogSchemaService catalogSchemaService;
     private final EncryptionService encryptionService;
     private final ComplexResourceService complexResourceService;
-    private final PlatformBlobIndex platformBlobIndex;
 
     /**
      * @param snapshotSource what a walk resolves every name against, read once per walk
      */
-    public DependencyWalker(Supplier<ConfigSnapshot> snapshotSource, ResourceService resourceService,
+    public DependencyWalker(Supplier<ConfigState> snapshotSource, ResourceService resourceService,
                             ApplicationSchemaService applicationSchemaService, CatalogSchemaService catalogSchemaService,
-                            EncryptionService encryptionService, ComplexResourceService complexResourceService,
-                            PlatformBlobIndex platformBlobIndex) {
+                            EncryptionService encryptionService, ComplexResourceService complexResourceService) {
         this.snapshotSource = snapshotSource;
         this.resourceService = resourceService;
         this.applicationSchemaService = applicationSchemaService;
         this.catalogSchemaService = catalogSchemaService;
         this.encryptionService = encryptionService;
         this.complexResourceService = complexResourceService;
-        this.platformBlobIndex = platformBlobIndex;
     }
 
     private boolean isStored(ResourceDescriptor descriptor) {
@@ -91,9 +90,9 @@ public final class DependencyWalker {
      */
     public DependencyListResponse walk(List<ResourceDescriptor> roots, DependencyAccessPolicy policy) {
         List<ResourceDescriptor> distinctRoots = List.copyOf(new LinkedHashSet<>(roots));
-        ConfigSnapshot configuration = snapshotSource.get();
+        ConfigState configuration = snapshotSource.get();
         DeploymentEdgeDiscovery discovery = new DeploymentEdgeDiscovery(configuration, applicationSchemaService,
-                catalogSchemaService, encryptionService, platformBlobIndex, policy::isSupported);
+                catalogSchemaService, encryptionService, policy::isSupported);
         long begun = System.nanoTime();
         Exploration exploration = new Exploration(discovery, configuration, policy);
         DependencyListResponse response = exploration.run(distinctRoots);
@@ -115,7 +114,7 @@ public final class DependencyWalker {
     private final class Exploration {
         private final DeploymentEdgeDiscovery discovery;
         /** What discovery resolved against; the policy decides on the same publication. */
-        private final ConfigSnapshot configuration;
+        private final ConfigState configuration;
         private final DependencyAccessPolicy policy;
         /** The resources that exist and were examined, each with the resources it refers to, in the order of its references. */
         private final Map<ResourceDescriptor, List<ResourceDescriptor>> references = new LinkedHashMap<>();
@@ -123,8 +122,9 @@ public final class DependencyWalker {
         private final Set<ResourceDescriptor> seen = new HashSet<>();
         /** The first reference that led to each target, for the log of a target that does not exist. */
         private final Map<ResourceDescriptor, Referrer> referrers = new HashMap<>();
+        private int examined;
 
-        private Exploration(DeploymentEdgeDiscovery discovery, ConfigSnapshot configuration, DependencyAccessPolicy policy) {
+        private Exploration(DeploymentEdgeDiscovery discovery, ConfigState configuration, DependencyAccessPolicy policy) {
             this.discovery = discovery;
             this.configuration = configuration;
             this.policy = policy;
@@ -137,6 +137,9 @@ public final class DependencyWalker {
             while (!level.isEmpty()) {
                 Set<ResourceDescriptor> fresh = new LinkedHashSet<>();
                 for (ResourceDescriptor descriptor : level) {
+                    if (++examined > MAX_RESOURCES) {
+                        throw new HttpException(HttpStatus.BAD_REQUEST, "The selected Applications reach more than " + MAX_RESOURCES + " resources");
+                    }
                     List<ResourceDescriptor> targets = examine(descriptor, isRootLevel);
                     if (targets == null) {
                         continue;
@@ -156,12 +159,8 @@ public final class DependencyWalker {
         }
 
         /**
-         * A root that does not exist or whose stored body cannot be bound ends the walk; a dependency that does not exist is logged and left
-         * out, and one whose body cannot be bound is listed with unknown references.
-         *
          * @return the targets that the references of the resource name, or {@code null} for a dependency that does not exist
-         * @throws HttpException         {@code 404} if a root does not exist
-         * @throws IllegalStateException if the stored body of a root cannot be bound
+         * @throws HttpException {@code 404} if a root does not exist, {@code 500} if the stored body of a root cannot be bound
          */
         @Nullable
         private List<ResourceDescriptor> examine(ResourceDescriptor descriptor, boolean isRoot) {
@@ -170,7 +169,8 @@ public final class DependencyWalker {
                 targets = !isRoot && isSkipped(descriptor) ? null : readTargets(descriptor);
             } catch (UnboundBodyException e) {
                 if (isRoot) {
-                    throw e;
+                    logFinding(Level.WARN, descriptor, "Dependency list: the request fails because the stored body of {} cannot be bound to its type");
+                    throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to build the dependency list");
                 }
                 logFinding(Level.WARN, descriptor, "Dependency list: the references of {} are not read: the stored body cannot be bound");
                 return List.of();
@@ -184,11 +184,19 @@ public final class DependencyWalker {
             return targets;
         }
 
-        /** A platform blob that the merged configuration skipped as invalid is treated as missing, as by its short name: not read, not listed. */
+        /**
+         * A platform blob that the merged configuration skipped as invalid is treated as missing, as by its short name: not read, not listed. The
+         * skip is recorded under the path of the blob when its body does not parse, and under the short name when a later check refuses the
+         * entity, so a blob in a folder is looked up under both, as {@code ShortNameResolver} does.
+         */
         private boolean isSkipped(ResourceDescriptor descriptor) {
-            return ResourceDescriptor.PLATFORM_LOCATION.equals(descriptor.getBucketLocation())
-                    && configuration.invalidEntities().getOrDefault(DependencyTypePolicy.resolveType(descriptor), Map.of())
-                    .containsKey(MergedConfigStore.canonicalId(descriptor));
+            if (!ResourceDescriptor.PLATFORM_LOCATION.equals(descriptor.getBucketLocation())) {
+                return false;
+            }
+            ResourceTypes type = DependencyTypePolicy.resolveType(descriptor);
+            Map<String, InvalidEntityRecord> invalidOfType = configuration.invalidEntities().getOrDefault(type, Map.of());
+            return invalidOfType.containsKey(MergedConfigStore.canonicalId(descriptor))
+                    || invalidOfType.containsKey(MergedConfigStore.canonicalId(type, ResourceDescriptor.PLATFORM_BUCKET, descriptor.getName()));
         }
 
         /**
@@ -207,7 +215,7 @@ public final class DependencyWalker {
         @Nullable
         private Deployment loadDeployment(ResourceDescriptor descriptor) {
             if (FileConfigEntities.isFile(descriptor)) {
-                return FileConfigEntities.findDeployment(configuration.file(), descriptor);
+                return FileConfigEntities.findDeployment(configuration.fileConfig(), descriptor);
             }
             String text = resourceService.getResource(descriptor);
             return text == null ? null : bindStored(descriptor, text);
@@ -215,7 +223,7 @@ public final class DependencyWalker {
 
         private List<ResourceDescriptor> listTargets(ResourceDescriptor descriptor, Deployment entity) {
             DiscoveryResult found = discovery.discover(entity);
-            for (DiscoveryIssue issue : found.issues()) {
+            for (CollectionIssue issue : found.issues()) {
                 logFinding(Level.WARN, descriptor, "Dependency list: the references of {} may be incomplete: {} at {}",
                         DependencyResourceNames.formatReason(issue.kind()), issue.pointer());
             }
@@ -258,12 +266,9 @@ public final class DependencyWalker {
         }
 
         private void recordNotFollowed(ResourceDescriptor from, String pointer, EdgeStatus status) {
-            if (status == EdgeStatus.EXTERNAL) {
-                // an external URL is not a resource of the system, so it is not a finding
-                logFinding(Level.INFO, from, "Dependency list: a reference is external and not followed: resource={} pointer={}", pointer);
-                return;
-            }
-            logFinding(Level.WARN, from, "Dependency list: a reference is not followed: resource={} pointer={} reason={}", pointer,
+            // an external URL is not a resource of the system, so it is not a finding
+            Level operatorLevel = status == EdgeStatus.EXTERNAL ? Level.INFO : Level.WARN;
+            logFinding(operatorLevel, from, "Dependency list: a reference is not followed: resource={} pointer={} reason={}", pointer,
                     DependencyResourceNames.formatReason(status));
         }
 
@@ -287,7 +292,7 @@ public final class DependencyWalker {
         private DependencyListResponse buildAnswer(List<ResourceDescriptor> roots) {
             List<DependencyRootEntry> entries = new ArrayList<>();
             for (ResourceDescriptor root : roots) {
-                entries.add(new DependencyRootEntry(toResource(root), listDependencies(root)));
+                entries.add(new DependencyRootEntry(root.getUrl(), listDependencies(root)));
             }
             return new DependencyListResponse(List.copyOf(entries));
         }

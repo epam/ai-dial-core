@@ -1,10 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
-import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.Interceptor;
-import com.epam.aidial.core.config.Model;
-import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.service.dependency.DiscoveredEdge.EdgeStatus;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -16,10 +12,8 @@ import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -92,20 +86,6 @@ public class DependencyNamesTest {
         assertEquals("unresolved-short-name", DependencyResourceNames.formatReason(EdgeStatus.UNRESOLVED_SHORT_NAME));
     }
 
-    @Test
-    public void testDeploymentOfIsTheLiveEntityOfItsKind() {
-        assertSame(config.getModels().get("m1"),
-                assertInstanceOf(Model.class, FileConfigEntities.findDeployment(config, FileConfigEntities.newDescriptor(ResourceTypes.MODEL, "m1"))));
-        assertSame(config.getInterceptors().get("i1"),
-                assertInstanceOf(Interceptor.class, FileConfigEntities.findDeployment(config, FileConfigEntities.newDescriptor(ResourceTypes.INTERCEPTOR, "i1"))));
-        Application application = assertInstanceOf(Application.class,
-                FileConfigEntities.findDeployment(config, FileConfigEntities.newDescriptor(ResourceTypes.APPLICATION, "a1")));
-        assertSame(config.getApplications().get("a1"), application);
-        assertEquals("m1", application.getDependencies().get(0));
-        assertSame(config.getToolsets().get("t1"),
-                assertInstanceOf(ToolSet.class, FileConfigEntities.findDeployment(config, FileConfigEntities.newDescriptor(ResourceTypes.TOOL_SET, "t1"))));
-        assertEquals("toolset", DependencyTypePolicy.resolveTypeName(ResourceTypes.TOOL_SET));
-    }
 
     @Test
     public void testDeploymentOfIsNullForWhatTheFileConfigurationDoesNotHold() {

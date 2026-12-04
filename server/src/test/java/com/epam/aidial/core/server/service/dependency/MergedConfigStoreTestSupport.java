@@ -6,7 +6,8 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.config.FileConfigStore;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.config.PlatformBlobIndex;
+import com.epam.aidial.core.server.config.PlatformBlobPaths;
+import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.config.PlatformEntityLocationStrategy;
 import com.epam.aidial.core.server.config.SecretFieldProcessor;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -44,8 +45,8 @@ import static org.mockito.Mockito.lenient;
 
 /**
  * Shared harness of the tests that drive a real {@link MergedConfigStore} over a mocked file store and a mocked {@link ResourceService}.
- * A blob listed through {@link #stubBlobs} is seen by the rebuild, whose index of the platform blobs the store then holds; a lag between that
- * index and the storage is set up with {@link #scanningIndexOver}.
+ * A blob listed through {@link #stubBlobs} is seen by the rebuild, whose platform blob paths the store then holds; a lag between those
+ * paths and the storage is set up with {@link #scanningPathsOver}.
  */
 @ExtendWith(MockitoExtension.class)
 abstract class MergedConfigStoreTestSupport {
@@ -81,6 +82,7 @@ abstract class MergedConfigStoreTestSupport {
         mutationLock = new ReentrantLock();
         lenient().when(apiKeyStore.getMutationLock()).thenReturn(mutationLock);
         lenient().when(resourceService.hasResource(any())).thenReturn(false);
+        PlatformBlobPathsTestSupport.givenListedBlobsExist(resourceService);
     }
 
     protected void fileConfigIs(Config file) {
@@ -143,10 +145,10 @@ abstract class MergedConfigStoreTestSupport {
     }
 
     /**
-     * An index that has not seen any rebuild, so that it scans the storage when asked, and the storage holds exactly these platform blobs:
+     * Paths that have not seen any rebuild, so that they scan the storage when asked, and the storage holds exactly these platform blobs:
      * what a blob written after the rebuild, or removed after it, looks like.
      */
-    protected PlatformBlobIndex scanningIndexOver(Blob... blobs) {
+    protected PlatformBlobPaths scanningPathsOver(Blob... blobs) {
         Map<ResourceTypes, List<MetadataBase>> byType = new LinkedHashMap<>();
         for (Blob blob : blobs) {
             byType.computeIfAbsent(blob.type(), t -> new ArrayList<>()).add(new ResourceItemMetadata(platformDescriptor(blob.type(), blob.name())));
@@ -155,7 +157,7 @@ abstract class MergedConfigStoreTestSupport {
             ResourceDescriptor folder = invocation.getArgument(0);
             return new ResourceFolderMetadata(folder, byType.getOrDefault((ResourceTypes) folder.getType(), List.of()), null);
         });
-        return new PlatformBlobIndex(resourceService);
+        return PlatformBlobPathsTestSupport.createScanning(resourceService);
     }
 
     /** Makes {@code getResource} return this body for the platform descriptor, as a replica event handler reads it. */
@@ -167,12 +169,17 @@ abstract class MergedConfigStoreTestSupport {
     }
 
     protected MergedConfigStore newStore(String mode) {
-        MergedConfigStore store = new MergedConfigStore(
+        MergedConfigStore store = newUninitializedStore(mode);
+        store.init(fileConfigStore);
+        return store;
+    }
+
+    /** A store that has not rebuilt anything yet: before {@code init}. */
+    protected MergedConfigStore newUninitializedStore(String mode) {
+        return new MergedConfigStore(
                 vertx, taskExecutor, resourceService, apiKeyStore, new PlatformEntityLocationStrategy(),
                 secretFieldProcessor, lockService, mode,
                 externalServiceService, resourceAuthSettingsEncryptionService, mockBackgroundTracer());
-        store.init(fileConfigStore);
-        return store;
     }
 
     private static BackgroundOperationTracer mockBackgroundTracer() {
