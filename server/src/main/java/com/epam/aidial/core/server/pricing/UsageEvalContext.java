@@ -24,10 +24,10 @@ public final class UsageEvalContext {
     private final JsonNode aliasRoot;
     private final JsonNode jsonPathRoot;
     @Nullable
-    private final TtlBucket cacheWriteBucket;
+    private final CacheWriteBucket cacheWriteBucket;
 
     private UsageEvalContext(InterfaceType activeInterface, JsonNode aliasRoot, JsonNode jsonPathRoot,
-            @Nullable TtlBucket cacheWriteBucket) {
+            @Nullable CacheWriteBucket cacheWriteBucket) {
         this.activeInterface = activeInterface;
         this.aliasRoot = aliasRoot;
         this.jsonPathRoot = jsonPathRoot;
@@ -51,17 +51,17 @@ public final class UsageEvalContext {
     }
 
     /**
-     * The cache-write tokens of this call split by cache TTL, longest TTL first;
-     * empty when the upstream shape reports no such split.
+     * The cache-write tokens of this call split by cache TTL, empty when the upstream shape reports no such split.
+     * The order is significant: the call's cache-write total is served to the buckets in this order, longest TTL first.
      */
-    public List<TtlBucket> cacheWriteBuckets() {
+    public List<CacheWriteBucket> cacheWriteBuckets() {
         return StandardFieldResolver.cacheWriteBuckets(activeInterface, aliasRoot);
     }
 
     /**
      * A copy of this context scoped to the given bucket, whose TTL is then what {@code ttl} resolves to.
      */
-    public UsageEvalContext forBucket(TtlBucket bucket) {
+    public UsageEvalContext forBucket(CacheWriteBucket bucket) {
         return new UsageEvalContext(activeInterface, aliasRoot, jsonPathRoot, bucket);
     }
 

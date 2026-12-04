@@ -711,7 +711,7 @@ public class ModelCostCalculatorTest {
     }
 
     @Test
-    public void testCalculate_AnthropicCacheWritesNotCoveredByTtlBucketsArePricedWithoutTtl() {
+    public void testCalculate_AnthropicCacheWritesNotCoveredByCacheWriteBucketsArePricedWithoutTtl() {
         String partialBreakdown = """
                 {
                   "usage": {
@@ -733,6 +733,25 @@ public class ModelCostCalculatorTest {
         // the 20000 uncovered tokens have no ttl and fall to the ifFalse rate, as does the whole write without a breakdown
         assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(partial));
         assertEquals(0, expectedAnthropicCost(10, 100, 0, 50000).compareTo(none));
+    }
+
+    @Test
+    public void testCalculate_AnthropicCacheWriteBucketsAreNeverBilledBeyondTheCacheWriteTotal() {
+        String inconsistent = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 20000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 }
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(20010, 100), null,
+                Buffer.buffer(inconsistent), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // the longest-TTL bucket is served first, so the 5m bucket is the one cut
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 0).compareTo(cost));
     }
 
     @Test

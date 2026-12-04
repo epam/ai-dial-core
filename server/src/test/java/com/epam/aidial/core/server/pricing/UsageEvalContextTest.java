@@ -33,15 +33,15 @@ class UsageEvalContextTest {
         // ttl belongs to a cache-write bucket, so a context of the whole call has none
         assertTrue(ctx.resolve("ttl").isEmpty());
 
-        UsageEvalContext fiveMinute = ctx.forBucket(new TtlBucket("5m", 30));
+        UsageEvalContext fiveMinute = ctx.forBucket(new CacheWriteBucket("5m", 30));
         assertEquals("5m", fiveMinute.resolve("ttl").orElseThrow().asText());
         assertEquals(250000, fiveMinute.resolve("promptTokens").orElseThrow().asLong());
     }
 
     @Test
     void cacheWriteBucketsFollowTheActiveInterfaceAndEnvelope() throws JsonProcessingException {
-        List<TtlBucket> expected = List.of(
-                new TtlBucket("1h", 20), new TtlBucket("5m", 30));
+        List<CacheWriteBucket> expected = List.of(
+                new CacheWriteBucket("1h", 20), new CacheWriteBucket("5m", 30));
 
         UsageEvalContext passthrough = UsageEvalContext.build(InterfaceType.ANTHROPIC_MESSAGES, tree("""
                 { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 20 } } }

@@ -38,7 +38,7 @@ class StandardFieldResolver {
                     StandardField.PROMPT_TOKENS, StandardFieldResolver::anthropicPromptTokens,
                     StandardField.SERVICE_TIER, r -> r.path("usage").path("service_tier")));
 
-    private static final Map<InterfaceType, Function<JsonNode, List<TtlBucket>>> CACHE_WRITE_BUCKETS = Map.of(
+    private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
             InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
 
     static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
@@ -51,27 +51,28 @@ class StandardFieldResolver {
     }
 
     /**
-     * The cache-write tokens of a call split by cache TTL, longest TTL first, for the upstream shapes that report
-     * such a split; only buckets with a positive count are returned. Empty for any other shape.
+     * The cache-write tokens of a call split by cache TTL, for the upstream shapes that report such a split; only
+     * buckets with a positive count are returned. Empty for any other shape. The list is ordered longest TTL first,
+     * which callers rely on when the buckets add up to more than the call's cache-write total.
      */
-    static List<TtlBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
+    static List<CacheWriteBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
         if (type == null) {
             return List.of();
         }
         return CACHE_WRITE_BUCKETS.getOrDefault(type, r -> List.of()).apply(root);
     }
 
-    private static List<TtlBucket> anthropicCacheWriteBuckets(JsonNode root) {
+    private static List<CacheWriteBucket> anthropicCacheWriteBuckets(JsonNode root) {
         JsonNode creation = root.path("usage").path("cache_creation");
-        List<TtlBucket> buckets = new ArrayList<>(2);
+        List<CacheWriteBucket> buckets = new ArrayList<>(2);
         addBucket(buckets, "1h", creation.path("ephemeral_1h_input_tokens"));
         addBucket(buckets, "5m", creation.path("ephemeral_5m_input_tokens"));
         return buckets;
     }
 
-    private static void addBucket(List<TtlBucket> buckets, String ttl, JsonNode tokens) {
+    private static void addBucket(List<CacheWriteBucket> buckets, String ttl, JsonNode tokens) {
         if (tokens.isNumber() && tokens.asLong() > 0) {
-            buckets.add(new TtlBucket(ttl, tokens.asLong()));
+            buckets.add(new CacheWriteBucket(ttl, tokens.asLong()));
         }
     }
 

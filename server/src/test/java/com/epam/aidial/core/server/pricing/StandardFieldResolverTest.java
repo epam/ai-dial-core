@@ -74,14 +74,14 @@ class StandardFieldResolverTest {
                 { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 30000, "ephemeral_1h_input_tokens": 20000 } } }
                 """);
         assertEquals(
-                List.of(new TtlBucket("1h", 20000), new TtlBucket("5m", 30000)),
+                List.of(new CacheWriteBucket("1h", 20000), new CacheWriteBucket("5m", 30000)),
                 StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, root));
         assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_CHAT_COMPLETIONS, root).isEmpty());
 
         JsonNode oneEmpty = tree("""
                 { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 } } }
                 """);
-        assertEquals(List.of(new TtlBucket("1h", 100)),
+        assertEquals(List.of(new CacheWriteBucket("1h", 100)),
                 StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, oneEmpty));
         assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, tree("{ \"usage\": {} }")).isEmpty());
     }

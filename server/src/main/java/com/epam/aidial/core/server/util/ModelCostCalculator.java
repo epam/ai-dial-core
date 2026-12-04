@@ -7,8 +7,8 @@ import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.StandardField;
+import com.epam.aidial.core.server.pricing.CacheWriteBucket;
 import com.epam.aidial.core.server.pricing.PricingRateEvaluator;
-import com.epam.aidial.core.server.pricing.TtlBucket;
 import com.epam.aidial.core.server.pricing.UsageEvalContext;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -128,18 +128,20 @@ public class ModelCostCalculator {
 
     /**
      * Prices each cache TTL bucket at the rate its own TTL selects; the tokens the buckets don't cover are priced
-     * with no TTL.
+     * with no TTL. The buckets are served from {@code cacheWriteTokens} in their list order, so a bucket that would
+     * exceed what is left is cut to it and the tokens are never billed beyond {@code cacheWriteTokens}.
      */
     private static BigDecimal addCacheWriteCost(BigDecimal cost, @Nullable PricingRate cacheWrite, UsageEvalContext evalContext,
             @Nullable String promptRate, long cacheWriteTokens) {
-        long uncovered = cacheWriteTokens;
-        for (TtlBucket bucket : evalContext.cacheWriteBuckets()) {
+        long remaining = cacheWriteTokens;
+        for (CacheWriteBucket bucket : evalContext.cacheWriteBuckets()) {
+            long tokens = Math.min(bucket.tokens(), remaining);
             String rate = resolveRate(cacheWrite, evalContext.forBucket(bucket), promptRate);
-            cost = addCost(cost, rate, bucket.tokens());
-            uncovered -= bucket.tokens();
+            cost = addCost(cost, rate, tokens);
+            remaining -= tokens;
         }
-        if (uncovered > 0) {
-            cost = addCost(cost, resolveRate(cacheWrite, evalContext, promptRate), uncovered);
+        if (remaining > 0) {
+            cost = addCost(cost, resolveRate(cacheWrite, evalContext, promptRate), remaining);
         }
         return cost;
     }
