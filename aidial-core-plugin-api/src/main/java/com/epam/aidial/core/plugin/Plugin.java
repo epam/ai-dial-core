@@ -4,7 +4,8 @@ import io.vertx.core.Future;
 
 /**
  * An instance a provider creates from the settings of one {@code plugins} entry. It answers the requests of the
- * deployment interfaces that name the entry, in place of an HTTP origin.
+ * deployment interfaces that name the entry, in place of an HTTP origin, and the requests of the interceptors that name
+ * it, in place of an interceptor service.
  *
  * <p>Core calls {@link #handle} on the Vert.x event loop of the incoming request. A plugin must not block that loop,
  * and must complete the returned future and emit the body of its answer on that same context: the code that relays

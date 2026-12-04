@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -77,13 +78,17 @@ public class AccessService {
             this::getOwnResourcesAccessForChainedSchemaRichApplication);
 
     /**
-     * Reach of the request initiator at any call-chain depth: own bucket, shared, public. Rules that read
-     * the calling per-request key's grants are excluded, so a calling app cannot launder them.
+     * Reach of the request initiator at any call-chain depth: own bucket, admin rights as read, shared, review copies,
+     * public, roles in org units with writes. Rules that read the calling per-request key's grants are excluded, so a
+     * calling app cannot launder them; global-reader rights do not count.
      */
     private final List<PermissionRule> initiatorPermissionRules = List.of(
             AccessService::getInitiatorResourcesAccess,
+            this::getInitiatorAdminAccess,
             this::getSharedAccess,
-            this::getPublicAccess);
+            this::getInitiatorReviewAccess,
+            this::getPublicAccess,
+            this::getInitiatorUnitRoleAccess);
     // last, so a check the rules or anything else already satisfies never reads the unit tree
     private final List<PermissionRule> permissionRules = Stream.concat(permissionRulesBesidesUnitRoles.stream(),
             Stream.<PermissionRule>of(this::getUnitRoleAccess)).toList();
@@ -355,33 +360,58 @@ public class AccessService {
 
     /**
      * Permissions the request initiator holds on {@code resources} on their own standing. A folder that spans org units
-     * counts only when the initiator reads every one of them. Not {@link #mayPassOnFolder}: it also counts the calling
-     * key's grants and admin standing, which an initiator's reach must not.
+     * keeps only the rights the initiator's roles give in every one of them, as a grant on it reaches them all; admin
+     * rights add read. Not {@link #mayPassOnFolder}: it also counts the calling key's grants, which an initiator's reach
+     * must not.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> lookupInitiatorPermissions(
             Set<ResourceDescriptor> resources, ProxyContext context) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
                 lookupPermissions(resources, context, ResourceAccessType.ALL, initiatorPermissionRules, null);
-        permissions.replaceAll((resource, access) -> spansUnreadableUnit(resource, context) ? Set.of() : access);
+        permissions.replaceAll((resource, access) -> restrictToSpannedUnits(resource, access, context));
         return permissions;
     }
 
-    private boolean spansUnreadableUnit(ResourceDescriptor resource, ProxyContext context) {
-        return resource.isFolder() && orgUnitGrants.spansUnit(resource) && !orgUnitGrants.readsEveryUnitUnder(context, resource);
+    private Set<ResourceAccessType> restrictToSpannedUnits(ResourceDescriptor resource, Set<ResourceAccessType> access, ProxyContext context) {
+        if (access.isEmpty() || !resource.isFolder()) {
+            return access;
+        }
+        // every right for a folder that spans no unit
+        Set<ResourceAccessType> spanned = new HashSet<>(orgUnitGrants.accessInEveryUnitUnder(context, resource));
+        if (isInitiatorAdmin(context)) {
+            spanned.add(ResourceAccessType.READ);
+        }
+        return Set.copyOf(Sets.intersection(access, spanned));
     }
 
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getAdminAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
-        if (hasAdminAccess(context)) {
-            return resources.stream()
-                    .filter(resource -> resource.isPublic()
-                            || PublicationService.isReviewBucket(resource)
-                            || ApplicationService.isPublicApplicationSourceDirectory(resource))
-                    .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.ALL));
-        }
+        return hasAdminAccess(context) ? adminResourcesAccess(resources, ResourceAccessType.ALL) : Map.of();
+    }
 
-        return Map.of();
+    /**
+     * The initiator's admin rights as read only: writes would change what everyone uses without a review.
+     */
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorAdminAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return isInitiatorAdmin(context) ? adminResourcesAccess(resources, ResourceAccessType.READ_ONLY) : Map.of();
+    }
+
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> adminResourcesAccess(
+            Set<ResourceDescriptor> resources, Set<ResourceAccessType> access) {
+        return resources.stream()
+                .filter(resource -> resource.isPublic()
+                        || PublicationService.isReviewBucket(resource)
+                        || ApplicationService.isPublicApplicationSourceDirectory(resource))
+                .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> access));
+    }
+
+    /**
+     * At any hop; unlike {@link #hasAdminAccess}, an empty rule set makes no one an admin.
+     */
+    private boolean isInitiatorAdmin(ProxyContext context) {
+        return adminRulesConfigured && RuleMatcher.match(context, adminRules);
     }
 
     @VisibleForTesting
@@ -404,6 +434,14 @@ public class AccessService {
             return Map.of();
         }
         return orgUnitGrants.access(context, resources);
+    }
+
+    /**
+     * What the initiator's roles grant on the shared-space resources units own, writes included.
+     */
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorUnitRoleAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return orgUnitGrants.isEnabled() ? orgUnitGrants.initiatorAccess(context, resources) : Map.of();
     }
 
     /**
@@ -616,11 +654,23 @@ public class AccessService {
 
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getReviewAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
+        return reviewAccess(resources, context, hasAdminAccess(context), orgUnitApprovals::mayReadReviewCopy);
+    }
+
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorReviewAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return reviewAccess(resources, context, isInitiatorAdmin(context), orgUnitApprovals::initiatorMayReadReviewCopy);
+    }
+
+    /**
+     * Own review copies, and those the unit roles review.
+     */
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> reviewAccess(Set<ResourceDescriptor> resources, ProxyContext context,
+            boolean admin, BiPredicate<ProxyContext, ResourceDescriptor> unitReviewer) {
         // admins already hold every review copy, so asking the unit approvers would only cost storage reads
-        boolean admin = hasAdminAccess(context);
         return resources.stream()
                 .filter(resource -> PublicationService.hasReviewAccess(context, resource)
-                        || (!admin && orgUnitApprovals.mayReadReviewCopy(context, resource)))
+                        || (!admin && unitReviewer.test(context, resource)))
                 .collect(Collectors.toUnmodifiableMap(
                         Function.identity(), resource -> ResourceAccessType.READ_ONLY));
     }

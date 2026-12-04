@@ -390,13 +390,21 @@ throws. Core SHALL load nothing a settings schema refers to from a url.
 
 ### Requirement: Plugin targets are a hint
 Core SHALL NOT check a plugin url against the targets of the provider of the entry it names: a model, an application,
-a router or a translator naming an entry SHALL be accepted and served whatever targets that provider declares.
+an interceptor, a router or a translator naming an entry SHALL be accepted and served whatever targets that provider
+declares.
 
 #### Scenario: Plugin url outside the declared targets
 - **WHEN** the loaded provider `test-origin` declares only the target `router`, `plugins.p1` has
   `pluginId: test-origin`, and an admin sends `PUT /v1/models/platform/m` with `{"type": "chat", "baseUrl":
   "dial-plugin://p1", "interfaces": {"openaiChatCompletions": {}}}`
 - **THEN** Core answers `200`, and the `test-origin` plugin answers a chat completion for `m`
+
+#### Scenario: Interceptor naming an entry outside the declared targets
+- **WHEN** the loaded provider `test-origin` declares only the target `router`, `plugins.p1` has
+  `pluginId: test-origin`, and an admin sends `PUT /v1/interceptors/platform/pi` with
+  `{"interfaces": {"openaiChatCompletions": {"base_url": "dial-plugin://p1"}}}`
+- **THEN** Core answers `200`, and the `test-origin` plugin answers a chat completion for a model with
+  `interceptors: ["pi"]`
 
 ### Requirement: Plugin providers listing
 Core SHALL answer `GET /v1/admin/plugin-providers` from a caller with the admin role with a JSON array of the
@@ -415,7 +423,7 @@ providers loaded at start, ordered by `id`. Each item SHALL have `id` and `targe
 - **WHEN** a provider on Core's classpath declares only its id `test-echo`, and an admin sends
   `GET /v1/admin/plugin-providers`
 - **THEN** the answer has the item `{"id": "test-echo", "targets": ["model", "application", "router",
-  "translator"]}`
+  "translator", "interceptor"]}`
 
 #### Scenario: Excluded plugin directory not listed
 - **WHEN** `<plugins.dir>/builtin/echo/` provides id `jar-echo`, `plugins.exclude` is `["builtin/echo"]`, and an
