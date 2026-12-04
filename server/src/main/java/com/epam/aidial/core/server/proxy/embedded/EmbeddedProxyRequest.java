@@ -32,9 +32,10 @@ import javax.annotation.Nullable;
  * copy of the request's locals. Core's handling of the answer and its body goes back to the request's context. Not
  * thread-safe: both contexts share the request's event loop.
  *
- * <p>ponytail: Core trusts the plugin to complete its future and emit its body on its call context, as the
- * {@code Plugin} contract says; nothing moves a callback back onto the event loop. Put a forwarding adapter in front of
- * the plugin's stream once a plugin needs threads of its own.
+ * <p>The {@code Plugin} contract has the plugin complete its future and emit its body on its call context. A plugin
+ * that breaks it and uses another thread still reaches Core on the request's event loop: Core moves the answer, its
+ * body events ({@link PluginContexts#on}) and the plugin's host calls ({@link VertxHostDelegate#call}) there. Events a
+ * plugin emits from mixed threads may then reach Core out of order.
  */
 public final class EmbeddedProxyRequest implements ProxyRequest {
 

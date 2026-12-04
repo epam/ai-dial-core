@@ -49,6 +49,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -216,9 +217,11 @@ class EmbeddedProxyRequestTest {
         HttpServerResponse closed = mock(HttpServerResponse.class);
         when(closed.closed()).thenReturn(true);
 
+        // the answer reaches Core on the request's event loop, after send returns on this test thread; the pass ends
+        // without completing the send
         request((call, host) -> Future.failedFuture(new IllegalStateException("stopped")), closed).send(Buffer.buffer("{}"));
 
-        verify(pass).closeHostDelegates();
+        verify(pass, timeout(5000)).closeHostDelegates();
     }
 
     // a router's decide or notice request

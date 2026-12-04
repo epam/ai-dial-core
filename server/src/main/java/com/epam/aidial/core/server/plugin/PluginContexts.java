@@ -58,14 +58,13 @@ public final class PluginContexts {
     }
 
     /**
-     * {@code handler} run inline on {@code context}: Core's handlers on a plugin's stream keep the request's context
-     * whichever context the plugin emits on.
+     * {@code handler} run on {@code context}: Core's handlers on a plugin's stream keep the request's context whichever
+     * context the plugin emits on. Inline on the context's event loop; from another thread, a task on that loop, as
+     * Core's code is not thread-safe. As for an HTTP origin's stream, an exception the handler throws goes to the
+     * context's exception handler, not to the plugin.
      */
     public static <E> Handler<E> on(ContextInternal context, Handler<E> handler) {
-        return handler == null ? null : event -> call(context, () -> {
-            handler.handle(event);
-            return null;
-        });
+        return handler == null ? null : event -> context.emit(event, handler);
     }
 
     ClassLoader loader() {

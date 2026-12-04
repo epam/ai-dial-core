@@ -129,6 +129,21 @@ public final class VertxHostDelegate implements HostDelegate {
 
     @Override
     public Future<Response> call(Call call) {
+        if (!coreContext.inThread()) {
+            // The plugin called from another thread, breaking the HostDelegate contract. `closed`` and `responses` are plain
+            // fields that close() changes on the request's event loop; when touched from another thread, an answer
+            // could escape close() and outlive the request. So run this call again on that loop, and hand its answer
+            // back via a promise that completes on the plugin's context.
+            Promise<Response> answer = pluginContext.promise();
+            coreContext.runOnContext(ignored -> {
+                try {
+                    call(call).onComplete(answer);
+                } catch (RuntimeException e) {
+                    answer.tryFail(e);
+                }
+            });
+            return answer.future();
+        }
         if (call == null || call.method() == null || call.uri() == null) {
             return pluginContext.failedFuture(new IllegalArgumentException("A call needs a method and a uri"));
         }

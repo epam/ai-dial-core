@@ -124,7 +124,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         return this;
     }
 
-    /** Inline, with the request's context current, on whichever thread the plugin emits. */
+    /** On the request's context: inline on its event loop, otherwise a task there. */
     private <E> Handler<E> onRequestContext(Handler<E> handler) {
         return PluginContexts.on(requestContext, handler);
     }

@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -345,6 +346,27 @@ class VertxHostDelegateTest {
         assertThrows(ExecutionException.class, () -> await(call(null, "/v1/user/info", null)));
         assertEquals(401, await(call(HttpMethod.GET, "/v1/user/limits", null)).statusCode());
         verify(proxy, never()).dispatch(any());
+    }
+
+    @Test
+    void testCallOffTheEventLoopRunsOnIt() throws Exception {
+        // this test thread is not the request's event loop: the attempt's state is touched there only
+        AtomicBoolean dispatchedOnLoop = new AtomicBoolean();
+        AtomicBoolean dispatchedAtAll = new AtomicBoolean();
+        when(proxy.dispatch(any())).thenAnswer(invocation -> {
+            dispatchedOnLoop.set(pluginContext.inThread());
+            dispatchedAtAll.set(true);
+            return Future.succeededFuture();
+        });
+
+        Future<Response> answer = host.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null));
+        assertThrows(ExecutionException.class, () -> await(host.call(new Call(null, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null))));
+
+        awaitCondition(dispatchedAtAll::get);
+        assertTrue(dispatchedOnLoop.get());
+        // the answer is the one the pass on the loop gives: closing the attempt cancels it
+        host.close();
+        assertThrows(ExecutionException.class, () -> await(answer));
     }
 
     private Future<Response> call(String uri, ObjectNode body) {
