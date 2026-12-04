@@ -32,12 +32,12 @@
 
 ## 3. Upstream availability
 
-- [ ] 3.1 Tests first. `TieredBalancerTest`: an upstream cooling down and an upstream with weight 0 are not available
+- [x] 3.1 Tests first. `TieredBalancerTest`: an upstream cooling down and an upstream with weight 0 are not available
       (`testUpstreamAvailability`). `UpstreamRouteProviderTest`: a failure of a narrowed route makes the upstream not
       available (`testNarrowedRouteFailureMakesUpstreamUnavailable`)
-- [ ] 3.2 D5: a synchronized availability check in `TieredBalancer` and the method in `UpstreamRouteProvider` that reads
+- [x] 3.2 D5: a synchronized availability check in `TieredBalancer` and the method in `UpstreamRouteProvider` that reads
       the model's balancer and the narrowed balancer of the upstream
-- [ ] 3.3 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*TieredBalancerTest"
+- [x] 3.3 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*TieredBalancerTest"
       --tests "*UpstreamRouteProviderTest"`
 
 ## 4. Messages path

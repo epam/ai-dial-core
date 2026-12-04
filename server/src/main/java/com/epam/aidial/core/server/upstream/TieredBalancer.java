@@ -65,6 +65,18 @@ class TieredBalancer {
         return null;
     }
 
+    synchronized boolean isAvailable(Upstream upstream) {
+        if (upstream.getWeight() <= 0) {
+            return false;
+        }
+        for (UpstreamState upstreamState : upstreamStates) {
+            if (upstreamState.getUpstream().equals(upstream)) {
+                return upstreamState.isUpstreamAvailable();
+            }
+        }
+        return true;
+    }
+
     synchronized void fail(Upstream upstream, HttpStatus status, long retryAfterSeconds) {
         Objects.requireNonNull(upstream);
         UpstreamState upstreamState = findUpstreamState(upstream);
