@@ -11,7 +11,8 @@ the analytics log writes for whom.
 ## analytics.securedSubject
 
 The callers whose analytics log rows carry no request body, response body or assembled streamed response, as the rows of a
-[secured key](keys.md#keyscore_key) (`keys.<key>.secured`) do. All other fields of the rows are still written.
+[secured key](keys.md#keyscore_key) (`keys.<key>.secured`) do. All other fields of the rows are still written, and
+the rows keep a [tool trace](#tool-trace).
 
 `securedSubject` is a list of rules in the format of the admin and publication rules. The rules are OR-composed: a
 caller is secured when it matches any of them. Each rule has:
@@ -63,7 +64,8 @@ To keep the bodies of such a deployment out of the analytics log whoever calls i
 A deployment with `analyticsSecured: true` (or `analytics_secured`) has the conversations it serves kept out of the
 analytics log, whoever calls it, while the log still records that the call happened. Its rows have no request body,
 response body or assembled streamed response, as the rows of a [secured key](keys.md#keyscore_key) do. Every other
-field is still written: user, deployment, execution path, token usage and cost.
+field is still written: user, deployment, execution path, token usage and cost, and the rows keep a
+[tool trace](#tool-trace).
 
 Every deployment type takes the field: [models](models.md), [applications](applications.md),
 [toolsets](toolsets.md), [interceptors](interceptors.md), [routers](routers.md) and [aliases](aliases.md). The config in
@@ -117,4 +119,32 @@ on every custom application and toolset that has it (a stored resource leaves ou
     "analyticsSecured": true
   }
 }
+```
+
+## Tool trace
+
+The analytics log keeps which MCP tools were called and whether they worked, without the tools' inputs and outputs.
+Every MCP row has `mcp`, secured or not:
+
+* `method`: the JSON-RPC method of the request, for example `tools/call` or `tools/list`;
+* `tool`: the tool name of a `tools/call`, cut at 256 characters;
+* `outcome`, for a `2xx` answer with a JSON-RPC response, plain JSON or an event stream: `success`, `tool_error` (the
+  tool answered a result with `isError: true`) or `error` (a JSON-RPC error), and the JSON-RPC `error_code` of an
+  `error`. For any other answer, `response.status` says what happened. A tool that failed often answers `200`, so
+  count failures by `outcome` as well as by status.
+
+The arguments, the results and the JSON-RPC error message are never written. The names come from the tools the
+toolset declares: choose names that do not themselves hold confidential data.
+
+`outcome` is read from the answer. A secured row has it read when it is queued, and its answer is released at once, so
+it does not depend on how far behind the log writer is. It is not written:
+
+* for rows that are not secured and are written without bodies because the log writer is behind, and for alias and
+  router rows: they have `mcp` with `method` and `tool` only;
+* for an answer over 4 MiB, or one that does not parse, such as a compressed one.
+
+**Example** of a secured MCP row (the other fields are left out):
+
+```json
+{"mcp": {"method": "tools/call", "tool": "search", "outcome": "error", "error_code": -32602}, "response": {"status": "200"}}
 ```
