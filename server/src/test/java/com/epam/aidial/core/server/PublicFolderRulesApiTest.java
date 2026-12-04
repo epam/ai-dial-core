@@ -25,11 +25,7 @@ public class PublicFolderRulesApiTest extends ResourceBaseTest {
     void folders() {
         assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/pf/open/o.txt", null, "o", "authorization", "admin").status());
         assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/pf/hidden/h.txt", null, "h", "authorization", "admin").status());
-        Rule adminsOnly = new Rule();
-        adminsOnly.setSource("roles");
-        adminsOnly.setFunction(Rule.Function.EQUAL);
-        adminsOnly.setTargets(List.of("admin"));
-        dial.getProxy().getRuleService().storeRules("public/pf/hidden/", List.of(adminsOnly));
+        dial.getProxy().getRuleService().storeRules("public/pf/hidden/", adminsOnly());
 
         assertEquals(200, send(HttpMethod.GET, "/v1/files/public/pf/open/o.txt", null, "", "authorization", "user").status());
         assertEquals(403, send(HttpMethod.GET, "/v1/files/public/pf/hidden/h.txt", null, "", "authorization", "user").status());
@@ -47,10 +43,29 @@ public class PublicFolderRulesApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRuleKeyNamingNoFolderHidesNothing() {
+        // a rule-only publication may leave a key no folder can have
+        dial.getProxy().getRuleService().storeRules("public/pf/open/a%7Bb%7D/", adminsOnly());
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> TestWebServer.createResponse(200, ANSWER, "Content-Type", "application/json"));
+
+            assertEquals(200, chatWithAttachment("files/public/pf/open/", "user").status());
+        }
+    }
+
+    @Test
     void testGrantedFolderNeedsTheRulesOfEveryFolderBelow() {
         String key = perRequestKeyFor("user");
         assertEquals(403, grant(key, "files/public/pf/").status());
         assertEquals(200, grant(key, "files/public/pf/open/").status());
+    }
+
+    private static List<Rule> adminsOnly() {
+        Rule rule = new Rule();
+        rule.setSource("roles");
+        rule.setFunction(Rule.Function.EQUAL);
+        rule.setTargets(List.of("admin"));
+        return List.of(rule);
     }
 
     private Response chatWithAttachment(String url, String authorization) {

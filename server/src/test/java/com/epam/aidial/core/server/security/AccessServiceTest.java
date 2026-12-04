@@ -22,6 +22,8 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -1138,14 +1140,18 @@ public class AccessServiceTest {
         assertTrue(accessService.lookupInitiatorPermissions(Set.of(granted), context).get(granted).isEmpty());
     }
 
-    @Test
-    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
-        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing(boolean underNoUnit) {
+        // a public folder attached to the key a moment ago: in a unit the caller has no role in, or under no unit, as
+        // with org units off, where the rules don't let the caller in
         ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("prk");
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        if (underNoUnit) {
+            when(orgUnitGrants.outsideUnits(Set.of(folder))).thenReturn(Set.of(folder));
+        }
         AccessService accessService = accessService(mock(ApplicationSchemaService.class));
 
         assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));

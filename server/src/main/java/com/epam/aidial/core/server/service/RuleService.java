@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -129,8 +130,19 @@ public class RuleService {
         return getCachedRules().entrySet().stream()
                 .filter(entry -> entry.getKey().startsWith(prefix) && !entry.getKey().equals(prefix))
                 .filter(entry -> !RuleMatcher.match(context, entry.getValue()))
-                .map(entry -> ResourceDescriptorFactory.fromPublicUrl(group + entry.getKey()))
+                .flatMap(entry -> folderOf(group + entry.getKey()).stream())
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * Empty for a key that names no folder, as a rule-only publication may leave: no resource lies there to hide.
+     */
+    private static Optional<ResourceDescriptor> folderOf(String url) {
+        try {
+            return Optional.of(ResourceDescriptorFactory.fromPublicUrl(url));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     public void filterForbidden(ProxyContext context, ResourceDescriptor folder, ResourceFolderMetadata metadata) {

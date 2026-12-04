@@ -171,11 +171,12 @@ public class AccessService {
     }
 
     /**
-     * Whether the caller may pass a folder on: read on it needs read on everything below it, and so does a folder that
-     * spans units, as it hands over everything below it.
+     * Whether the caller may pass a folder on: passing read on a public folder, or a folder that spans units, needs read
+     * on everything below it.
      */
     public boolean mayPassOnFolder(ResourceDescriptor folder, ProxyContext context, Set<ResourceAccessType> passed) {
-        return !passed.contains(ResourceAccessType.READ) && !orgUnitGrants.spansUnit(folder) || hasReadAccessToEverythingUnder(folder, context);
+        boolean handsOnContent = folder.isPublic() && passed.contains(ResourceAccessType.READ);
+        return !(handsOnContent || orgUnitGrants.spansUnit(folder)) || hasReadAccessToEverythingUnder(folder, context);
     }
 
     /**
@@ -201,10 +202,7 @@ public class AccessService {
             return true;
         }
         boolean folderReadable = orgUnitGrants.outsideUnits(resources).isEmpty()
-                || !getPublicAccess(resources, context).isEmpty() && !rulesHideFolderBelow(folder, context);
-        if (!orgUnitGrants.isEnabled()) {
-            return folderReadable;
-        }
+                || !getPublicAccess(resources, context).isEmpty() && !hasFolderHiddenByRulesBelow(folder, context);
         return (folderReadable && orgUnitGrants.readsEveryUnitUnder(context, folder))
                 || readable(getKeyAccessOnMaster(resources, context), folder);
     }
@@ -212,7 +210,7 @@ public class AccessService {
     /**
      * Whether the rules hide from the caller a folder below the public folder that no unit owns.
      */
-    private boolean rulesHideFolderBelow(ResourceDescriptor folder, ProxyContext context) {
+    private boolean hasFolderHiddenByRulesBelow(ResourceDescriptor folder, ProxyContext context) {
         return folder.isPublic() && !orgUnitGrants.outsideUnits(ruleService.listForbiddenFoldersBelow(context, folder)).isEmpty();
     }
 
@@ -390,7 +388,7 @@ public class AccessService {
             return access;
         }
         boolean admin = isInitiatorAdmin(context);
-        if (!admin && rulesHideFolderBelow(resource, context)) {
+        if (!admin && hasFolderHiddenByRulesBelow(resource, context)) {
             return Set.of();
         }
         // every right for a folder that spans no unit
