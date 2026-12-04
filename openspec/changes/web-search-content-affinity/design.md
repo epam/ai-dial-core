@@ -239,9 +239,12 @@ Content made before the field was set has no stamp and is forwarded as today.
   hashes cover the restored body.
 - `MessagesBaseController.java:prepareUpstreamRoute`, `BaseChatCompletionController.java:processChatCompletionsRequestBody`
   - the header, else `request.getEncryptedUpstreamId()`, as `ResponsesController.java:handleRequestBody` does (D3).
-- `EncryptedContentWrapFn.java:apply` - today the Responses events. Gains the Messages events (`content_block_start`
-  with `web_search_tool_result`, `content_block_delta` with `citations_delta`) and chat chunks with
-  `custom_content.state`, only for a model with `webSearchAffinity` (D6, D7).
+- `EncryptedContentWrapFn.java:apply` - the Responses events, unchanged. A new `StampWebSearchContentFn` stamps the
+  Messages events (`content_block_start` with `web_search_tool_result`, `content_block_delta` with `citations_delta`),
+  a JSON Messages answer and chat chunks or answers with `custom_content.state`, only for a model with
+  `webSearchAffinity` (D6, D7).
+- `RequestObject.java:webSearchRoots` - the parts of a request that the resolve walk reads: the content arrays of the
+  Messages `messages`, or the `custom_content.state` of the chat `messages` (D2).
 - `MessagesController.java:processResponse` (the `MessagesSseListener` functions) and
   `MessagesController.java:handleNonStreamingResponse`; `BaseChatCompletionController.java:handleProxyResponse` (the
   `ChatCompletionSseListener` functions) and `BaseChatCompletionController.java:handleNonStreamingChatCompletionResponse`

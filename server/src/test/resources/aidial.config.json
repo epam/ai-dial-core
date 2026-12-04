@@ -347,7 +347,7 @@
       "upstreams": [
         {"id": "up-a", "baseUrl": "http://upstream-a", "key": "keyA",
           "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}},
-        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB",
+        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB", "tier": 1,
           "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}}
       ]
     },

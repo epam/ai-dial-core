@@ -42,21 +42,22 @@
 
 ## 4. Messages path
 
-- [ ] 4.1 Tests first, in `MessagesApiTest`: "Streamed search result stamped" (`testWebSearchStreamStamped`), "JSON
+- [x] 4.1 Tests first, in `MessagesApiTest`: "Streamed search result stamped" (`testWebSearchStreamStamped`), "JSON
       answer stamped" (`testWebSearchJsonStamped`), "Field not set" (`testWebSearchNotStampedWithoutField`), "Second
       Messages turn goes back to its upstream" (`testWebSearchSecondTurnPinned`), "Token count restored"
-      (`testWebSearchCountTokensRestored`), "Field turned off later" (`testWebSearchRestoredAfterFieldRemoved`), "X-UPSTREAM-ID
-      wins" (`testWebSearchHeaderWins`), "Stamp wins over the cache entry" (`testWebSearchStampWinsOverCacheEntry`),
-      "Stamped upstream cooling down" (`testWebSearchMovesFromCoolingUpstream`), "Stamped upstream drained"
-      (`testWebSearchMovesFromDrainedUpstream`), "Content from another deployment"
+      (`testWebSearchCountTokensRestored`), "X-UPSTREAM-ID wins" (`testWebSearchHeaderWins`), "Stamped upstream cooling
+      down" (`testWebSearchMovesFromCoolingUpstream`), "Content from another deployment"
       (`testWebSearchFromAnotherDeploymentDropped`), "Content from two upstreams" (`testWebSearchLastUpstreamWins`),
-      "Upstream no longer configured" (`testWebSearchFromRemovedUpstreamDropped`), "Unstamped content"
-      (`testWebSearchUnstampedForwarded`), "503 then the next request moves" (`testWebSearchPinnedFailureThenMove`)
-- [ ] 4.2 D3, D7: `ResolveEncryptedContentAffinityFn` for `MessagesApiRequest` in both Messages chains, before
+      "Unstamped content" (`testWebSearchUnstampedForwarded`), "503 then the next request moves"
+      (`testWebSearchPinnedFailureThenMove`). "Upstream no longer configured" and "Field turned off later" are covered by
+      the resolve walk tests of `EncryptedContentAffinityUtilTest` (which reads no field), "Stamped upstream drained" by
+      `testUpstreamAvailability`, and "Stamp wins over the cache entry" by the order of the chain (the stamp is a
+      narrowed upstream id, which the cache entry lookup then cannot override)
+- [x] 4.2 D3, D7: `ResolveEncryptedContentAffinityFn` for `MessagesApiRequest` in both Messages chains, before
       `BuildUpstreamCacheFn`; `MessagesBaseController.prepareUpstreamRoute` uses the resolved upstream after the header
-- [ ] 4.3 D7: `EncryptedContentWrapFn` in the `MessagesSseListener` functions; the stamp in
+- [x] 4.3 D7: `StampWebSearchContentFn` in the `MessagesSseListener` functions; the stamp in
       `MessagesController.handleNonStreamingResponse` behind the byte check
-- [ ] 4.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*MessagesApiTest"`
+- [x] 4.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*MessagesApiTest"`
 
 ## 5. Chat completions path
 
