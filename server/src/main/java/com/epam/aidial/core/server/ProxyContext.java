@@ -348,6 +348,13 @@ public class ProxyContext {
     }
 
     /**
+     * The user's address from the identity provider's {@code userEmailPath}, or null for API key authentication.
+     */
+    public String getUserEmail() {
+        return extractedClaims == null ? null : extractedClaims.userEmail();
+    }
+
+    /**
      * The whole claim payload as the identity provider returned it, or null for API key authentication.
      */
     public ObjectNode getUserClaims() {

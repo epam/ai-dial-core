@@ -54,7 +54,9 @@ public record BackgroundJobRecord(
         // absent from a record an older Core wrote
         String upstreamId,
         // absent from a record an older Core wrote
-        String rootDeployment) {
+        String rootDeployment,
+        // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
+        String userEmail) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -73,6 +75,7 @@ public record BackgroundJobRecord(
                 .securedApiKey(context.isSecuredApiKey())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(AnalyticsLogContext.toHeadersMap(context.getRequest().headers()))

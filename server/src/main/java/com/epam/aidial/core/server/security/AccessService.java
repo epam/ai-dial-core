@@ -2,10 +2,11 @@ package com.epam.aidial.core.server.security;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.server.data.FileTarget;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
@@ -283,7 +284,22 @@ public class AccessService {
     private Map<ResourceDescriptor, Set<ResourceAccessType>> lookupPermissions(Set<ResourceDescriptor> resources,
             ProxyContext context, Set<ResourceAccessType> toLookup, List<PermissionRule> rules, Set<ResourceAccessType> needed) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
+        // A path inside a skill or project is looked up as it is, and also holds what its resource holds
+        Map<ResourceDescriptor, ResourceDescriptor> owners = Map.of();
+        for (ResourceDescriptor resource : resources) {
+            if (!resource.getType().isComplex()) {
+                continue;
+            }
+            FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
+            if (target.isComplexFile()) {
+                if (owners.isEmpty()) {
+                    owners = new HashMap<>();
+                }
+                owners.put(resource, target.resource());
+            }
+        }
         Set<ResourceDescriptor> remainingResources = new HashSet<>(resources);
+        remainingResources.addAll(owners.values());
         for (PermissionRule permissionRule : rules) {
             Map<ResourceDescriptor, Set<ResourceAccessType>> rulePermissions =
                     permissionRule.apply(remainingResources, context);
@@ -301,6 +317,8 @@ public class AccessService {
                 break;
             }
         }
+        owners.forEach((path, owner) -> result.merge(path, result.getOrDefault(owner, Set.of()), Sets::union));
+        result.keySet().retainAll(resources);
         if (needed != null) {
             Set<ResourceDescriptor> refused = resources.stream()
                     .filter(resource -> {

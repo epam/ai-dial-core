@@ -3,11 +3,13 @@ package com.epam.aidial.core.server;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
+import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.security.AccessTokenValidator;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -15,8 +17,10 @@ import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.security.IdpNotFoundException;
 import com.epam.aidial.core.server.service.NotificationService;
+import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -52,12 +56,16 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInfo;
 import org.mockito.Mockito;
+import org.mockito.invocation.InvocationOnMock;
 import org.slf4j.LoggerFactory;
 import redis.embedded.RedisServer;
 
+import java.io.File;
+import java.lang.reflect.Field;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
@@ -75,6 +83,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -138,6 +147,8 @@ public class ResourceBaseTest {
     long time = 0;
     // every analytics row this test's Core wrote, in order
     final List<AnalyticsLogContext> analyticsRows = new CopyOnWriteArrayList<>();
+    // the store the rows go on to; it decides whether a row is written without bodies
+    GfLogStore analyticsStore;
     long id = 123;
 
     int serverPort;
@@ -146,6 +157,7 @@ public class ResourceBaseTest {
     EncryptionService encryptionService;
 
     AccessTokenValidator validator = Mockito.mock(AccessTokenValidator.class);
+    private BlobStorage providerStorage;
 
     @BeforeEach
     void init(TestInfo info) throws Exception {
@@ -231,6 +243,18 @@ public class ResourceBaseTest {
                             return Future.succeededFuture(createClaims("user", authorization.substring("user@".length())));
                         }
 
+                        if (authorization.startsWith("claims:")) {
+                            return Future.succeededFuture(createClaimsOf(authorization.substring("claims:".length())));
+                        }
+
+                        if (authorization.startsWith("email:")) {
+                            return Future.succeededFuture(createEmailClaims(authorization.substring("email:".length())));
+                        }
+
+                        if (authorization.startsWith("roles:")) {
+                            return Future.succeededFuture(createRolesClaims(authorization.substring("roles:".length()).split(",")));
+                        }
+
                         if (authorization.startsWith("path:")) {
                             String[] subAndClaim = authorization.substring("path:".length()).split("@", -1);
                             return Future.succeededFuture(createSubjectClaims(subAndClaim[0], subAndClaim[1].isEmpty() ? null : subAndClaim[1], true));
@@ -261,8 +285,9 @@ public class ResourceBaseTest {
 
             dial = new AiDial() {
                 @Override
-                protected LogStore createLogStore(AnalyticsSettings analyticsSettings) {
-                    LogStore store = super.createLogStore(analyticsSettings);
+                protected LogStore createLogStore(AnalyticsSettings analyticsSettings, Supplier<Config> config) {
+                    LogStore store = super.createLogStore(analyticsSettings, config);
+                    analyticsStore = (GfLogStore) store;
                     return new LogStore() {
                         @Override
                         public void save(AnalyticsLogContext logContext) {
@@ -286,6 +311,7 @@ public class ResourceBaseTest {
             apiKeyStore = dial.getProxy().getApiKeyStore();
             notificationService = dial.getProxy().getNotificationService();
             encryptionService = dial.getProxy().getEncryptionService();
+            providerStorage = dial.getProxy().getStorage();
 
             Response response = send(HttpMethod.GET, "/v1/bucket", null, "");
             assertEquals(response.status, 200);
@@ -315,6 +341,22 @@ public class ResourceBaseTest {
         claims.put("sub", sub);
         claims.put("title", "Manager");
         return new ExtractedClaims(sub, List.of("user"), sub, claims, costObject, sub + " user", null, costObjectPathSet);
+    }
+
+    // User "user" whose token carries the given roles ("roles:legal,dev").
+    static ExtractedClaims createRolesClaims(String... roles) {
+        return new ExtractedClaims("user", List.of(roles), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", null);
+    }
+
+    // User "user" with no roles whose identity provider gives the address ("email:boss@example.com").
+    static ExtractedClaims createEmailClaims(String email) {
+        return new ExtractedClaims("user", List.of(), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", email);
+    }
+
+    // User "user" with no roles whose token carries the given claim payload ("claims:{\"user_name\":\"test-user\"}").
+    static ExtractedClaims createClaimsOf(String json) {
+        ObjectNode claims = ProxyUtil.convertToObject(json, ObjectNode.class);
+        return new ExtractedClaims("user", List.of(), "user", claims, null, "user", null);
     }
 
     // A workload (service-principal) JWT carrying an azp claim and no user roles.
@@ -372,6 +414,58 @@ public class ResourceBaseTest {
 
             FileUtil.deleteDir(testDir);
         }
+    }
+
+    /**
+     * On Windows, has the proxy's storage retry the writes and deletions the JClouds filesystem provider fails while
+     * it still holds a file open.
+     */
+    protected void installFilesystemRetries() {
+        if (File.separatorChar == '\\') {
+            replaceStorage(retryingStorage());
+        }
+    }
+
+    /**
+     * A new spy of the provider's storage that, on Windows, retries those calls.
+     */
+    protected BlobStorage retryingStorage() {
+        BlobStorage storage = Mockito.spy(providerStorage);
+        if (File.separatorChar != '\\') {
+            return storage;
+        }
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealMethod(invocation))).when(storage)
+                .store(Mockito.anyString(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(byte[].class));
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> callRealMethod(invocation))).when(storage)
+                .copy(Mockito.anyString(), Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(invocation -> FileUtil.retryFilesystemCall(() -> {
+            callRealMethod(invocation);
+            String path = invocation.getArgument(0);
+            // The filesystem provider can log a failed deletion without throwing it
+            if (providerStorage.exists(path)) {
+                throw new FileSystemException(path, null, "Filesystem provider left the deleted blob in place");
+            }
+            return null;
+        })).when(storage).delete(Mockito.anyString());
+        return storage;
+    }
+
+    private void replaceStorage(BlobStorage storage) {
+        replaceField(dial.getProxy(), Proxy.class, "storage", storage);
+        replaceField(dial.getProxy().getResourceService(), ResourceService.class, "blobStore", storage);
+        replaceField(dial.getProxy().getComplexResourceService(), ComplexResourceService.class, "blobStorage", storage);
+    }
+
+    @SneakyThrows
+    private static void replaceField(Object owner, Class<?> type, String name, Object value) {
+        Field field = type.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(owner, value);
+    }
+
+    @SneakyThrows
+    private static Object callRealMethod(InvocationOnMock invocation) {
+        return invocation.callRealMethod();
     }
 
     protected String generate() {

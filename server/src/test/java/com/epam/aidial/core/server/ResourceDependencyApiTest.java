@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
