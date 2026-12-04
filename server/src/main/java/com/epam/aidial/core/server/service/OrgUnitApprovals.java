@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
 
@@ -52,7 +53,8 @@ public class OrgUnitApprovals {
         if (!isEnabled() || !OrgUnitSubjects.isRoleHolder(context)) {
             return false;
         }
-        return grantedInEveryUnit(context, publication, orgUnits.getUnitList().units(), OrgUnitRoles.READ, OrgUnitRoles.WRITE);
+        return grantedInEveryUnit(context, publication, orgUnits.getUnitList().units(), OrgUnitSubjects::heldRoles,
+                OrgUnitRoles.READ, OrgUnitRoles.WRITE);
     }
 
     /**
@@ -60,17 +62,19 @@ public class OrgUnitApprovals {
      * of every target.
      */
     public boolean mayReview(ProxyContext context, Publication publication) {
-        return isEnabled() && OrgUnitSubjects.isRoleHolder(context) && grantedInEveryUnit(context, publication, orgUnits.getUnitList().units(), OrgUnitRoles.READ);
+        return isEnabled() && OrgUnitSubjects.isRoleHolder(context)
+                && grantedInEveryUnit(context, publication, orgUnits.getUnitList().units(), OrgUnitSubjects::heldRoles, OrgUnitRoles.READ);
     }
 
     /**
      * Reads each touched unit's policy once, whatever the number of actions.
      */
-    private boolean grantedInEveryUnit(ProxyContext context, Publication publication, Map<String, OrgUnit> units, String... actions) {
+    private boolean grantedInEveryUnit(ProxyContext context, Publication publication, Map<String, OrgUnit> units, RolesOf rolesOf,
+                                       String... actions) {
         Set<String> touched = unitsOf(units, publication);
         return touched != null && touched.stream().allMatch(key -> {
-            List<RoleAssignment> assignments = orgUnits.roleAssignmentsOf(key, units.get(key));
-            return Arrays.stream(actions).allMatch(action -> grants(context, assignments, action));
+            Set<String> roles = rolesOf.apply(context, orgUnits.roleAssignmentsOf(key, units.get(key)));
+            return Arrays.stream(actions).allMatch(action -> grants(context, roles, action));
         });
     }
 
@@ -87,7 +91,7 @@ public class OrgUnitApprovals {
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
         Set<String> approved = new HashSet<>();
         orgUnits.roleAssignmentsOfAll(units).forEach((key, assignments) -> {
-            if (grants(context, assignments, OrgUnitRoles.READ)) {
+            if (grants(context, OrgUnitSubjects.heldRoles(context, assignments), OrgUnitRoles.READ)) {
                 approved.add(key);
             }
         });
@@ -102,15 +106,15 @@ public class OrgUnitApprovals {
     }
 
     public boolean approvesAnyUnit(ProxyContext context) {
-        return isEnabled() && OrgUnitSubjects.isRoleHolder(context) && approvesAnyUnit(context, orgUnits.getUnitList().units());
+        return isEnabled() && OrgUnitSubjects.isRoleHolder(context) && approvesAnyUnit(context, orgUnits.getUnitList().units(), OrgUnitSubjects::heldRoles);
     }
 
     /**
      * Reads every unit's policy in one batch rather than one call per unit.
      */
-    private boolean approvesAnyUnit(ProxyContext context, Map<String, OrgUnit> units) {
+    private boolean approvesAnyUnit(ProxyContext context, Map<String, OrgUnit> units, RolesOf rolesOf) {
         return orgUnits.roleAssignmentsOfAll(units).values().stream()
-                .anyMatch(assignments -> grants(context, assignments, OrgUnitRoles.READ));
+                .anyMatch(assignments -> grants(context, rolesOf.apply(context, assignments), OrgUnitRoles.READ));
     }
 
     /**
@@ -135,7 +139,7 @@ public class OrgUnitApprovals {
         }
 
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
-        if (!approvesAnyUnit(context, units)) {
+        if (!approvesAnyUnit(context, units, OrgUnitSubjects::rolesToReadWith)) {
             return false;
         }
 
@@ -148,7 +152,7 @@ public class OrgUnitApprovals {
         Publication publication = publications == null ? null
                 : publications.get(String.join(ResourceDescriptor.PATH_SEPARATOR, PUBLICATIONS, requesterBucket, id));
         return publication != null && publication.getStatus() == Publication.Status.PENDING
-                && grantedInEveryUnit(context, publication, units, OrgUnitRoles.READ);
+                && grantedInEveryUnit(context, publication, units, OrgUnitSubjects::rolesToReadWith, OrgUnitRoles.READ);
     }
 
     /**
@@ -191,10 +195,14 @@ public class OrgUnitApprovals {
         return url == null || url.startsWith(PUBLICATIONS + ResourceDescriptor.PATH_SEPARATOR + bucket + ResourceDescriptor.PATH_SEPARATOR);
     }
 
+    private static boolean grants(ProxyContext context, Set<String> roles, String action) {
+        return OrgUnitRoles.of(context.getConfig()).allows(roles, action, OrgUnitRoles.PUBLICATIONS);
+    }
+
     /**
-     * Every caller but {@link #initiatorMayReadReviewCopy} checks {@link OrgUnitSubjects#isRoleHolder} first.
+     * The roles the caller acts with in a unit: {@link OrgUnitSubjects#heldRoles}, which an application never holds, or
+     * {@link OrgUnitSubjects#rolesToReadWith} for reading on its user's behalf.
      */
-    private static boolean grants(ProxyContext context, List<RoleAssignment> assignments, String action) {
-        return OrgUnitRoles.of(context.getConfig()).allows(OrgUnitSubjects.rolesToReadWith(context, assignments), action, OrgUnitRoles.PUBLICATIONS);
+    private interface RolesOf extends BiFunction<ProxyContext, List<RoleAssignment>, Set<String>> {
     }
 }

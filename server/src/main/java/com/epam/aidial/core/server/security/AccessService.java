@@ -693,7 +693,7 @@ public class AccessService {
      * never configured admin rules denies all config/admin access rather than granting it to everyone.
      */
     public boolean hasExplicitAdminAccess(ProxyContext context) {
-        return context.isOriginalRequest() && isInitiatorAdmin(context);
+        return adminRulesConfigured && hasAdminAccess(context);
     }
 
     /**
