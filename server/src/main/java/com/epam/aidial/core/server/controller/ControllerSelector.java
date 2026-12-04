@@ -168,6 +168,14 @@ public class ControllerSelector {
             String path = context.getRequest().path();
             return () -> controller.handle(resourcePath(path));
         });
+        get(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, false);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
+        get(RouteTemplate.UNIVERSAL_RESOURCE_FILE_METADATA, (proxy, context, pathMatcher) -> {
+            UniversalFileMetadataController controller = new UniversalFileMetadataController(proxy, context);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
         // Metadata routes: the file-listing route is more specific and must precede the children route.
         get(RouteTemplate.COMPLEX_RESOURCE_FILE_METADATA, (proxy, context, pathMatcher) -> {
             String filePath = pathMatcher.group("filePath");
@@ -700,6 +708,14 @@ public class ControllerSelector {
             String path = context.getRequest().path();
             return () -> controller.handle(resourcePathV2(path));
         });
+        put(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, true);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
+        delete(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, true);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
         put(RouteTemplate.COMPLEX_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
             ComplexResourceController controller = new ComplexResourceController(proxy, context, true,
                     UrlUtil.decodePath(pathMatcher.group("filePath")));
@@ -826,6 +842,10 @@ public class ControllerSelector {
     // single-file or metadata route match, so access control is evaluated against the whole resource.
     private static String complexResourceUrl(Matcher matcher) {
         return matcher.group("group") + "/" + matcher.group("bucket") + "/" + matcher.group("path");
+    }
+
+    private static String complexFileUrl(Matcher matcher) {
+        return complexResourceUrl(matcher) + "/files/" + Objects.requireNonNullElse(matcher.group("filePath"), "");
     }
 
     // Builds the grouping-folder url (trailing slash so fromAnyUrl marks it a folder) for folder ops, and
