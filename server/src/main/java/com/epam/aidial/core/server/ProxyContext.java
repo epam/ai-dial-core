@@ -14,6 +14,7 @@ import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
@@ -104,6 +105,8 @@ public class ProxyContext {
     @Setter(AccessLevel.NONE)
     private boolean callerSecuredBelow;
     private String userId;
+    // the JSON-RPC method and the tools/call tool name an MCP pass read from its request; null otherwise
+    private McpCall mcpCall;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
     private String claimCostObject;

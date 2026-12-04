@@ -764,6 +764,90 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSecuredMcpRowWritesTheToolTraceOnly() {
+        JsonNode log = logOf(ToolTrace.readTrace(
+                mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}")
+                        .securedApiKey(true)
+                        .build()));
+
+        JsonNode mcp = log.get("mcp");
+        assertEquals("tools/call", mcp.get("method").asText());
+        assertEquals("search", mcp.get("tool").asText());
+        assertEquals("error", mcp.get("outcome").asText());
+        assertEquals(-32602, mcp.get("error_code").asLong());
+        assertEquals(4, mcp.size());
+        assertFalse(log.get("request").has("body"));
+        assertFalse(log.get("response").has("body"));
+        assertFalse(log.toString().contains("Unknown tool"), log::toString);
+    }
+
+    @Test
+    public void testSecuredMcpRowWithoutOutcome() {
+        JsonNode mcp = logOf(ToolTrace.readTrace(mcpRow("{}").securedApiKey(true).responseStatusCode(500).build())).get("mcp");
+
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", mcp.toString());
+    }
+
+    @Test
+    public void testMcpRowWithBodiesWritesTheMcpCallToo() {
+        JsonNode log = logOf(mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true}}").build());
+
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"tool_error\"}", log.get("mcp").toString());
+        assertTrue(log.get("request").has("body"));
+        assertTrue(log.get("response").has("body"));
+    }
+
+    @Test
+    public void testSecuredTracedRowIsQueuedWithItsTraceAndNoBodies() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext secured = mcpRow("{\"result\":{}}").securedApiKey(true).build();
+
+        AnalyticsLogContext queued = store.admit(secured);
+
+        assertNull(queued.getRequestBody());
+        assertNull(queued.getResponseBody());
+        assertEquals("success", logOf(queued).get("mcp").get("outcome").asText());
+        assertEquals(0, pendingBodyBytes());
+    }
+
+    @Test
+    public void testSecuredTracedRowOfFailedCallKeepsNoBody() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext queued = store.admit(mcpRow("Internal error").securedApiKey(true).responseStatusCode(500).build());
+
+        assertNull(queued.getResponseBody());
+        assertEquals(0, pendingBodyBytes());
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", logOf(queued).get("mcp").toString());
+    }
+
+    @Test
+    public void testSecuredRowWithoutTraceDropsItsBodies() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext queued = store.admit(row("e", "{\"input\":[]}").requestUri("/openai/deployments/e/embeddings")
+                .responseBody(Buffer.buffer("{}")).securedApiKey(true).build());
+
+        assertNull(queued.getRequestBody());
+        assertNull(queued.getResponseBody());
+        assertEquals(0, pendingBodyBytes());
+    }
+
+    @Test
+    public void testSecuredRowWhileWriterBehindKeepsItsTrace() {
+        GfLogStore store = store(percentOfHeap(10));
+        store.admit(row("a", "x".repeat(2000)).build());
+
+        AnalyticsLogContext queued = store.admit(mcpRow("{\"result\":{}}").securedApiKey(true).build());
+
+        JsonNode log = logOf(queued);
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"success\"}", log.get("mcp").toString());
+        assertFalse(log.get("request").has("body"));
+        assertFalse(log.get("response").has("body"));
+        // the secured row lost no body it would have written, so it is not counted
+        assertEquals(0, bodiesSkipped());
+        assertEquals(2000, pendingBodyBytes());
+    }
+
+    @Test
     public void testRowsWithoutBodiesWhileWriterBehind() {
         GfLogStore store = store(percentOfHeap(10));
         AnalyticsLogContext a = row("a", "x".repeat(2000)).build();
@@ -1403,6 +1487,13 @@ public class GfLogStoreTest {
                 .tokenUsage(tokenUsage)
                 .requestBody(Buffer.buffer(requestBody))
                 .responseStatusCode(200);
+    }
+
+    private static AnalyticsLogContext.AnalyticsLogContextBuilder mcpRow(String answer) {
+        return row("t", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"q\":\"x\"}}}")
+                .requestUri("/v1/toolset/t/mcp")
+                .mcpCall(new McpCall("tools/call", "search"))
+                .responseBody(Buffer.buffer(answer));
     }
 
     private static AnalyticsSettings percentOfHeap(double maxPendingBodyHeapPercent) {

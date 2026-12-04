@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.mcp.McpClientUtils;
 import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
 import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
@@ -184,6 +185,7 @@ public class McpProxyController implements Controller {
                 if (tree.has("method")) {
                     mcpMethodName = tree.get("method").asText();
                 }
+                keepMcpCall(tree);
                 if (!isToolCallAllowed(tree)) {
                     respond(HttpStatus.FORBIDDEN, "Tool is not allowed");
                     return;
@@ -205,6 +207,19 @@ public class McpProxyController implements Controller {
             apiKeyStore.assignPerRequestApiKey(context.getProxyApiKeyData());
         }
         sendRequest();
+    }
+
+    /**
+     * Keeps the JSON-RPC method and the tools/call tool name for the {@code mcp} field of the analytics row.
+     */
+    private void keepMcpCall(JsonNode tree) {
+        JsonNode method = tree.get("method");
+        if (method == null || !method.isTextual()) {
+            return;
+        }
+        JsonNode tool = tree.path("params").get("name");
+        boolean toolCall = "tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual();
+        context.setMcpCall(new McpCall(method.textValue(), toolCall ? tool.textValue() : null));
     }
 
     protected List<BaseRequestFunction<ObjectNode>> getRequestEnhancementFunctions() {

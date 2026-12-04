@@ -50,7 +50,7 @@ public class GfLogStore implements LogStore {
 
     private static final Log LOGGER = LogFactory.getLog("aidial.log");
     // Max allowed size is 4 mb for request/response body
-    private static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
+    static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
     // Max allowed size for a single collected request header value
     private static final int MAX_HEADER_VALUE_LENGTH = 4 * 1024;
     // Max allowed size for a single collected claim value, matching the header limit
@@ -160,12 +160,13 @@ public class GfLogStore implements LogStore {
 
     /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
-     * reach the limit no row does, so those rows are queued without them. The bodies of the others are counted.
+     * reach the limit no row does, so those rows are queued without them. A secured MCP row has its {@code mcp} field read
+     * from its answer first (see {@link ToolTrace#readTrace}). The bodies kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
         if (isSecured(logContext)) {
-            return logContext.withoutBodies();
+            return ToolTrace.isTraced(logContext) ? ToolTrace.readTrace(logContext) : logContext.withoutBodies();
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -221,6 +222,7 @@ public class GfLogStore implements LogStore {
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
         boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted();
+        ToolTrace.Mcp mcp = ToolTrace.mcp(logContext);
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -355,6 +357,8 @@ public class GfLogStore implements LogStore {
             append(entry, logContext.getRouteType(), true);
             append(entry, "\"", false);
         }
+
+        appendMcp(entry, mcp);
 
         append(entry, ",\"operation_duration_ms\":", false);
         append(entry, Long.toString(logContext.getOperationDurationMs()), true);
@@ -616,7 +620,7 @@ public class GfLogStore implements LogStore {
      * Cuts a value known to be longer than {@code length}, never between the halves of a surrogate pair: a lone
      * surrogate has no UTF-8 encoding and would reach the log as a replacement character at best.
      */
-    private static String truncate(String value, int length) {
+    static String truncate(String value, int length) {
         int end = Character.isHighSurrogate(value.charAt(length - 1)) ? length - 1 : length;
         return value.substring(0, end);
     }
@@ -657,6 +661,24 @@ public class GfLogStore implements LogStore {
 
     private static boolean exceedLimit(Buffer body) {
         return body.length() > MAX_BODY_SIZE_BYTES;
+    }
+
+    /**
+     * Appends the {@code mcp} object of an MCP row.
+     */
+    private static void appendMcp(LogEntry entry, @Nullable ToolTrace.Mcp mcp) {
+        if (mcp != null) {
+            append(entry, ",\"mcp\":{\"method\":\"", false);
+            append(entry, mcp.method(), true);
+            append(entry, "\"", false);
+            appendField(entry, ",\"tool\":\"", mcp.tool());
+            appendField(entry, OUTCOME_KEY, mcp.outcome());
+            if (mcp.errorCode() != null) {
+                append(entry, ",\"error_code\":", false);
+                append(entry, Long.toString(mcp.errorCode()), false);
+            }
+            append(entry, "}", false);
+        }
     }
 
     /**
