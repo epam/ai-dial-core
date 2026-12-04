@@ -336,6 +336,32 @@
         {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b", "tier": 1}
       ]
     },
+    "claude-web-search": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {"base_url": "http://localhost:4848"},
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"}
+      },
+      "webSearchAffinity": true,
+      "maxRetryAttempts": 2,
+      "upstreams": [
+        {"id": "up-a", "baseUrl": "http://upstream-a", "key": "keyA",
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}},
+        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB",
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}}
+      ]
+    },
+    "claude-web-search-single": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {"base_url": "http://localhost:4848"},
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"}
+      },
+      "upstreams": [
+        {"id": "up-c", "baseUrl": "http://upstream-c", "key": "keyC",
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}}
+      ]
+    },
     "claude-override": {
       "type": "chat",
       "overrideName": "claude-sonnet-4-5-20250929",

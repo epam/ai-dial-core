@@ -43,6 +43,12 @@ public class Model extends Deployment {
      */
     @JsonAlias({"endOfService", "end_of_service"})
     private String endOfService;
+    /**
+     * Stamps the upstream into Anthropic web search results and citations of the model's answers, so that a later turn
+     * returns to the upstream that can read them. Every upstream of such a model needs an {@code id}.
+     */
+    @JsonAlias({"webSearchAffinity", "web_search_affinity"})
+    private boolean webSearchAffinity = false;
 
     public Model() {
         setMaxRetryAttempts(5);

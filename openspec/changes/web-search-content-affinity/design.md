@@ -24,20 +24,25 @@ The prefix, the payload encoding and the unwrap are those of the reasoning `encr
 shared; only the upstream field differs. The provider docs already require clients to send both values back unchanged,
 and clients do not read them, so a longer opaque string comes back to Core in the same place.
 
-`h` is the first 12 bytes of HMAC-SHA256 over the model name, one zero byte and the upstream `id`, in base64url (16
-characters). The HMAC key is derived from the static `encryption` settings (`secret` and `key`), which Core always
-requires and which every Core instance of an installation shares. On a request, Core computes `h` for each upstream
-of the model and compares. The stamp is encoded, not encrypted, so a client that decodes it sees the model name but
-not the upstream id. Upstream ids can name internal resources (for example a region and a cloud project), and a keyed
-hash cannot be reversed by hashing likely names. `h` is left out when the model has no configured `upstreams` or the
-upstream has no `id`: Core never puts an endpoint into a stamp. Each result and each citation carries its own stamp,
-so Core can judge each of them alone (D4).
+`h` is the first 12 bytes of HMAC-SHA256 over the upstream `id`, in base64url (16 characters). The model is not part
+of the hash: `d` carries it in plain form, and the stamp is only read for the model that matches `d`, so hashing it as
+well would add nothing to the match. The HMAC key is derived from the static `encryption` settings (`secret` and
+`key`), which Core always requires (it does not start without them) and which every Core instance of an installation
+shares; the derivation uses its own label, so the key is not the AES key. On a request, Core computes `h` for each
+upstream of the model and compares. The stamp is encoded, not encrypted, so a client that decodes it sees the model
+name but not the upstream id. Upstream ids can name internal resources (for example a region and a cloud project), and
+a keyed hash cannot be reversed by hashing likely names. `h` is left out when the model has no configured `upstreams`:
+Core never puts an endpoint into a stamp. Each result and each citation carries its own stamp, so Core can judge each
+of them alone (D4).
 
 **Rejected: the upstream id in plain form** (as reasoning stamps carry it today) - a client that decodes the stamp
 sees ids that may name cloud projects.
 **Rejected: a hash without a key** - ids follow patterns, so a client could find an id by hashing likely names.
 **Rejected: the id encrypted with `EncryptionService`** - longer, and with its fixed IV the same id always gives the
 same value, so it hides no more than the keyed hash; the hash also needs no decryption.
+
+**Rejected: the model name in the hash** - `d` already names the model in plain form, so the hash would only make `d`
+tamper-evident, which protects nothing: a forged `d` can only make Core drop content.
 
 **Rejected: a new field on the block** (for example `dial_upstream` next to `encrypted_content`) - typed client SDKs can
 drop a field they do not know when they rebuild a message, and Core would have to remove it before forwarding anyway.
@@ -123,6 +128,8 @@ rollback risk to the models that need it. With the default `false`, nothing chan
 run for every model, whatever the field, so a stamped body that reaches a model without the field (a router fallback
 to another provider) is cleaned, and turning the field off later leaves no stamp unread. An operator sets the field on
 every deployment that a router can pick for the same conversation, so content made by any of them carries a stamp.
+A model that sets the field must give every upstream an `id`, and the config rules enforce it on every write surface
+(a stamp without `h` cannot pin a turn).
 
 **Rejected: always on for every model with `upstreams`, as for reasoning stamps** - it reaches models whose content any
 upstream can read, and a rollback then breaks their conversations too.
@@ -176,9 +183,7 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 - [Lost context] → removed results are gone for the later turns too, as removed reasoning is. The answer text stays.
 - [The newest upstream wins] → in a conversation with searches from two upstreams, the older searches are dropped
   (D3).
-- [Upstreams without `id`] → the stamp then names only the model (D1). Content is still dropped after a router
-  fallback, but no turn is pinned, so the `400` this change is for stays. Give every upstream of the model an `id`
-  before setting the field (Migration Plan).
+- [Upstreams without `id`] → rejected for a model that sets the field (D6), so every stamp of such a model carries `h`.
 - [Undocumented provider rules] → the docs say that both values must be sent back unchanged and that a
   `server_tool_use` without its result is rejected. They do not say whether removing a result with its
   `server_tool_use` and its citations is accepted, or whether Vertex checks `encrypted_index` per project. Task 6.1
@@ -193,7 +198,7 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 ## Migration Plan
 
 No data migration, and nothing is stamped until an operator sets the field. Give every upstream of the model an `id`
-first: a stamp without one cannot pin a turn (D1). Set `webSearchAffinity: true` on a model
+first: the config rules reject the field otherwise (D6). Set `webSearchAffinity: true` on a model
 only after every Core instance runs this version, for two reasons: `Model` does not ignore unknown properties, so an
 older Core fails to load a model that sets the field, and an older Core forwards stamped values unchanged. For the
 same reason, remove the field before a rollback. Conversations that already hold stamped values fail with the
@@ -202,10 +207,6 @@ Content made before the field was set has no stamp and is forwarded as today.
 
 ## Open Questions
 
-- D5: should Core also move within the same request after the pinned attempt gets a retriable answer (remove the
-  blocks, retry on the balancer), at the cost of a body change between attempts?
-- D6: per-model field with default `false`, or always on for models with `upstreams` like reasoning stamps?
-- D3: the newest stamped upstream wins, unlike the first-item rule for reasoning. Is this difference acceptable?
 - D3: with `X-UPSTREAM-ID`, this change drops foreign web search content, while Responses forwards foreign reasoning.
   Align Responses in a later change?
 
@@ -220,8 +221,11 @@ Content made before the field was set has no stamp and is forwarded as today.
   in the same class: the stamp walk over a JSON tree and the resolve walk over a list of block arrays, with the
   preferred upstream (the header) and an availability check as inputs.
 - `EncryptedContentAffinityUtil.java:hasConfiguredUpstreams` - decides whether a stamp carries `h` (D1).
-- `EncryptionService.java` (built in `AiDial.java` from the static `encryption` settings) - a new method for the HMAC
-  key, derived from `secret` and `key` with its own label, so it is not the AES key (D1).
+- `EncryptionService.java` (built in `AiDial.java` from the static `encryption` settings) - a new method that returns
+  `h` for an upstream id; its HMAC key is derived once from the AES key with its own label, so it is not the AES key
+  (D1).
+- `ConfigPostProcessor.java:validateModelInvariants` - the rule that a model with `webSearchAffinity` gives every
+  upstream an `id` (D6); the one hook that the file load, the Configuration API, apply and validate share.
 - `ResolveEncryptedContentAffinityFn.java:apply` - today only for `ResponsesApiRequest`. Gains `MessagesApiRequest`
   and `ChatCompletionRequest`; reads `X-UPSTREAM-ID` (D3); returns `true` when it changed the body, because the chat
   path serializes the body only when a chain function reports a change

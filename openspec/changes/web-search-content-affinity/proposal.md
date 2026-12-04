@@ -33,7 +33,7 @@ remove them, because retries and cool-downs still move turns. This change is the
 - Restore and pin. For every model, with or without the field, Core restores stamped values in a request before it
   forwards it: on `POST /anthropic/v1/messages`, `POST /anthropic/v1/messages/count_tokens` and chat completions. It
   sends the request to the newest stamped upstream of the model that is available, with one attempt. The stamp needs
-  an `id` on the upstream; the docs ask for one on every upstream of a model with the field.
+  an `id` on the upstream, so the config rules reject a model that sets the field with an upstream without one.
 - Drop. Web search content that the chosen upstream cannot read is removed before forwarding, and the request goes
   on: content stamped by another deployment (router fallback, another provider), by an upstream that the model no
   longer has, or by another upstream of the model. A `web_search_tool_result` goes together with its
@@ -62,7 +62,7 @@ Out of scope:
 
 ## Capabilities
 
-New: `encrypted-content-affinity` (six requirements): how Core keeps provider content that only one upstream can read
+New: `encrypted-content-affinity` (seven requirements): how Core keeps provider content that only one upstream can read
 with that upstream. Not modified: `responses-api` ("Reasoning item affinity" and the two drop requirements),
 `deployment-origin` ("Upstream choice and the attempt bound", "No upstream left": a stamp narrows the upstreams to
 one, as `X-UPSTREAM-ID` does), `upstream-cache-affinity` (the cache entry is looked up and written as today).
