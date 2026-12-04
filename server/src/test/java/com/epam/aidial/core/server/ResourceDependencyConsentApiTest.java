@@ -531,7 +531,6 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
         @Override
         protected JsonObject additionalSettingsOverrides() {
             return new JsonObject()
-                    .put("applications", new JsonObject().put("allowUserAuthoredDependencies", true))
                     .put("access", new JsonObject()
                             .put("admin", new JsonObject().put("rules", new JsonArray()
                                     .add(new JsonObject().put("source", "roles").put("function", "EQUAL").put("targets", new JsonArray().add("admin")))))
@@ -591,11 +590,6 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
 
     /** A user's application is approved when it is published; in the user's bucket it is out of an administrator's reach. */
     public static class UserAuthoredApplications extends ResourceBaseTest {
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject().put("applications", new JsonObject().put("allowUserAuthoredDependencies", true));
-        }
 
         @Test
         void testPublishedUserApplicationIsApprovedAndResolves() {
@@ -710,6 +704,9 @@ public class ResourceDependencyConsentApiTest extends ResourceBaseTest {
         verify(document, 200);
         assertTrue(document.body().contains("skills/{current-user}/"), document.body());
         assertFalse(document.body().contains("hidden-model"), document.body());
-        verify(send(HttpMethod.GET, "/v1/consent/links-only-plt", null, "", "authorization", "user"), 200, "{\"accepted\":true}");
+        Response linksOnly = send(HttpMethod.GET, "/v1/consent/links-only-plt", null, "", "authorization", "user");
+        verify(linksOnly, 200);
+        assertTrue(new JsonObject(linksOnly.body()).getBoolean("accepted"), linksOnly.body());
+        assertFalse(linksOnly.body().contains("hidden-model"), linksOnly.body());
     }
 }

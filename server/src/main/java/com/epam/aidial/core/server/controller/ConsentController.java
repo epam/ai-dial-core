@@ -13,9 +13,11 @@ import com.epam.aidial.core.server.data.consent.AdminConsentStatus;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.ConsentGrant;
 import com.epam.aidial.core.server.data.consent.GrantAdminConsentRequest;
+import com.epam.aidial.core.server.data.consent.ResourceConsentList;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -31,6 +33,8 @@ import java.util.function.Supplier;
 @AllArgsConstructor
 @Slf4j
 public class ConsentController {
+
+    private static final String ONLY_A_USER = "Only a user can consent to resources";
 
     private ProxyContext context;
     private Proxy proxy;
@@ -93,19 +97,95 @@ public class ConsentController {
                         return Future.succeededFuture();
                     }
 
-                    if (request == null || request.getConsent() == null) {
+                    if (request == null || (request.getConsent() == null && request.getResourceConsent() == null)) {
                         context.respond(HttpStatus.BAD_REQUEST, "User consent is missed");
                         return Future.succeededFuture();
                     }
+                    if (request.getResourceConsent() != null && !isUser()) {
+                        context.respond(HttpStatus.FORBIDDEN, ONLY_A_USER);
+                        return Future.succeededFuture();
+                    }
 
-                    return proxy.getTaskExecutor().submit(() -> {
-                        proxy.getConsentService().acceptConsent(context, deploymentId, request.getConsent());
+                    Future<Void> accepted = proxy.getTaskExecutor().submit(() -> {
+                        UserResourceConsentService resourceConsents = proxy.getUserResourceConsentService();
+                        // both parts are checked before either is written
+                        UserResourceConsentService.Decision decision = request.getResourceConsent() == null ? null
+                                : resourceConsents.checkDecision(context, deploymentId, request.getResourceConsent());
+                        if (request.getConsent() != null) {
+                            proxy.getConsentService().acceptConsent(context, deploymentId, request.getConsent());
+                        }
+                        if (decision != null) {
+                            resourceConsents.applyDecision(context, decision);
+                        }
                         return null;
                     });
+                    if (request.getResourceConsent() != null) {
+                        accepted.onComplete(result -> ResourceDependencyAuditLog.userConsent(context, deploymentId, "DECIDE",
+                                request.getResourceConsent().getEntries(), result.cause()));
+                    }
+                    return accepted;
                 })
                 .onSuccess(ignored -> context.respond(HttpStatus.OK))
                 .onFailure(error -> handleRequestError(deploymentId, error));
         return Future.succeededFuture();
+    }
+
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/consent",
+            operationId = "listUserResourceConsents",
+            tags = {"User Consent"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ResourceConsentList.class)),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 500)
+            }
+    )
+    public Future<?> listResourceConsents() {
+        if (!isUser()) {
+            context.respond(HttpStatus.FORBIDDEN, ONLY_A_USER);
+            return Future.succeededFuture();
+        }
+        proxy.getTaskExecutor().submit(() -> proxy.getUserResourceConsentService().listConsents(context))
+                .onSuccess(list -> context.respond(HttpStatus.OK, list))
+                .onFailure(error -> handleRequestError("", error));
+        return Future.succeededFuture();
+    }
+
+    @ApiOperation(
+            method = "DELETE",
+            path = "/v1/consent/{deployment_id}",
+            operationId = "revokeUserResourceConsent",
+            tags = {"User Consent"},
+            parameters = {
+                    @ApiParameter(name = "deployment_id", in = ParameterIn.PATH, required = true,
+                            description = "The application's name as `GET /v1/consent` lists it, encoded as any resource path"),
+                    @ApiParameter(name = "url", in = ParameterIn.QUERY,
+                            description = "Only this entry, `*` for the star")
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success"),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 500)
+            }
+    )
+    public Future<?> revokeResourceConsent(String recordName) {
+        if (!isUser()) {
+            context.respond(HttpStatus.FORBIDDEN, ONLY_A_USER);
+            return Future.succeededFuture();
+        }
+        String url = context.getRequest().getParam("url");
+        proxy.getTaskExecutor().submit(() -> proxy.getUserResourceConsentService().revokeConsent(context, recordName, url))
+                .onComplete(result -> ResourceDependencyAuditLog.userConsent(context, recordName, "REVOKE",
+                        result.succeeded() ? result.result() : null, result.cause()))
+                .onSuccess(ignored -> context.respond(HttpStatus.OK))
+                .onFailure(error -> handleRequestError(recordName, error));
+        return Future.succeededFuture();
+    }
+
+    /** A user's JWT: neither a project API key nor a per-request key. */
+    private boolean isUser() {
+        return context.getApiKeyData().getPerRequestKey() == null && context.getExtractedClaims() != null && context.getUserId() != null;
     }
 
     @ApiOperation(
@@ -231,10 +311,7 @@ public class ConsentController {
     }
 
     private void handleAdminConsentError(String deploymentId, Throwable error) {
-        if (error instanceof HttpException httpException) {
-            log.warn("Admin consent rejected for deployment {} status={}", deploymentId, httpException.getStatus());
-            context.respond(httpException);
-        } else if (error instanceof IllegalArgumentException) {
+        if (error instanceof IllegalArgumentException) {
             log.warn("Invalid admin consent request for deployment {}: {}", deploymentId, error.getMessage());
             context.respond(HttpStatus.BAD_REQUEST, error.getMessage());
         } else {
@@ -243,7 +320,10 @@ public class ConsentController {
     }
 
     private void handleConsentError(String kind, String deploymentId, Throwable error) {
-        if (error instanceof PermissionDeniedException) {
+        if (error instanceof HttpException httpException) {
+            log.warn("Consent rejected for deployment {} status={}", deploymentId, httpException.getStatus());
+            context.respond(httpException);
+        } else if (error instanceof PermissionDeniedException) {
             log.warn("Forbidden deployment {}", deploymentId);
             context.respond(HttpStatus.FORBIDDEN, error.getMessage());
         } else if (error instanceof ResourceNotFoundException) {

@@ -7,14 +7,19 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.FileTarget;
+import com.epam.aidial.core.server.data.InitiatorAccess;
+import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
+import com.epam.aidial.core.server.service.AdminConsentService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.OrgUnitApprovals;
 import com.epam.aidial.core.server.service.OrgUnitGrants;
 import com.epam.aidial.core.server.service.PublicationService;
+import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.service.ShareService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -43,7 +48,6 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
 
 @Slf4j
 public class AccessService {
@@ -75,7 +79,9 @@ public class AccessService {
             this::getPublicAccess,
             this::getSharedAccess,
             AccessService::getAppSelfAccess,
-            this::getOwnResourcesAccessForChainedSchemaRichApplication);
+            this::getOwnResourcesAccessForChainedSchemaRichApplication,
+            // last: it looks the initiator's reach up again
+            this::getStarAccess);
 
     /**
      * Reach of the request initiator at any call-chain depth: own bucket, admin rights as read, shared, review copies,
@@ -382,6 +388,55 @@ public class AccessService {
             spanned.add(ResourceAccessType.READ);
         }
         return Set.copyOf(Sets.intersection(access, spanned));
+    }
+
+    /**
+     * What a key's covered star gives: the initiator's reach now, within the star's rights the covering record still
+     * covers; never {@code SHARE}, and no more than {@code READ} on applications and toolsets.
+     */
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
+        InitiatorAccess star = context.getApiKeyData().getInitiatorAccess();
+        if (star == null || context.isOriginalRequest()) {
+            return Map.of();
+        }
+        Set<ResourceAccessType> rights = resolveStarRights(context, star);
+        if (rights.isEmpty()) {
+            return Map.of();
+        }
+        Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
+        lookupInitiatorPermissions(resources, context).forEach((resource, reach) -> {
+            Set<ResourceAccessType> access = ResourceDependencyValidator.starRightsOn(resource.getType(), Sets.intersection(reach, rights));
+            if (!access.isEmpty()) {
+                result.put(resource, access);
+            }
+        });
+        return result;
+    }
+
+    /** The star's rights within what its covering record still covers, read at most once per request. */
+    private static Set<ResourceAccessType> resolveStarRights(ProxyContext context, InitiatorAccess star) {
+        Set<ResourceAccessType> rights = context.getStarRights();
+        if (rights == null) {
+            rights = readStarRights(context, star);
+            context.setStarRights(rights);
+        }
+        return rights;
+    }
+
+    private static Set<ResourceAccessType> readStarRights(ProxyContext context, InitiatorAccess star) {
+        String application = context.getApiKeyData().getSourceDeployment();
+        if (application == null) {
+            return Set.of();
+        }
+        Set<ResourceAccessType> covered;
+        if (star.coveredBy() == InitiatorAccess.CoveredBy.ADMIN) {
+            ResourceDescriptor record = AdminConsentService.findAdminConsentDescriptor(application);
+            covered = record != null && context.getProxy().getResourceService().hasResource(record) ? star.access() : Set.of();
+        } else {
+            UserResourceConsent consent = context.getProxy().getUserResourceConsentService().readForInitiator(context, application);
+            covered = UserResourceConsentService.consentedRights(consent, ResourceDependencyValidator.STAR);
+        }
+        return Set.copyOf(Sets.intersection(covered, star.access()));
     }
 
     @VisibleForTesting

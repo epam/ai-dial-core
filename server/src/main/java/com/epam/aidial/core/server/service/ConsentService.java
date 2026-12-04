@@ -5,9 +5,14 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.Consent;
+import com.epam.aidial.core.server.data.consent.ResourceConsentStatus;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
+import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -17,22 +22,31 @@ import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 public class ConsentService {
 
-    private static final ReviewConsentResponse ACCEPTED_CONSENT_RESPONSE = new ReviewConsentResponse(null, true);
+    private static final ReviewConsentResponse ACCEPTED_CONSENT_RESPONSE = new ReviewConsentResponse(null, true, null);
 
     private final DeploymentService deploymentService;
 
     private final ResourceService resourceService;
 
-    public ConsentService(DeploymentService deploymentService, ResourceService resourceService) {
+    private final UserResourceConsentService resourceConsents;
+
+    private final AdminConsentService adminConsentService;
+
+    public ConsentService(DeploymentService deploymentService, ResourceService resourceService, UserResourceConsentService resourceConsents,
+                          AdminConsentService adminConsentService) {
         this.deploymentService = deploymentService;
         this.resourceService = resourceService;
+        this.resourceConsents = resourceConsents;
+        this.adminConsentService = adminConsentService;
     }
 
     public ReviewConsentResponse buildConsent(ProxyContext context, String deploymentId) {
@@ -43,6 +57,7 @@ public class ConsentService {
         Consent newConsent = new Consent();
         boolean noneConsentRequired = true;
         Deployment rootDeployment = null;
+        Alias rootAlias = null;
         while (!queue.isEmpty()) {
             String currentDeploymentId = queue.poll();
             Deployment deployment = deploymentService.findDeployment(context, currentDeploymentId);
@@ -53,6 +68,7 @@ public class ConsentService {
                 if (currentDeploymentId.equals(deploymentId)) {
                     // the target pass gets the target's grants, so the user reviews the target's declaration
                     rootDeployment = target;
+                    rootAlias = alias;
                 }
                 noneConsentRequired &= !addToConsent(newConsent, currentDeploymentId, target, queue, seen);
                 if (seen.add(target.getName())) {
@@ -65,21 +81,59 @@ public class ConsentService {
                 noneConsentRequired &= !addToConsent(newConsent, currentDeploymentId, deployment, queue, seen);
             }
         }
-        // a declaring app is never auto-accepted, whatever its author set in features.consentRequired
-        List<Consent.ResourceEntry> resources = resourceEntriesOf(rootDeployment);
+        boolean accepted = noneConsentRequired || isAccepted(readConsent(context, deploymentId), newConsent);
+        if (!(rootDeployment instanceof Application application)) {
+            return accepted ? ACCEPTED_CONSENT_RESPONSE : new ReviewConsentResponse(newConsent, false, null);
+        }
+        List<Consent.ResourceEntry> resources = resourceEntriesOf(application);
         if (!resources.isEmpty()) {
             newConsent.setResources(resources);
         }
-        if (noneConsentRequired && resources.isEmpty()) {
-            // no deployments required user consent and nothing is declared
-            return ACCEPTED_CONSENT_RESPONSE;
+        return new ReviewConsentResponse(newConsent, accepted, resourceConsentStatus(context, application, rootAlias));
+    }
+
+    private static boolean isAccepted(@Nullable Consent stored, Consent current) {
+        return stored != null && Objects.equals(stored.getDeployments(), current.getDeployments());
+    }
+
+    /** What covers each declared request entry, and a consented star the list does not declare, for the caller. */
+    private ResourceConsentStatus resourceConsentStatus(ProxyContext context, Application application, @Nullable Alias alias) {
+        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
+        boolean adminConsented = !requests.isEmpty() && adminConsentService.isAdminConsented(application.getName(), requests);
+        // what the user consented to is shown as stored; it covers only while the user may call the application
+        UserResourceConsent consent = resourceConsents.findCurrentConsent(context, application);
+        boolean covers = consent != null && resourceConsents.coversCall(context, application, alias);
+        ResourceCover cover = new ResourceCover(adminConsented, covers ? consent : null);
+        ResourceCover userOnly = new ResourceCover(false, consent);
+        List<ResourceConsentStatus.Entry> entries = new ArrayList<>();
+        ResourceDependency declaredStar = null;
+        for (ResourceDependency dependency : requests) {
+            String url = ResourceDependencyValidator.readTargetUrl(dependency);
+            if (url == null) {
+                continue;
+            }
+            if (ResourceDependencyValidator.isStar(dependency)) {
+                declaredStar = dependency;
+                entries.add(starEntry(dependency.getAccess(), cover.coverStar(dependency), userOnly.coverStar(dependency)));
+                continue;
+            }
+            entries.add(new ResourceConsentStatus.Entry().setUrl(url).setAccess(dependency.getAccess())
+                    .setConsented(userOnly.coverEntry(dependency)).setCovered(cover.coverEntry(dependency)));
         }
-        Consent prevConsent = readConsent(context, deploymentId);
-        boolean accepted = Objects.equals(prevConsent, newConsent);
-        if (accepted) {
-            return ACCEPTED_CONSENT_RESPONSE;
+        if (declaredStar == null) {
+            InitiatorAccess star = userOnly.coverStar(null);
+            if (star != null) {
+                entries.add(starEntry(star.access(), star, star));
+            }
         }
-        return new ReviewConsentResponse(newConsent, accepted);
+        return new ResourceConsentStatus().setAdminConsented(adminConsented).setEntries(entries);
+    }
+
+    private static ResourceConsentStatus.Entry starEntry(Set<ResourceAccessType> access, @Nullable InitiatorAccess covered,
+                                                         @Nullable InitiatorAccess consented) {
+        return new ResourceConsentStatus.Entry().setUrl(ResourceDependencyValidator.STAR).setAccess(access)
+                .setConsented(consented == null ? Set.of() : consented.access())
+                .setCovered(covered == null ? Set.of() : covered.access());
     }
 
     /**
@@ -136,9 +190,8 @@ public class ConsentService {
         }
     }
 
-    private static List<Consent.ResourceEntry> resourceEntriesOf(Deployment deployment) {
-        return deployment instanceof Application application
-                ? Consent.toResourceEntries(ResourceDependencyValidator.requestsOf(application)) : List.of();
+    private static List<Consent.ResourceEntry> resourceEntriesOf(Application application) {
+        return Consent.toResourceEntries(ResourceDependencyValidator.requestsOf(application));
     }
 
     private String getRootDeploymentId(ProxyContext context, Deployment current) {

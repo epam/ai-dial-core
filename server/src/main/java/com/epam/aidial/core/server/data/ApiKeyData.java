@@ -131,6 +131,10 @@ public class ApiKeyData {
     // Left out when false, as rootDeployment is when null
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean analyticsSecured;
+    // the star covered when the key was issued, for the called application only: never copied into the keys it sends on.
+    // Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InitiatorAccess initiatorAccess;
 
     public ApiKeyData() {
     }
