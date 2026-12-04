@@ -46,6 +46,20 @@ public class ResponseIdUtilTest {
         assertEquals("{\"u\":\"u1\",\"o\":\"o1\",\"d\":\"d1\"}", json);
     }
 
+    @Test
+    void testIdWithoutUpstream() {
+        String id = ResponseIdUtil.wrapResponseId(null, "resp_abc", "applications/bucket/my_app");
+        String json = new String(Base64.getUrlDecoder().decode(id.substring("dialenc_".length())), StandardCharsets.UTF_8);
+
+        assertEquals("{\"o\":\"resp_abc\",\"d\":\"applications/bucket/my_app\"}", json);
+        ResponseIdUtil.ResponseIdParts parts = ResponseIdUtil.unwrapResponseId(id);
+        assertNotNull(parts);
+        assertNull(parts.upstreamId());
+        assertEquals("resp_abc", parts.originResponseId());
+        assertEquals("applications/bucket/my_app", parts.deploymentName());
+        assertNotNull(ResponseIdUtil.getResponseMetadataDescriptor(id));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"..", "a/b", "dial_x_y", "dial_gpt-4_abc123", "resp_1", "", "dialenc_", "dialenc_!!!notbase64",
             "dialenc_e30", "dialenc_bm90LWpzb24"})
@@ -60,8 +74,8 @@ public class ResponseIdUtilTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"{\"o\":\"o\",\"d\":\"d\"}", "{\"u\":\"u\",\"d\":\"d\"}", "{\"u\":\"u\",\"o\":\"o\"}",
-            "{\"u\":1,\"o\":\"o\",\"d\":\"d\"}", "[]", "\"text\""})
+    @ValueSource(strings = {"{\"u\":\"u\",\"d\":\"d\"}", "{\"u\":\"u\",\"o\":\"o\"}", "{\"d\":\"d\"}",
+            "{\"u\":1,\"o\":\"o\",\"d\":\"d\"}", "{\"u\":null,\"o\":\"o\",\"d\":\"d\"}", "[]", "\"text\""})
     void testPayloadMissingAKey(String json) {
         assertNull(ResponseIdUtil.unwrapResponseId(encode(json)));
     }

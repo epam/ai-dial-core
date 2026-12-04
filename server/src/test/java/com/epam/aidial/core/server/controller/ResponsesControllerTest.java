@@ -400,7 +400,7 @@ public class ResponsesControllerTest {
 
         verify(httpClient).request(argThat(req ->
                 "/responses?arg=value".equals(req.getURI().toString())));
-        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId("endpoint", "upstream-id", "test") + "\"")),
+        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId(null, "upstream-id", "test") + "\"")),
                 context.getResponseBody());
         assertEquals(tokenUsage, context.getTokenUsage());
         // Ensure the list of attached files is updated before it's saved
@@ -511,7 +511,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId("endpoint", "upstream-id", "test") + "\"")),
+        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId(null, "upstream-id", "test") + "\"")),
                 context.getResponseBody());
 
         TokenUsage expectedOwnUsage = new TokenUsage();
@@ -574,7 +574,7 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = ResponseIdUtil.wrapResponseId("endpoint", "upstream-resp-id", "test");
+        String expectedDialId = ResponseIdUtil.wrapResponseId(null, "upstream-resp-id", "test");
         ResponseMetadata expectedMapping = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
@@ -661,7 +661,7 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\"}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = ResponseIdUtil.wrapResponseId("endpoint", "upstream-resp-id", "test");
+        String expectedDialId = ResponseIdUtil.wrapResponseId(null, "upstream-resp-id", "test");
         ResponseMetadata expectedMapping = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
@@ -738,7 +738,7 @@ public class ResponsesControllerTest {
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         String upstreamId = "upstream-resp-stream";
-        String expectedDialId = ResponseIdUtil.wrapResponseId("endpoint", upstreamId, "test");
+        String expectedDialId = ResponseIdUtil.wrapResponseId(null, upstreamId, "test");
         String sseContent = "event: response.created\n"
                 + "data: {\"response\":{\"id\":\"" + upstreamId + "\"}}\n\n"
                 + "event: response.completed\n"

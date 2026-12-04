@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.util.BucketBuilder;
+import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -55,7 +56,9 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
 
     private Future<JsonNode> saveIdMetadata(ObjectNode response, JsonNode tree) {
         Upstream upstream = context.getUpstreamRoute().get();
-        dialId = ResponseIdUtil.wrapResponseId(upstream.getId(), upstreamId, context.getDeployment().getName());
+        // without configured upstreams the only upstream's id is its endpoint, which must not reach the client
+        String servedBy = EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment()) ? upstream.getId() : null;
+        dialId = ResponseIdUtil.wrapResponseId(servedBy, upstreamId, context.getDeployment().getName());
         response.put("id", dialId);
         if (!context.isStoreResponse()) {
             return Future.succeededFuture(tree);

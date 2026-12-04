@@ -610,10 +610,13 @@ public class ResponsesController extends BaseDeploymentPostController {
             RouterModelFn.rewrite(object, context.getDecision().getAnswerName());
         }
         Upstream upstream = context.getUpstreamRoute().get();
-        if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
+        boolean configuredUpstreams = EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment());
+        if (configuredUpstreams) {
             EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), upstream.getId(), context.getDeployment().getName());
         }
-        String dialId = ResponseIdUtil.wrapResponseId(upstream.getId(), upstreamId, context.getDeployment().getName());
+        // without configured upstreams the only upstream's id is its endpoint, which must not reach the client
+        String dialId = ResponseIdUtil.wrapResponseId(configuredUpstreams ? upstream.getId() : null, upstreamId,
+                context.getDeployment().getName());
         object.put("id", dialId);
         if (!context.isStoreResponse()) {
             return Future.succeededFuture(Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object))));

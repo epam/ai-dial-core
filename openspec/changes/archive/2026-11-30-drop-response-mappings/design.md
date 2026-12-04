@@ -11,7 +11,9 @@ The id format hides everything the item operation needs; the record is the only 
 
 ### D1. The id carries the routing, the record carries the owner
 The id is `dialenc_` plus the unpadded base64url of `{"u","o","d"}`: the upstream id, the origin's response id and the
-deployment name. The metadata holds `deploymentName`, `initiatorBucket` and the nullable `router`. An item operation
+deployment name. `u` is written only for a model with configured `upstreams`: any other deployment has one upstream made
+from its endpoint, so `u` would pin nothing and would hand the origin's address to the client, and a changed endpoint
+would turn every stored id into `400 Unknown upstream id`. The encrypted-content wrapping already uses the same rule. The metadata holds `deploymentName`, `initiatorBucket` and the nullable `router`. An item operation
 decodes the id for the upstream and the origin id, and reads the metadata for the owner, the deployment and the answer
 name; the deployment name in the id is carried as in PR #2064, and the metadata stays the authority for it. Core decodes
 the id before it builds a storage path, so an id that is not a response id never reaches storage: `fromDecoded` does not

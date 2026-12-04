@@ -9,6 +9,10 @@
 - `BackgroundJobRecord` carries `initiatorBucket`; `BackgroundJobService` no longer reads response metadata.
 - `response_mappings` is gone: `ResourceTypes.RESPONSE_MAPPING`, the descriptor, the legacy read and delete, the second
   housekeeping scan and the `Supplier` generator of `ResponseMetadataService`.
+- Follow-up after review: `u` is written only for a model with configured `upstreams` (the rule the encrypted-content
+  wrapping already used), and an item operation pins to `u` only while the deployment has configured upstreams. Before,
+  an application or plugin deployment put its endpoint or plugin url in the id, readable by any client, and a changed
+  endpoint turned its stored ids into `400`.
 - `docs/responses-api.md` is rewritten; `docs/dynamic-settings/models.md` names the new id.
 
 ## Verification

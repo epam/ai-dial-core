@@ -71,7 +71,7 @@ deployment-interfaces-config), Core SHALL answer that `503` with body
 ### Requirement: Response id format
 Core SHALL hand out response ids of the form `dialenc_<payload>`, where `<payload>` is the unpadded base64url of the JSON
 object `{"u":<upstream id>,"o":<origin response id>,"d":<deployment name>}`: the `id` of the upstream that served the
-create request, the id the origin gave the response, and the name of the deployment that served it. An id holds only
+create request (see "Upstream in the response id"), the id the origin gave the response, and the name of the deployment that served it. An id holds only
 `A-Z`, `a-z`, `0-9`, `-` and `_`. Core SHALL NOT keep a record that maps an id to these values.
 
 #### Scenario: Id built from the deployment name
@@ -83,6 +83,21 @@ create request, the id the origin gave the response, and the name of the deploym
 #### Scenario: Custom application id
 - **WHEN** the custom application `applications/<bucket>/app` serves a create request
 - **THEN** the id the client receives contains no `/`, and `GET /openai/v1/responses/<id>` needs no `%2F`
+
+### Requirement: Upstream in the response id
+Core SHALL put `u` in a response id only when the deployment is a model with configured `upstreams`; for any other
+deployment the id SHALL carry no `u`, since its only upstream is made from its endpoint, which must not reach the client.
+An item operation SHALL pin the upstream to `u` only when the deployment has configured `upstreams` when the operation
+runs, and SHALL pick an upstream as for a create otherwise.
+
+#### Scenario: Application id carries no upstream
+- **WHEN** application `app` with `endpoint: http://app/openai/deployments/app/chat/completions` serves a create
+  request and the origin answers `{"id":"resp_abc"}`
+- **THEN** the payload of the id the client receives decodes to `{"o":"resp_abc","d":"app"}`
+
+#### Scenario: Upstream named by the id is ignored without configured upstreams
+- **WHEN** a response id names upstream `up-old` and its deployment has no configured `upstreams`
+- **THEN** an item operation picks an upstream as for a create and does not answer `400`
 
 ### Requirement: Non-streaming create (stream false, background false)
 When `stream` is absent or false and `background` is absent or false, Core SHALL read the whole origin body and, for a
@@ -370,12 +385,12 @@ key.
 ### Requirement: Item request to the origin
 Core SHALL send an item operation to the metadata's deployment with the client's method, no body, the client's query
 string, and the origin's id from the response id, at `<responses base>/<origin id>` (`/cancel` appended for cancel)
-unless an override path applies; it SHALL pin the upstream to the id's upstream and send only `API-KEY` (a fresh per-request key), `X-DIAL-DEPLOYMENT-ID`, `X-UPSTREAM-KEY`,
+unless an override path applies; it SHALL pick the upstream by "Upstream in the response id" and send only `API-KEY` (a fresh per-request key), `X-DIAL-DEPLOYMENT-ID`, `X-UPSTREAM-KEY`,
 `X-UPSTREAM-ENDPOINT` and `X-UPSTREAM-EXTRA-DATA`.
 
 #### Scenario: Legacy endpoint
-- **WHEN** the id decodes to upstream `endpoint` and origin id `upstream-id-123` on a deployment with
-  `responsesEndpoint: http://adapter/responses` and a client sends `POST /openai/v1/responses/<response id>/cancel`
+- **WHEN** the id decodes to origin id `upstream-id-123` on a deployment without `upstreams` and with
+  `responsesEndpoint: http://adapter/responses`, and a client sends `POST /openai/v1/responses/<response id>/cancel`
 - **THEN** the origin receives `POST http://adapter/responses/upstream-id-123/cancel`
 
 #### Scenario: Interfaces base url
@@ -386,10 +401,11 @@ unless an override path applies; it SHALL pin the upstream to the id's upstream 
 ### Requirement: Item operation preconditions
 Core SHALL answer `503` with body `Deployment for response_id does not support Responses API` when the metadata's
 deployment no longer serves Responses, and the route provider's `400` when the upstream id in the response id matches no
-upstream of the deployment, without calling an origin.
+configured upstream of the deployment, without calling an origin.
 
 #### Scenario: Upstream removed from config
-- **WHEN** the response id names upstream `missing-upstream-key` and the deployment has no upstream with that id
+- **WHEN** the response id names upstream `missing-upstream-key` and the deployment has configured upstreams, none with
+  that id
 - **THEN** Core answers `400` with body `Unknown upstream id missing-upstream-key` and sends nothing to an origin
 
 ### Requirement: Item answer relayed
@@ -508,13 +524,13 @@ the interceptor's call back by id SHALL go to the next interceptor, and from the
 When the metadata's deployment serves Responses by a plugin url, the entry's own or its translator's, Core SHALL hand
 the item operation to the plugin it names (deployment-origin) with the client's method, no body, the path after the
 plugin name, if any, then `/openai/v1/responses/<origin id>` (`/cancel` appended for cancel), the client's
-query and the headers of "Item request to the origin". The upstream id in the response id for such a deployment without
-upstreams SHALL be that plugin url.
+query and the headers of "Item request to the origin". The response id for such a deployment without upstreams SHALL
+carry no upstream id.
 
 #### Scenario: Stored response read back from a plugin
 - **WHEN** application `app` declares `interfaces.openaiResponses: {"base_url": "dial-plugin://p1"}`, a client
   creates a response on it and the `test-origin` plugin answers `{"id": "plugin-resp-1", ...}`
-- **THEN** the response id decodes to upstream `dial-plugin://p1` and origin id `plugin-resp-1`, and a
+- **THEN** the response id decodes to origin id `plugin-resp-1` and names no upstream, and a
   following `GET /openai/v1/responses/<response id>` reaches the plugin as `GET /openai/v1/responses/plugin-resp-1`
 
 #### Scenario: Cancel reaches the plugin

@@ -200,13 +200,15 @@ public class ResponseItemController implements Controller {
     }
 
     private Future<Void> forwardToUpstream(ResponseMetadata metadata, Deployment deployment) {
+        // pinned only to a configured upstream: an id without one, or a deployment that no longer has any, balances
+        String pinnedUpstreamId = EncryptedContentAffinityUtil.hasConfiguredUpstreams(deployment) ? idParts.upstreamId() : null;
         return proxy.getTaskExecutor().submit(() -> {
             UpstreamRoute upstreamRoute = proxy.getUpstreamRouteProvider()
                     .get(deployment,
                             null,
                             dep -> DeploymentEndpointUtil.resolveServingEndpoint(dep, InterfaceType.OPENAI_RESPONSES,
                                     context.getConfig().getTranslators()),
-                            idParts.upstreamId());
+                            pinnedUpstreamId);
             upstreamRoute.next(); // Verify the route is available
             context.setUpstreamRoute(upstreamRoute);
 
@@ -291,7 +293,8 @@ public class ResponseItemController implements Controller {
             return body;
         }
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
-            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), idParts.upstreamId(), metadata.getDeploymentName());
+            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), context.getUpstreamRoute().get().getId(),
+                    metadata.getDeploymentName());
         }
         JsonNode idNode = object.path("id");
         if (idNode.isTextual() && idParts.originResponseId().equals(idNode.asText())) {
@@ -315,7 +318,7 @@ public class ResponseItemController implements Controller {
     private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMetadata metadata) {
         CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
         ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, idParts.originResponseId());
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, idParts.upstreamId());
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context);
         BufferingReadStream responseStream = new BufferingReadStream(
                 proxyResponse,
                 ProxyUtil.contentLength(proxyResponse, 1024),

@@ -14,15 +14,8 @@ import io.vertx.core.Future;
  */
 public class EncryptedContentWrapFn extends BaseResponseFunction {
 
-    private final String explicitEncryptedUpstreamId;
-
     public EncryptedContentWrapFn(Proxy proxy, ProxyContext context) {
-        this(proxy, context, null);
-    }
-
-    public EncryptedContentWrapFn(Proxy proxy, ProxyContext context, String explicitEncryptedUpstreamId) {
         super(proxy, context);
-        this.explicitEncryptedUpstreamId = explicitEncryptedUpstreamId;
     }
 
     @Override
@@ -30,9 +23,7 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
         if (!EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
             return Future.succeededFuture(tree);
         }
-        String encryptedUpstreamId = explicitEncryptedUpstreamId != null
-                ? explicitEncryptedUpstreamId
-                : context.getUpstreamRoute().get().getId();
+        String encryptedUpstreamId = context.getUpstreamRoute().get().getId();
         String deploymentName = context.getDeployment().getName();
 
         String type = tree.path("type").asText();

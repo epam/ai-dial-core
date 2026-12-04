@@ -188,7 +188,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller(id("endpoint", "upstream-id-forbidden", "test-deployment"), operation).handle();
+        controller(id(null, "upstream-id-forbidden", "test-deployment"), operation).handle();
 
         await(testContext);
 
@@ -211,14 +211,14 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller(id("endpoint", "upstream-id-unknown", "test-deployment"), operation).handle();
+        controller(id(null, "upstream-id-unknown", "test-deployment"), operation).handle();
 
         await(testContext);
 
         verify(context).respond(
                 argThat((Throwable e) -> e instanceof HttpException
                         && ((HttpException) e).getStatus() == HttpStatus.NOT_FOUND
-                        && e.getMessage().contains("Response with id '" + id("endpoint", "upstream-id-unknown", "test-deployment") + "' not found.")),
+                        && e.getMessage().contains("Response with id '" + id(null, "upstream-id-unknown", "test-deployment") + "' not found.")),
                 anyString());
         verifyRejectedBeforeDispatch();
     }
@@ -261,7 +261,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -278,7 +278,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -292,7 +292,7 @@ public class ResponseItemControllerTest {
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
-        assertEquals(id("endpoint", "upstream-id-123", "test-deployment"), sentJson.path("id").asText());
+        assertEquals(id(null, "upstream-id-123", "test-deployment"), sentJson.path("id").asText());
 
         verifyClientResponse("application/json");
 
@@ -314,7 +314,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -331,7 +331,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -357,7 +357,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -374,7 +374,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -402,7 +402,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -419,7 +419,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), CANCEL).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), CANCEL).handle();
 
         await(testContext);
 
@@ -431,7 +431,7 @@ public class ResponseItemControllerTest {
         verifyPerRequestKeyUsed("http://adapter/responses/upstream-id-123/cancel", HttpMethod.POST);
 
         verifyClientResponse("application/json");
-        assertEquals(id("endpoint", "upstream-id-123", "test-deployment"), sentJson().path("id").asText());
+        assertEquals(id(null, "upstream-id-123", "test-deployment"), sentJson().path("id").asText());
     }
 
     @Test
@@ -450,7 +450,7 @@ public class ResponseItemControllerTest {
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getBackgroundJobService().isJobActive(anyString())).thenReturn(false);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -467,11 +467,11 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
+        controller(id(null, "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
-        verify(proxy.getResponseMetadataService()).deleteMetadata(id("endpoint", "upstream-id-del", "test-deployment"));
+        verify(proxy.getResponseMetadataService()).deleteMetadata(id(null, "upstream-id-del", "test-deployment"));
         verifyPerRequestKeyUsed("http://adapter/responses/upstream-id-del", HttpMethod.DELETE);
         verifyClientResponse(null);
         assertEquals(0, sentBody().length());
@@ -493,7 +493,7 @@ public class ResponseItemControllerTest {
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getBackgroundJobService().isJobActive(anyString())).thenReturn(false);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -510,7 +510,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
+        controller(id(null, "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
@@ -539,7 +539,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller(id("endpoint", "upstream-id-del", "test-deployment"), DELETE).handle();
+        controller(id(null, "upstream-id-del", "test-deployment"), DELETE).handle();
 
         await(testContext);
 
@@ -568,7 +568,7 @@ public class ResponseItemControllerTest {
         when(response.ended()).thenReturn(false);
         when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
 
-        controller(id("endpoint", "upstream-id", "no-responses-deployment"), GET).handle();
+        controller(id(null, "upstream-id", "no-responses-deployment"), GET).handle();
 
         await(testContext);
 
@@ -589,6 +589,7 @@ public class ResponseItemControllerTest {
         Model deployment = new Model();
         deployment.setName("test-deployment");
         deployment.setResponsesEndpoint("http://adapter/responses");
+        deployment.setUpstreams(List.of(configuredUpstream("up-a")));
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
@@ -613,6 +614,44 @@ public class ResponseItemControllerTest {
     }
 
     @Test
+    public void testIdUpstreamIgnoredWithoutConfiguredUpstreams(Vertx vertx, VertxTestContext testContext) throws Throwable {
+        ResponseMetadata mapping = ResponseMetadata.builder()
+                .deploymentName("test-deployment")
+                .initiatorBucket("Users/test-user/")
+                .build();
+        // the id names an upstream, but the deployment has no configured upstreams (any more): nothing is pinned
+        Model deployment = new Model();
+        deployment.setName("test-deployment");
+        deployment.setResponsesEndpoint("http://adapter/responses");
+
+        when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
+        when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull()))
+                .thenThrow(new HttpException(HttpStatus.BAD_GATEWAY, "balanced"));
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
+        when(context.getUserId()).thenReturn("test-user");
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        when(context.getResponse()).thenReturn(response);
+        when(response.ended()).thenReturn(false);
+        when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
+
+        controller(id("up-old", "upstream-id", "test-deployment"), GET).handle();
+
+        await(testContext);
+
+        verify(proxy.getUpstreamRouteProvider()).get(eq(deployment), isNull(), any(), isNull());
+        verify(context).respond(argThat((Throwable e) -> "balanced".equals(e.getMessage())), anyString());
+    }
+
+    private static Upstream configuredUpstream(String id) {
+        Upstream upstream = new Upstream();
+        upstream.setId(id);
+        upstream.setEndpoint("http://" + id);
+        upstream.setKey("key");
+        return upstream;
+    }
+
+    @Test
     public void testEmptyBodySkipsRewrite(Vertx vertx, VertxTestContext testContext) throws Throwable {
         ResponseMetadata mapping = ResponseMetadata.builder()
 .deploymentName("test-deployment")
@@ -627,7 +666,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -644,7 +683,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-empty", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-empty", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -681,7 +720,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -725,7 +764,7 @@ public class ResponseItemControllerTest {
         }).when(response).end(any(Buffer.class));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-stream", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-stream", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -736,13 +775,13 @@ public class ResponseItemControllerTest {
         // First event (response.created) forwarded as a regular chunk with rewritten id
         assertEquals(1, writtenChunks.size());
         String firstEvent = writtenChunks.get(0).toString();
-        assertTrue(firstEvent.contains(id("endpoint", "upstream-id-stream", "test-deployment")));
+        assertTrue(firstEvent.contains(id(null, "upstream-id-stream", "test-deployment")));
         assertFalse(firstEvent.contains(upstreamId));
 
         // Last event (response.completed) sent via end() with rewritten id
         assertNotNull(endChunkRef.get());
         String lastEvent = endChunkRef.get().toString();
-        assertTrue(lastEvent.contains(id("endpoint", "upstream-id-stream", "test-deployment")));
+        assertTrue(lastEvent.contains(id(null, "upstream-id-stream", "test-deployment")));
         assertFalse(lastEvent.contains(upstreamId));
     }
 
@@ -794,7 +833,7 @@ public class ResponseItemControllerTest {
         // taken before the request starts: a deep stub called while the controller still runs on another thread races
         ResponsesApiClient responsesApiClient = proxy.getResponsesApiClient();
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -802,7 +841,7 @@ public class ResponseItemControllerTest {
         verify(context).setProxyApiKeyData(argThat(data -> data.getInterceptorIndex() == 1));
         verify(httpClient).request(argThat(opts ->
                 "interceptor2".equals(opts.getHost())
-                && ("/responses/" + id("endpoint", "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
+                && ("/responses/" + id(null, "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
         verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
     }
 
@@ -847,7 +886,7 @@ public class ResponseItemControllerTest {
         doCallRealMethod().when(context).setDeployment(any());
         doCallRealMethod().when(context).getDeployment();
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -855,7 +894,7 @@ public class ResponseItemControllerTest {
         verify(context).setProxyApiKeyData(argThat(data -> data.getInterceptorIndex() == 0));
         verify(httpClient).request(argThat(opts ->
                 "interceptor1".equals(opts.getHost())
-                && ("/responses/" + id("endpoint", "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
+                && ("/responses/" + id(null, "upstream-id-123", "test-deployment")).equals(opts.getURI().toString())));
         verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
     }
 
@@ -881,7 +920,7 @@ public class ResponseItemControllerTest {
 
         when(proxy.getResponseMetadataService().getMetadata(anyString())).thenReturn(mapping);
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
-        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), eq("endpoint"))).thenReturn(upstreamRoute);
+        when(proxy.getUpstreamRouteProvider().get(eq(deployment), isNull(), any(), isNull())).thenReturn(upstreamRoute);
         when(upstreamRoute.next()).thenReturn(upstream);
         when(proxy.getResponsesApiClient().send(anyString(), any(HttpMethod.class), any(), any(Upstream.class), any(), any()))
                 .thenReturn(Future.succeededFuture(proxyResponse));
@@ -898,7 +937,7 @@ public class ResponseItemControllerTest {
         when(response.end(any(Buffer.class))).thenAnswer(invocation -> complete(testContext));
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 
@@ -936,7 +975,7 @@ public class ResponseItemControllerTest {
             return Future.succeededFuture();
         });
 
-        controller(id("endpoint", "upstream-id-123", "test-deployment"), GET).handle();
+        controller(id(null, "upstream-id-123", "test-deployment"), GET).handle();
 
         await(testContext);
 

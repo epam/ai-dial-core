@@ -8,11 +8,15 @@ reads, cancels or deletes the answer later with `/openai/v1/responses/{response_
 The id Core hands out is `dialenc_<payload>`. The payload is the unpadded base64url of the JSON object
 `{"u":<upstream id>,"o":<origin response id>,"d":<deployment name>}`:
 
-- `u` is the upstream that served the create request, so an item operation goes to the same upstream;
+- `u` is the `id` of the configured upstream that served the create request, so an item operation goes to the same
+  upstream. Only a model with configured `upstreams` gets `u`: any other deployment (an application, a toolset, a model
+  with only `endpoint`) has one upstream made from its endpoint, and the id does not carry that address. When the
+  deployment no longer has configured upstreams, an item operation ignores `u`;
 - `o` is the response id the origin gave, which Core sends to the origin on an item operation;
 - `d` is the deployment that served the create request.
 
-Treat the id as opaque. Core builds no storage path from an id that does not decode to these three values. Such an id,
+Treat the id as opaque. Core builds no storage path from an id that does not decode to `o` and `d` (and a text `u` when
+present). Such an id,
 and an id from before the upgrade (`dial_<deployment>_<uuid>`), answers `404` and calls no interceptor and no origin.
 A `store: false` create returns an id of the same form, but no record is written, so a later item operation answers
 `404`.

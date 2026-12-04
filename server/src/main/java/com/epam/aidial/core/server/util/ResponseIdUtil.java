@@ -23,15 +23,22 @@ public class ResponseIdUtil {
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
     /**
-     * What a response id carries: the upstream that served the response, the origin's own id and the deployment.
+     * What a response id carries: the upstream that served the response (null when the deployment has no configured
+     * upstreams), the origin's own id and the deployment.
      */
-    public record ResponseIdParts(String upstreamId, String originResponseId, String deploymentName) {
+    public record ResponseIdParts(@Nullable String upstreamId, String originResponseId, String deploymentName) {
     }
 
+    /**
+     * @param upstreamId the configured upstream that served the response, or null for a deployment without configured
+     *                   upstreams: its only upstream is made from its endpoint, which must not reach the client
+     */
     @SneakyThrows
-    public String wrapResponseId(String upstreamId, String originResponseId, String deploymentName) {
+    public String wrapResponseId(@Nullable String upstreamId, String originResponseId, String deploymentName) {
         ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
-        payload.put("u", upstreamId);
+        if (upstreamId != null) {
+            payload.put("u", upstreamId);
+        }
         payload.put("o", originResponseId);
         payload.put("d", deploymentName);
         return RESPONSE_ID_PREFIX + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload));
@@ -48,10 +55,14 @@ public class ResponseIdUtil {
         try {
             byte[] decoded = DECODER.decode(responseId.substring(RESPONSE_ID_PREFIX.length()));
             JsonNode payload = ProxyUtil.MAPPER.readTree(decoded);
+            if (!payload.isObject()) {
+                return null;
+            }
             String upstreamId = text(payload, "u");
             String originResponseId = text(payload, "o");
             String deploymentName = text(payload, "d");
-            if (upstreamId == null || originResponseId == null || deploymentName == null) {
+            // "u" may be absent, but when present it must be text
+            if ((upstreamId == null && payload.has("u")) || originResponseId == null || deploymentName == null) {
                 return null;
             }
             return new ResponseIdParts(upstreamId, originResponseId, deploymentName);
