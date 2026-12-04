@@ -191,7 +191,7 @@ A provider declares its id by overriding `id()`. A jar built against an earlier 
 A provider may also describe itself, for the admin console. DIAL Core reads all of it once, at start, and lists it at [`GET /v1/admin/plugin-providers`](#plugin-providers):
 
 * `description()`: what the plugin does, in a sentence. None by default.
-* `targets()`: the places a plugin URL may name its entries, from `PluginTarget`: `MODEL`, `APPLICATION`, `ROUTER` and `TRANSLATOR`, all four by default. A hint for the admin console, which offers the plugin's entries there: DIAL Core does not check a plugin URL against it. No target names interceptors: an interceptor may name the entries of any plugin code. An empty set stops the start.
+* `targets()`: the places a plugin URL may name its entries, from `PluginTarget`: `MODEL`, `APPLICATION`, `ROUTER`, `TRANSLATOR` and `INTERCEPTOR`, all five by default. A hint for the admin console, which offers the plugin's entries there: DIAL Core does not check a plugin URL against it, so a model, an application, a router, a translator or an interceptor may name the entries of any plugin code. An empty set stops the start.
 * `settingsSchema()`: the [settings schema](#settings-schema). None by default; `validate()` accepts everything by default, so a plugin whose rules the schema says needs no check of its own.
 * The version is the `Implementation-Version` in the manifest of the jar that registers the provider. Gradle writes it with `jar { manifest { attributes("Implementation-Version": project.version) } }`.
 

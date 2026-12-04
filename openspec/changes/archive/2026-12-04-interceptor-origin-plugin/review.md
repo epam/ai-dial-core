@@ -7,7 +7,7 @@
 - Chain: the plugin goes on through `HostDelegate.call` with the interceptor's per-request key. Mixed HTTP and plugin chains work in either order, and the existing depth limit of 32 still applies.
 - `EmbeddedProxyRequest.onAnswer`: on an interceptor's pass whose client left, the failure now goes to `handleProxyResponseError`, which answers 502 and deletes the per-request key instead of leaving it to expire by TTL (D6).
 - The unused overload `BaseDeploymentPostController.createProxyRequest(String)` was removed.
-- `aidial-core-plugin-api`: Javadoc only, no new `PluginTarget`. Docs: `docs/dynamic-settings/interceptors.md`, `docs/dynamic-settings/plugins.md`, `CLAUDE.md`.
+- `aidial-core-plugin-api`: Javadoc, and the `PluginTarget` value `INTERCEPTOR`, added last after PR review (D3), so a provider that keeps the default lists `interceptor` in `GET /v1/admin/plugin-providers`. Docs: `docs/dynamic-settings/interceptors.md`, `docs/dynamic-settings/plugins.md`, `CLAUDE.md`.
 
 ## Verification
 

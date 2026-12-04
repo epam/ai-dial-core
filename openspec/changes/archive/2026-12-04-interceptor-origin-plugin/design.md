@@ -84,16 +84,17 @@ second way to go on that an HTTP interceptor does not have.
 **Rejected: Core calls the next hop itself when the plugin's future completes** - Core would have to know whether the
 plugin wants to block, rewrite or pass the request, which is the filter contract of the follow-up change.
 
-### D3. No `INTERCEPTOR` value in `PluginTarget`
+### D3. An `INTERCEPTOR` value in `PluginTarget`
 
 `targets()` is a hint for the admin console that Core never checks (plugin-registry "Plugin targets are a hint"), and
-nothing reads an interceptor hint yet. A new constant changes the published plugin API, and every provider that keeps
-the default, all values, would list a fifth target in `GET /v1/admin/plugin-providers` without having said anything
-about interceptors. Core accepts an interceptor naming any entry, as it accepts a model naming an entry whose provider
-declares only `router`. Adding the value later is additive: a jar built against this API keeps loading.
+an interceptor is now a place a plugin url may name an entry, so the hint names it. Without the value, a provider meant
+only for interceptors, such as a guard, has nothing true to declare: an empty set stops the start, so it would declare
+all four and the console would offer its entries on models, applications, routers and translators. The constant is
+additive: a plugin only returns `PluginTarget` values, so a jar built against the previous API keeps loading. It goes
+last, so the four earlier targets keep their order in `GET /v1/admin/plugin-providers`; a provider that keeps the
+default, all values, lists `interceptor` there, which is true, since Core accepts an interceptor naming any entry.
 
-**Rejected: add `INTERCEPTOR` now** - a contract change of the plugin API with no reader, and a different provider
-listing for every provider that keeps the default.
+**Rejected: no value for interceptors** - an interceptor-only provider could not say so (PR review).
 **Rejected: count interceptors under `APPLICATION`** - the hint would no longer say where the console offers an entry.
 
 ### D4. The plugin gets the body as bytes and as a tree, also when the interceptor pass is a child pass
@@ -179,8 +180,6 @@ latency effect by the perf-environment A/B of tasks.md 5.1, with the `forward` s
 - [Rolling upgrade] An older Core rejects an interceptor with a plugin url. A pod of the older version keeps its
   previous config on a reload that holds one, or, under `config.onInvalidEntity: skip`, drops the interceptor and the
   deployments that list it. → The Migration Plan rolls Core out before the config is written.
-- [No admin console hint] No `PluginTarget` names interceptors (D3), so the admin console cannot offer plugin entries
-  on an interceptor by its hint. → Add the value when the console needs it; it is additive.
 
 ## Migration Plan
 
@@ -222,7 +221,7 @@ url back, then roll Core back.
   `anthropic/MessagesBaseController.java:dispatch`, `isChainContinuation`; `ProxyContext.java:hasNextInterceptor`,
   `isChildPass`; `ApiKeyData.java:isInterceptor`, `initFromContext`, `pathOf`; `DeploymentService.java:getInterceptors`,
   `isRunOn`.
-- Plugin API Javadoc: `Plugin.java`, `HostDelegate.java:call`, `PluginTarget.java`. No signature changes.
+- Plugin API: Javadoc of `Plugin.java` and `HostDelegate.java:call`; `PluginTarget.java` gains `INTERCEPTOR` (D3).
 - Tests: `config/TestOriginPluginProvider.java` (`X-Test-Call`, `X-Test-Call-Again`, `X-Test-Call-Method`,
   `X-Test-Call-Model`, `X-Test-Status`, `X-Test-Fail`, `X-Test-Hold`, `X-Test-Await-Cancel`, `failCreate`, `HOSTS`);
   `InterceptorPluginApiTest.java` (the request, answer, failure, client-gone and chain scenarios;

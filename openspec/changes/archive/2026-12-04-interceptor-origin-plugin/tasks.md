@@ -93,12 +93,12 @@
 - [x] 4.2 `docs/dynamic-settings/plugins.md`: the preview note says a plugin answers a deployment interface or an
   interceptor, with request and response filters later; "Origin plugins" names interceptors and links interceptors.md;
   the bullet "Not for interceptors" under "Translating for a deployment" goes; `targets()` under "Building a plugin"
-  says no target names interceptors and an interceptor may name any entry (design D3). Verify no sentence of the file
+  lists `INTERCEPTOR` among the five default targets and says an interceptor may name any entry (design D3). Verify no sentence of the file
   still says an interceptor is always called over HTTP.
-- [x] 4.3 Javadoc of `aidial-core-plugin-api`, no signature change: `Plugin` (it answers an interceptor's requests too),
+- [x] 4.3 `aidial-core-plugin-api`: Javadoc of `Plugin` (it answers an interceptor's requests too) and
   `HostDelegate.call` (an interceptor's plugin goes on along the chain with its calls, which carry the interceptor's
-  key), `PluginTarget` (no value names interceptors; Core accepts an interceptor naming any entry). Verify
-  `./gradlew :aidial-core-plugin-api:build`.
+  key); `PluginTarget` gains `INTERCEPTOR`, last (design D3), and `ConfigPluginApiTest.testProviderWithoutMetadataListed`
+  expects it among the default targets. Verify `./gradlew :aidial-core-plugin-api:build`.
 - [x] 4.4 Run `./gradlew checkstyleMain checkstyleTest`; no test class is touched in this group.
 
 ## 5. Measurement and integration

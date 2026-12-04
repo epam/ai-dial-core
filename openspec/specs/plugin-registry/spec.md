@@ -423,7 +423,7 @@ providers loaded at start, ordered by `id`. Each item SHALL have `id` and `targe
 - **WHEN** a provider on Core's classpath declares only its id `test-echo`, and an admin sends
   `GET /v1/admin/plugin-providers`
 - **THEN** the answer has the item `{"id": "test-echo", "targets": ["model", "application", "router",
-  "translator"]}`
+  "translator", "interceptor"]}`
 
 #### Scenario: Excluded plugin directory not listed
 - **WHEN** `<plugins.dir>/builtin/echo/` provides id `jar-echo`, `plugins.exclude` is `["builtin/echo"]`, and an

@@ -27,8 +27,8 @@ even when the filter is a few lines of platform code that an origin plugin could
 - Unchanged: which interceptors a route runs or skips, the `503` of an interceptor with nothing serving its interface,
   limits, analytics rows (none for an interceptor's pass), token-stats spans, the per-request key of the hop, and the
   plugin lifecycle.
-- The `aidial-core-plugin-api` contract does not change: no new `PluginTarget` value (design D3). Its Javadoc names
-  interceptors.
+- `aidial-core-plugin-api` gains the `PluginTarget` value `INTERCEPTOR`, additive (design D3), so a provider that
+  keeps the default lists `interceptor` in `GET /v1/admin/plugin-providers`. Its Javadoc names interceptors.
 
 Out of scope:
 - The smaller filter contract the issue also asks about: a plugin that rewrites the request or the answer inside one
@@ -51,7 +51,8 @@ None.
   "Interceptor plugin answer", "Interceptor plugin failure",
   "Client gone from an interceptor plugin", "Interceptor plugin failing after its client left", "Chain continued from
   an interceptor plugin", "Interceptor plugin's call on deployments-POST" and "Calls of an interceptor plugin".
-- `plugin-registry`: modifies "Plugin targets are a hint" to name interceptors.
+- `plugin-registry`: modifies "Plugin targets are a hint" to name interceptors, and "Plugin providers listing" to
+  list `interceptor` among the default targets.
 
 ## Impact
 
