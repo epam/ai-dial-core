@@ -53,6 +53,14 @@
       writer is behind` and `Chat completion row that keeps its bodies` hold.
 - [x] 4.2 Update `docs/dynamic-settings/analytics.md` and `keys.md`; run the checks of 1.5.
 
+## 5. Review fixes
+
+- [x] 5.1 Read the trace of a secured row in `GfLogStore.java:admit` (`ToolTrace.readTrace`) and queue it without
+      bodies, so it takes nothing of the pending-body budget and keeps its outcome while the writer is behind; do not
+      parse an answer over 4 MiB. Verify in `GfLogStoreTest.java` and `ToolTraceTest.java`.
+- [x] 5.2 Drop `tool_calls` (tasks 2.x): remove it from `ToolTrace`, `GfLogStore`, the tests, the docs and the spec.
+      Run the checks of 1.5.
+
 ## Workflow follow-up
 
 - Open a draft PR with `proposal.md` and the spec delta for review before applying, stacked on PR #2430.

@@ -50,7 +50,7 @@ public class GfLogStore implements LogStore {
 
     private static final Log LOGGER = LogFactory.getLog("aidial.log");
     // Max allowed size is 4 mb for request/response body
-    private static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
+    static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
     // Max allowed size for a single collected request header value
     private static final int MAX_HEADER_VALUE_LENGTH = 4 * 1024;
     // Max allowed size for a single collected claim value, matching the header limit
@@ -160,17 +160,13 @@ public class GfLogStore implements LogStore {
 
     /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
-     * reach the limit no row does, so those rows are queued without them. A secured MCP or chat completions row keeps
-     * the answer its tool trace is read from until it is written (see {@link ToolTrace#keepAnswerOnly}). The bodies
-     * kept are counted.
+     * reach the limit no row does, so those rows are queued without them. A secured MCP row has its {@code mcp} field read
+     * from its answer first (see {@link ToolTrace#readTrace}). The bodies kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
         if (isSecured(logContext)) {
-            if (!ToolTrace.isTraced(logContext)) {
-                return logContext.withoutBodies();
-            }
-            logContext = ToolTrace.keepAnswerOnly(logContext);
+            return ToolTrace.isTraced(logContext) ? ToolTrace.readTrace(logContext) : logContext.withoutBodies();
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -225,11 +221,8 @@ public class GfLogStore implements LogStore {
 
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
-        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted()
-                && !logContext.isTraceOnly();
+        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted();
         ToolTrace.Mcp mcp = ToolTrace.mcp(logContext);
-        // only a secured row admit kept the answer of writes its tool calls; a row with its bodies has them there
-        List<String> toolCalls = logContext.isTraceOnly() ? ToolTrace.toolCalls(logContext) : List.of();
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -365,7 +358,7 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
         }
 
-        appendToolTrace(entry, mcp, toolCalls);
+        appendMcp(entry, mcp);
 
         append(entry, ",\"operation_duration_ms\":", false);
         append(entry, Long.toString(logContext.getOperationDurationMs()), true);
@@ -671,9 +664,9 @@ public class GfLogStore implements LogStore {
     }
 
     /**
-     * Appends the {@code mcp} object of an MCP row and the {@code tool_calls} list of a secured row, each when it has one.
+     * Appends the {@code mcp} object of an MCP row.
      */
-    private static void appendToolTrace(LogEntry entry, @Nullable ToolTrace.Mcp mcp, List<String> toolCalls) throws JsonProcessingException {
+    private static void appendMcp(LogEntry entry, @Nullable ToolTrace.Mcp mcp) {
         if (mcp != null) {
             append(entry, ",\"mcp\":{\"method\":\"", false);
             append(entry, mcp.method(), true);
@@ -685,10 +678,6 @@ public class GfLogStore implements LogStore {
                 append(entry, Long.toString(mcp.errorCode()), false);
             }
             append(entry, "}", false);
-        }
-        if (!toolCalls.isEmpty()) {
-            append(entry, ",\"tool_calls\":", false);
-            append(entry, ProxyUtil.MAPPER.writeValueAsString(toolCalls), false);
         }
     }
 

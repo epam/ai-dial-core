@@ -1,7 +1,6 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
-import com.epam.aidial.core.server.log.ToolTrace;
 import io.vertx.core.http.HttpMethod;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
@@ -85,23 +84,6 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
         }
         assertTrue(analyticsStore.isSecured(awaitRow("sapp")));
         assertTrue(analyticsStore.isSecured(awaitRow("m")));
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
-    void testSecuredAgentCallsModel() {
-        String toolCallAnswer = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\","
-                + "\"choices\":[{\"index\":0,\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":"
-                + "[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"{\\\"q\\\":1}\"}}]}}]}";
-        try (TestWebServer server = upstream()) {
-            server.map(HttpMethod.POST, "/openai/deployments/m/chat/completions", 200, toolCallAnswer, "Content-Type", "application/json");
-            server.map(HttpMethod.POST, "/openai/deployments/sapp/chat/completions", request -> callBack(request, "m"));
-            verify(chat("sapp"), 200);
-        }
-        assertTrue(analyticsStore.isSecured(awaitRow("sapp")));
-        AnalyticsLogContext model = awaitRow("m");
-        assertTrue(analyticsStore.isSecured(model));
-        assertEquals(List.of("search"), ToolTrace.toolCalls(model));
     }
 
     @Test

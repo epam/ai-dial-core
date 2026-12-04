@@ -3,8 +3,6 @@ package com.epam.aidial.core.server.log;
 import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Test;
 
-import java.util.List;
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -20,16 +18,9 @@ class ToolTraceTest {
     }
 
     @Test
-    void testChatRowWithoutBodiesHasNoToolCalls() {
-        String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
-        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).build().withoutBodies()));
-    }
-
-    @Test
-    void testPassThatIsNeitherMcpNorChatCompletions() {
+    void testPassThatIsNotMcp() {
         AnalyticsLogContext row = row().requestUri("/openai/deployments/e/embeddings").responseBody(Buffer.buffer("{}")).build();
         assertNull(ToolTrace.mcp(row));
-        assertEquals(List.of(), ToolTrace.toolCalls(row));
     }
 
     @Test
@@ -93,35 +84,16 @@ class ToolTraceTest {
     }
 
     @Test
-    void testToolCallsOfEveryChoiceInOrder() {
-        String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}},{\"function\":{\"name\":\"b\"}}]}},"
-                + "{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"c\"}},{\"function\":{\"arguments\":\"{}\"}}]}}]}";
-        assertEquals(List.of("a", "b", "c"), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).build()));
+    void testAnswerOverTheLimitIsNotParsed() {
+        String padding = " ".repeat(ToolTrace.MAX_ANSWER_LENGTH);
+        assertNull(outcome(RESULT + padding));
     }
 
     @Test
-    void testToolCallsFromTheMergedStreamFirst() {
-        String merged = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"merged\"}}]}}]}";
-        AnalyticsLogContext row = chat().responseBody(Buffer.buffer("data: {}\n\n")).assembledStreamingResponse(merged).build();
-        assertEquals(List.of("merged"), ToolTrace.toolCalls(row));
-    }
-
-    @Test
-    void testToolCallsOfAnAnswerThatDoesNotParse() {
-        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer("{not json")).build()));
-    }
-
-    @Test
-    void testToolCallsOfFailedAnswer() {
-        String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
-        assertEquals(List.of(), ToolTrace.toolCalls(chat().responseBody(Buffer.buffer(answer)).responseStatusCode(500).build()));
-    }
-
-    @Test
-    void testChatCompletionsPathWithQuery() {
-        String answer = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"a\"}}]}}]}";
-        AnalyticsLogContext row = chat().requestUri("/openai/deployments/m/chat/completions?api-version=1").responseBody(Buffer.buffer(answer)).build();
-        assertEquals(List.of("a"), ToolTrace.toolCalls(row));
+    void testReadTraceDropsTheBodiesAndKeepsTheOutcome() {
+        AnalyticsLogContext mcp = ToolTrace.readTrace(mcp(RESULT).build());
+        assertNull(mcp.getResponseBody());
+        assertEquals("success", ToolTrace.mcp(mcp).outcome());
     }
 
     private static String outcome(String answer) {
@@ -130,10 +102,6 @@ class ToolTraceTest {
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder mcp(String answer) {
         return row().requestUri("/v1/toolset/t/mcp").mcpMethod("tools/call").mcpTool("search").responseBody(Buffer.buffer(answer));
-    }
-
-    private static AnalyticsLogContext.AnalyticsLogContextBuilder chat() {
-        return row().requestUri("/openai/deployments/m/chat/completions");
     }
 
     private static AnalyticsLogContext.AnalyticsLogContextBuilder row() {

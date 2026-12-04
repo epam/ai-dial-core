@@ -123,30 +123,25 @@ on every custom application and toolset that has it (a stored resource leaves ou
 
 ## Tool trace
 
-The analytics log keeps which tools were used, and whether an MCP tool worked, without the tools' inputs and outputs:
+The analytics log keeps which MCP tools were called and whether they worked, without the tools' inputs and outputs.
+Every MCP row has `mcp`, secured or not:
 
-* Every MCP row has `mcp`, secured or not:
-  * `method`: the JSON-RPC method of the request, for example `tools/call` or `tools/list`;
-  * `tool`: the tool name of a `tools/call`;
-  * `outcome`, for a `2xx` answer with a JSON-RPC response, plain JSON or an event stream: `success`, `tool_error`
-    (the tool answered a result with `isError: true`) or `error` (a JSON-RPC error), and the JSON-RPC `error_code` of
-    an `error`. For any other answer, `response.status` says what happened. A tool that failed often answers `200`,
-    so count failures by `outcome` as well as by status.
-* A secured chat completions row (of a secured key, of a caller matching `analytics.securedSubject`, or one of the
-  rows [secured deployments](#secured-deployments) hide) has `tool_calls`: the names of the tool calls in the answer,
-  streamed or not, in order, at most 32, each cut at 256 characters. It is left out when the answer has none. A row
-  that keeps its bodies has no `tool_calls`: its response body holds them.
+* `method`: the JSON-RPC method of the request, for example `tools/call` or `tools/list`;
+* `tool`: the tool name of a `tools/call`, cut at 256 characters;
+* `outcome`, for a `2xx` answer with a JSON-RPC response, plain JSON or an event stream: `success`, `tool_error` (the
+  tool answered a result with `isError: true`) or `error` (a JSON-RPC error), and the JSON-RPC `error_code` of an
+  `error`. For any other answer, `response.status` says what happened. A tool that failed often answers `200`, so
+  count failures by `outcome` as well as by status.
 
-The arguments, the results, the ids of the tool calls and the JSON-RPC error message are never written. The names
-come from the tools the toolset or the request declares: choose names that do not themselves hold confidential data.
+The arguments, the results and the JSON-RPC error message are never written. The names come from the tools the
+toolset declares: choose names that do not themselves hold confidential data.
 
-`outcome` and `tool_calls` are read from the answer, so they are not written:
+`outcome` is read from the answer. A secured row has it read when it is queued, and its answer is released at once, so
+it does not depend on how far behind the log writer is. It is not written:
 
-* for rows written without bodies because the log writer is behind, and for alias and router rows: their MCP rows
-  have `mcp` with `method` and `tool` only;
-* for an answer that does not parse, such as a compressed one.
-
-Neither field is written for the Responses API and the Anthropic Messages API, background Responses jobs included.
+* for rows that are not secured and are written without bodies because the log writer is behind, and for alias and
+  router rows: they have `mcp` with `method` and `tool` only;
+* for an answer over 4 MiB, or one that does not parse, such as a compressed one.
 
 **Example** of a secured MCP row (the other fields are left out):
 

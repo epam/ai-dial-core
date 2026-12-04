@@ -10,8 +10,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -251,49 +249,6 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testSecuredChatCompletionThatCallsTools() {
-        AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer("search", "lookup"), "application/json");
-        assertTrue(analyticsStore.isSecured(row));
-        assertEquals(List.of("search", "lookup"), ToolTrace.toolCalls(row));
-        assertNull(ToolTrace.mcp(row));
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
-    void testSecuredStreamedChatCompletionThatCallsTool() {
-        String stream = "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
-                + "\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\","
-                + "\"function\":{\"name\":\"search\",\"arguments\":\"\"}}]}}]}\n\n"
-                + "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
-                + "\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
-                + "data: [DONE]\n\n";
-        AnalyticsLogContext row = callModelAnswered("{\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
-                stream, "text/event-stream");
-        assertNotNull(row.getAssembledStreamingResponse());
-        assertEquals(List.of("search"), ToolTrace.toolCalls(row));
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
-    void testSecuredChatCompletionWithManyToolCalls() {
-        String[] names = new String[40];
-        for (int i = 0; i < names.length; i++) {
-            names[i] = "tool" + i;
-        }
-        AnalyticsLogContext row = callModelAnswered(CHAT_BODY, toolCallAnswer(names), "application/json");
-        assertEquals(List.of(names).subList(0, 32), ToolTrace.toolCalls(row));
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
-    void testSecuredChatCompletionWithoutToolCalls() {
-        AnalyticsLogContext row = callModel("authorization", "roles:legal");
-        assertTrue(analyticsStore.isSecured(row));
-        assertEquals(List.of(), ToolTrace.toolCalls(row));
-    }
-
-    @Test
-    @DialConfigLocation(CONFIG)
     void testSettingsBlobReplacesTheSubject() {
         try (TestWebServer server = upstream()) {
             // the blob has no analytics, so its subject is empty: nobody is secured
@@ -321,24 +276,6 @@ class SecuredSubjectAnalyticsLogApiTest extends ResourceBaseTest {
             verify(callTool("authorization", "roles:legal"), status);
             return awaitRows("t", 1).getFirst();
         }
-    }
-
-    private AnalyticsLogContext callModelAnswered(String body, String answer, String contentType) {
-        try (TestWebServer server = upstream()) {
-            server.map(HttpMethod.POST, MODEL_PATH, 200, answer, "Content-Type", contentType);
-            verify(send(HttpMethod.POST, MODEL_PATH, null, body, "content-type", "application/json", "authorization", "roles:legal"), 200);
-            return awaitRows("m", 1).getFirst();
-        }
-    }
-
-    private static String toolCallAnswer(String... names) {
-        StringBuilder toolCalls = new StringBuilder();
-        for (int i = 0; i < names.length; i++) {
-            toolCalls.append(i == 0 ? "" : ",").append("{\"id\":\"call_").append(i).append("\",\"type\":\"function\",\"function\":{\"name\":\"")
-                    .append(names[i]).append("\",\"arguments\":\"{}\"}}");
-        }
-        return "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\",\"choices\":[{\"index\":0,"
-                + "\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"tool_calls\":[" + toolCalls + "]}}]}";
     }
 
     private Response callTool(String header, String value) {

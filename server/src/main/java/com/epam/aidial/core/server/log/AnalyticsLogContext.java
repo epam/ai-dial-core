@@ -102,9 +102,9 @@ public class AnalyticsLogContext {
     private final String assembledStreamingResponse;
     // true for a copy made by withoutBodies(); the row is then written like one for a secured key
     private final boolean bodiesOmitted;
-    // true for a secured row's copy made by ToolTrace#keepAnswerOnly: it keeps the answer only for the tool trace, and
-    // never writes it
-    private final boolean traceOnly;
+    // a secured MCP row's mcp field, read from its answer by ToolTrace#readTrace before the bodies are dropped; null on
+    // other rows, which read it when they are written
+    private final ToolTrace.Mcp tracedMcp;
 
     private final TokenUsage tokenUsage;
     private final List<UsagePerModel> usagePerModel;

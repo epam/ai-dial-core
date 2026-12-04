@@ -765,10 +765,10 @@ public class GfLogStoreTest {
 
     @Test
     public void testSecuredMcpRowWritesTheToolTraceOnly() {
-        JsonNode log = logOf(mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}")
-                .securedApiKey(true)
-                .traceOnly(true)
-                .build());
+        JsonNode log = logOf(ToolTrace.readTrace(
+                mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}")
+                        .securedApiKey(true)
+                        .build()));
 
         JsonNode mcp = log.get("mcp");
         assertEquals("tools/call", mcp.get("method").asText());
@@ -783,24 +783,9 @@ public class GfLogStoreTest {
 
     @Test
     public void testSecuredMcpRowWithoutOutcome() {
-        JsonNode mcp = logOf(mcpRow("{}").securedApiKey(true).traceOnly(true).responseStatusCode(500).build()).get("mcp");
+        JsonNode mcp = logOf(ToolTrace.readTrace(mcpRow("{}").securedApiKey(true).responseStatusCode(500).build())).get("mcp");
 
         assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", mcp.toString());
-    }
-
-    @Test
-    public void testSecuredChatCompletionsRowWritesToolCalls() {
-        JsonNode log = logOf(row("m", "{\"messages\":[]}")
-                .requestUri("/openai/deployments/m/chat/completions")
-                .responseBody(Buffer.buffer("{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"search\",\"arguments\":\"{}\"}}]}}]}"))
-                .securedApiKey(true)
-                .traceOnly(true)
-                .build());
-
-        assertEquals("[\"search\"]", log.get("tool_calls").toString());
-        assertFalse(log.has("mcp"));
-        assertFalse(log.get("response").has("body"));
-        assertFalse(log.has("assembled_response"));
     }
 
     @Test
@@ -813,47 +798,16 @@ public class GfLogStoreTest {
     }
 
     @Test
-    public void testChatCompletionsRowWithBodiesHasNoToolCalls() {
-        JsonNode log = logOf(row("m", "{\"messages\":[]}")
-                .requestUri("/openai/deployments/m/chat/completions")
-                .responseBody(Buffer.buffer("{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"search\"}}]}}]}"))
-                .build());
-
-        assertFalse(log.has("tool_calls"));
-        assertTrue(log.get("response").has("body"));
-    }
-
-    @Test
-    public void testSecuredTracedRowKeepsItsResponseBodyUntilWritten() {
+    public void testSecuredTracedRowIsQueuedWithItsTraceAndNoBodies() {
         GfLogStore store = store(percentOfHeap(10));
         AnalyticsLogContext secured = mcpRow("{\"result\":{}}").securedApiKey(true).build();
 
         AnalyticsLogContext queued = store.admit(secured);
 
         assertNull(queued.getRequestBody());
-        assertEquals("{\"result\":{}}", queued.getResponseBody().toString());
-        assertEquals("success", logOf(queued).get("mcp").get("outcome").asText());
-        assertEquals(13, pendingBodyBytes());
-        store.release(queued);
-        assertEquals(0, pendingBodyBytes());
-    }
-
-    @Test
-    public void testSecuredStreamedChatCompletionsRowKeepsOnlyTheMergedAnswer() {
-        GfLogStore store = store(percentOfHeap(10));
-        String assembled = "{\"choices\":[{\"message\":{\"tool_calls\":[{\"function\":{\"name\":\"search\"}}]}}]}";
-        AnalyticsLogContext queued = store.admit(row("m", "{\"messages\":[]}")
-                .requestUri("/openai/deployments/m/chat/completions")
-                .responseBody(Buffer.buffer("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"))
-                .assembledStreamingResponse(assembled)
-                .securedApiKey(true)
-                .build());
-
-        assertNull(queued.getRequestBody());
         assertNull(queued.getResponseBody());
-        assertEquals(assembled, queued.getAssembledStreamingResponse());
-        assertEquals(assembled.length(), pendingBodyBytes());
-        assertEquals("[\"search\"]", logOf(queued).get("tool_calls").toString());
+        assertEquals("success", logOf(queued).get("mcp").get("outcome").asText());
+        assertEquals(0, pendingBodyBytes());
     }
 
     @Test
@@ -878,16 +832,19 @@ public class GfLogStoreTest {
     }
 
     @Test
-    public void testSecuredRowWhileWriterBehindHasNoOutcome() {
+    public void testSecuredRowWhileWriterBehindKeepsItsTrace() {
         GfLogStore store = store(percentOfHeap(10));
         store.admit(row("a", "x".repeat(2000)).build());
 
         AnalyticsLogContext queued = store.admit(mcpRow("{\"result\":{}}").securedApiKey(true).build());
 
         JsonNode log = logOf(queued);
-        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", log.get("mcp").toString());
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"success\"}", log.get("mcp").toString());
         assertFalse(log.get("request").has("body"));
         assertFalse(log.get("response").has("body"));
+        // the secured row lost no body it would have written, so it is not counted
+        assertEquals(0, bodiesSkipped());
+        assertEquals(2000, pendingBodyBytes());
     }
 
     @Test
