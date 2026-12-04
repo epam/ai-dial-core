@@ -2,10 +2,11 @@ package com.epam.aidial.core.server.security;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.server.data.FileTarget;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
@@ -38,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -66,8 +68,8 @@ public class AccessService {
             AccessService::getOwnResourcesAccess,
             this::getAdminAccess,
             this::getGlobalReaderAccess,
-            AccessService::getAutoSharedAccess,
-            AccessService::getPerRequestPermissions,
+            (resources, context) -> getAutoSharedAccess(resources, context.getApiKeyData()),
+            (resources, context) -> getPerRequestPermissions(resources, context.getApiKeyData()),
             AccessService::getAppResourceAccess,
             this::getReviewAccess,
             this::getPublicAccess,
@@ -76,13 +78,17 @@ public class AccessService {
             this::getOwnResourcesAccessForChainedSchemaRichApplication);
 
     /**
-     * Reach of the request initiator at any call-chain depth: own bucket, shared, public. Rules that read
-     * the calling per-request key's grants are excluded, so a calling app cannot launder them.
+     * Reach of the request initiator at any call-chain depth: own bucket, admin rights as read, shared, review copies,
+     * public, roles in org units with writes. Rules that read the calling per-request key's grants are excluded, so a
+     * calling app cannot launder them; global-reader rights do not count.
      */
     private final List<PermissionRule> initiatorPermissionRules = List.of(
             AccessService::getInitiatorResourcesAccess,
+            this::getInitiatorAdminAccess,
             this::getSharedAccess,
-            this::getPublicAccess);
+            this::getInitiatorReviewAccess,
+            this::getPublicAccess,
+            this::getInitiatorUnitRoleAccess);
     // last, so a check the rules or anything else already satisfies never reads the unit tree
     private final List<PermissionRule> permissionRules = Stream.concat(permissionRulesBesidesUnitRoles.stream(),
             Stream.<PermissionRule>of(this::getUnitRoleAccess)).toList();
@@ -136,8 +142,16 @@ public class AccessService {
      * that shares everything below it, child units included.
      */
     public boolean hasReadAccessBesidesUnitRoles(ResourceDescriptor resource, ProxyContext context) {
+        return hasReadAccessBesidesUnitRoles(resource, context, Set.of(ResourceAccessType.READ));
+    }
+
+    /**
+     * @param needed as in {@link #lookupPermissions(Set, ProxyContext, Set, List, Set)}; null where roles are tried next,
+     *               so that a caller who reads through a role does not read the master.
+     */
+    private boolean hasReadAccessBesidesUnitRoles(ResourceDescriptor resource, ProxyContext context, Set<ResourceAccessType> needed) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = lookupPermissions(Set.of(resource), context,
-                Set.of(ResourceAccessType.READ), permissionRulesBesidesUnitRoles);
+                Set.of(ResourceAccessType.READ), permissionRulesBesidesUnitRoles, needed);
         return permissions.get(resource).contains(ResourceAccessType.READ);
     }
 
@@ -145,7 +159,8 @@ public class AccessService {
      * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return hasReadAccessBesidesUnitRoles(folder, context) || orgUnitGrants.readsWithoutRolesBelow(context, folder);
+        return hasReadAccessBesidesUnitRoles(folder, context, null) || orgUnitGrants.readsWithoutRolesBelow(context, folder)
+                || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }
 
     /**
@@ -181,11 +196,12 @@ public class AccessService {
         }
 
         Set<ResourceDescriptor> resources = Set.of(folder);
-        if (readable(getAutoSharedAccess(resources, context), folder) || readable(getPerRequestPermissions(resources, context), folder)) {
+        if (readable(getKeyAccess(resources, context.getApiKeyData()), folder)) {
             return true;
         }
         boolean folderReadable = orgUnitGrants.outsideUnits(resources).isEmpty() || !getPublicAccess(resources, context).isEmpty();
-        return folderReadable && orgUnitGrants.readsEveryUnitUnder(context, folder);
+        return (folderReadable && orgUnitGrants.readsEveryUnitUnder(context, folder))
+                || readable(getKeyAccessOnMaster(resources, context), folder);
     }
 
     private static boolean readable(Map<ResourceDescriptor, Set<ResourceAccessType>> access, ResourceDescriptor resource) {
@@ -197,7 +213,7 @@ public class AccessService {
      */
     public boolean hasWriteAccessBesidesUnitRoles(ResourceDescriptor resource, ProxyContext context) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = lookupPermissions(Set.of(resource), context,
-                Set.of(ResourceAccessType.WRITE), permissionRulesBesidesUnitRoles);
+                Set.of(ResourceAccessType.WRITE), permissionRulesBesidesUnitRoles, Set.of(ResourceAccessType.WRITE));
         return permissions.get(resource).contains(ResourceAccessType.WRITE);
     }
 
@@ -250,18 +266,45 @@ public class AccessService {
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> lookupPermissions(
             Set<ResourceDescriptor> resources, ProxyContext context) {
-        return lookupPermissions(resources, context, ResourceAccessType.ALL);
+        return lookupPermissions(resources, context, ResourceAccessType.ALL, permissionRules, Set.of());
+    }
+
+    /**
+     * All permissions on the resource, for a caller that refuses the request without {@code needed}.
+     */
+    public Set<ResourceAccessType> lookupPermissions(ResourceDescriptor resource, ProxyContext context, Set<ResourceAccessType> needed) {
+        return lookupPermissions(Set.of(resource), context, ResourceAccessType.ALL, permissionRules, needed).get(resource);
     }
 
     private Map<ResourceDescriptor, Set<ResourceAccessType>> lookupPermissions(
             Set<ResourceDescriptor> resources, ProxyContext context, Set<ResourceAccessType> toLookup) {
-        return lookupPermissions(resources, context, toLookup, permissionRules);
+        return lookupPermissions(resources, context, toLookup, permissionRules, toLookup);
     }
 
+    /**
+     * @param needed what the caller refuses the request without; empty when it only reports the permissions. A resource
+     *               left with none of the permissions, or without a needed one, is looked up once more in the master's
+     *               copy of the caller's per request key. Null when that copy must not count or is not worth a read.
+     */
     private Map<ResourceDescriptor, Set<ResourceAccessType>> lookupPermissions(Set<ResourceDescriptor> resources,
-            ProxyContext context, Set<ResourceAccessType> toLookup, List<PermissionRule> rules) {
+            ProxyContext context, Set<ResourceAccessType> toLookup, List<PermissionRule> rules, Set<ResourceAccessType> needed) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
+        // A path inside a skill or project is looked up as it is, and also holds what its resource holds
+        Map<ResourceDescriptor, ResourceDescriptor> owners = Map.of();
+        for (ResourceDescriptor resource : resources) {
+            if (!resource.getType().isComplex()) {
+                continue;
+            }
+            FileTarget target = ResourceDescriptorFactory.toFileTarget(resource);
+            if (target.isComplexFile()) {
+                if (owners.isEmpty()) {
+                    owners = new HashMap<>();
+                }
+                owners.put(resource, target.resource());
+            }
+        }
         Set<ResourceDescriptor> remainingResources = new HashSet<>(resources);
+        remainingResources.addAll(owners.values());
         for (PermissionRule permissionRule : rules) {
             Map<ResourceDescriptor, Set<ResourceAccessType>> rulePermissions =
                     permissionRule.apply(remainingResources, context);
@@ -279,6 +322,19 @@ public class AccessService {
                 break;
             }
         }
+        owners.forEach((path, owner) -> result.merge(path, result.getOrDefault(owner, Set.of()), Sets::union));
+        result.keySet().retainAll(resources);
+        if (needed != null) {
+            Set<ResourceDescriptor> refused = resources.stream()
+                    .filter(resource -> {
+                        Set<ResourceAccessType> permissions = result.getOrDefault(resource, Set.of());
+                        return permissions.isEmpty() || !permissions.containsAll(needed);
+                    })
+                    .collect(Collectors.toSet());
+            if (!refused.isEmpty()) {
+                getKeyAccessOnMaster(refused, context).forEach((resource, permissions) -> result.merge(resource, permissions, Sets::union));
+            }
+        }
         for (ResourceDescriptor resource : resources) {
             result.computeIfAbsent(resource, r -> Set.of());
         }
@@ -287,34 +343,75 @@ public class AccessService {
     }
 
     /**
+     * What the caller's per request key grants as the Redis master holds it. The request is authenticated with a copy of
+     * the key that may come from a replica, which may be behind an attachment shared a moment ago (the key's own grants
+     * are fixed when it is built), so what the rules did not grant is looked up in the master's copy before it is refused.
+     */
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> getKeyAccessOnMaster(Set<ResourceDescriptor> resources, ProxyContext context) {
+        ApiKeyData apiKeyData = context.loadMasterApiKeyData();
+        return apiKeyData == null ? Map.of() : getKeyAccess(resources, apiKeyData);
+    }
+
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> getKeyAccess(Set<ResourceDescriptor> resources, ApiKeyData apiKeyData) {
+        Map<ResourceDescriptor, Set<ResourceAccessType>> accessByResource = new HashMap<>(getAutoSharedAccess(resources, apiKeyData));
+        getPerRequestPermissions(resources, apiKeyData).forEach((resource, permissions) -> accessByResource.merge(resource, permissions, Sets::union));
+        return accessByResource;
+    }
+
+    /**
      * Permissions the request initiator holds on {@code resources} on their own standing. A folder that spans org units
-     * counts only when the initiator reads every one of them. Not {@link #mayPassOnFolder}: it also counts the calling
-     * key's grants and admin standing, which an initiator's reach must not.
+     * keeps only the rights the initiator's roles give in every one of them, as a grant on it reaches them all; admin
+     * rights add read. Not {@link #mayPassOnFolder}: it also counts the calling key's grants, which an initiator's reach
+     * must not.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> lookupInitiatorPermissions(
             Set<ResourceDescriptor> resources, ProxyContext context) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
-                lookupPermissions(resources, context, ResourceAccessType.ALL, initiatorPermissionRules);
-        permissions.replaceAll((resource, access) -> spansUnreadableUnit(resource, context) ? Set.of() : access);
+                lookupPermissions(resources, context, ResourceAccessType.ALL, initiatorPermissionRules, null);
+        permissions.replaceAll((resource, access) -> restrictToSpannedUnits(resource, access, context));
         return permissions;
     }
 
-    private boolean spansUnreadableUnit(ResourceDescriptor resource, ProxyContext context) {
-        return resource.isFolder() && orgUnitGrants.spansUnit(resource) && !orgUnitGrants.readsEveryUnitUnder(context, resource);
+    private Set<ResourceAccessType> restrictToSpannedUnits(ResourceDescriptor resource, Set<ResourceAccessType> access, ProxyContext context) {
+        if (access.isEmpty() || !resource.isFolder()) {
+            return access;
+        }
+        // every right for a folder that spans no unit
+        Set<ResourceAccessType> spanned = new HashSet<>(orgUnitGrants.accessInEveryUnitUnder(context, resource));
+        if (isInitiatorAdmin(context)) {
+            spanned.add(ResourceAccessType.READ);
+        }
+        return Set.copyOf(Sets.intersection(access, spanned));
     }
 
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getAdminAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
-        if (hasAdminAccess(context)) {
-            return resources.stream()
-                    .filter(resource -> resource.isPublic()
-                            || PublicationService.isReviewBucket(resource)
-                            || ApplicationService.isPublicApplicationSourceDirectory(resource))
-                    .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.ALL));
-        }
+        return hasAdminAccess(context) ? adminResourcesAccess(resources, ResourceAccessType.ALL) : Map.of();
+    }
 
-        return Map.of();
+    /**
+     * The initiator's admin rights as read only: writes would change what everyone uses without a review.
+     */
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorAdminAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return isInitiatorAdmin(context) ? adminResourcesAccess(resources, ResourceAccessType.READ_ONLY) : Map.of();
+    }
+
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> adminResourcesAccess(
+            Set<ResourceDescriptor> resources, Set<ResourceAccessType> access) {
+        return resources.stream()
+                .filter(resource -> resource.isPublic()
+                        || PublicationService.isReviewBucket(resource)
+                        || ApplicationService.isPublicApplicationSourceDirectory(resource))
+                .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> access));
+    }
+
+    /**
+     * At any hop; unlike {@link #hasAdminAccess}, an empty rule set makes no one an admin.
+     */
+    private boolean isInitiatorAdmin(ProxyContext context) {
+        return adminRulesConfigured && RuleMatcher.match(context, adminRules);
     }
 
     @VisibleForTesting
@@ -340,6 +437,14 @@ public class AccessService {
     }
 
     /**
+     * What the initiator's roles grant on the shared-space resources units own, writes included.
+     */
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorUnitRoleAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return orgUnitGrants.isEnabled() ? orgUnitGrants.initiatorAccess(context, resources) : Map.of();
+    }
+
+    /**
      * Read through the rules, which decide only what lies under no org unit.
      */
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getPublicAccess(
@@ -351,8 +456,7 @@ public class AccessService {
     }
 
     private static Map<ResourceDescriptor, Set<ResourceAccessType>> getAutoSharedAccess(
-            Set<ResourceDescriptor> resources, ProxyContext context) {
-        ApiKeyData apiKeyData = context.getApiKeyData();
+            Set<ResourceDescriptor> resources, ApiKeyData apiKeyData) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         for (ResourceDescriptor resource : resources) {
             String resourceUrl = resource.getUrl();
@@ -396,8 +500,8 @@ public class AccessService {
     }
 
     private static Map<ResourceDescriptor, Set<ResourceAccessType>> getPerRequestPermissions(Set<ResourceDescriptor> resources,
-                                                                                             ProxyContext context) {
-        Map<String, PerRequestSharedData> perRequestSharedResources = context.getApiKeyData().getPerRequestSharedResources();
+                                                                                             ApiKeyData apiKeyData) {
+        Map<String, PerRequestSharedData> perRequestSharedResources = apiKeyData.getPerRequestSharedResources();
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         for (ResourceDescriptor resource : resources) {
             Set<ResourceAccessType> permissions = findPermissions(perRequestSharedResources, resource.getUrl());
@@ -550,11 +654,23 @@ public class AccessService {
 
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getReviewAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
+        return reviewAccess(resources, context, hasAdminAccess(context), orgUnitApprovals::mayReadReviewCopy);
+    }
+
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> getInitiatorReviewAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        return reviewAccess(resources, context, isInitiatorAdmin(context), orgUnitApprovals::initiatorMayReadReviewCopy);
+    }
+
+    /**
+     * Own review copies, and those the unit roles review.
+     */
+    private static Map<ResourceDescriptor, Set<ResourceAccessType>> reviewAccess(Set<ResourceDescriptor> resources, ProxyContext context,
+            boolean admin, BiPredicate<ProxyContext, ResourceDescriptor> unitReviewer) {
         // admins already hold every review copy, so asking the unit approvers would only cost storage reads
-        boolean admin = hasAdminAccess(context);
         return resources.stream()
                 .filter(resource -> PublicationService.hasReviewAccess(context, resource)
-                        || (!admin && orgUnitApprovals.mayReadReviewCopy(context, resource)))
+                        || (!admin && unitReviewer.test(context, resource)))
                 .collect(Collectors.toUnmodifiableMap(
                         Function.identity(), resource -> ResourceAccessType.READ_ONLY));
     }
@@ -612,14 +728,14 @@ public class AccessService {
             for (MetadataBase item : items) {
                 resources.put(item, ResourceDescriptorFactory.fromPublicUrl(item.getUrl()));
             }
-            if (orgUnitGrants.outsideUnits(Set.of(descriptor)).isEmpty() && hasReadAccessBesidesUnitRoles(descriptor, context)) {
+            if (orgUnitGrants.outsideUnits(Set.of(descriptor)).isEmpty() && hasReadAccessBesidesUnitRoles(descriptor, context, null)) {
                 return;
             }
             Set<ResourceDescriptor> all = Set.copyOf(resources.values());
             Set<ResourceDescriptor> outside = orgUnitGrants.outsideUnits(all);
             Set<ResourceDescriptor> allowed = new HashSet<>();
             if (!outside.isEmpty()) {
-                if (outside.size() == all.size() && hasReadAccessBesidesUnitRoles(descriptor, context)) {
+                if (outside.size() == all.size() && hasReadAccessBesidesUnitRoles(descriptor, context, null)) {
                     ruleService.filterForbidden(context, descriptor, folder);
                     folder.getItems().forEach(item -> allowed.add(resources.get(item)));
                 } else {

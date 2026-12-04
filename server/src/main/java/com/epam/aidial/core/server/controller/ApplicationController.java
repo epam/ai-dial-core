@@ -104,7 +104,7 @@ public class ApplicationController {
     )
     public Future<?> getApplication(String applicationId) {
         taskExecutor.submit(() -> {
-            Deployment deployment = deploymentService.findDeployment(context, applicationId);
+            Deployment deployment = deploymentService.findViewedDeployment(context, applicationId);
             if (deployment instanceof Alias alias) {
                 Deployment view = alias.getEffectivePresentation() == AliasPresentation.APPLICATION ? deploymentService.toAliasView(context, alias) : null;
                 if (view == null) {
@@ -426,7 +426,7 @@ public class ApplicationController {
         }
 
         Map<String, Route> routes = application.getRoutes();
-        if (!hasWriteAccess(application) && routes != null) {
+        if (routes != null && !hasWriteAccess(application)) {
             routes = clearUpstreams(routes);
         }
         data.setRoutes(routes);

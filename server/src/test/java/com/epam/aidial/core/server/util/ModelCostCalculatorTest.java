@@ -733,4 +733,46 @@ public class ModelCostCalculatorTest {
                 .add(new BigDecimal("500").multiply(new BigDecimal("0.000005")));
         assertEquals(expected, cost);
     }
+
+    @Test
+    public void testCalculate_LengthCost_ModerationCountsMessagesAsChat() {
+        Model model = new Model();
+        model.setType(ModelType.MODERATION);
+        Pricing pricing = new Pricing();
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setUnit("char_without_whitespace");
+        model.setPricing(pricing);
+
+        String response = """
+                {
+                   "choices": [
+                     {
+                       "index": 0,
+                       "finish_reason": "stop",
+                       "message": {
+                         "role": "assistant",
+                         "content": "A file is a named collection."
+                       }
+                     }
+                   ],
+                   "object": "chat.completion"
+                 }
+                """;
+        String request = """
+                {
+                  "messages": [
+                    {
+                      "role": "user",
+                      "content": "How are you?"
+                    }
+                  ]
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, null, Buffer.buffer(request), Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        assertEquals(new BigDecimal("13.0"), cost);
+    }
 }

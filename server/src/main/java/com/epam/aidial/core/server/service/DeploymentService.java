@@ -3,17 +3,24 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceMode;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ListSharedResourcesRequest;
 import com.epam.aidial.core.server.data.SharedResourcesResponse;
+import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.BucketBuilder;
+import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.NodeType;
@@ -31,6 +38,7 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -74,7 +82,7 @@ public class DeploymentService {
     public Deployment findDeployment(ProxyContext context, String id) {
         Deployment deployment = context.getConfig().selectDeployment(id);
         if (deployment != null) {
-            if (!hasAccess(context, deployment) && !isLent(context, deployment)) {
+            if (!hasAccess(context, deployment) && !isGranted(context, deployment)) {
                 throwForbiddenDeploymentError(id);
             }
             return deployment;
@@ -111,7 +119,7 @@ public class DeploymentService {
         if (alias == null) {
             throw new ResourceNotFoundException("Unknown deployment: " + id);
         }
-        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !isLent(context, alias)) {
+        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !isGranted(context, alias)) {
             throwForbiddenDeploymentError(id);
         }
         return alias;
@@ -119,21 +127,168 @@ public class DeploymentService {
 
     /**
      * {@link #findDeployment} for a request that calls the deployment: an {@link Alias} becomes the pass that forwards
-     * the call to its target, see {@link AliasService#toPass}.
+     * the call to its target, see {@link AliasService#toPass}. For the target pass of an alias call, the alias the key
+     * names goes on the context ({@link ProxyContext#getCallingAlias}). May read storage, so it runs on the task executor.
      */
     public Deployment findCallableDeployment(ProxyContext context, String id) {
-        Deployment deployment = findDeployment(context, id);
-        return deployment instanceof Alias alias ? aliasService.toPass(context, alias) : deployment;
+        return findCallableDeployment(context, id, true);
     }
 
     /**
-     * Whether the request is the target pass of an alias call for {@code deployment}: its per-request key was made by
-     * the alias pass, which lends the right to call the target. The key is kept by Core and sent only to Core itself.
+     * @param holderLinks whether a delegated link of the key's holder may grant the deployment
+     *                    ({@link #grantByHolderLink}): not for an MCP request, which keeps checking the caller's rights
      */
-    public static boolean isLent(ProxyContext context, RoleBasedEntity deployment) {
+    public Deployment findCallableDeployment(ProxyContext context, String id, boolean holderLinks) {
+        if (holderLinks) {
+            grantByHolderLink(context, id);
+        }
+        Deployment deployment = findDeployment(context, id);
+        context.setEntryLimitRoles(null);
+        if (deployment instanceof Alias alias) {
+            return aliasService.toPass(context, alias);
+        }
+        context.setCallingAlias(findCallingAlias(context, deployment));
+        context.setEntryLimitRoles(findEntryLimitRoles(context, deployment));
+        return deployment;
+    }
+
+    /** {@link #findDeployment} for a view of the deployment, which a holder's link grants too. Not for a listing. */
+    public Deployment findViewedDeployment(ProxyContext context, String id) {
+        grantByHolderLink(context, id);
+        return findDeployment(context, id);
+    }
+
+    /**
+     * Grants the pass the deployment {@code id} when the request's per-request key was issued to a holder with a
+     * delegated link to it: an application or a router in proxy mode of the config. Not while the pass has a decision:
+     * a router's candidates are granted by the router's own links. Sets the field only, so a grant made before stays.
+     * Reads the config only.
+     */
+    public static void grantByHolderLink(ProxyContext context, String id) {
+        if (context.getDecision() != null) {
+            return;
+        }
+        String grant = holderLinkGrant(context, id);
+        if (grant != null) {
+            context.setLinkGrant(grant);
+        }
+    }
+
+    /**
+     * The url of {@code id} when the key's holder has a delegated link to it, read in the config as it is now; null
+     * otherwise. The key of a config route names the route, which a holder may share its name with: such a key gets
+     * nothing.
+     */
+    @Nullable
+    public static String holderLinkGrant(ProxyContext context, String id) {
+        String holder = context.getApiKeyData().getSourceDeployment();
+        if (holder == null || !isKeyIssuedTo(context, holder)) {
+            return null;
+        }
+        return DeploymentGrants.linkGrant(context.getConfig(), DeploymentGrants.holderLinks(context.getConfig(), holder), id);
+    }
+
+    /**
+     * The url of the alias {@code name} that created a stored response, when the key was issued to a pass of it, as the
+     * key of Core's poll is: Core sends that key to itself only. Null otherwise; nothing is read.
+     */
+    @Nullable
+    public static String aliasPassGrant(ProxyContext context, String name) {
+        Config config = context.getConfig();
+        boolean alias = config.getAliases().containsKey(name) || isStoredAliasId(name);
+        return alias && isKeyIssuedTo(context, name) ? DeploymentGrants.urlOf(config, name) : null;
+    }
+
+    /**
+     * Whether the request's per-request key was issued to the deployment {@code name}. A name a config route also has
+     * does not count: the key of a route names the route.
+     */
+    public static boolean isKeyIssuedTo(ProxyContext context, String name) {
         ApiKeyData apiKeyData = context.getApiKeyData();
-        String lentDeployment = apiKeyData.getLentDeployment();
-        return apiKeyData.getPerRequestKey() != null && lentDeployment != null && lentDeployment.equals(deployment.getName());
+        return apiKeyData.getPerRequestKey() != null && name.equals(apiKeyData.getSourceDeployment())
+                && !context.getConfig().getRoutes().containsKey(name);
+    }
+
+    /**
+     * The alias the request's per-request key names, when the key holds the right to call {@code deployment}: the
+     * alias pass wrote the name next to that grant, and the grant carries it on. Null otherwise, and when the alias is
+     * gone since.
+     */
+    @Nullable
+    private Alias findCallingAlias(ProxyContext context, Deployment deployment) {
+        String name = context.getApiKeyData().getAliasName();
+        return name == null || !isGrantedByKey(context, deployment) ? null : findAlias(context, name);
+    }
+
+    /**
+     * The caller's roles for the limits of {@code deployment} when it is granted and the roles found as before leave
+     * the caller none, as for a hidden model behind a delegated link: those in the {@code userRoles} of the deployment
+     * the client called first, an alias without {@code userRoles} counting as its target, or all of them when there are
+     * none to read. Null when the rule as before leaves the caller a role. May read a stored alias.
+     */
+    @Nullable
+    public List<String> findEntryLimitRoles(ProxyContext context, RoleBasedEntity deployment) {
+        List<String> callerRoles = context.getUserRoles();
+        if (callerRoles.isEmpty() || !RateLimiter.limitRoles(context, deployment).isEmpty() || !isGranted(context, deployment)) {
+            return null;
+        }
+        String entry = ApiKeyData.resolveRootDeployment(context);
+        Set<String> entryRoles = entry == null ? null : findUserRoles(context, entry);
+        return entryRoles == null ? callerRoles : callerRoles.stream().filter(entryRoles::contains).toList();
+    }
+
+    /**
+     * The {@code userRoles} of the deployment {@code name}, an alias without them counting as its target; null when it
+     * has none or is not found.
+     */
+    @Nullable
+    private Set<String> findUserRoles(ProxyContext context, String name) {
+        Alias alias = findAlias(context, name);
+        if (alias == null) {
+            Deployment deployment = context.getConfig().selectDeployment(name);
+            return deployment == null ? null : deployment.getUserRoles();
+        }
+        if (alias.getUserRoles() != null) {
+            return alias.getUserRoles();
+        }
+        Deployment target = aliasService.findTarget(context.getConfig(), alias);
+        return target == null ? null : target.getUserRoles();
+    }
+
+    /**
+     * The alias named {@code name}: of the config (platform aliases included), or stored at {@code aliases/public/<name>};
+     * null when there is none.
+     */
+    @Nullable
+    private Alias findAlias(ProxyContext context, String name) {
+        Alias alias = context.getConfig().getAliases().get(name);
+        if (alias != null || !name.startsWith(ALIAS.group() + ResourceDescriptor.PATH_SEPARATOR)) {
+            return alias;
+        }
+        try {
+            return aliasService.findStoredAlias(ResourceDescriptorFactory.fromAnyUrl(name, encryptionService));
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the request's per-request key holds the right to call {@code deployment}: {@code READ} on its url in
+     * {@code perRequestSharedResources} ({@link DeploymentGrants}), as the target pass of an alias call holds it. The
+     * key is kept by Core and sent only to Core itself.
+     */
+    public static boolean isGranted(ProxyContext context, RoleBasedEntity deployment) {
+        return DeploymentGrants.isGrantedByLink(context, deployment) || isGrantedByKey(context, deployment);
+    }
+
+    /**
+     * {@link #isGranted} by the key's entry alone, without a delegated link's grant of the pass: whether the alias the
+     * key names stands in front of {@code deployment}. A deployment a link grants has no alias in front.
+     */
+    public static boolean isGrantedByKey(ProxyContext context, RoleBasedEntity deployment) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        return apiKeyData.getPerRequestKey() != null
+                && DeploymentGrants.isGranted(apiKeyData, DeploymentGrants.urlOf(context.getConfig(), deployment.getName()));
     }
 
     /**
@@ -223,7 +378,9 @@ public class DeploymentService {
         if (alias == null || alias.getEffectivePresentation() != presentation) {
             return null;
         }
-        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias))) {
+        // before the view: it checks a resource target's read access unless a link grants the alias
+        grantByHolderLink(context, alias.getName());
+        if (Boolean.FALSE.equals(aliasService.hasConfigAccess(context, alias)) && !DeploymentGrants.isGrantedByLink(context, alias)) {
             throwForbiddenDeploymentError(id);
         }
         return aliasService.toView(context, alias);
@@ -500,19 +657,48 @@ public class DeploymentService {
         <T extends  Deployment> List<T> extract(List<Pair<ResourceItemMetadata, String>> items, ProxyContext context);
     }
 
-    public List<String> getInterceptors(ProxyContext context, Deployment deployment) {
+    /**
+     * The deployment's interceptors that run when Core calls them on {@code hop}: chat completions for a chat or
+     * embeddings request, the Responses API or Anthropic Messages for theirs.
+     */
+    public List<String> getInterceptors(ProxyContext context, Deployment deployment, InterfaceType hop) {
         if (deployment instanceof AliasPass) {
             // global and target interceptors run in the target pass, once
             return List.of();
         }
-        List<String> result = new ArrayList<>(context.getConfig().getGlobalInterceptors());
+        Config config = context.getConfig();
+        List<String> result = new ArrayList<>(config.getGlobalInterceptors());
         if (deployment instanceof Application application) {
             List<String> appTypeInterceptors = applicationSchemaService.getInterceptors(application);
             mergeInterceptors(appTypeInterceptors, result);
         }
         List<String> localInterceptors = deployment.getInterceptors();
         mergeInterceptors(localInterceptors, result);
+        result.removeIf(name -> {
+            if (isRunOn(config.getInterceptors().get(name), hop, config.getTranslators())) {
+                return false;
+            }
+            log.info("Skipping interceptor {} of deployment {}: it does not serve {}", name, deployment.getName(), hop.getValue());
+            return true;
+        });
         return result;
+    }
+
+    /**
+     * An interceptor runs on a hop only when it declares the hop's interface: a URL for it, or a translator reference,
+     * resolved or not, so a guard whose translator is gone fails the request at its pass rather than being bypassed. An
+     * Anthropic hop needs a pass-through entry with a URL, because Core calls no translator there.
+     */
+    private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
+        if (interceptor == null) {
+            // its pass answers that the interceptor is not found, as on every route
+            return true;
+        }
+        if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
+            return DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH
+                    && DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
+        }
+        return DeploymentEndpointUtil.isInterfaceDeclared(interceptor, hop);
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {

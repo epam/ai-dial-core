@@ -37,11 +37,11 @@ Core SHALL answer `405` with an empty body and no `Allow` header to a request wh
 - **THEN** Core answers `405` with an empty body and no `Allow` header
 
 ### Requirement: Request body size limit
-Core SHALL answer `413` with body `Request body is too large`, before the health, version and metadata checks and
-without credentials, to a request whose `Content-Length` exceeds `storage.maxUploadedFileSize` (default 536870912)
-when its `Content-Type` starts with `multipart/form-data`, or exceeds `resources.maxSize` (default 67108864)
-otherwise, except a `POST /v1/admin/system-import` body. A request without a parsable `Content-Length` SHALL be checked
-as 1024 bytes long.
+Core SHALL answer `413`, before the health, version and metadata checks and without credentials, to a request whose
+`Content-Length` exceeds `storage.maxUploadedFileSize` (default 536870912) when its `Content-Type` starts with
+`multipart/form-data`, or exceeds `resources.maxSize` (default 67108864) otherwise, except a
+`POST /v1/admin/system-import` body. A request without a parsable `Content-Length` SHALL be checked as 1024 bytes
+long.
 
 #### Scenario: Oversized JSON body
 - **WHEN** `resources.maxSize` is `1024` and a client sends `PUT /v1/conversations/<bucket>/c` with
@@ -62,13 +62,17 @@ has an incomplete or invalid percent-escape.
 - **THEN** Core answers `500` with an empty body, not `401`
 
 ### Requirement: Health check
-Core SHALL answer `GET /health` without credentials: `200` with an empty body when the Redis ping call returns,
-whether or not every node answered, and `500` with an empty body when the call throws. The path is compared after
-percent-decoding.
+Core SHALL answer `GET /health` without credentials: `200` with an empty body when every Redis node Core knows answers
+the ping within one second, and `500` with an empty body when a node does not answer in that time or the call throws.
+The path is compared after percent-decoding.
 
 #### Scenario: Healthy
 - **WHEN** a client sends `GET /health` with no `API-KEY` or `Authorization` header and Redis is up
 - **THEN** Core answers `200` with an empty body
+
+#### Scenario: Redis does not answer
+- **WHEN** Redis has stopped and a client sends `GET /health` with no `API-KEY` or `Authorization` header
+- **THEN** Core answers `500` with an empty body
 
 ### Requirement: Version
 Core SHALL answer `GET /version` without credentials with `200` and the Core version string as the body. The path is
@@ -505,3 +509,26 @@ the single router lookup (see router-deployment). Both are tried before the reso
 #### Scenario: Single router
 - **WHEN** an authenticated client sends `GET /v1/routers/my%20router`
 - **THEN** the router lookup receives id `my router`
+
+### Requirement: Size rejection body
+The body of the `413` of "Request body size limit" SHALL be the plain text `Request body is too large`, except on the
+Anthropic API routes (a path that starts with `/anthropic/`, repeated leading slashes counting as one), where it SHALL
+be the plain text `prompt is too long: request body <length> bytes > <limit> maximum`, with the `Content-Length` that
+Core checked and the limit it exceeded.
+
+#### Scenario: Oversized Messages request
+- **WHEN** `resources.maxSize` is `1024` and a client sends `POST /anthropic/v1/messages` with `Content-Length: 2048`
+  and `Content-Type: application/json`
+- **THEN** Core answers `413` with body `prompt is too long: request body 2048 bytes > 1024 maximum`
+
+#### Scenario: Oversized request on another route
+- **WHEN** `resources.maxSize` is `1024` and a client sends `POST /openai/v1/responses` with `Content-Length: 2048`
+- **THEN** Core answers `413` with body `Request body is too large`
+
+### Requirement: Size rejection is logged
+Core SHALL log one WARN line for each `413` of "Request body size limit", with the method, the path, the
+`Content-Length` that Core checked, the limit it exceeded and, when the request has one, its trace id.
+
+#### Scenario: Rejection leaves a log line
+- **WHEN** `resources.maxSize` is `1024` and a client sends `POST /openai/v1/responses` with `Content-Length: 2048`
+- **THEN** Core logs one WARN line that holds `POST`, `/openai/v1/responses`, `2048` and `1024`

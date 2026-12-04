@@ -19,6 +19,8 @@ import com.epam.aidial.core.server.data.ListData;
 import com.epam.aidial.core.server.data.ModelData;
 import com.epam.aidial.core.server.data.PricingData;
 import com.epam.aidial.core.server.data.TokenLimitsData;
+import com.epam.aidial.core.server.service.DeploymentGrants;
+import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import io.vertx.core.Future;
 import lombok.RequiredArgsConstructor;
@@ -58,7 +60,8 @@ public class ModelController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles())) {
+        DeploymentService.grantByHolderLink(context, model.getName());
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentGrants.isGrantedByLink(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 
@@ -126,8 +129,10 @@ public class ModelController {
             data.getCapabilities().setEmbeddings(true);
         } else if (model.getType() == ModelType.COMPLETION) {
             data.getCapabilities().setCompletion(true);
-        } else if (model.getType() == ModelType.CHAT) {
+        } else if (ModelType.isServedAsChat(model.getType())) {
             data.getCapabilities().setChatCompletion(true);
+            data.getCapabilities().setModeration(model.getType() == ModelType.MODERATION);
+            data.getCapabilities().setTranscription(model.getType() == ModelType.TRANSCRIPTION);
         }
 
         data.setTokenizerModel(model.getTokenizerModel());

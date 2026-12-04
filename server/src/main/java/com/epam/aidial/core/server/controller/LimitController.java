@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
@@ -12,6 +13,7 @@ import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.data.UserLimitStats;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.DeploymentService;
@@ -46,6 +48,16 @@ public class LimitController {
         this.applicationService = proxy.getApplicationService();
     }
 
+    /**
+     * The deployment whose limits or usage are asked for, a delegated link of the key's holder included, with the roles
+     * of a granted deployment that admits none of the caller's: those the deployment the client called first admits.
+     */
+    private RoleBasedEntity findViewedDeployment(String deploymentId) {
+        Deployment deployment = deploymentService.findViewedDeployment(context, deploymentId);
+        context.setEntryLimitRoles(deploymentService.findEntryLimitRoles(context, deployment));
+        return deployment;
+    }
+
     @ApiOperation(
             method = "GET",
             path = "/v1/deployments/{deployment_name}/limits",
@@ -63,7 +75,7 @@ public class LimitController {
             }
     )
     public Future<?> getDeploymentLimits(String deploymentId) {
-        proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findDeployment(context, deploymentId))
+        proxy.getTaskExecutor().submit(() -> findViewedDeployment(deploymentId))
                 .compose(dep -> proxy.getRateLimiter().getLimitStats(dep, context))
                 .onSuccess(limitStats -> {
                     if (limitStats == null) {
@@ -93,7 +105,7 @@ public class LimitController {
             }
     )
     public Future<?> getDeploymentUsage(String deploymentId) {
-        proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findDeployment(context, deploymentId))
+        proxy.getTaskExecutor().submit(() -> findViewedDeployment(deploymentId))
                 .compose(dep -> proxy.getRateLimiter().getDeploymentUsage(dep, context))
                 .onSuccess(limitStats -> {
                     if (limitStats == null) {
@@ -146,6 +158,28 @@ public class LimitController {
     )
     public Future<?> getUserUsage() {
         return respondWithUserStats(true, getDeploymentTypes());
+    }
+
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/user/budgets",
+            operationId = "getUserBudgets",
+            tags = {"Limits"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = UserBudgets.class)),
+                    @ApiResponse(code = 401),
+                    @ApiResponse(code = 500)
+            }
+    )
+    public Future<?> getUserBudgets() {
+        proxy.getRateLimiter().listUserBudgets(context)
+                .onSuccess(budgets -> context.respond(HttpStatus.OK, budgets))
+                .onFailure(error -> {
+                    context.respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to list budgets");
+                    log.error("LimitController. Failed to list budgets", error);
+                });
+
+        return Future.succeededFuture();
     }
 
     private Set<String> getDeploymentTypes() {

@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -12,6 +13,7 @@ import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.impl.headers.HeadersMultiMap;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -56,6 +58,8 @@ public class ChatCompletionsControllerTest {
     void setUp() {
         lenient().when(context.getConfig()).thenReturn(new Config());
         lenient().when(proxy.getBlockingCallTracer()).thenReturn(BlockingCallTracer.NOOP);
+        // the budget headers are read before the deployment resolves
+        lenient().when(request.headers()).thenReturn(new HeadersMultiMap());
         controller = new ChatCompletionsController(proxy, context);
     }
 
@@ -122,7 +126,7 @@ public class ChatCompletionsControllerTest {
         when(taskExecutor.submit(any(Callable.class)))
                 .thenAnswer(invocation -> Future.succeededFuture(((Callable<?>) invocation.getArgument(0)).call()));
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-model")).thenReturn(model);
-        when(proxy.getDeploymentService().getInterceptors(context, model)).thenReturn(List.of("interceptor1"));
+        when(proxy.getDeploymentService().getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS)).thenReturn(List.of("interceptor1"));
         when(context.hasNextInterceptor()).thenReturn(true);
         when(context.getDeployment()).thenReturn(model);
         when(context.getInterceptors()).thenReturn(List.of("interceptor1"));

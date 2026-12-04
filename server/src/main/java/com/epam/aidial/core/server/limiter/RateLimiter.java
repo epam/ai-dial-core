@@ -1,22 +1,28 @@
 package com.epam.aidial.core.server.limiter;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.SpendingLimitMode;
+import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.CostItemLimitStats;
 import com.epam.aidial.core.server.data.ItemLimitStats;
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.UserBudgets;
 import com.epam.aidial.core.server.data.UserLimitStats;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
 import com.epam.aidial.core.server.limiter.budget.BudgetEnforcer;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
+import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.util.BucketBuilder;
@@ -30,6 +36,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
@@ -76,7 +83,8 @@ public class RateLimiter {
         this.resourceService = resourceService;
         this.configStore = configStore;
         this.blockingCallTracer = blockingCallTracer;
-        this.budgetEnforcer = new BudgetEnforcer(new BudgetCounterStore(taskExecutor, resourceService));
+        this.budgetEnforcer = new BudgetEnforcer(new BudgetCounterStore(taskExecutor, resourceService), new DefaultBudgetService(resourceService),
+                taskExecutor);
     }
 
     public Future<Void> increase(
@@ -149,7 +157,16 @@ public class RateLimiter {
     }
 
     public Future<RateLimitResult> limit(ProxyContext context, RoleBasedEntity roleBasedEntity) {
-        return checkLimits(context, roleBasedEntity, false);
+        return checkLimits(context, roleBasedEntity, false, false);
+    }
+
+    /**
+     * Checks the caller's token and request limits like {@link #limit(ProxyContext, RoleBasedEntity)}, but never the
+     * account-wide cost limit. For a call that spends nothing itself, such as a toolset call over MCP: whatever it
+     * spends is charged, and checked, by the request for a model that it makes.
+     */
+    public Future<RateLimitResult> limitWithoutCost(ProxyContext context, RoleBasedEntity roleBasedEntity) {
+        return checkLimits(context, roleBasedEntity, false, true);
     }
 
     /**
@@ -161,10 +178,11 @@ public class RateLimiter {
      * with the unwrapped failure otherwise.
      */
     public Future<RateLimitResult> limitWithSpendCaps(ProxyContext context, RoleBasedEntity roleBasedEntity) {
-        return checkLimits(context, roleBasedEntity, true);
+        return checkLimits(context, roleBasedEntity, true, false);
     }
 
-    private Future<RateLimitResult> checkLimits(ProxyContext context, RoleBasedEntity roleBasedEntity, boolean withSpendCaps) {
+    private Future<RateLimitResult> checkLimits(ProxyContext context, RoleBasedEntity roleBasedEntity, boolean withSpendCaps,
+                                                    boolean skipCostLimit) {
         try {
             // skip checking limits if redis is not available
             if (resourceService == null) {
@@ -192,7 +210,7 @@ public class RateLimiter {
             if (withSpendCaps && isEnforced) {
                 return checkBudgetsWithSpendCaps(context, (Model) roleBasedEntity, limit);
             }
-            boolean isRoleCostLimitSkipped = BudgetEnforcer.isRoleCostLimitSkipped(context);
+            boolean isRoleCostLimitSkipped = skipCostLimit || BudgetEnforcer.isRoleCostLimitSkipped(context);
             // in shadow the budget is checked and its payer charged on every route, while the legacy cost limit,
             // and the spend caps read from it, still decide
             boolean isBudgetCheck = isBudgetApplicable && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF;
@@ -381,6 +399,18 @@ public class RateLimiter {
         }
     }
 
+    /**
+     * The budgets the caller can indicate with {@code X-DIAL-BUDGET}, for {@code GET /v1/user/budgets}.
+     */
+    public Future<UserBudgets> listUserBudgets(ProxyContext context) {
+        try {
+            return taskExecutor.submit(() -> budgetEnforcer.listHeldBudgets(context, System.currentTimeMillis(),
+                    context.getConfig().getRateLimitSchedule()));
+        } catch (Throwable e) {
+            return Future.failedFuture(e);
+        }
+    }
+
     private UserLimitStats collectUserStats(
             ProxyContext context, List<? extends RoleBasedEntity> deployments, boolean dropEmpty) {
         String bucketLocation = BucketBuilder.buildInitiatorBucket(context);
@@ -430,6 +460,35 @@ public class RateLimiter {
         }
 
         return userLimitStats;
+    }
+
+    /**
+     * Copies the current day and month spend of the key's role cost records, one per model, into the key's slice of its
+     * bound budget, raising each row to at least that much. The records are the key's project's, which every key of the
+     * project shares. Blocking.
+     *
+     * @param boundInstance the instance the key's binding derives
+     */
+    public void copyKeyCostsToBudget(Key key, BudgetInstance boundInstance, Config config) {
+        String bucketLocation = BucketBuilder.API_KEY_BUCKET_PATTERN.formatted(key.getProject());
+        RateLimitSchedule schedule = config.getRateLimitSchedule();
+        long timestamp = System.currentTimeMillis();
+        Map<String, String> modelByRecordPath = new HashMap<>();
+        for (String model : config.getModels().keySet()) {
+            modelByRecordPath.put(getLimitAbsolutePath(bucketLocation, getPathToDeploymentCosts(model)), model);
+        }
+        for (Pair<ResourceItemMetadata, String> record : loadLimitRecords(bucketLocation, modelByRecordPath.keySet())) {
+            CostRateLimit costs = ProxyUtil.convertToObject(record.getValue(), CostRateLimit.class);
+            if (costs == null) {
+                continue;
+            }
+            BigDecimal day = costs.getDay().reconcile(timestamp, CalendarPeriod.DAY, schedule);
+            BigDecimal month = costs.getMonth().reconcile(timestamp, CalendarPeriod.MONTH, schedule);
+            if (day.signum() > 0 || month.signum() > 0) {
+                String model = modelByRecordPath.get(record.getKey().getDescriptor().getAbsoluteFilePath());
+                budgetEnforcer.raiseKeyRowBlocking(boundInstance, key.getId(), model, day, month, timestamp, schedule);
+            }
+        }
     }
 
     /**
@@ -515,7 +574,7 @@ public class RateLimiter {
     private void collectTokenLimitStats(
             ProxyContext context, LimitStats limitStats, long timestamp, String name, RateLimitSchedule schedule) {
         ResourceDescriptor resourceDescription = getResourceDescription(context, getPathToTokens(name));
-        collectTokenLimitStats(resourceService.getResource(resourceDescription), limitStats, timestamp, schedule);
+        collectTokenLimitStats(getCounter(resourceDescription), limitStats, timestamp, schedule);
     }
 
     private static void collectTokenLimitStats(String json, LimitStats limitStats, long timestamp, RateLimitSchedule schedule) {
@@ -529,7 +588,7 @@ public class RateLimiter {
     private void collectRequestLimitStats(
             ProxyContext context, LimitStats limitStats, long timestamp, String name, RateLimitSchedule schedule) {
         ResourceDescriptor resourceDescription = getResourceDescription(context, getPathToRequests(name));
-        collectRequestLimitStats(resourceService.getResource(resourceDescription), limitStats, timestamp, schedule);
+        collectRequestLimitStats(getCounter(resourceDescription), limitStats, timestamp, schedule);
     }
 
     private static void collectRequestLimitStats(String json, LimitStats limitStats, long timestamp, RateLimitSchedule schedule) {
@@ -542,7 +601,7 @@ public class RateLimiter {
 
     private void collectCostLimitStats(ProxyContext context, LimitStats limitStats, long timestamp, RateLimitSchedule schedule) {
         ResourceDescriptor resourceDescription = getResourceDescription(context, getPathToCosts());
-        collectCostLimitStats(resourceService.getResource(resourceDescription), limitStats, timestamp, schedule);
+        collectCostLimitStats(getCounter(resourceDescription), limitStats, timestamp, schedule);
     }
 
     private static void collectCostLimitStats(String json, LimitStats limitStats, long timestamp, RateLimitSchedule schedule) {
@@ -657,7 +716,7 @@ public class RateLimiter {
         }
 
         // Check request limits
-        RateLimitResult requestResult = checkRequestLimit(context, limit, timestamp, schedule, roleBasedEntity);
+        RateLimitResult requestResult = checkRequestLimit(context, limit, schedule, roleBasedEntity);
         if (requestResult.status() != HttpStatus.OK) {
             return requestResult;
         }
@@ -699,7 +758,7 @@ public class RateLimiter {
             return tokenResult.withSpendCaps(spendCaps);
         }
 
-        RateLimitResult requestResult = checkRequestLimit(context, limit, timestamp, schedule, roleBasedEntity);
+        RateLimitResult requestResult = checkRequestLimit(context, limit, schedule, roleBasedEntity);
         if (requestResult.status() != HttpStatus.OK) {
             return requestResult.withSpendCaps(spendCaps);
         }
@@ -715,7 +774,7 @@ public class RateLimiter {
     @Nullable
     private CostRateLimit loadCostRateLimit(ProxyContext context) {
         ResourceDescriptor resourceDescription = getResourceDescription(context, getPathToCosts());
-        return ProxyUtil.convertToObject(resourceService.getResource(resourceDescription), CostRateLimit.class);
+        return ProxyUtil.convertToObject(getCounter(resourceDescription), CostRateLimit.class);
     }
 
     private static SpendCaps buildSpendCaps(@Nullable CostRateLimit rateLimit, CostLimit costLimit, long timestamp, RateLimitSchedule schedule) {
@@ -731,11 +790,16 @@ public class RateLimiter {
         return new SpendCap(period, used, total, CalendarWindowCalculator.nextPeriodStart(period, timestamp, schedule));
     }
 
+    // no lock: the counters are written without it, and a cache fill never overwrites a newer write
+    private String getCounter(ResourceDescriptor descriptor) {
+        return resourceService.getResource(descriptor, EtagHeader.ANY, false);
+    }
+
     private RateLimitResult checkTokenLimit(
             ProxyContext context, Limit limit, long timestamp, RateLimitSchedule schedule, RoleBasedEntity roleBasedEntity) {
         String tokensPath = getPathToTokens(roleBasedEntity.getName());
         ResourceDescriptor resourceDescription = getResourceDescription(context, tokensPath);
-        String prevValue = resourceService.getResource(resourceDescription);
+        String prevValue = getCounter(resourceDescription);
         TokenRateLimit rateLimit = ProxyUtil.convertToObject(prevValue, TokenRateLimit.class);
         if (rateLimit == null) {
             return RateLimitResult.SUCCESS;
@@ -743,27 +807,28 @@ public class RateLimiter {
         return rateLimit.update(timestamp, schedule, limit);
     }
 
-    private RateLimitResult checkRequestLimit(
-            ProxyContext context, Limit limit, long timestamp, RateLimitSchedule schedule, RoleBasedEntity roleBasedEntity) {
+    private RateLimitResult checkRequestLimit(ProxyContext context, Limit limit, RateLimitSchedule schedule, RoleBasedEntity roleBasedEntity) {
         String tokensPath = getPathToRequests(roleBasedEntity.getName());
         ResourceDescriptor resourceDescription = getResourceDescription(context, tokensPath);
         // pass array to hold rate limit result returned by the function to compute the resource
         RateLimitResult[] result = new RateLimitResult[1];
-        resourceService.computeResource(resourceDescription, json -> updateRequestLimit(json, timestamp, schedule, limit, result));
+        resourceService.computeResourceWithoutLock(resourceDescription, json -> updateRequestLimit(json, schedule, limit, result));
         return result[0];
     }
 
-    private String updateRequestLimit(String json, long timestamp, RateLimitSchedule schedule, Limit limit, RateLimitResult[] result) {
+    private String updateRequestLimit(String json, RateLimitSchedule schedule, Limit limit, RateLimitResult[] result) {
         RequestRateLimit rateLimit = ProxyUtil.convertToObject(json, RequestRateLimit.class);
         if (rateLimit == null) {
             rateLimit = new RequestRateLimit();
         }
-        result[0] = rateLimit.check(timestamp, schedule, limit, 1);
+        // the time of this attempt: the function runs after a wait for the pod's turn and again after each lost round,
+        // and an older time could reset a window that another request already rolled
+        result[0] = rateLimit.check(System.currentTimeMillis(), schedule, limit, 1);
         return ProxyUtil.convertToString(rateLimit);
     }
 
     private Void updateTokenLimit(ResourceDescriptor resourceDescription, long totalUsedTokens, RateLimitSchedule schedule) {
-        resourceService.computeResource(resourceDescription, json -> updateTokenLimit(json, totalUsedTokens, schedule));
+        resourceService.computeResourceWithoutLock(resourceDescription, json -> updateTokenLimit(json, totalUsedTokens, schedule));
         return null;
     }
 
@@ -786,13 +851,32 @@ public class RateLimiter {
                 getResourceDescription(bucket, getPathToDeploymentCosts(roleBasedEntity.getName()));
         // the enforcing document is written first, since the deployment-scoped one only reports
         return taskExecutor.submit(() -> {
-            updateCostLimit(userCostDescriptor, cost, schedule);
-            return updateCostLimit(deploymentCostDescriptor, cost, schedule);
+            // Exception, not RuntimeException: a failed blob read surfaces as a checked IOException
+            Exception failure = null;
+            try {
+                updateCostLimit(userCostDescriptor, cost, schedule);
+            } catch (Exception e) {
+                failure = e;
+            }
+            try {
+                // also when the busier caller-wide update gave up, so that failure does not drop this one too
+                updateCostLimit(deploymentCostDescriptor, cost, schedule);
+            } catch (Exception e) {
+                if (failure == null) {
+                    throw e;
+                }
+                // the failure of the enforcing document is the one to report
+                failure.addSuppressed(e);
+            }
+            if (failure != null) {
+                throw failure;
+            }
+            return null;
         });
     }
 
     private Void updateCostLimit(ResourceDescriptor resourceDescription, BigDecimal cost, RateLimitSchedule schedule) {
-        resourceService.computeResource(resourceDescription, json -> updateCostLimit(json, cost, schedule));
+        resourceService.computeResourceWithoutLock(resourceDescription, json -> updateCostLimit(json, cost, schedule));
         return null;
     }
 
@@ -806,16 +890,30 @@ public class RateLimiter {
         return ProxyUtil.convertToString(rateLimit);
     }
 
+    /**
+     * The caller's roles whose limits a call of {@code roleBasedEntity} counts by its own rule: those the alias in front
+     * of it admits, or else those in its own {@code userRoles}, or all of them when it has none.
+     */
+    public static List<String> limitRoles(ProxyContext context, RoleBasedEntity roleBasedEntity) {
+        // the target pass of an alias call: the caller reaches the target through the alias, so the limits are those of
+        // the roles the alias admits; an alias without userRoles takes the target's, as a direct call does
+        Alias alias = context.getCallingAlias();
+        Set<String> requiredRoles = alias != null && alias.getUserRoles() != null && DeploymentService.isGrantedByKey(context, roleBasedEntity)
+                ? alias.getUserRoles() : roleBasedEntity.getUserRoles();
+        if (requiredRoles == null) {
+            // find limits for all user roles
+            return context.getUserRoles();
+        }
+        // find limits for user roles which match to required roles
+        return context.getUserRoles().stream().filter(requiredRoles::contains).toList();
+    }
+
     private Limit getLimitByUser(ProxyContext context, RoleBasedEntity roleBasedEntity) {
         String name = roleBasedEntity.getName();
-        List<String> userRoles;
-        // the target pass of an alias call: the caller reaches the target through the alias, not through its roles
-        if (roleBasedEntity.getUserRoles() == null || DeploymentService.isLent(context, roleBasedEntity)) {
-            // find limits for all user roles
-            userRoles = context.getUserRoles();
-        } else {
-            // find limits for user roles which match to required roles
-            userRoles = context.getUserRoles().stream().filter(role -> roleBasedEntity.getUserRoles().contains(role)).toList();
+        List<String> userRoles = limitRoles(context, roleBasedEntity);
+        if (userRoles.isEmpty() && context.getEntryLimitRoles() != null) {
+            // a granted deployment that admits none of the caller's roles: the roles the caller entered the request with
+            userRoles = context.getEntryLimitRoles();
         }
         Map<String, Role> roles = context.getConfig().getRoles();
         Limit defaultUserLimit = getLimit(roles, DEFAULT_USER_ROLE, name, DEFAULT_LIMIT);

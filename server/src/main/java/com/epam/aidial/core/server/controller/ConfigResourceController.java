@@ -15,6 +15,10 @@ import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.CostObjectIndex;
+import com.epam.aidial.core.config.policy.Policy;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsService;
 import com.epam.aidial.core.credentials.util.UnreadableSecretMessage;
 import com.epam.aidial.core.openapi.annotations.ApiExtension;
@@ -50,6 +54,7 @@ import com.epam.aidial.core.server.service.ResourceAuthStatusEnricher;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.config.ConfigEntityCodec;
+import com.epam.aidial.core.server.service.policy.PolicyService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.util.UpstreamExtraDataMerger;
@@ -82,6 +87,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
 
@@ -99,6 +105,7 @@ import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_
 public class ConfigResourceController implements Controller {
 
     private static final String SETTINGS_SINGLETON_NAME = "global";
+    private static final String COPY_COUNTERS_PARAM = "copyCounters";
     private static final String ALLOW_HEADER = "GET, PUT, DELETE";
 
     private final ProxyContext context;
@@ -606,6 +613,83 @@ public class ConfigResourceController implements Controller {
                     },
                     extensions = { 
                             @ApiExtension(name = "x-preview", value = "true") 
+                    }),
+            // Packages
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/packages/{bucket}/{path}",
+                    operationId = "getPackage",
+                    tags = {"Packages"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Package name"),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(allOf = {PolicyPackage.class, EntityMetadata.class}),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the package", required = true)
+                                    }),
+                            @ApiResponse(code = 304),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 405),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    },
+                    extensions = {
+                            @ApiExtension(name = "x-preview", value = "true")
+                    }),
+            @ApiOperation(
+                    method = "PUT",
+                    path = "/v1/packages/{bucket}/{path}",
+                    operationId = "savePackage",
+                    requestBody = @ApiSchema(implementation = PolicyPackage.class),
+                    tags = {"Packages"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Package name"),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ConfigWriteResponse.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the saved package", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 405),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    },
+                    extensions = {
+                            @ApiExtension(name = "x-preview", value = "true")
+                    }),
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/packages/{bucket}/{path}",
+                    operationId = "deletePackage",
+                    tags = {"Packages"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Package name"),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 204, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 405),
+                            @ApiResponse(code = 409, description = "A policy names the package"),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    },
+                    extensions = {
+                            @ApiExtension(name = "x-preview", value = "true")
                     }),
             // Keys
             @ApiOperation(
@@ -1319,6 +1403,8 @@ public class ConfigResourceController implements Controller {
                     (key, plugin) -> projectItem(plugin, key));
             case ROLE -> handleSingleGetFromBlob(ResourceTypes.ROLE,
                     (key, role) -> projectItem(role, key));
+            case PACKAGE -> handleSingleGetFromBlob(ResourceTypes.PACKAGE,
+                    (key, policyPackage) -> projectItem(policyPackage, key));
             case PROJECT_KEY -> handleSingleGet(
                     config.getKeys(), ResourceTypes.PROJECT_KEY,
                     (key, value) -> projectItem(value, key));
@@ -1561,6 +1647,8 @@ public class ConfigResourceController implements Controller {
                     ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, path);
             case ROLE -> ResourceDescriptorFactory.fromDecoded(ResourceTypes.ROLE,
                     ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, path);
+            case PACKAGE -> ResourceDescriptorFactory.fromDecoded(ResourceTypes.PACKAGE,
+                    ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, path);
             case PROJECT_KEY -> ResourceDescriptorFactory.fromDecoded(ResourceTypes.PROJECT_KEY,
                     ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION, path);
             case ROUTE -> ResourceDescriptorFactory.fromDecoded(ResourceTypes.ROUTE,
@@ -1605,6 +1693,7 @@ public class ConfigResourceController implements Controller {
         body.set("retriableErrorCodes", ProxyUtil.MAPPER.valueToTree(config.getRetriableErrorCodes()));
         body.set("rateLimitSchedule", ProxyUtil.MAPPER.valueToTree(config.getRateLimitSchedule()));
         body.set("spendingLimits", ProxyUtil.MAPPER.valueToTree(config.getSpendingLimits()));
+        body.set("analytics", ProxyUtil.MAPPER.valueToTree(config.getAnalytics()));
         body.put("name", SETTINGS_SINGLETON_NAME);
         body.put("status", "valid");
         context.respond(HttpStatus.OK, body);
@@ -1641,6 +1730,10 @@ public class ConfigResourceController implements Controller {
                 // layer doesn't re-validate against a stale snapshot.
                 ResourceItemMetadata existing = resourceService.getResourceMetadata(descriptor);
                 etag.validate(existing == null ? null : existing.getEtag());
+                String enforceBlocker = mergedConfigStore.findEnforceBlocker(settings);
+                if (enforceBlocker != null) {
+                    throw new HttpException(HttpStatus.CONFLICT, enforceBlocker);
+                }
                 ResourceItemMetadata meta = resourceService.putResource(
                         descriptor, blobBody, EtagHeader.ANY, author, false);
                 mergedConfigStore.applySettingsWrite(settings);
@@ -1703,7 +1796,7 @@ public class ConfigResourceController implements Controller {
             Application application = type == ResourceTypes.APPLICATION
                     ? ConfigEntityCodec.treeToEntity(requestNode, Application.class) : null;
             if (application != null) {
-                ResourceDependencyValidator.validateShape(application);
+                ResourceDependencyValidator.validateShape(application, true);
             }
             return taskExecutor.submit(() -> lockService.underBucketLocks(MergedConfigStore.ADMIN_BUCKET_LOCATIONS, () -> {
                 rejectDuplicateDeploymentId(type, path);
@@ -1718,7 +1811,7 @@ public class ConfigResourceController implements Controller {
                     }
                     case TOOL_SET  -> {
                         ToolSet toolSet = ConfigEntityCodec.treeToEntity(requestNode, ToolSet.class);
-                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true);
+                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
                         yield toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
                     }
                     default -> throw new IllegalArgumentException("Unexpected resource type: " + type);
@@ -2016,6 +2109,8 @@ public class ConfigResourceController implements Controller {
                         checkPlugin(plugin);
                     } else if (entity instanceof Route route) {
                         checkRoute(route);
+                    } else if (entity instanceof PolicyPackage policyPackage) {
+                        checkPackage(path, policyPackage);
                     }
                     ResourceTypes writeType = resourceType();
                     if (writeType == ResourceTypes.MODEL || writeType == ResourceTypes.INTERCEPTOR || writeType == ResourceTypes.ROUTER) {
@@ -2024,6 +2119,9 @@ public class ConfigResourceController implements Controller {
                     if (spec.isKey()) {
                         keyEntity = (Key) entity;
                         validateKeyForApiWrite(keyEntity);
+                        rejectForeignKeyId(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        Policy boundPolicy = rejectInvalidBinding(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        rejectInvalidCounterCopy(boundPolicy);
                         rejectDuplicateKeySecret(keyEntity, oldSecret, requestNode, descriptor);
                     }
                     if (spec.hasEncryptedFields()) {
@@ -2057,8 +2155,11 @@ public class ConfigResourceController implements Controller {
                 String mapKey = putEventMetadata != null
                         ? putEventMetadata.get("$id")
                         : MergedConfigStore.resolveMapKeyFor(descriptor);
-                mergedConfigStore.applyEntityWrite(writeType, mapKey,
+                Config written = mergedConfigStore.applyEntityWrite(writeType, mapKey,
                         entity != null ? entity : requestNode);
+                if (keyEntity != null && isCounterCopyRequested()) {
+                    copyKeyCounters(keyEntity, written);
+                }
                 return meta;
             }));
         }).onSuccess(meta -> context.putHeader(HttpHeaders.ETAG, meta.getEtag())
@@ -2144,6 +2245,8 @@ public class ConfigResourceController implements Controller {
                         }
                     }
                 }
+            } else if (deleteType == ResourceTypes.PACKAGE) {
+                new PolicyService(resourceService).requirePackageUnreferenced(descriptor.getName());
             } else if (isSchema) {
                 String existing = resourceService.getResource(descriptor, EtagHeader.ANY, false);
                 if (existing != null) {
@@ -2231,6 +2334,67 @@ public class ConfigResourceController implements Controller {
         }
     }
 
+    /**
+     * A body naming another id gets 400; an id a file key declares gets 409. The secret compared with the file key's
+     * is the plaintext one: a create carries it, and an update of an existing blob key never meets a file key holding
+     * its id, since the rebuild gave that id to the blob key.
+     */
+    private void rejectForeignKeyId(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBodyId(canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        Config snapshot = mergedConfigStore.get();
+        error = snapshot == null ? null : KeyValidator.validateIdNotHeldByFileKey(snapshot, canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.CONFLICT, error);
+        }
+    }
+
+    /**
+     * A malformed binding, or none while spending limits are on, gets 400; one naming a policy that cannot be bound
+     * gets 422.
+     */
+    @Nullable
+    private Policy rejectInvalidBinding(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBudgetShape(keyEntity.getBudget());
+        if (error == null) {
+            error = KeyValidator.validateBudgetRequired(keyEntity, mergedConfigStore.get().getSpendingLimits().getMode());
+        }
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        return keyEntity.getBudget() == null ? null : new PolicyService(resourceService).checkBinding(canonicalId, keyEntity.getBudget());
+    }
+
+    private boolean isCounterCopyRequested() {
+        return "true".equals(context.getRequest().getParam(COPY_COUNTERS_PARAM));
+    }
+
+    /**
+     * The counter copy needs a binding, and a budget kept per user or as a pool: a role cost record knows the model of
+     * each charge, not the matched object.
+     */
+    private void rejectInvalidCounterCopy(@Nullable Policy boundPolicy) {
+        if (!isCounterCopyRequested()) {
+            return;
+        }
+        if (boundPolicy == null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget on the key");
+        }
+        if (boundPolicy.getPer() != null && boundPolicy.getPer().contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget kept per user or as a pool, not per object");
+        }
+    }
+
+    private void copyKeyCounters(Key keyEntity, Config written) {
+        String instanceId = CostObjectIndex.resolveKeyInstanceId(keyEntity);
+        written.getCostObjectIndex().getInstances(keyEntity.getBudget().getCostObject()).stream()
+                .filter(instance -> instance.id().equals(instanceId))
+                .findFirst()
+                .ifPresent(instance -> context.getProxy().getRateLimiter().copyKeyCostsToBudget(keyEntity, instance, written));
+    }
+
     private static ApiKeyData apiKeyData(Key key) {
         ApiKeyData data = new ApiKeyData();
         data.setOriginalKey(key);
@@ -2267,6 +2431,7 @@ public class ConfigResourceController implements Controller {
             case TRANSLATOR -> new WriteSpec(descriptor, Translator.class, false, false);
             case PLUGIN -> new WriteSpec(descriptor, Plugin.class, false, false);
             case ROLE -> new WriteSpec(descriptor, Role.class, false, false);
+            case PACKAGE -> new WriteSpec(descriptor, PolicyPackage.class, false, false);
             case PROJECT_KEY -> new WriteSpec(descriptor, Key.class, true, true);
             case ROUTE -> new WriteSpec(descriptor, Route.class, true, false);
             case APP_TYPE_SCHEMA -> new WriteSpec(descriptor, null, false, false);
@@ -2351,10 +2516,10 @@ public class ConfigResourceController implements Controller {
     }
 
     /**
-     * Check for plugin writes against the provider of the plugin type, the one the rebuild makes
+     * Check for plugin writes against the provider the plugin id names, the one the rebuild makes
      * ({@link ConfigPostProcessor#validatePlugin}). Settings the provider rejects are refused whatever the mode; an
-     * unknown type only in strict mode, the allowance {@link #checkModel} makes for a dangling interceptor, so a
-     * declaration can be written before the jar of its type is rolled out.
+     * unknown id only in strict mode, the allowance {@link #checkModel} makes for a dangling interceptor, so a
+     * declaration can be written before the jar of its provider is rolled out.
      */
     private void checkPlugin(Plugin entity) {
         List<ValidationWarning> warnings = new ArrayList<>();
@@ -2398,6 +2563,17 @@ public class ConfigResourceController implements Controller {
             return;
         }
         rejectWithValidationWarnings(warnings);
+    }
+
+    private void checkPackage(String name, PolicyPackage entity) {
+        String error = PolicyAssignmentValidator.validatePackageName(name);
+        if (error == null) {
+            error = PolicyAssignmentValidator.validatePackage(entity);
+        }
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        new PolicyService(resourceService).requirePackageEditKeepsNoTie(name, entity);
     }
 
     private void rejectWithValidationWarnings(List<ValidationWarning> warnings) {
@@ -2501,6 +2677,11 @@ public class ConfigResourceController implements Controller {
             node.setAll(payload);
         }
         ResourceTypes type = resourceType();
+        if (type == ResourceTypes.PLUGIN && node.has("type") && !node.has("pluginId")) {
+            // The deprecated alias, as Plugin binds it: Core shows pluginId only. A body with both did not bind and is
+            // shown as stored
+            node.set("pluginId", node.remove("type"));
+        }
         if (type == ResourceTypes.TOOL_SET) {
             redactAuthSettingsSecrets(node, false);
         } else if (type == ResourceTypes.APPLICATION) {
@@ -2527,6 +2708,7 @@ public class ConfigResourceController implements Controller {
             case TRANSLATOR -> Translator.class;
             case PLUGIN -> Plugin.class;
             case ROLE -> Role.class;
+            case PACKAGE -> PolicyPackage.class;
             case PROJECT_KEY -> Key.class;
             case ROUTE -> Route.class;
             case APPLICATION -> Application.class;

@@ -50,7 +50,15 @@ public record BackgroundJobRecord(
         String requestUri,
         long requestTimestamp,
         String requestBody,
-        String upstreamEndpoint) {
+        String upstreamEndpoint,
+        // absent from a record an older Core wrote
+        String upstreamId,
+        // absent from a record an older Core wrote
+        String rootDeployment,
+        // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
+        String userEmail,
+        // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
+        boolean analyticsSecured) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -67,8 +75,10 @@ public record BackgroundJobRecord(
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
+                .analyticsSecured(context.isAnalyticsSecured())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(AnalyticsLogContext.toHeadersMap(context.getRequest().headers()))
@@ -89,6 +99,8 @@ public record BackgroundJobRecord(
                         .map(UpstreamRoute::get)
                         .map(Upstream::getEndpoint)
                         .orElse(null))
+                .upstreamId(AnalyticsLogContext.resolveUpstreamId(context))
+                .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .build();
     }
 }

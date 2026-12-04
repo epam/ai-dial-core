@@ -41,6 +41,9 @@ A map of aliases and their [parameters](#aliasesalias_name):
 * `defaultHeaders`: Headers the alias sets on each call under every name the client did not send, as a deployment's
   `defaultHeaders` do; a value the client sent wins. The target receives them as client headers. Not for an alias
   of type `toolset`: the config file ignores them there, and a stored alias with them answers `400`.
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the calls made through the
+  alias are secured: the target's analytics log row of such a call has no bodies, while a direct call to the target
+  keeps them. Refer to [Secured deployments](analytics.md#secured-deployments).
 * `displayName`, `description`, `iconUrl`, `intro`, `descriptionKeywords`: Shown in listings. When not set, the
   target's are shown, read on every listing, so they follow changes of the target.
 * `displayVersion`, `author`, `createdAt`, `updatedAt`, `catalogSchemaId`, `catalogProperties`: Shown in listings.
@@ -123,9 +126,20 @@ reachable on `localhost`. The second pass:
   plugin's span, so its target pass writes no span attributes, as the plugin's call does not;
 * checks and charges limits and cost under the **target's** name, to the user who made the request. Several aliases
   to one model share its quota, and a role that reaches a model only through an alias needs its limit defined under
-  the model's name; a limit under the alias's name has no effect, and the config load logs a warning for it;
+  the model's name; a limit under the alias's name has no effect, and the config load logs a warning for it. The limits
+  are those of the caller's roles that the alias's `userRoles` admit: a role of the caller that is not in them does
+  not count, even with a limit under the model's name. An alias without `userRoles` takes the target's limits as a
+  direct call does;
 * runs the target's interceptors and the global interceptors once;
 * is not refused by `accessibleByPerRequestKey: false` on the target.
+
+The right to call the target is in the per-request key the alias pass gives the second pass: `READ` on the target's
+url in `perRequestSharedResources`. That url is the resource url of a resource target, and
+`<models|applications|toolsets|routers>/platform/<name>` for a config target, the url the config store keeps it under.
+Next to it the key records the alias's name, `aliasName`: the target pass reads the alias's `userRoles` from the alias
+it names for the limits, and a router's answer names the alias. Both go on to the target's interceptors and to calls
+back for the target itself (such as a translator's), and to nothing else. The per-request permission API refuses a
+`platform` url, so an application cannot pass it on.
 
 The alias relays the target's answer, error statuses included, so an error of the target pass may name the target.
 The one exception is the no-budget refusal on the Responses routes and the Anthropic Messages route: the target pass
@@ -140,9 +154,17 @@ request or cost limit. It leaves the target's `anthropic-ratelimit-*` and `x-cod
 status, so Claude Code and Codex see the caps of the deployment that serves the call, also when a router in decision
 mode chose the alias (see [Claude Code spend limits](../anthropic-spend-limits.md#which-cap-is-reported) and
 [Codex spend limits](../codex-spend-limits.md#aliases)). Answers keep the target's `model` value; for a router
-target in decision mode, the answer names the alias where the router would name itself (see [Decision mode](routers.md#decision-mode)). For a router target the alias lends the
-router only: the deployment the router chooses is checked against the caller's own rights. The caller's
+target in decision mode, the answer names the alias where the router would name itself (see [Decision mode](routers.md#decision-mode)). For a router target the alias grants the
+router only: the deployment the router chooses is checked against the caller's own rights, unless the router has a
+[delegated link](routers.md#delegated-links) to it. The caller's
 `Authorization` header is not forwarded through an alias, so a target with `forwardAuthToken` does not receive it.
+
+An alias behind a delegated link of a [router](routers.md#delegated-links) or an
+[application](applications.md#delegated-links) is called whatever its `userRoles` say, and grants its target as on
+any call. When the caller holds none of the roles the alias admits, the limits of its target are those of the
+caller's roles that the deployment the client called first admits, or all of them when it has no `userRoles`. Core's
+own poll of a background response reaches the alias by the key it issued to the alias's pass, also after the alias
+stops admitting the caller.
 
 When the second pass runs in process, the call behaves as a direct call of the target in four more ways: the
 target's origin does not receive an `X-DIAL-OVERRIDE-NAME` from the alias (only one the target declares itself); the
