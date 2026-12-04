@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -289,11 +288,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         // a public target resolves only as far as the user's own publication rules reach — the declaration never widens it
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-open/some.txt", null, "open", "authorization", "admin"), 200);
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-restricted/some.txt", null, "restricted", "authorization", "admin"), 200);
-        Rule adminsOnly = new Rule();
-        adminsOnly.setSource("roles");
-        adminsOnly.setFunction(Rule.Function.EQUAL);
-        adminsOnly.setTargets(List.of("admin"));
-        dial.getProxy().getRuleService().storeRules("public/dep-restricted/", List.of(adminsOnly));
+        dial.getProxy().getRuleService().storeRules("public/dep-restricted/", rolesRule("admin"));
 
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk_open", "target": {"url": "files/public/dep-open/"}, "access": ["read"]},
@@ -331,11 +326,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     void testPublicFolderTargetNeedsTheRulesOfEveryFolderBelow() {
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-parent/open/some.txt", null, "open", "authorization", "admin"), 200);
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-parent/hidden/some.txt", null, "hidden", "authorization", "admin"), 200);
-        Rule adminsOnly = new Rule();
-        adminsOnly.setSource("roles");
-        adminsOnly.setFunction(Rule.Function.EQUAL);
-        adminsOnly.setTargets(List.of("admin"));
-        dial.getProxy().getRuleService().storeRules("public/dep-parent/hidden/", List.of(adminsOnly));
+        dial.getProxy().getRuleService().storeRules("public/dep-parent/hidden/", rolesRule("admin"));
 
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk_parent", "target": {"url": "files/public/dep-parent/"}, "access": ["read"]}

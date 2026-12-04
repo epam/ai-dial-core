@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -204,13 +203,20 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
             assign("public/Acme/Risk", "viewer", "ed");
             Response covered = chatWithAttachment("files/public/Acme/");
             assertEquals(200, covered.status(), covered.body());
+        }
+    }
+
+    @Test
+    void testRuleLeftInsideUnitBindsNoOne() {
+        assign("public/Acme/Risk", "viewer", "ed");
+        String answer = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"gpt-3-turbo\","
+                + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request ->
+                    TestWebServer.createResponse(200, answer, "Content-Type", "application/json"));
 
             // a rule left inside a unit, as a failed removal leaves it, binds no one there
-            Rule nobody = new Rule();
-            nobody.setSource("roles");
-            nobody.setFunction(Rule.Function.EQUAL);
-            nobody.setTargets(List.of("nobody"));
-            dial.getProxy().getRuleService().storeRules("public/Acme/Risk/", List.of(nobody));
+            dial.getProxy().getRuleService().storeRules("public/Acme/Risk/", rolesRule("nobody"));
             Response everyUnit = chatWithAttachment("files/public/");
             assertEquals(200, everyUnit.status(), everyUnit.body());
         }
@@ -509,12 +515,7 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
     }
 
     private Response chatWithAttachment(String url) {
-        String body = new JsonObject().put("messages", new JsonArray().add(new JsonObject()
-                .put("role", "user").put("content", "hi")
-                .put("custom_content", new JsonObject().put("attachments", new JsonArray()
-                        .add(new JsonObject().put("type", "text/plain").put("url", url)))))).encode();
-        return send(HttpMethod.POST, "/openai/deployments/gpt-3-turbo/chat/completions", null, body,
-                "authorization", EDITOR, "content-type", "application/json");
+        return chatWithAttachment(url, EDITOR);
     }
 
     private List<String> names(String folderUrl, String caller) {

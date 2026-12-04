@@ -176,7 +176,10 @@ public class AccessService {
      */
     public boolean mayPassOnFolder(ResourceDescriptor folder, ProxyContext context, Set<ResourceAccessType> passed) {
         boolean handsOnContent = folder.isPublic() && passed.contains(ResourceAccessType.READ);
-        return !(handsOnContent || orgUnitGrants.spansUnit(folder)) || hasReadAccessToEverythingUnder(folder, context);
+        if (handsOnContent || orgUnitGrants.spansUnit(folder)) {
+            return hasReadAccessToEverythingUnder(folder, context);
+        }
+        return true;
     }
 
     /**
@@ -201,17 +204,20 @@ public class AccessService {
         if (readable(getKeyAccess(resources, context.getApiKeyData()), folder)) {
             return true;
         }
-        boolean folderReadable = orgUnitGrants.outsideUnits(resources).isEmpty()
-                || !getPublicAccess(resources, context).isEmpty() && !hasFolderHiddenByRulesBelow(folder, context);
-        return (folderReadable && orgUnitGrants.readsEveryUnitUnder(context, folder))
+        boolean folderReadable = orgUnitGrants.outsideUnits(resources).isEmpty() || !getPublicAccess(resources, context).isEmpty();
+        return (folderReadable && readsEveryPartBelow(folder, context))
                 || readable(getKeyAccessOnMaster(resources, context), folder);
+    }
+
+    private boolean readsEveryPartBelow(ResourceDescriptor folder, ProxyContext context) {
+        return !hasFolderHiddenByRulesBelow(folder, context) && orgUnitGrants.readsEveryUnitUnder(context, folder);
     }
 
     /**
      * Whether the rules hide from the caller a folder below the public folder that no unit owns.
      */
     private boolean hasFolderHiddenByRulesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return folder.isPublic() && !orgUnitGrants.outsideUnits(ruleService.listForbiddenFoldersBelow(context, folder)).isEmpty();
+        return folder.isPublic() && orgUnitGrants.anyOutsideUnits(ruleService.listForbiddenFolderKeysBelow(context, folder));
     }
 
     private static boolean readable(Map<ResourceDescriptor, Set<ResourceAccessType>> access, ResourceDescriptor resource) {

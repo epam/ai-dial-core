@@ -320,7 +320,7 @@ A list of DIAL resources outside the application — files, prompts, conversatio
 
 An entry is a request, not a grant: it gives the application no access of its own. On every call DIAL Core checks each entry against an administrator's approval of the list and against the calling user's own access:
 
-* the user's own bucket, resources shared with them with the share's rights, and public resources the folder rules let them read;
+* the user's own bucket, resources shared with them with the share's rights, and public resources the folder rules let them read, a public folder only when the rules of every folder below it let them read too;
 * organization-unit content through their roles in the unit, writes included, and the publication review copies they may read;
 * an administrator's rights as read only, and only when `access.admin.rules` is configured and not empty; global-reader rights do not count;
 * a public folder that spans organization units only with the rights the user's roles give in every unit it spans (an administrator's rights add read), as a grant on the folder reaches them all.

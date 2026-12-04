@@ -246,7 +246,9 @@ a DIAL admin:
 - Attaching a whole folder to a request shares everything below it with the application, so it needs read in every
   unit the folder spans: the unit owning it and each unit below it. Attaching `public/Acme/` needs read at Acme and at
   each of its child units; `public/` itself needs it at every unit. Its part under no unit needs the read rules of the
-  folder and of every folder below it; rules inside a unit still count for nothing. Passing a folder on with `read`
+  folder and of every folder below it; rules inside a unit still count for nothing. A rule counts by its folder path
+  whether or not anything is stored there, so a rule left on an empty folder, or set by a rules-only publication before
+  any content, still keeps the folders above it from being handed on. Passing a folder on with `read`
   through `per-request-permissions/grant`, and a folder an approved application declares as a resource dependency,
   need the same.
 - Requesting a publication into a unit needs `read` there on the types it adds; outside every unit the read rules

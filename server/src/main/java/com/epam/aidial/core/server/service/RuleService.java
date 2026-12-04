@@ -13,6 +13,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -20,7 +21,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -121,28 +121,18 @@ public class RuleService {
     }
 
     /**
-     * The folders strictly below a public folder whose own rules the caller does not match; {@link #getAllowedPublicResources}
-     * decides the folder itself and the folders above it.
+     * The keys, decoded as org unit keys are, of the rules strictly below a public folder that the caller does not
+     * match; {@link #getAllowedPublicResources} decides the folder itself and the folders above it. A rule counts by its
+     * key alone, so one with no content behind it, or a key that names no valid folder, still counts. Scans the cached
+     * rules once per call.
      */
-    public Set<ResourceDescriptor> listForbiddenFoldersBelow(ProxyContext context, ResourceDescriptor folder) {
+    public Set<String> listForbiddenFolderKeysBelow(ProxyContext context, ResourceDescriptor folder) {
         String prefix = ruleUrl(folder);
-        String group = folder.getType().group() + ResourceDescriptor.PATH_SEPARATOR;
         return getCachedRules().entrySet().stream()
                 .filter(entry -> entry.getKey().startsWith(prefix) && !entry.getKey().equals(prefix))
                 .filter(entry -> !RuleMatcher.match(context, entry.getValue()))
-                .flatMap(entry -> folderOf(group + entry.getKey()).stream())
+                .map(entry -> UrlUtil.tryDecodePath(entry.getKey()))
                 .collect(Collectors.toUnmodifiableSet());
-    }
-
-    /**
-     * Empty for a key that names no folder, as a rule-only publication may leave: no resource lies there to hide.
-     */
-    private static Optional<ResourceDescriptor> folderOf(String url) {
-        try {
-            return Optional.of(ResourceDescriptorFactory.fromPublicUrl(url));
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
     }
 
     public void filterForbidden(ProxyContext context, ResourceDescriptor folder, ResourceFolderMetadata metadata) {
