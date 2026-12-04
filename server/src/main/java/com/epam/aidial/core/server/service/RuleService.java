@@ -119,6 +119,20 @@ public class RuleService {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * The folders strictly below a public folder whose own rules the caller does not match; {@link #getAllowedPublicResources}
+     * decides the folder itself and the folders above it.
+     */
+    public Set<ResourceDescriptor> listForbiddenFoldersBelow(ProxyContext context, ResourceDescriptor folder) {
+        String prefix = ruleUrl(folder);
+        String group = folder.getType().group() + ResourceDescriptor.PATH_SEPARATOR;
+        return getCachedRules().entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(prefix) && !entry.getKey().equals(prefix))
+                .filter(entry -> !RuleMatcher.match(context, entry.getValue()))
+                .map(entry -> ResourceDescriptorFactory.fromPublicUrl(group + entry.getKey()))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
     public void filterForbidden(ProxyContext context, ResourceDescriptor folder, ResourceFolderMetadata metadata) {
         if (!folder.isPublic() || !folder.isFolder()) {
             return;

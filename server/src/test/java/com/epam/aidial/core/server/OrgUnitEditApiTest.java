@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -203,6 +204,15 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
             assign("public/Acme/Risk", "viewer", "ed");
             Response covered = chatWithAttachment("files/public/Acme/");
             assertEquals(200, covered.status(), covered.body());
+
+            // a rule left inside a unit, as a failed removal leaves it, binds no one there
+            Rule nobody = new Rule();
+            nobody.setSource("roles");
+            nobody.setFunction(Rule.Function.EQUAL);
+            nobody.setTargets(List.of("nobody"));
+            dial.getProxy().getRuleService().storeRules("public/Acme/Risk/", List.of(nobody));
+            Response everyUnit = chatWithAttachment("files/public/");
+            assertEquals(200, everyUnit.status(), everyUnit.body());
         }
     }
 
