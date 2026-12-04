@@ -1,30 +1,36 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
 import com.epam.aidial.core.plugin.Response;
+import com.epam.aidial.core.server.plugin.PluginContexts;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
 
 /**
- * A plugin's answer as a {@link ProxyResponse}: the stream methods go to the plugin's body stream.
+ * A plugin's answer as a {@link ProxyResponse}: the stream methods go to the plugin's body stream. The handlers Core
+ * sets on it run on the request's context, whichever context the plugin emits on: Core's code keeps the request's
+ * class loader and locals.
  */
 final class EmbeddedProxyResponse implements ProxyResponse {
 
     private final Response answer;
     private final ReadStream<Buffer> body;
+    private final ContextInternal requestContext;
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
     private boolean cancelled;
 
     /**
-     * @param onDiscard what else ends with the answer: the in-process calls of the attempt
+     * @param requestContext the context of the request the answer is relayed to
+     * @param onDiscard      what else ends with the answer: the in-process calls of the attempt
      */
-    EmbeddedProxyResponse(Response answer, Runnable onDiscard) {
-        this(answer, onDiscard, () -> {
+    EmbeddedProxyResponse(Response answer, ContextInternal requestContext, Runnable onDiscard) {
+        this(answer, requestContext, onDiscard, () -> {
         });
     }
 
@@ -32,7 +38,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
      * @param onBodyRead runs once {@link #body()} has read the whole body or failed
      * @throws IllegalStateException when the answer has no headers or no body
      */
-    EmbeddedProxyResponse(Response answer, Runnable onDiscard, Runnable onBodyRead) {
+    EmbeddedProxyResponse(Response answer, ContextInternal requestContext, Runnable onDiscard, Runnable onBodyRead) {
         if (answer.headers() == null) {
             throw new IllegalStateException("The plugin answered without headers");
         }
@@ -41,6 +47,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         if (body == null) {
             throw new IllegalStateException("The plugin answered without a body");
         }
+        this.requestContext = requestContext;
         this.onDiscard = onDiscard;
         this.onBodyRead = onBodyRead;
     }
@@ -64,8 +71,9 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     public Future<Buffer> body() {
         Promise<Buffer> promise = Promise.promise();
         Buffer content = Buffer.buffer();
-        body.exceptionHandler(promise::tryFail);
-        body.endHandler(ignored -> promise.tryComplete(content));
+        // completed with the request's context current: its listeners are Core's
+        body.exceptionHandler(onRequestContext(promise::tryFail));
+        body.endHandler(onRequestContext(ignored -> promise.tryComplete(content)));
         body.handler(content::appendBuffer);
         body.resume();
         return promise.future().onComplete(ignored -> onBodyRead.run());
@@ -82,13 +90,13 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public EmbeddedProxyResponse exceptionHandler(Handler<Throwable> handler) {
-        body.exceptionHandler(handler);
+        body.exceptionHandler(onRequestContext(handler));
         return this;
     }
 
     @Override
     public EmbeddedProxyResponse handler(Handler<Buffer> handler) {
-        body.handler(handler);
+        body.handler(onRequestContext(handler));
         return this;
     }
 
@@ -112,7 +120,12 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public EmbeddedProxyResponse endHandler(Handler<Void> endHandler) {
-        body.endHandler(endHandler);
+        body.endHandler(onRequestContext(endHandler));
         return this;
+    }
+
+    /** Inline, with the request's context current, on whichever thread the plugin emits. */
+    private <E> Handler<E> onRequestContext(Handler<E> handler) {
+        return PluginContexts.on(requestContext, handler);
     }
 }

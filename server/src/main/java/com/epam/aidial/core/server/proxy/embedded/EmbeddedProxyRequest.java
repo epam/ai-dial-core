@@ -6,6 +6,7 @@ import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.plugin.PluginContexts;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -26,12 +27,14 @@ import javax.annotation.Nullable;
 
 /**
  * A {@link ProxyRequest} answered by a plugin running in Core. Its futures complete on the request's Vert.x context,
- * as the HTTP client's do, so {@link #send(Buffer)} is called on the request's event loop and calls the plugin there.
- * Not thread-safe: everything runs on that context.
+ * as the HTTP client's do, so {@link #send(Buffer)} is called on the request's event loop and calls the plugin there,
+ * on the plugin's call context ({@link PluginContexts#callContext}): the same event loop, the plugin's class loader, a
+ * copy of the request's locals. Core's handling of the answer and its body goes back to the request's context. Not
+ * thread-safe: both contexts share the request's event loop.
  *
- * <p>ponytail: Core trusts the plugin to complete its future and emit its body on that context, as the
- * {@code Plugin} contract says; nothing moves a callback back onto it. Put a forwarding adapter in front of the
- * plugin's stream once a plugin needs threads of its own.
+ * <p>ponytail: Core trusts the plugin to complete its future and emit its body on its call context, as the
+ * {@code Plugin} contract says; nothing moves a callback back onto the event loop. Put a forwarding adapter in front of
+ * the plugin's stream once a plugin needs threads of its own.
  */
 public final class EmbeddedProxyRequest implements ProxyRequest {
 
@@ -141,12 +144,23 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
 
     private Future<ProxyResponse> send(Buffer body, @Nullable ObjectNode tree) {
         Promise<ProxyResponse> promise = context.promise();
+        Plugin target;
+        try {
+            target = plugin.get();
+        } catch (RuntimeException e) {
+            // Core is shutting down, or creating the plugin again failed: no attempt, so no host to close
+            settled = true;
+            promise.fail(e);
+            return promise.future();
+        }
+        // the plugin's own context on this event loop, with the request's locals; the request's for a Core plugin
+        ContextInternal pluginContext = PluginContexts.callContext(target, context);
         if (router != null) {
-            host = VertxHostDelegate.forRouter(proxyContext.getProxy(), proxyContext, context, router.callKey());
+            host = VertxHostDelegate.forRouter(proxyContext.getProxy(), proxyContext, pluginContext, context, router.callKey());
         } else if (aliasHop) {
-            host = VertxHostDelegate.forAliasHop(proxyContext.getProxy(), proxyContext, context);
+            host = VertxHostDelegate.forAliasHop(proxyContext.getProxy(), proxyContext, pluginContext, context);
         } else {
-            host = new VertxHostDelegate(proxyContext.getProxy(), proxyContext, context);
+            host = new VertxHostDelegate(proxyContext.getProxy(), proxyContext, pluginContext, context);
         }
         // registered for a router request too: the pass's end closes an attempt nothing else closed
         proxyContext.addHostDelegate(host);
@@ -155,10 +169,11 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
         }
         try {
             Request request = new Request(method, absoluteUri.substring(baseUrl.length()), headers, body, tree, caller());
-            plugin.get().handle(request, host).onComplete(result -> onAnswer(result, promise));
+            // Core goes on on the request's context, whichever context the plugin completed its future on
+            PluginContexts.call(pluginContext, () -> target.handle(request, host))
+                    .onComplete(PluginContexts.on(context, result -> onAnswer(result, promise)));
         } catch (RuntimeException | LinkageError e) {
-            // Core is shutting down, creating the plugin again failed, or plugin code threw: a jar missing a class
-            // throws NoClassDefFoundError on first use
+            // plugin code threw: a jar missing a class throws NoClassDefFoundError on first use
             fail(promise, e);
         }
         return promise.future();
@@ -216,8 +231,8 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
             throw new IllegalStateException("The plugin answered null");
         }
         return router == null
-                ? new EmbeddedProxyResponse(answer, host::cancel)
-                : new EmbeddedProxyResponse(answer, host::cancel, host::close);
+                ? new EmbeddedProxyResponse(answer, context, host::cancel)
+                : new EmbeddedProxyResponse(answer, context, host::cancel, host::close);
     }
 
     private void fail(Promise<ProxyResponse> promise, Throwable error) {
@@ -239,7 +254,7 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
     }
 
     private void onClientGone() {
-        // runs on the request's context, as the plugin's callbacks do
+        // runs on the request's context, on the event loop the plugin's callbacks run on too
         if (!settled && !reset) {
             clientGone = true;
             host.cancel();

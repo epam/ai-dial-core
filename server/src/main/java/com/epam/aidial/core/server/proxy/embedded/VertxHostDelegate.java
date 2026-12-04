@@ -31,10 +31,11 @@ import javax.annotation.Nullable;
  * record of the plugin's pass, so it is served as that request sent to Core with that key (a create operation checked,
  * limited, charged and logged), with no HTTP request into Core and no key lookup.
  *
- * <p>Calls run on the plugin's context, the one {@code Plugin.handle} was called on. Each child pass runs on a
- * duplicate of it, with its own locals but the plugin's OTel context, so the child's HTTP origin calls are traced
- * under the plugin's server span. {@link #close} ends the attempt: open answers are cancelled and later calls get
- * {@code 401}, as an HTTP child gets once the key is deleted.
+ * <p>Calls run on the plugin's context, the one {@code Plugin.handle} was called on, and their answers complete there.
+ * Each child pass runs on a duplicate of the request's context, under Core's class loader, with its own locals but the
+ * plugin's OTel context, so the child's HTTP origin calls are traced under the plugin's server span. {@link #close}
+ * ends the attempt: open answers are cancelled and later calls get {@code 401}, as an HTTP child gets once the key is
+ * deleted.
  */
 @Slf4j
 public final class VertxHostDelegate implements HostDelegate {
@@ -50,6 +51,8 @@ public final class VertxHostDelegate implements HostDelegate {
     private final Proxy proxy;
     private final ProxyContext parent;
     private final ContextInternal pluginContext;
+    // the child passes run on duplicates of it: Core's code, under Core's class loader
+    private final ContextInternal coreContext;
     // the key record the calls carry; null for the parent pass's proxy key, read at each call
     private final ApiKeyData callKey;
     // the calls serve the target pass of an alias call, which may write on the alias pass's span
@@ -65,17 +68,20 @@ public final class VertxHostDelegate implements HostDelegate {
 
     /**
      * @param parent        the pass whose plugin makes the calls, with its proxy key
-     * @param pluginContext the context the plugin was called on
+     * @param pluginContext the context the plugin was called on, where the answers and {@link #cancelled()} complete
+     * @param coreContext   the request's context, on the plugin context's event loop: each child pass runs on a
+     *                      duplicate. The same context as {@code pluginContext} for a plugin on Core's classpath
      */
-    public VertxHostDelegate(Proxy proxy, ProxyContext parent, ContextInternal pluginContext) {
-        this(proxy, parent, pluginContext, null, false, false);
+    public VertxHostDelegate(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, ContextInternal coreContext) {
+        this(proxy, parent, pluginContext, coreContext, null, false, false);
     }
 
-    private VertxHostDelegate(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, ApiKeyData callKey, boolean closed,
-                              boolean aliasHop) {
+    private VertxHostDelegate(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, ContextInternal coreContext,
+                              ApiKeyData callKey, boolean closed, boolean aliasHop) {
         this.proxy = proxy;
         this.parent = parent;
         this.pluginContext = pluginContext;
+        this.coreContext = coreContext;
         this.callKey = callKey;
         this.closed = closed;
         this.aliasHop = aliasHop;
@@ -86,16 +92,17 @@ public final class VertxHostDelegate implements HostDelegate {
      * The host of a router's decide or notice request: its calls carry {@code callKey}, the decide request's key. A
      * notice carries no key, so with none the host is closed from the start and every call is answered {@code 401}.
      */
-    public static VertxHostDelegate forRouter(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, @Nullable ApiKeyData callKey) {
-        return new VertxHostDelegate(proxy, parent, pluginContext, callKey, callKey == null, false);
+    public static VertxHostDelegate forRouter(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, ContextInternal coreContext,
+                                              @Nullable ApiKeyData callKey) {
+        return new VertxHostDelegate(proxy, parent, pluginContext, coreContext, callKey, callKey == null, false);
     }
 
     /**
      * The host that serves the target pass of an alias call in process: {@code parent} is the alias pass. Its child
      * pass is marked as an alias target pass ({@link ProxyContext#isAliasTargetPass}).
      */
-    public static VertxHostDelegate forAliasHop(Proxy proxy, ProxyContext parent, ContextInternal pluginContext) {
-        return new VertxHostDelegate(proxy, parent, pluginContext, null, false, true);
+    public static VertxHostDelegate forAliasHop(Proxy proxy, ProxyContext parent, ContextInternal pluginContext, ContextInternal coreContext) {
+        return new VertxHostDelegate(proxy, parent, pluginContext, coreContext, null, false, true);
     }
 
     /**
@@ -131,7 +138,7 @@ public final class VertxHostDelegate implements HostDelegate {
         if (bodyAsTree && call.body() == null) {
             return pluginContext.failedFuture(new IllegalArgumentException("A call to a create operation needs a body"));
         }
-        ContextInternal childContext = pluginContext.duplicate();
+        ContextInternal childContext = coreContext.duplicate();
         Object otelContext = pluginContext.getLocal(VertxContextStorageProvider.ACTIVE_CONTEXT);
         if (otelContext != null) {
             childContext.putLocal(VertxContextStorageProvider.ACTIVE_CONTEXT, otelContext);

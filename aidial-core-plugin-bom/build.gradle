@@ -1,0 +1,111 @@
+import java.util.zip.ZipFile
+
+// Published to GitHub Packages as com.epam.aidial:aidial-core-plugin-bom, by the release workflow with Core's version.
+// A plugin imports it to compile and test against the versions Core runs with: the plugin API, and every artifact
+// holding classes SharedPackages shares, at the version Core resolves (forced versions included). In the POM those carry
+// scope provided, so Maven keeps them out of a plugin's bundle; Gradle has no scope, the plugin excludes them itself.
+apply plugin: 'java-platform'
+apply from: rootProject.file('gradle/publishing.gradle')
+
+javaPlatform {
+    allowDependencies() // the Jackson BOM import
+}
+
+// The one list of shared packages, which SharedPackages reads at run time: read here from the source tree, as Core's
+// build resolves this platform before the plugin API is compiled
+def sharedList = rootProject.file('aidial-core-plugin-api/src/main/resources/com/epam/aidial/core/plugin/shared-packages.txt')
+def sharedEntries = sharedList.readLines()*.strip().findAll { it && !it.startsWith('#') }
+// The same match as SharedPackages: a tree takes every subpackage, a package alone none of them
+def matchesEntry = { String entry, String className ->
+    entry.endsWith('.*')
+            ? className.startsWith(entry[0..-2])
+            : className.startsWith(entry + '.') && className.indexOf('.', entry.length() + 1) < 0
+}
+
+configurations {
+    /* Holds a dependency on :server, so resolving it lists every jar Core runs with, at the version Core ships: the
+       root build's forced versions apply to it, as to every configuration declared in a project. The BOM scans these
+       jars for shared classes and pins the ones it finds.
+       A dependency on another project through a configuration of one's own is Gradle's documented way for one project
+       to consume another.
+
+       No attributes: with none requested, Gradle's JVM defaults pick the run-time jars, as for a runtime classpath. */
+    coreRuntime
+}
+
+dependencies {
+    coreRuntime project(':server')
+
+    // Jackson modules a plugin bundles itself (datatypes, formats) must match Core's databind
+    api platform("com.fasterxml.jackson:jackson-bom:${jackson_core_version}")
+
+    constraints {
+        api project(':aidial-core-plugin-api')
+    }
+}
+
+// The plugin API is a project of this build, not a jar yet: its sources name its classes
+def apiSources = rootProject.file('aidial-core-plugin-api/src/main/java')
+def apiEntries = { ->
+    def classes = fileTree(apiSources).include('**/*.java').files
+            .collect { apiSources.toPath().relativize(it.toPath()).toString().replace(File.separator, '.') - ~/\.java$/ }
+    sharedEntries.findAll { entry -> classes.any { matchesEntry(entry, it) } }
+}
+
+// The shared artifacts: each jar of Core's graph that holds a shared class, and each jar of the same group that holds
+// no class at all (Netty's native libraries). Every list entry must match a jar, or Core cannot supply it.
+def findSharedModules = { ->
+    def jars = configurations.coreRuntime.incoming.artifactView {
+        componentFilter { it instanceof ModuleComponentIdentifier }
+    }.artifacts.resolvedArtifacts.get().collect { artifact ->
+        def classes = new ZipFile(artifact.file).withCloseable { zip ->
+            zip.entries().toList()*.name
+                    .findAll { it.endsWith('.class') && !it.endsWith('module-info.class') }
+                    .collect { it.replaceFirst(/^META-INF\/versions\/\d+\//, '').replace('/', '.').replaceAll(/\.class$/, '') }
+        }
+        [id: (ModuleComponentIdentifier) artifact.id.componentIdentifier,
+         classless: classes.isEmpty(),
+         matched: sharedEntries.findAll { entry -> classes.any { matchesEntry(entry, it) } }]
+    }
+    def unmatched = sharedEntries - jars*.matched.flatten() - apiEntries()
+    if (unmatched) {
+        throw new GradleException("No jar of Core's run-time graph holds the shared entries ${unmatched}")
+    }
+    def holding = jars.findAll { it.matched }
+    def groups = holding*.id*.group as Set
+    (holding + jars.findAll { it.classless && it.id.group in groups })*.id
+            .unique { it.moduleIdentifier }
+            .sort { it.moduleIdentifier.toString() }
+}
+def sharedModules = providers.provider(findSharedModules.memoize())
+
+configurations.api.dependencyConstraints.addAllLater(sharedModules.map { modules ->
+    modules.collect { module ->
+        dependencies.constraints.create(module.moduleIdentifier.toString()) {
+            version { strictly module.version }
+            because 'DIAL Core provides it to plugins at this version'
+        }
+    }
+})
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            from components.javaPlatform
+            pom {
+                name = 'AI DIAL Core Plugin BOM'
+                description = 'The versions a DIAL Core plugin compiles and tests against: the plugin API and the libraries DIAL Core shares with plugins'
+                // Maven applies a managed scope to transitive dependencies too: a plugin's own libraries then never
+                // bundle what Core provides. The plugin API is shared as well; its pin is a plain one, as a constraint
+                // on a project of this build cannot be strict
+                withXml {
+                    def provided = (sharedModules.get()*.moduleIdentifier*.toString() as Set) +
+                            "${project.group}:aidial-core-plugin-api".toString()
+                    asNode().dependencyManagement.dependencies.dependency
+                            .findAll { "${it.groupId.text()}:${it.artifactId.text()}".toString() in provided }
+                            .each { it.appendNode('scope', 'provided') }
+                }
+            }
+        }
+    }
+}
