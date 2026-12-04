@@ -16,8 +16,8 @@ import com.epam.aidial.core.server.data.consent.GrantAdminConsentRequest;
 import com.epam.aidial.core.server.data.consent.ResourceConsentList;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
-import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -107,15 +107,15 @@ public class ConsentController {
                     }
 
                     Future<Void> accepted = proxy.getTaskExecutor().submit(() -> {
-                        ConsentService consents = proxy.getConsentService();
+                        UserResourceConsentService resourceConsents = proxy.getUserResourceConsentService();
                         // both parts are checked before either is written
-                        ConsentService.ResourceDecision decision = request.getResourceConsent() == null ? null
-                                : consents.checkResourceDecision(context, deploymentId, request.getResourceConsent());
+                        UserResourceConsentService.Decision decision = request.getResourceConsent() == null ? null
+                                : resourceConsents.checkDecision(context, deploymentId, request.getResourceConsent());
                         if (request.getConsent() != null) {
-                            consents.acceptConsent(context, deploymentId, request.getConsent());
+                            proxy.getConsentService().acceptConsent(context, deploymentId, request.getConsent());
                         }
                         if (decision != null) {
-                            consents.applyResourceDecision(context, decision);
+                            resourceConsents.applyDecision(context, decision);
                         }
                         return null;
                     });
@@ -146,7 +146,7 @@ public class ConsentController {
             context.respond(HttpStatus.FORBIDDEN, ONLY_A_USER);
             return Future.succeededFuture();
         }
-        proxy.getTaskExecutor().submit(() -> proxy.getConsentService().listResourceConsents(context))
+        proxy.getTaskExecutor().submit(() -> proxy.getUserResourceConsentService().listConsents(context))
                 .onSuccess(list -> context.respond(HttpStatus.OK, list))
                 .onFailure(error -> handleRequestError("", error));
         return Future.succeededFuture();
@@ -175,7 +175,7 @@ public class ConsentController {
             return Future.succeededFuture();
         }
         String url = context.getRequest().getParam("url");
-        proxy.getTaskExecutor().submit(() -> proxy.getConsentService().revokeResourceConsent(context, recordName, url))
+        proxy.getTaskExecutor().submit(() -> proxy.getUserResourceConsentService().revokeConsent(context, recordName, url))
                 .onComplete(result -> ResourceDependencyAuditLog.userConsent(context, recordName, "REVOKE",
                         result.succeeded() ? result.result() : null, result.cause()))
                 .onSuccess(ignored -> context.respond(HttpStatus.OK))
@@ -185,7 +185,7 @@ public class ConsentController {
 
     /** A user's JWT: neither a project API key nor a per-request key. */
     private boolean isUser() {
-        return context.getApiKeyData().getPerRequestKey() == null && context.getExtractedClaims() != null;
+        return context.getApiKeyData().getPerRequestKey() == null && context.getExtractedClaims() != null && context.getUserId() != null;
     }
 
     @ApiOperation(

@@ -85,6 +85,9 @@ public class ConsentServiceTest {
     private LongSupplier clock;
 
     @Mock
+    private UserResourceConsentService resourceConsents;
+
+    @Mock
     private AdminConsentService adminConsentMock;
 
     @InjectMocks

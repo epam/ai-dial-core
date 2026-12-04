@@ -4,8 +4,8 @@ import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
+import com.google.common.collect.Sets;
 
-import java.util.EnumSet;
 import java.util.Set;
 import javax.annotation.Nullable;
 
@@ -18,8 +18,6 @@ import javax.annotation.Nullable;
  */
 public record ResourceCover(boolean adminConsented, @Nullable UserResourceConsent consent) {
 
-    private static final Set<ResourceAccessType> STAR_RIGHTS = EnumSet.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
-
     /** The rights a declared explicit entry is covered with; empty when nothing covers it. */
     public Set<ResourceAccessType> coverEntry(ResourceDependency entry) {
         Set<ResourceAccessType> declared = declaredRights(entry);
@@ -30,10 +28,11 @@ public record ResourceCover(boolean adminConsented, @Nullable UserResourceConsen
     @Nullable
     public InitiatorAccess coverStar(@Nullable ResourceDependency declaredStar) {
         if (declaredStar != null && adminConsented) {
-            Set<ResourceAccessType> declared = intersect(declaredRights(declaredStar), STAR_RIGHTS);
+            Set<ResourceAccessType> declared = intersect(declaredRights(declaredStar), ResourceDependencyValidator.STAR_RIGHTS);
             return declared.isEmpty() ? null : new InitiatorAccess(declared, InitiatorAccess.CoveredBy.ADMIN);
         }
-        Set<ResourceAccessType> limit = declaredStar == null ? STAR_RIGHTS : intersect(declaredRights(declaredStar), STAR_RIGHTS);
+        Set<ResourceAccessType> limit = declaredStar == null ? ResourceDependencyValidator.STAR_RIGHTS
+                : intersect(declaredRights(declaredStar), ResourceDependencyValidator.STAR_RIGHTS);
         Set<ResourceAccessType> rights = intersect(limit, consented(ResourceDependencyValidator.STAR));
         return rights.isEmpty() ? null : new InitiatorAccess(rights, InitiatorAccess.CoveredBy.USER);
     }
@@ -48,11 +47,6 @@ public record ResourceCover(boolean adminConsented, @Nullable UserResourceConsen
     }
 
     private static Set<ResourceAccessType> intersect(Set<ResourceAccessType> first, Set<ResourceAccessType> second) {
-        if (first.isEmpty() || second.isEmpty()) {
-            return Set.of();
-        }
-        EnumSet<ResourceAccessType> result = EnumSet.copyOf(first);
-        result.retainAll(second);
-        return Set.copyOf(result);
+        return Set.copyOf(Sets.intersection(first, second));
     }
 }

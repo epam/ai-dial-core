@@ -511,6 +511,20 @@ public class DeploymentService {
         return resource;
     }
 
+    /** The application {@code name} names, in the config or stored, whoever may call it; null when there is none. */
+    @Nullable
+    public Application findApplication(ProxyContext context, String name) {
+        if (context.getConfig().selectDeployment(name) instanceof Application application) {
+            return application;
+        }
+        try {
+            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(name, encryptionService);
+            return descriptor.getType() == ResourceTypes.APPLICATION ? applicationService.getApplication(descriptor).getValue() : null;
+        } catch (ResourceNotFoundException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /**
      * Whether the initiator may call the application with their own rights along the path of the call: through the
      * alias the call came by when there is one, else the application's own. A delegated link and the calling key's

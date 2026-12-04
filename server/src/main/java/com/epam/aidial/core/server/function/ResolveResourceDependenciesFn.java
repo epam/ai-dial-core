@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server.function;
 
-import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
@@ -15,7 +14,6 @@ import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
 import com.epam.aidial.core.server.service.ResourceCover;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.util.BucketBuilder;
-import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -106,7 +104,7 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
                 }
                 continue;
             }
-            Set<ResourceAccessType> covered = dependency == null || dependency.getTarget() == null || dependency.getTarget().getUrl() == null
+            Set<ResourceAccessType> covered = ResourceDependencyValidator.readTargetUrl(dependency) == null
                     ? Set.of() : cover.coverEntry(dependency);
             ResolvedTarget resolved = covered.isEmpty() ? null : resolveEntry(dependency, covered, userBucket);
             if (resolved != null) {
@@ -141,16 +139,7 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
      */
     @Nullable
     private UserResourceConsent findCoveringConsent(Application application) {
-        if (context.getExtractedClaims() == null) {
-            return null;
-        }
-        UserResourceConsent consent = proxy.getUserResourceConsentService()
-                .read(BucketBuilder.buildInitiatorBucket(context), application.getName());
-        if (consent == null || !Objects.equals(consent.getCreatedAt(), application.getCreatedAt())
-                || !proxy.getDeploymentService().mayInitiatorCall(context, application, context.getCallingAlias())) {
-            return null;
-        }
-        return consent;
+        return proxy.getUserResourceConsentService().findCoveringConsent(context, application, context.getCallingAlias());
     }
 
     @Nullable
@@ -202,8 +191,7 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
     private static List<String> requiredUrlsOf(List<ResourceDependency> unresolved) {
         return unresolved.stream()
                 .filter(ResourceDependency::isRequired)
-                .map(dependency -> dependency.getTarget() == null || dependency.getTarget().getUrl() == null
-                        ? "<missing target.url>" : dependency.getTarget().getUrl())
+                .map(dependency -> Objects.requireNonNullElse(ResourceDependencyValidator.readTargetUrl(dependency), "<missing target.url>"))
                 .toList();
     }
 

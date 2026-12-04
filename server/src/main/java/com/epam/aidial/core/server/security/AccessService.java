@@ -37,7 +37,6 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -49,7 +48,6 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-
 
 @Slf4j
 public class AccessService {
@@ -407,15 +405,9 @@ public class AccessService {
         }
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         lookupInitiatorPermissions(resources, context).forEach((resource, reach) -> {
-            Set<ResourceAccessType> access = EnumSet.noneOf(ResourceAccessType.class);
-            access.addAll(reach);
-            access.retainAll(rights);
-            access.remove(ResourceAccessType.SHARE);
-            if (DEPLOYMENT_TYPES.contains(resource.getType())) {
-                access.retainAll(ResourceAccessType.READ_ONLY);
-            }
+            Set<ResourceAccessType> access = ResourceDependencyValidator.starRightsOn(resource.getType(), Sets.intersection(reach, rights));
             if (!access.isEmpty()) {
-                result.put(resource, Set.copyOf(access));
+                result.put(resource, access);
             }
         });
         return result;
@@ -441,14 +433,10 @@ public class AccessService {
             ResourceDescriptor record = AdminConsentService.findAdminConsentDescriptor(application);
             covered = record != null && context.getProxy().getResourceService().hasResource(record) ? star.access() : Set.of();
         } else {
-            UserResourceConsent consent = context.getProxy().getUserResourceConsentService()
-                    .read(BucketBuilder.buildInitiatorBucket(context), application);
+            UserResourceConsent consent = context.getProxy().getUserResourceConsentService().readForInitiator(context, application);
             covered = UserResourceConsentService.consentedRights(consent, ResourceDependencyValidator.STAR);
         }
-        EnumSet<ResourceAccessType> rights = EnumSet.noneOf(ResourceAccessType.class);
-        rights.addAll(covered);
-        rights.retainAll(star.access());
-        return Set.copyOf(rights);
+        return Set.copyOf(Sets.intersection(covered, star.access()));
     }
 
     @VisibleForTesting

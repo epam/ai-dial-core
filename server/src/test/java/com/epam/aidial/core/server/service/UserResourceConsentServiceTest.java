@@ -28,7 +28,7 @@ class UserResourceConsentServiceTest {
     private static final Set<ResourceAccessType> READ = Set.of(ResourceAccessType.READ);
 
     private final ResourceService resources = mock(ResourceService.class);
-    private final UserResourceConsentService service = new UserResourceConsentService(resources);
+    private final UserResourceConsentService service = new UserResourceConsentService(resources, mock(DeploymentService.class));
     private final AtomicReference<String> stored = new AtomicReference<>();
 
     @SuppressWarnings("unchecked")
@@ -69,13 +69,14 @@ class UserResourceConsentServiceTest {
 
     @Test
     void damagedRecordReadsWithoutItsBrokenEntries() {
-        ResourceDescriptor descriptor = UserResourceConsentService.descriptor(LOCATION, "applications/b/app");
+        when(resources.getResource(any(ResourceDescriptor.class))).thenReturn("{\"createdAt\": 1, \"entries\": null}",
+                "{\"entries\": [{\"url\": \"*\", \"access\": null}, {\"url\": \"files/{current-user}/r/\", \"access\": [\"READ\"]}]}",
+                "not json");
 
-        assertEquals(List.of(), UserResourceConsentService.parse(descriptor, "{\"createdAt\": 1, \"entries\": null}").getEntries());
-        UserResourceConsent partial = UserResourceConsentService.parse(descriptor,
-                "{\"entries\": [{\"url\": \"*\", \"access\": null}, {\"url\": \"files/{current-user}/r/\", \"access\": [\"READ\"]}]}");
+        assertEquals(List.of(), service.read(LOCATION, "applications/b/app").getEntries());
+        UserResourceConsent partial = service.read(LOCATION, "applications/b/app");
         assertEquals(List.of("files/{current-user}/r/"), partial.getEntries().stream().map(Consent.ResourceEntry::getUrl).toList());
-        assertNull(UserResourceConsentService.parse(descriptor, "not json"));
+        assertNull(service.read(LOCATION, "applications/b/app"));
     }
 
     @Test
@@ -84,7 +85,7 @@ class UserResourceConsentServiceTest {
         assertEquals("my app", AdminConsentService.applicationNameOf("my%20app"));
         assertEquals("applications/b/my%20app", AdminConsentService.recordPath("applications/b/my%20app"));
         assertEquals("applications/b/my%20app", AdminConsentService.applicationNameOf("applications/b/my%20app"));
-        assertTrue(UserResourceConsentService.descriptor(LOCATION, "my app").getUrl().endsWith("/my%20app"));
+        assertTrue(UserResourceConsentService.findDescriptor(LOCATION, "my app").getUrl().endsWith("/my%20app"));
     }
 
     private static Consent.ResourceEntry entry(String url, Set<ResourceAccessType> access) {

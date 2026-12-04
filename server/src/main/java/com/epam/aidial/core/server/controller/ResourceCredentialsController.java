@@ -76,7 +76,7 @@ public class ResourceCredentialsController {
                     @ApiResponse(code = 500)
             })
     public Future<?> signIn() {
-        if (refusedForStarKey()) {
+        if (isForbiddenForStarKey()) {
             return Future.succeededFuture();
         }
         context.getRequest()
@@ -130,7 +130,7 @@ public class ResourceCredentialsController {
                     @ApiResponse(code = 500)
             })
     public Future<?> signOut() {
-        if (refusedForStarKey()) {
+        if (isForbiddenForStarKey()) {
             return Future.succeededFuture();
         }
         context.getRequest()
@@ -199,7 +199,7 @@ public class ResourceCredentialsController {
     /**
      * A key with the star reaches the user's own toolsets; their credentials stay with the user's own token.
      */
-    private boolean refusedForStarKey() {
+    private boolean isForbiddenForStarKey() {
         if (context.getApiKeyData().getInitiatorAccess() == null) {
             return false;
         }

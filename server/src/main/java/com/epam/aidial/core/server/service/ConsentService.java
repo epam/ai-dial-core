@@ -10,17 +10,12 @@ import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.Consent;
-import com.epam.aidial.core.server.data.consent.ResourceConsentDecision;
-import com.epam.aidial.core.server.data.consent.ResourceConsentList;
 import com.epam.aidial.core.server.data.consent.ResourceConsentStatus;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
-import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
-import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
-import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -30,12 +25,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import javax.annotation.Nullable;
-
-import static com.epam.aidial.core.storage.http.HttpStatus.BAD_REQUEST;
 
 public class ConsentService {
 
@@ -47,125 +39,14 @@ public class ConsentService {
 
     private final UserResourceConsentService resourceConsents;
 
-    private final ApplicationService applicationService;
-
-    private final EncryptionService encryptionService;
-
     private final AdminConsentService adminConsentService;
 
     public ConsentService(DeploymentService deploymentService, ResourceService resourceService, UserResourceConsentService resourceConsents,
-                          ApplicationService applicationService, EncryptionService encryptionService, AdminConsentService adminConsentService) {
+                          AdminConsentService adminConsentService) {
         this.deploymentService = deploymentService;
         this.resourceService = resourceService;
         this.resourceConsents = resourceConsents;
-        this.applicationService = applicationService;
-        this.encryptionService = encryptionService;
         this.adminConsentService = adminConsentService;
-    }
-
-    /** A resource decision checked against the application; nothing is written yet. */
-    public record ResourceDecision(String applicationName, @Nullable Long createdAt, List<Consent.ResourceEntry> entries) {
-    }
-
-    /**
-     * Checks a user's resource decision for the application {@code deploymentId} names, or the application an alias
-     * there targets, with the caller's own right to call through {@code deploymentId}: 400 for a decision the
-     * application does not allow, 403 when the caller may not call, 404 for an id that is not an application.
-     */
-    public ResourceDecision checkResourceDecision(ProxyContext context, String deploymentId, ResourceConsentDecision decision) {
-        List<Consent.ResourceEntry> entries = decision.getEntries();
-        if (entries == null || entries.isEmpty()) {
-            throw new HttpException(BAD_REQUEST, "Resource consent names no entries");
-        }
-        for (Consent.ResourceEntry entry : entries) {
-            if (entry == null || entry.getUrl() == null || entry.getAccess() == null || entry.getAccess().isEmpty()) {
-                throw new HttpException(BAD_REQUEST, "Resource consent names no rights for: " + (entry == null ? null : entry.getUrl()));
-            }
-        }
-        Application application = consentedApplication(context, deploymentId);
-        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
-        for (Consent.ResourceEntry entry : entries) {
-            checkAgainstDeclaration(entry, requests);
-        }
-        try {
-            UserResourceConsentService.requireRecordPath(BucketBuilder.buildInitiatorBucket(context), application.getName());
-        } catch (IllegalArgumentException e) {
-            throw new HttpException(BAD_REQUEST, "Id too long for a resource consent record: " + deploymentId);
-        }
-        return new ResourceDecision(application.getName(), application.getCreatedAt(), entries);
-    }
-
-    public void applyResourceDecision(ProxyContext context, ResourceDecision decision) {
-        resourceConsents.decide(BucketBuilder.buildInitiatorBucket(context), decision.applicationName(), decision.createdAt(), decision.entries());
-    }
-
-    /** Removes the caller's record named {@code recordName}, or its entry for {@code url}; returns what was removed. */
-    public List<Consent.ResourceEntry> revokeResourceConsent(ProxyContext context, String recordName, @Nullable String url) {
-        return resourceConsents.revoke(BucketBuilder.buildInitiatorBucket(context), recordName, url);
-    }
-
-    public ResourceConsentList listResourceConsents(ProxyContext context) {
-        List<ResourceConsentList.Item> items = new ArrayList<>();
-        for (Map.Entry<String, UserResourceConsent> record : resourceConsents.list(BucketBuilder.buildInitiatorBucket(context)).entrySet()) {
-            Application application = findApplication(context, record.getKey());
-            boolean stale = application == null || !Objects.equals(application.getCreatedAt(), record.getValue().getCreatedAt());
-            items.add(new ResourceConsentList.Item(record.getKey(), record.getValue().getEntries(), stale));
-        }
-        return new ResourceConsentList(items);
-    }
-
-    /** The application {@code deploymentId} names, or an alias's target, reached with the caller's own rights. */
-    private Application consentedApplication(ProxyContext context, String deploymentId) {
-        Deployment deployment;
-        try {
-            deployment = deploymentService.findDeployment(context, deploymentId);
-        } catch (IllegalArgumentException e) {
-            throw new ResourceNotFoundException("Deployment is not an application: " + deploymentId);
-        }
-        Alias alias = deployment instanceof Alias found ? found : null;
-        if (alias != null) {
-            deployment = deploymentService.getAliasService().findTarget(context, alias);
-        }
-        if (!(deployment instanceof Application application)) {
-            throw new ResourceNotFoundException("Deployment is not an application: " + deploymentId);
-        }
-        if (!deploymentService.mayInitiatorCall(context, application, alias)) {
-            throw new PermissionDeniedException("Forbidden deployment: " + deploymentId);
-        }
-        return application;
-    }
-
-    /** The star needs no declaration; any other url must match one, and the rights stay within the declared. */
-    private static void checkAgainstDeclaration(Consent.ResourceEntry entry, List<ResourceDependency> requests) {
-        ResourceDependency declared = requests.stream()
-                .filter(dependency -> dependency != null && dependency.getTarget() != null && entry.getUrl().equals(dependency.getTarget().getUrl()))
-                .findFirst().orElse(null);
-        if (declared == null) {
-            if (ResourceDependencyValidator.STAR.equals(entry.getUrl())) {
-                if (entry.getAccess().contains(ResourceAccessType.SHARE)) {
-                    throw new HttpException(BAD_REQUEST, "Resource consent asks for more than the application declares: " + entry.getUrl());
-                }
-                return;
-            }
-            throw new HttpException(BAD_REQUEST, "Resource consent names an entry the application does not declare: " + entry.getUrl());
-        }
-        if (declared.getAccess() == null || !declared.getAccess().containsAll(entry.getAccess())) {
-            throw new HttpException(BAD_REQUEST, "Resource consent asks for more than the application declares: " + entry.getUrl());
-        }
-    }
-
-    /** The application of a record name, whoever may call it; null when there is none. */
-    @Nullable
-    private Application findApplication(ProxyContext context, String name) {
-        if (context.getConfig().selectDeployment(name) instanceof Application application) {
-            return application;
-        }
-        try {
-            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(name, encryptionService);
-            return descriptor.getType() == ResourceTypes.APPLICATION ? applicationService.getApplication(descriptor).getValue() : null;
-        } catch (ResourceNotFoundException | IllegalArgumentException e) {
-            return null;
-        }
     }
 
     public ReviewConsentResponse buildConsent(ProxyContext context, String deploymentId) {
@@ -219,19 +100,16 @@ public class ConsentService {
     private ResourceConsentStatus resourceConsentStatus(ProxyContext context, Application application, @Nullable Alias alias) {
         List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
         boolean adminConsented = !requests.isEmpty() && adminConsentService.isAdminConsented(application.getName(), requests);
-        UserResourceConsent consent = context.getExtractedClaims() == null ? null
-                : resourceConsents.read(BucketBuilder.buildInitiatorBucket(context), application.getName());
-        if (consent != null && !Objects.equals(consent.getCreatedAt(), application.getCreatedAt())) {
-            consent = null;
-        }
         // what the user consented to is shown as stored; it covers only while the user may call the application
-        boolean mayCall = consent != null && deploymentService.mayInitiatorCall(context, application, alias);
-        ResourceCover cover = new ResourceCover(adminConsented, mayCall ? consent : null);
+        UserResourceConsent consent = resourceConsents.findCurrentConsent(context, application);
+        boolean covers = consent != null && resourceConsents.coversCall(context, application, alias);
+        ResourceCover cover = new ResourceCover(adminConsented, covers ? consent : null);
         ResourceCover userOnly = new ResourceCover(false, consent);
         List<ResourceConsentStatus.Entry> entries = new ArrayList<>();
         ResourceDependency declaredStar = null;
         for (ResourceDependency dependency : requests) {
-            if (dependency == null || dependency.getTarget() == null || dependency.getTarget().getUrl() == null) {
+            String url = ResourceDependencyValidator.readTargetUrl(dependency);
+            if (url == null) {
                 continue;
             }
             if (ResourceDependencyValidator.isStar(dependency)) {
@@ -239,7 +117,7 @@ public class ConsentService {
                 entries.add(starEntry(dependency.getAccess(), cover.coverStar(dependency), userOnly.coverStar(dependency)));
                 continue;
             }
-            entries.add(new ResourceConsentStatus.Entry().setUrl(dependency.getTarget().getUrl()).setAccess(dependency.getAccess())
+            entries.add(new ResourceConsentStatus.Entry().setUrl(url).setAccess(dependency.getAccess())
                     .setConsented(userOnly.coverEntry(dependency)).setCovered(cover.coverEntry(dependency)));
         }
         if (declaredStar == null) {

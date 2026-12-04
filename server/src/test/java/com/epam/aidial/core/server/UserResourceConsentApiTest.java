@@ -382,6 +382,20 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testTokenWithoutUserHoldsNoConsent() {
+        // claims with no user id or project: no bucket, so there is no record to read and none to write
+        try (TestWebServer server = new TestWebServer(7001)) {
+            server.map(HttpMethod.POST, "/openai/deployments/10k/chat/completions", request -> TestWebServer.createResponse(200,
+                    "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}", "Content-Type", "application/json"));
+            verify(send(HttpMethod.POST, "/openai/deployments/app/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "no-subject", "Content-Type", "application/json"), 200);
+        }
+        verify(send(HttpMethod.GET, "/v1/consent/app", null, "", "authorization", "no-subject"), 200);
+        verify(send(HttpMethod.POST, "/v1/consent/app", null, "{\"resourceConsent\": {\"entries\": [{\"url\": \"*\", \"access\": [\"read\"]}]}}",
+                "authorization", "no-subject"), 403, "Only a user can consent to resources");
+    }
+
+    @Test
     void testRequiredStarWithoutCover() {
         String app = putApp("required-star-app", STAR_RW.replace("\"access\"", "\"required\": true, \"access\""));
 

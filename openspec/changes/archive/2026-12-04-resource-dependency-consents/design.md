@@ -117,6 +117,9 @@ answers "may this chain be called" and is accepted as a whole document. The star
 so a later client that offers explicit entries needs no change of it. The record is keyed by the application's name, so
 a move or a copy leaves it behind; the administrator's approval follows a move (`moveAdminConsent`) because it reviews
 the application, while a user's consent is the user's own and is asked again under the new name.
+`UserResourceConsentService` owns the user's consent as `AdminConsentService` owns the approval: it resolves the
+application, checks and stores a decision, lists and revokes records, and decides when a consent covers a call
+(`findCoveringConsent`), for the resolver and the consent document alike.
 
 **Rejected: store the entries in `USER_CONSENT`** - the equality on the whole document would ask the deployment consent
 again on every list change.
@@ -278,5 +281,9 @@ the previous release ignores `initiatorAccess`, so a key it serves gets no star 
   `storage` `ResourceTypes.java` (`USER_CONSENT`, `ADMIN_CONSENT`); `storage` `ResourceService.java:getResource`,
   `putResource`, `computeResource`; `BucketBuilder.java:buildInitiatorBucket`; `AiDial.java:getResourceSettings`.
 - Record path limit: as `AdminConsentService` checks its record ("Id too long for a record").
+- User's consent: `UserResourceConsentService.java:checkDecision`, `applyDecision`, `revokeConsent`, `listConsents`,
+  `findCoveringConsent`, `findCurrentConsent`, `coversCall`, `readForInitiator`; `DeploymentService.java:findApplication`.
+- Response attachments: `CollectResponseAttachmentsFn.java:apply` (the access checks, which may read the star's record,
+  run on the task executor).
 - Routes: `RouteTemplate.java` (`USER_CONSENT`), `ControllerSelector.java`.
 - Audit: `ResourceDependencyAuditLog.java`.

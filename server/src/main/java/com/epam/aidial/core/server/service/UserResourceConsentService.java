@@ -1,11 +1,21 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.consent.Consent;
+import com.epam.aidial.core.server.data.consent.ResourceConsentDecision;
+import com.epam.aidial.core.server.data.consent.ResourceConsentList;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
+import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
+import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
+import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -22,9 +32,12 @@ import java.util.Objects;
 import java.util.Set;
 import javax.annotation.Nullable;
 
+import static com.epam.aidial.core.storage.http.HttpStatus.BAD_REQUEST;
+
 /**
  * The users' consents to applications' resource entries: one record per user and application, under the user's bucket
- * location, named as the admin-consent record is ({@link AdminConsentService#recordPath}).
+ * location, named as the admin-consent record is ({@link AdminConsentService#recordPath}). Resolves the application,
+ * checks a decision against its list and stores it, and decides when a consent covers a call.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -32,10 +45,100 @@ public class UserResourceConsentService {
 
     private final ResourceService resourceService;
 
+    private final DeploymentService deploymentService;
+
+    /** A decision checked against the application; nothing is written yet. */
+    public record Decision(String applicationName, @Nullable Long createdAt, List<Consent.ResourceEntry> entries) {
+    }
+
+    /**
+     * Checks a user's decision for the application {@code deploymentId} names, or the application an alias there
+     * targets, with the caller's own right to call through {@code deploymentId}: 400 for a decision the application
+     * does not allow, 403 when the caller may not call, 404 for an id that is not an application.
+     */
+    public Decision checkDecision(ProxyContext context, String deploymentId, ResourceConsentDecision decision) {
+        List<Consent.ResourceEntry> entries = decision.getEntries();
+        if (entries == null || entries.isEmpty()) {
+            throw new HttpException(BAD_REQUEST, "Resource consent names no entries");
+        }
+        for (Consent.ResourceEntry entry : entries) {
+            if (entry == null || entry.getUrl() == null || entry.getAccess() == null || entry.getAccess().isEmpty()) {
+                throw new HttpException(BAD_REQUEST, "Resource consent names no rights for: " + (entry == null ? null : entry.getUrl()));
+            }
+        }
+        Application application = consentedApplication(context, deploymentId);
+        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
+        for (Consent.ResourceEntry entry : entries) {
+            checkAgainstDeclaration(entry, requests);
+        }
+        if (findDescriptor(BucketBuilder.buildInitiatorBucket(context), application.getName()) == null) {
+            throw new HttpException(BAD_REQUEST, "Id too long for a resource consent record: " + deploymentId);
+        }
+        return new Decision(application.getName(), application.getCreatedAt(), entries);
+    }
+
+    public void applyDecision(ProxyContext context, Decision decision) {
+        decide(BucketBuilder.buildInitiatorBucket(context), decision.applicationName(), decision.createdAt(), decision.entries());
+    }
+
+    /** Removes the caller's record named {@code recordName}, or its entry for {@code url}; returns what was removed. */
+    public List<Consent.ResourceEntry> revokeConsent(ProxyContext context, String recordName, @Nullable String url) {
+        return revoke(BucketBuilder.buildInitiatorBucket(context), recordName, url);
+    }
+
+    /** The caller's records, each marked stale when its application is gone or was re-created since. */
+    public ResourceConsentList listConsents(ProxyContext context) {
+        List<ResourceConsentList.Item> items = new ArrayList<>();
+        for (Map.Entry<String, UserResourceConsent> record : list(BucketBuilder.buildInitiatorBucket(context)).entrySet()) {
+            Application application = deploymentService.findApplication(context, record.getKey());
+            boolean stale = application == null || !Objects.equals(application.getCreatedAt(), record.getValue().getCreatedAt());
+            items.add(new ResourceConsentList.Item(record.getKey(), record.getValue().getEntries(), stale));
+        }
+        return new ResourceConsentList(items);
+    }
+
+    /**
+     * The initiator's consent to the application when it covers this call: given for the application's current
+     * creation time, and the initiator may call the application along the path of the call ({@link #coversCall}).
+     * Null otherwise, and always for an API-key initiator.
+     */
+    @Nullable
+    public UserResourceConsent findCoveringConsent(ProxyContext context, Application application, @Nullable Alias alias) {
+        UserResourceConsent consent = findCurrentConsent(context, application);
+        return consent != null && coversCall(context, application, alias) ? consent : null;
+    }
+
+    /** The initiator's consent as stored for the application's current creation time, whether or not it covers a call. */
+    @Nullable
+    public UserResourceConsent findCurrentConsent(ProxyContext context, Application application) {
+        UserResourceConsent consent = readForInitiator(context, application.getName());
+        return consent != null && Objects.equals(consent.getCreatedAt(), application.getCreatedAt()) ? consent : null;
+    }
+
+    /**
+     * Whether a consent covers a call of the application: only while the initiator may call it with their own rights,
+     * through the alias the call came by when there is one.
+     */
+    public boolean coversCall(ProxyContext context, Application application, @Nullable Alias alias) {
+        return deploymentService.mayInitiatorCall(context, application, alias);
+    }
+
     @Nullable
     public UserResourceConsent read(String location, String applicationName) {
         ResourceDescriptor descriptor = findDescriptor(location, applicationName);
         return descriptor == null ? null : parse(descriptor, resourceService.getResource(descriptor));
+    }
+
+    /**
+     * The initiator's record for the application; null for an initiator with no bucket of their own, who can hold none:
+     * an API key, or a token without a user id or project.
+     */
+    @Nullable
+    public UserResourceConsent readForInitiator(ProxyContext context, String applicationName) {
+        if (context.getExtractedClaims() == null || context.getUserId() == null && context.getProject() == null) {
+            return null;
+        }
+        return read(BucketBuilder.buildInitiatorBucket(context), applicationName);
     }
 
     /**
@@ -100,15 +203,14 @@ public class UserResourceConsentService {
         return records;
     }
 
-    /** One record per user and application; throws when the name builds no valid path (too long, say). */
-    public static ResourceDescriptor descriptor(String location, String applicationName) {
-        return ResourceDescriptorFactory.fromEntityPath(ResourceTypes.USER_RESOURCE_CONSENT, location, location,
-                AdminConsentService.recordPath(applicationName));
-    }
-
-    /** Throws when the record of {@code applicationName} would build no valid path, before anything is written. */
-    public static void requireRecordPath(String location, String applicationName) {
-        descriptor(location, applicationName);
+    /** The record of the user at {@code location} for the application; null when the name builds no valid path (too long, say). */
+    @Nullable
+    public static ResourceDescriptor findDescriptor(String location, String applicationName) {
+        try {
+            return descriptor(location, applicationName);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     /** The rights {@code consent} holds for {@code url}; empty without a consent or an entry. */
@@ -129,7 +231,7 @@ public class UserResourceConsentService {
      * record never fails a call and can still be revoked.
      */
     @Nullable
-    public static UserResourceConsent parse(ResourceDescriptor descriptor, @Nullable String record) {
+    private static UserResourceConsent parse(ResourceDescriptor descriptor, @Nullable String record) {
         UserResourceConsent consent;
         try {
             consent = ProxyUtil.convertToObject(record, UserResourceConsent.class);
@@ -146,13 +248,49 @@ public class UserResourceConsentService {
         return consent.setEntries(new ArrayList<>(entries));
     }
 
-    @Nullable
-    private static ResourceDescriptor findDescriptor(String location, String applicationName) {
+    /** The application {@code deploymentId} names, or an alias's target, reached with the caller's own rights. */
+    private Application consentedApplication(ProxyContext context, String deploymentId) {
+        Deployment deployment;
         try {
-            return descriptor(location, applicationName);
+            deployment = deploymentService.findDeployment(context, deploymentId);
         } catch (IllegalArgumentException e) {
-            return null;
+            throw new ResourceNotFoundException("Deployment is not an application: " + deploymentId);
         }
+        Alias alias = deployment instanceof Alias found ? found : null;
+        if (alias != null) {
+            deployment = deploymentService.getAliasService().findTarget(context, alias);
+        }
+        if (!(deployment instanceof Application application)) {
+            throw new ResourceNotFoundException("Deployment is not an application: " + deploymentId);
+        }
+        if (!deploymentService.mayInitiatorCall(context, application, alias)) {
+            throw new PermissionDeniedException("Forbidden deployment: " + deploymentId);
+        }
+        return application;
+    }
+
+    /** The star needs no declaration; any other url must match one, and the rights stay within the declared. */
+    private static void checkAgainstDeclaration(Consent.ResourceEntry entry, List<ResourceDependency> requests) {
+        ResourceDependency declared = requests.stream()
+                .filter(dependency -> entry.getUrl().equals(ResourceDependencyValidator.readTargetUrl(dependency)))
+                .findFirst().orElse(null);
+        if (declared == null) {
+            if (ResourceDependencyValidator.STAR.equals(entry.getUrl())) {
+                if (!ResourceDependencyValidator.STAR_RIGHTS.containsAll(entry.getAccess())) {
+                    throw new HttpException(BAD_REQUEST, "Resource consent asks for more than the application declares: " + entry.getUrl());
+                }
+                return;
+            }
+            throw new HttpException(BAD_REQUEST, "Resource consent names an entry the application does not declare: " + entry.getUrl());
+        }
+        if (declared.getAccess() == null || !declared.getAccess().containsAll(entry.getAccess())) {
+            throw new HttpException(BAD_REQUEST, "Resource consent asks for more than the application declares: " + entry.getUrl());
+        }
+    }
+
+    private static ResourceDescriptor descriptor(String location, String applicationName) {
+        return ResourceDescriptorFactory.fromEntityPath(ResourceTypes.USER_RESOURCE_CONSENT, location, location,
+                AdminConsentService.recordPath(applicationName));
     }
 
     @Nullable

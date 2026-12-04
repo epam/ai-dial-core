@@ -11,6 +11,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceType;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
+import com.google.common.collect.Sets;
 
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -67,6 +68,9 @@ public class ResourceDependencyValidator {
     /** The star: a token for every resource the initiator reaches, not a path or a pattern. */
     public static final String STAR = "*";
 
+    /** The rights the star can give: never {@code SHARE}, and on applications and toolsets only {@code READ}. */
+    public static final Set<ResourceAccessType> STAR_RIGHTS = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
+
     /**
      * @param platform whether the application is of the platform bucket, the only bucket a write may hold delegated
      *                 links in
@@ -97,6 +101,12 @@ public class ResourceDependencyValidator {
         return dependency != null && dependency.isDelegate() && ResourceDependency.KIND.equals(dependency.getKind())
                 && dependency.getLinkId() != null && !dependency.getLinkId().isBlank()
                 && collectLinkIssues("", dependency).isEmpty();
+    }
+
+    /** What the star's {@code rights} give on a resource of {@code type}, within {@link #STAR_RIGHTS}. */
+    public static Set<ResourceAccessType> starRightsOn(ResourceType type, Set<ResourceAccessType> rights) {
+        Set<ResourceAccessType> limit = READ_ONLY_RESOURCE_TYPES.contains(type) ? ResourceAccessType.READ_ONLY : STAR_RIGHTS;
+        return Set.copyOf(Sets.intersection(rights, limit));
     }
 
     /** Whether {@code dependency} targets the star. */
@@ -355,8 +365,10 @@ public class ResourceDependencyValidator {
         return url.substring(segments[0].length() + segments[1].length() + 2);
     }
 
-    private static String readTargetUrl(ResourceDependency dependency) {
-        if (dependency.getTarget() == null || dependency.getTarget().getUrl() == null) {
+    /** The entry's {@code target.url}; null when the entry, its target or the url is missing or empty. */
+    @Nullable
+    public static String readTargetUrl(@Nullable ResourceDependency dependency) {
+        if (dependency == null || dependency.getTarget() == null || dependency.getTarget().getUrl() == null) {
             return null;
         }
         String url = dependency.getTarget().getUrl();

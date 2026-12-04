@@ -212,14 +212,21 @@ write fails, the first stays and Core answers `500`, and the request may be repe
 - **THEN** Core answers `400` with body `User consent is missed`
 
 ### Requirement: Who may give a resource consent
-A resource decision SHALL be served only to a user's JWT that may call through `{id}` (the application, or the alias
-`{id}` names) with the user's own rights. Otherwise Core SHALL answer `403` and store nothing, also when the body
-carries `consent`: a per-request key with body `User consent is not allowed for per-request keys`, a project API key
-with `Only a user can consent to resources`, a user who may not call with `Forbidden deployment: <id>`.
+A resource decision SHALL be served only to a user's JWT with a user id that may call through `{id}` (the
+application, or the alias `{id}` names) with the user's own rights. Otherwise Core SHALL answer `403` and store
+nothing, also when the body carries `consent`: a per-request key with body
+`User consent is not allowed for per-request keys`, a project API key or a token without a user id with
+`Only a user can consent to resources`, a user who may not call with `Forbidden deployment: <id>`.
 
 #### Scenario: Project API key
 - **WHEN** `proxyKey1` sends a valid resource decision, alone or with a valid `consent` document
 - **THEN** Core answers `403` with body `Only a user can consent to resources`, and no deployment consent is stored
+
+#### Scenario: Token without a user id
+- **WHEN** a token with claims but no user id or project calls a config application without a list, reads
+  `GET /v1/consent/<id>` and sends a resource decision
+- **THEN** the call and the read are answered `200`, and the decision `403` with body `Only a user can consent to
+  resources`
 
 #### Scenario: Application the user may not call
 - **WHEN** a user sends a resource decision for a config application whose `userRoles` do not admit the user
