@@ -40,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertLinesMatch;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ResponsesApiTest extends ResourceBaseTest {
@@ -586,6 +587,113 @@ public class ResponsesApiTest extends ResourceBaseTest {
         }
     }
 
+    // responses-api "Create through interceptors": the id an interceptor hands out gets a record of its own
+    @Test
+    public void testInterceptorIdIsStoredAndCheckedBeforeTheInterceptor() throws IOException {
+        configureResponseInterceptors();
+        String answer = "{\"id\":\"icpt_resp_1\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}";
+        AtomicInteger reads = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/metadata-first/openai/v1/responses", 200, answer, "Content-Type", "application/json");
+            server.map(HttpMethod.GET, "/metadata-first/openai/v1/responses/icpt_resp_1", request -> {
+                reads.incrementAndGet();
+                return TestWebServer.createResponse(200, answer, "Content-Type", "application/json");
+            });
+
+            Response created = send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"metadata-intercepted\",\"input\":\"hi\"}", "authorization", "user", "Content-Type", "application/json");
+            verifyJson(created, 200, answer);
+            assertEquals(new ResponseMetadata("metadata-intercepted", "Users/user/", null), readResponseMetadata("icpt_resp_1"));
+
+            verify(send(HttpMethod.GET, "/openai/v1/responses/icpt_resp_1", null, null, "authorization", "admin"), 403, "Access denied");
+            assertEquals(0, reads.get(), "Access must be checked before the interceptor");
+            verifyJson(send(HttpMethod.GET, "/openai/v1/responses/icpt_resp_1", null, null, "authorization", "user"), 200, answer);
+            assertEquals(1, reads.get());
+        }
+    }
+
+    @Test
+    public void testInterceptorIdIsStoredFromTheFirstStreamEvent() throws IOException {
+        configureResponseInterceptors();
+        String events = """
+                event: response.created
+                data: {"type":"response.created","response":{"id":"icpt_stream_1","status":"in_progress"}}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"icpt_stream_1","status":"completed"}}
+
+                """;
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/metadata-first/openai/v1/responses", 200, events, "Content-Type", "text/event-stream");
+
+            Response created = send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"metadata-intercepted\",\"input\":\"hi\",\"stream\":true}",
+                    "authorization", "user", "Content-Type", "application/json");
+            verify(created, 200);
+            assertTrue(created.body().contains("icpt_stream_1"));
+            assertEquals(new ResponseMetadata("metadata-intercepted", "Users/user/", null), readResponseMetadata("icpt_stream_1"));
+        }
+    }
+
+    @Test
+    public void testInterceptorRelayingAnIdOfTheSameOwnerKeepsItsRecord() throws IOException {
+        configureResponseInterceptors();
+        ResponseMetadata metadata = new ResponseMetadata("metadata-intercepted", "Users/user/", "inner-router");
+        writeResponseMetadata("icpt_relayed", metadata);
+        String answer = "{\"id\":\"icpt_relayed\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/metadata-first/openai/v1/responses", 200, answer, "Content-Type", "application/json");
+
+            verifyJson(send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"metadata-intercepted\",\"input\":\"hi\"}", "authorization", "user", "Content-Type", "application/json"),
+                    200, answer);
+        }
+        assertEquals(metadata, readResponseMetadata("icpt_relayed"));
+    }
+
+    @Test
+    public void testInterceptorIdOfAnotherOwnerFailsTheCreate() {
+        configureResponseInterceptors();
+        ResponseMetadata metadata = new ResponseMetadata("metadata-intercepted", "Users/other-user/", null);
+        writeResponseMetadata("icpt_taken", metadata);
+        String answer = "{\"id\":\"icpt_taken\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/metadata-first/openai/v1/responses", 200, answer, "Content-Type", "application/json");
+
+            // the connection is dropped before the answer ends, so the client never reads it whole
+            assertThrows(Exception.class, () -> send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"metadata-intercepted\",\"input\":\"hi\"}", "authorization", "user", "Content-Type", "application/json"));
+        }
+        assertEquals(metadata, readResponseMetadata("icpt_taken"));
+    }
+
+    @Test
+    public void testInterceptorStoreFalseWritesNoRecord() {
+        configureResponseInterceptors();
+        String answer = "{\"id\":\"icpt_unstored\",\"object\":\"response\",\"status\":\"completed\",\"output\":[]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/metadata-first/openai/v1/responses", 200, answer, "Content-Type", "application/json");
+
+            verifyJson(send(HttpMethod.POST, "/openai/v1/responses", null,
+                    "{\"model\":\"metadata-intercepted\",\"input\":\"hi\",\"store\":false}",
+                    "authorization", "user", "Content-Type", "application/json"), 200, answer);
+        }
+        assertNull(readResponseMetadata("icpt_unstored"));
+    }
+
+    @Test
+    public void testDeleteThroughInterceptorRemovesTheRecordOfTheClientId() {
+        configureResponseInterceptors();
+        writeResponseMetadata("icpt_delete", new ResponseMetadata("metadata-intercepted", "Users/user/", null));
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.DELETE, "/metadata-first/openai/v1/responses/icpt_delete", 200,
+                    "{\"id\":\"icpt_delete\",\"object\":\"response\",\"deleted\":true}", "Content-Type", "application/json");
+
+            verify(sendResponseOperation("DELETE", "icpt_delete", "authorization", "user"), 200);
+        }
+        assertNull(readResponseMetadata("icpt_delete"));
+    }
+
     private void configureResponseInterceptors() {
         for (String interceptor : List.of("metadata-first", "metadata-next")) {
             verify(send(HttpMethod.PUT, "/v1/interceptors/platform/" + interceptor, null, """
@@ -615,6 +723,10 @@ public class ResponsesApiTest extends ResourceBaseTest {
         apiKeyStore.assignPerRequestApiKey(key);
         assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key.getPerRequestKey()).isInterceptor());
         return key;
+    }
+
+    private ResponseMetadata readResponseMetadata(String responseId) {
+        return dial.getProxy().getResponseMetadataService().getMetadata(responseId);
     }
 
     private void writeResponseMetadata(String responseId, ResponseMetadata metadata) {

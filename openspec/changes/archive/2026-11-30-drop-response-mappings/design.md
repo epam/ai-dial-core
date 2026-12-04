@@ -13,12 +13,15 @@ The id format hides everything the item operation needs; the record is the only 
 The id is `dialenc_` plus the unpadded base64url of `{"u","o","d"}`: the upstream id, the origin's response id and the
 deployment name. `u` is written only for a model with configured `upstreams`: any other deployment has one upstream made
 from its endpoint, so `u` would pin nothing and would hand the origin's address to the client, and a changed endpoint
-would turn every stored id into `400 Unknown upstream id`. The encrypted-content wrapping already uses the same rule. The metadata holds `deploymentName`, `initiatorBucket` and the nullable `router`. An item operation
+would turn every stored id into `400 Unknown upstream id`. The encrypted-content wrapping already uses the same rule. An
+id without `u` carries a random `n` in its place (D3). The metadata holds `deploymentName`, `initiatorBucket` and the nullable `router`. An item operation
 decodes the id for the upstream and the origin id, and reads the metadata for the owner, the deployment and the answer
-name; the deployment name in the id is carried as in PR #2064, and the metadata stays the authority for it. Core decodes
-the id before it builds a storage path, so an id that is not a response id never reaches storage: `fromDecoded` does not
-check path elements, and an id such as `..` must not become part of a blob key. The id is not signed: a client can change
-its payload, but the metadata is keyed by the whole id, so a changed id has no metadata and answers `404`.
+name; the deployment name in the id is carried as in PR #2064, and the metadata stays the authority for it. The id is
+decoded only where the request reaches the deployment: before that, an interceptor's own id (D6) is as valid a key as
+one of Core. Core builds a storage path only from an id made of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, `=` and `-`, other
+than `.` and `..`: `fromDecoded` does not check path elements, and an id such as `..` must not become part of a blob key.
+The id is not signed: a client can change its payload, but the metadata is keyed by the whole id, so a changed id has no
+metadata and answers `404`.
 
 **Rejected: keep the mapping record and add metadata beside it** - two records for one response, and the mapping is what
 the issue removes.
@@ -37,15 +40,18 @@ unreachable by the pass that expires it.
 **Rejected: the bare id as a file name** - the nested folder keeps room for a second file per response and matches the
 reference.
 
-### D3. The id is built from the origin's id, so equal answers give equal ids
-Core builds the id from the origin's response id, so it needs no generator and no read before the write. A random uuid
-could not collide; this id can, when an origin answers two creates with the same response id. The write is "create only",
-as the mapping write is, so the second create fails the request instead of replacing the first owner's record. An origin
-that reuses response ids, a test double that always answers `resp_1` for instance, fails every create after the first
-that stores.
+### D3. An id without an upstream has a random part, so it never has a record yet
+Core builds the id from the origin's response id, and the write is "create only", as the mapping write is: Core never
+replaces a record. An id with `u` comes from a model with configured upstreams, whose origin gives each response its own
+id; when it repeats one, the second create fails instead of replacing the first owner's record. An id without `u` comes
+from an application, a toolset or an endpoint-only model, whose origin the deployment's owner may run; such an id
+carries `n`, 32 random hex digits, so each hop gets an id of its own and a metadata write that cannot meet an existing
+record.
 
-**Rejected: add a random part to the id** - it would make the id longer for no routing gain, and the reference leaves it
-out.
+**Rejected: a random part only when the write meets a record** - the id stays short and repeatable in the common case,
+but a collision costs a second write, and the hop would retry on a path that tests rarely reach.
+**Rejected: a random value in `u`** - the item operation already ignores `u` without configured upstreams, but `u` would
+mean two things.
 **Rejected: overwrite an existing record** - the owner of a custom application chooses the origin's response ids, so an
 overwrite would let that owner answer a create with the id of another user's response on the same application and take
 over its owner record.
@@ -67,6 +73,21 @@ deleted, and a job left from before polls `404` and is given up on its first pol
 second id format, which is what the issue removes. A client can recreate a response; an upgrade window for ids is a
 choice for the operator, who can drain jobs first.
 
+### D6. The id an interceptor hands out gets a record of its own
+An interceptor speaks the DIAL Responses API and may answer a create with an id of its own, which the client then holds.
+The interceptor hop writes the record of that id with the initial deployment, before the answer ends (the relay is
+chunked, so a dropped connection leaves the answer incomplete) and, for a stream, before the first event that names the
+response. An interceptor that relays the id of the hop behind it hands out an id whose record that hop has written: the
+hop keeps it when it names the same owner and deployment, and fails the create otherwise, without replacing it. An item
+operation checks the record of the client's id before the first interceptor, as in PR #2064; the id is decoded only at
+the deployment, where an interceptor's own id answers `404`. A successful delete through an interceptor deletes the
+record of the id sent to it, since the hop behind deletes the record of the id it got.
+
+**Rejected: wrap the interceptor's id in a new id of Core** - the interceptor would get an id it never handed out, and an
+item operation would have to unwrap one layer per interceptor.
+**Rejected: give a relayed id a new id when its record exists** - the background job keeps the relayed id, so a delete
+by the new id would not see the running job, and a client `GET` by it would not finish the job.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -75,6 +96,7 @@ choice for the operator, who can drain jobs first.
 | Stored record | `response_mappings/<deployment>/<uuid>`, 5 fields | `response_metadata/<id>/metadata.json`, 2 fields and `router` | Response metadata record |
 | Item operation reads | the mapping | the id, then the metadata for the owner | Item routes; Item request to the origin |
 | Unknown or foreign-format id | `500` for a malformed id | `404` | Item routes |
+| Interceptor's own id | no record, `404` | its own record, checked before the interceptor | Metadata of an interceptor's id |
 | Job of an unstored response | stays, never finished | polled once, `404`, given up | Unstored responses |
 | Custom application job record | in a sub-folder, never scanned | directly in `background_jobs`, scanned | Nested job records (removed) |
 | Metadata of a custom application | never expired | expired like the rest | Metadata expiry |
@@ -113,14 +135,18 @@ storage and are not read; the bucket can be deleted by the operator. A rollback 
 
 ## Code map
 - `ResponseIdUtil.java`: the metadata descriptor `response_metadata/<id>/metadata.json` and the background job descriptor.
-- `ResponseIdUtil.java:wrapResponseId`, `unwrapResponseId` and the `dialenc_` prefix: the id codec; the reasoning-item
-  wrapping in `EncryptedContentAffinityUtil.java` already uses the same prefix and base64url payload shape.
-- `ResponseMetadata.java`, `ResponseMetadataService.java:saveMetadata`, `getMetadata`, `deleteMetadata`,
-  `cleanExpiredMetadata`: the two-field record, `NEW_ONLY` write and the recursive expiry scan.
+- `ResponseIdUtil.java:wrapResponseId`, `unwrapResponseId` and the `dialenc_` prefix: the id codec, with `n` for an id
+  without `u`; `isStorableId`: the ids that may name a record. The reasoning-item wrapping in
+  `EncryptedContentAffinityUtil.java` already uses the same prefix and base64url payload shape.
+- `ResponseMetadata.java`, `ResponseMetadataService.java:saveMetadata`, `claimMetadata`, `getMetadata`, `deleteMetadata`,
+  `cleanExpiredMetadata`: the two-field record, `NEW_ONLY` write, the interceptor hop's write that keeps a matching
+  record, and the recursive expiry scan.
+- `ResponsesInterceptorController.java:afterResponse`, `ClaimResponseIdFn`, and the `afterResponse` hook of
+  `BaseInterceptorController.java`: the record of an interceptor's id, and its delete.
 - `ResponsesController.java:rewriteResponseId`, `ReplaceResponseIdFn.java`: build the id and write the metadata where the
   mapping was written.
 - `ResponseItemController.java:loadMetadata`, `forwardToUpstream`, `rewriteId`: read the owner (`getMetadata` reads
-  nothing for an id that does not decode), decode the id and pin the upstream, restore the id.
+  nothing for an id that cannot name a record), decode the id and pin the upstream, restore the id.
 - `BackgroundJobService.java:saveJobRecord`, `loadJobData`, `processResult`, `tryComplete`: take the owner from the job
   record.
 - `BackgroundJobRecord.java`: the new `initiatorBucket` component.

@@ -50,6 +50,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -100,6 +101,8 @@ public class ResponseItemControllerTest {
     @Mock
     private HttpServerRequest serverRequest;
 
+    private final Map<String, String> ids = new HashMap<>();
+
     @BeforeEach
     void stubConfig() {
         // the controller resolves translator references against the request's config on every routing step
@@ -139,8 +142,10 @@ public class ResponseItemControllerTest {
         verify(proxy.getApiKeyStore(), timeout(1000)).invalidatePerRequestApiKey(assigned.getValue());
     }
 
-    private static String id(String upstreamId, String originId, String deployment) {
-        return ResponseIdUtil.wrapResponseId(upstreamId, originId, deployment);
+    // an id without an upstream has a random part, so one test gets the same id for the same parts
+    private String id(String upstreamId, String originId, String deployment) {
+        return ids.computeIfAbsent(upstreamId + "|" + originId + "|" + deployment,
+                ignored -> ResponseIdUtil.wrapResponseId(upstreamId, originId, deployment));
     }
 
     private ResponseItemController controller(String dialId, ResponseItemController.Operation op) {
@@ -221,6 +226,36 @@ public class ResponseItemControllerTest {
                         && e.getMessage().contains("Response with id '" + id(null, "upstream-id-unknown", "test-deployment") + "' not found.")),
                 anyString());
         verifyRejectedBeforeDispatch();
+    }
+
+    // responses-api "Id that reaches the deployment": an interceptor's own id has metadata, but names no origin id
+    @Test
+    public void testInterceptorIdThatReachesTheDeploymentIsNotFound(Vertx vertx, VertxTestContext testContext) throws Throwable {
+        Model deployment = new Model();
+        deployment.setName("test-deployment");
+        deployment.setResponsesEndpoint("http://adapter/responses");
+        when(proxy.getResponseMetadataService().getMetadata("icpt_1")).thenReturn(ResponseMetadata.builder()
+                .deploymentName("test-deployment")
+                .initiatorBucket("Users/test-user/")
+                .build());
+        when(proxy.getDeploymentService().findCallableDeployment(context, "test-deployment")).thenReturn(deployment);
+        when(context.getUserId()).thenReturn("test-user");
+        when(context.getConfig()).thenReturn(new Config());
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        doCallRealMethod().when(context).setDeployment(any());
+        doCallRealMethod().when(context).getDeployment();
+        when(context.getResponse()).thenReturn(response);
+        when(response.ended()).thenReturn(false);
+        when(context.respond(any(Throwable.class), anyString())).thenAnswer(invocation -> complete(testContext));
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor(vertx));
+
+        controller("icpt_1", GET).handle();
+
+        await(testContext);
+
+        verify(context).respond(argThat((Throwable e) -> e instanceof HttpException
+                && ((HttpException) e).getStatus() == HttpStatus.NOT_FOUND), anyString());
+        verifyNoInteractions(proxy.getResponsesApiClient(), proxy.getUpstreamRouteProvider());
     }
 
     @Test

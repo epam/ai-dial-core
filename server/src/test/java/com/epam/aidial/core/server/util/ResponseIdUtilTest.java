@@ -11,6 +11,7 @@ import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -51,7 +52,7 @@ public class ResponseIdUtilTest {
         String id = ResponseIdUtil.wrapResponseId(null, "resp_abc", "applications/bucket/my_app");
         String json = new String(Base64.getUrlDecoder().decode(id.substring("dialenc_".length())), StandardCharsets.UTF_8);
 
-        assertEquals("{\"o\":\"resp_abc\",\"d\":\"applications/bucket/my_app\"}", json);
+        assertTrue(json.matches("\\{\"n\":\"[0-9a-f]{32}\",\"o\":\"resp_abc\",\"d\":\"applications/bucket/my_app\"}"), json);
         ResponseIdUtil.ResponseIdParts parts = ResponseIdUtil.unwrapResponseId(id);
         assertNotNull(parts);
         assertNull(parts.upstreamId());
@@ -60,12 +61,45 @@ public class ResponseIdUtilTest {
         assertNotNull(ResponseIdUtil.getResponseMetadataDescriptor(id));
     }
 
+    @Test
+    void testEachIdWithoutUpstreamIsNew() {
+        String first = ResponseIdUtil.wrapResponseId(null, "resp_abc", "app");
+        String second = ResponseIdUtil.wrapResponseId(null, "resp_abc", "app");
+
+        assertNotEquals(first, second);
+        assertEquals(ResponseIdUtil.unwrapResponseId(first), ResponseIdUtil.unwrapResponseId(second));
+    }
+
+    @Test
+    void testIdWithUpstreamIsRepeatable() {
+        assertEquals(ResponseIdUtil.wrapResponseId("u1", "resp_abc", "gpt"), ResponseIdUtil.wrapResponseId("u1", "resp_abc", "gpt"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"..", "a/b", "dial_x_y", "dial_gpt-4_abc123", "resp_1", "", "dialenc_", "dialenc_!!!notbase64",
             "dialenc_e30", "dialenc_bm90LWpzb24"})
     void testNotAResponseId(String id) {
         assertNull(ResponseIdUtil.unwrapResponseId(id));
+    }
+
+    // an interceptor may hand out an id of its own, which names its record as it is
+    @ParameterizedTest
+    @ValueSource(strings = {"resp_1", "dial_gpt-4_abc123", "dialenc_", "a.b", "x~y=", "...", "ABC-123_z"})
+    void testStorableId(String id) {
+        assertTrue(ResponseIdUtil.isStorableId(id));
+        assertEquals(id, ResponseIdUtil.getResponseMetadataDescriptor(id).getParentPath());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"..", ".", "a/b", "a\\b", "", "a b", "a%2Fb", "a:b", "a\nb", "a?b", "a#b"})
+    void testNotStorableId(String id) {
+        assertFalse(ResponseIdUtil.isStorableId(id));
         assertThrows(IllegalArgumentException.class, () -> ResponseIdUtil.getResponseMetadataDescriptor(id));
+    }
+
+    @Test
+    void testNullIdIsNotStorable() {
+        assertFalse(ResponseIdUtil.isStorableId(null));
     }
 
     @Test
@@ -75,7 +109,8 @@ public class ResponseIdUtilTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"{\"u\":\"u\",\"d\":\"d\"}", "{\"u\":\"u\",\"o\":\"o\"}", "{\"d\":\"d\"}",
-            "{\"u\":1,\"o\":\"o\",\"d\":\"d\"}", "{\"u\":null,\"o\":\"o\",\"d\":\"d\"}", "[]", "\"text\""})
+            "{\"u\":1,\"o\":\"o\",\"d\":\"d\"}", "{\"u\":null,\"o\":\"o\",\"d\":\"d\"}", "{\"n\":1,\"o\":\"o\",\"d\":\"d\"}",
+            "[]", "\"text\""})
     void testPayloadMissingAKey(String json) {
         assertNull(ResponseIdUtil.unwrapResponseId(encode(json)));
     }

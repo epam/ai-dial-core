@@ -93,11 +93,19 @@ runs, and SHALL pick an upstream as for a create otherwise.
 #### Scenario: Application id carries no upstream
 - **WHEN** application `app` with `endpoint: http://app/openai/deployments/app/chat/completions` serves a create
   request and the origin answers `{"id":"resp_abc"}`
-- **THEN** the payload of the id the client receives decodes to `{"o":"resp_abc","d":"app"}`
+- **THEN** the payload of the id the client receives decodes to `{"n":"<32 hex digits>","o":"resp_abc","d":"app"}`
 
 #### Scenario: Upstream named by the id is ignored without configured upstreams
 - **WHEN** a response id names upstream `up-old` and its deployment has no configured `upstreams`
 - **THEN** an item operation picks an upstream as for a create and does not answer `400`
+
+### Requirement: Random part of an id without upstream
+A response id without `u` SHALL carry `"n"`, 32 random hex digits, so each create on such a deployment gets an id that
+no other response has, whatever id its origin gives.
+
+#### Scenario: Origin that repeats an id
+- **WHEN** application `app` answers two stored creates with `{"id":"resp_1"}`
+- **THEN** the client gets two different ids, each with its own metadata, and both creates succeed
 
 ### Requirement: Non-streaming create (stream false, background false)
 When `stream` is absent or false and `background` is absent or false, Core SHALL read the whole origin body and, for a
@@ -347,21 +355,30 @@ Responses interface in `translator` mode, which app-to-model-accounting otherwis
 
 ### Requirement: Item routes
 Core SHALL serve `GET /openai/v1/responses/{id}`, `POST /openai/v1/responses/{id}/cancel` and
-`DELETE /openai/v1/responses/{id}`, where `{id}` is a response id. An id that does not decode, or that has no metadata,
-SHALL get `404` with body `{"error":{"message":"Response with id '<id>' not found.","display_message":"Response with id
-'<id>' not found.","type":"invalid_request_error"}}`, without a call to an interceptor or an origin.
+`DELETE /openai/v1/responses/{id}`, where `{id}` is an id Core or an interceptor handed out. An id that cannot name
+metadata (see "Ids that name metadata"), or that has no metadata, SHALL get `404` with body
+`{"error":{"message":"Response with id '<id>' not found.","display_message":"Response with id '<id>' not found.",
+"type":"invalid_request_error"}}`, without a call to an interceptor or an origin.
 
 #### Scenario: Unknown id
 - **WHEN** a client sends `GET /openai/v1/responses/<response id>` and no metadata exists for it
 - **THEN** Core answers `404` with the `invalid_request_error` body naming that id
 
 #### Scenario: Id without the dial prefix
-- **WHEN** a client sends `GET /openai/v1/responses/resp_123`
+- **WHEN** a client sends `GET /openai/v1/responses/resp_123` and no metadata exists for `resp_123`
 - **THEN** Core answers `404` with the `invalid_request_error` body naming `resp_123`
 
 #### Scenario: Id from before the upgrade
 - **WHEN** a client sends `GET /openai/v1/responses/dial_test_0123456789abcdef0123456789abcdef`
 - **THEN** Core answers `404` with the `invalid_request_error` body naming that id
+
+### Requirement: Ids that name metadata
+Core SHALL build a storage path only from an id made of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, `=` and `-`, other than `.`
+and `..`; an item operation on any other id SHALL read no storage.
+
+#### Scenario: Id that cannot name metadata
+- **WHEN** a client sends `GET /openai/v1/responses/..`
+- **THEN** Core reads no storage and answers `404`
 
 ### Requirement: Only the initiator reads a response
 Core SHALL answer `403` with body `Access denied` to an item operation when the caller's initiator bucket
@@ -397,6 +414,14 @@ unless an override path applies; it SHALL pick the upstream by "Upstream in the 
 - **WHEN** the deployment declares `interfaces.openaiResponses` with base url `http://adapter` and the client sends
   `GET /openai/v1/responses/<response id>` for origin id `upstream-id-123`
 - **THEN** the origin receives `GET http://adapter/openai/v1/responses/upstream-id-123`
+
+### Requirement: Id that reaches the deployment
+When the id of an item operation that reaches the deployment, after any interceptors, has metadata but does not decode
+to a response id of Core, Core SHALL answer `404` without calling an origin.
+
+#### Scenario: Interceptor id sent on to the deployment
+- **WHEN** the last interceptor calls back `GET /openai/v1/responses/icpt_1` and `icpt_1` has metadata of the caller
+- **THEN** Core answers `404` and sends nothing to an origin
 
 ### Requirement: Item operation preconditions
 Core SHALL answer `503` with body `Deployment for response_id does not support Responses API` when the metadata's
@@ -508,6 +533,31 @@ last one to the initial deployment whatever the body's `model`.
 - **WHEN** the deployment lists interceptor `guard` and the config has no interceptor `guard`
 - **THEN** Core answers `404` with body `Interceptor is not found`
 
+### Requirement: Metadata of an interceptor's id
+When the create body has `store` absent or true and an interceptor answers `200`, Core SHALL write metadata, as
+"Response metadata record" describes with the initial deployment as `deploymentName`, for the id the interceptor hands
+out: the `id` of a JSON answer, or `response.id` of the first SSE event that has one, before that event reaches the
+client.
+
+#### Scenario: Interceptor hands out its own id
+- **WHEN** interceptor `a` of deployment `m` answers user `u`'s create with `{"id":"icpt_1"}`
+- **THEN** the client gets `icpt_1`, Core writes `response_metadata/icpt_1/metadata.json` with `deploymentName: m` and
+  `initiatorBucket: Users/u/`, and a `GET /openai/v1/responses/icpt_1` by another user answers `403` without a call to
+  `a`
+
+### Requirement: Existing metadata of an interceptor's id
+Core SHALL keep the metadata an interceptor's id already has when it names the same `initiatorBucket` and
+`deploymentName`, and SHALL NOT replace it otherwise. When the id cannot name metadata, has metadata of another owner or
+deployment, or the write fails, Core SHALL drop the client's connection before the answer ends.
+
+#### Scenario: Interceptor relays the id of the hop behind it
+- **WHEN** interceptor `a` answers with the id that deployment `m` handed out to it for the same user
+- **THEN** the create succeeds and the metadata `m` wrote stays as it is
+
+#### Scenario: Interceptor hands out the id of another user's response
+- **WHEN** interceptor `a` answers user `u`'s create with an id whose metadata has `initiatorBucket: Users/other/`
+- **THEN** the client's connection is dropped before the answer ends and the metadata stays as it is
+
 ### Requirement: Item operations through interceptors
 When the metadata's deployment has interceptors, Core SHALL send the item operation to the first interceptor with the
 client's method and query, with the response id (not the origin's id, and not percent-encoded) in the URI, e.g.
@@ -519,6 +569,14 @@ the interceptor's call back by id SHALL go to the next interceptor, and from the
   `overridePaths` `getOpenaiResponsesById: /get/{id}` and a client sends
   `GET /openai/v1/responses/<response id>?stream=true&starting_after=42`, the metadata's deployment `m` listing `guard`
 - **THEN** the interceptor receives `GET http://adapter/root/get/<response id>?stream=true&starting_after=42`
+
+### Requirement: Delete through interceptors
+When an interceptor answers a `DELETE` with `200`, Core SHALL delete the metadata of the id it sent to that interceptor,
+since an interceptor that hands out ids of its own calls back with another id.
+
+#### Scenario: Interceptor maps the id
+- **WHEN** a client deletes `icpt_1` through interceptor `a`, which answers `200`
+- **THEN** `response_metadata/icpt_1/metadata.json` is deleted
 
 ### Requirement: Item request to an embedded origin
 When the metadata's deployment serves Responses by a plugin url, the entry's own or its translator's, Core SHALL hand

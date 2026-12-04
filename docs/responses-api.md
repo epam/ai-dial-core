@@ -12,12 +12,15 @@ The id Core hands out is `dialenc_<payload>`. The payload is the unpadded base64
   upstream. Only a model with configured `upstreams` gets `u`: any other deployment (an application, a toolset, a model
   with only `endpoint`) has one upstream made from its endpoint, and the id does not carry that address. When the
   deployment no longer has configured upstreams, an item operation ignores `u`;
+- `n` takes the place of `u` in an id without it: 32 random hex digits, so each create on such a deployment gets an id
+  of its own, and no create fails because its origin gave an id that another response already has;
 - `o` is the response id the origin gave, which Core sends to the origin on an item operation;
 - `d` is the deployment that served the create request.
 
-Treat the id as opaque. Core builds no storage path from an id that does not decode to `o` and `d` (and a text `u` when
-present). Such an id,
-and an id from before the upgrade (`dial_<deployment>_<uuid>`), answers `404` and calls no interceptor and no origin.
+Treat the id as opaque. An interceptor may hand out an id of its own (see "Interceptors"), so Core looks up the
+metadata of any id made of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~`, `=` and `-`, other than `.` and `..`, and builds no
+storage path from any other id. An id without metadata, an id from before the upgrade (`dial_<deployment>_<uuid>`)
+among them, answers `404` and calls no interceptor and no origin.
 A `store: false` create returns an id of the same form, but no record is written, so a later item operation answers
 `404`.
 
@@ -36,9 +39,9 @@ A stored response has the blob `response_metadata/<response id>/metadata.json`:
 - `initiatorBucket` is the caller: `Users/<sub>/` for a JWT user or `Keys/<project>/` for an API key.
 - The optional `router` holds the router or alias name that a stored answer shows in its `model` when it is read back.
 
-Core writes the record once and never replaces it: a create whose id already has a record fails, so a caller cannot take
-over the owner record of another response. An origin that answers two stored creates with the same response id therefore
-fails the second one; this does not happen with an origin that gives each response its own id.
+Core writes the record once and never replaces it, so a caller cannot take over the owner record of another response.
+An id without `u` has a random part, so it never has a record yet. An id with `u` comes from a model with configured
+upstreams: when its origin answers two stored creates with the same response id, the second create fails.
 
 ## Access checks and item operations
 
@@ -50,6 +53,20 @@ A different caller gets `403` (`Access denied`); an id without a record gets `40
 Item operations keep the DIAL id through the interceptor chain. The origin receives its own response id on the recorded
 upstream. A successful origin delete removes the record; a refused delete keeps it. Core refuses to delete a response
 while its background job exists.
+
+## Interceptors
+
+On a stored create through interceptors, the client gets the id the first interceptor hands out, which may be its own
+rather than one of Core. Core writes the record of that id as for any other response, with the deployment the client
+called as `deploymentName`, before the answer ends, and for a stream before the first event that names the response
+reaches the client. When the id already has a record of the same owner and deployment, as when the interceptor relays
+the id of the hop behind it, Core keeps that record. When the id has the record of another owner or deployment, cannot
+name a record, or the write fails, Core drops the client's connection before the answer ends.
+
+An item operation on such an id reads its record and checks the owner before the first interceptor is called; the
+interceptor gets the id the client sent. The id that finally reaches the deployment must be one of Core: an
+interceptor's own id answers `404` there. When an interceptor answers a delete with `200`, Core deletes the record of
+the id it sent to that interceptor, since an interceptor that maps ids calls back with another one.
 
 ## Background jobs
 

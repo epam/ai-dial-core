@@ -594,7 +594,7 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
     void testStoredResponseReadBackFromPlugin() {
         String dialId = createdResponse();
 
-        assertEquals(ResponseIdUtil.wrapResponseId(null, "plugin-resp-1", "app"), dialId);
+        assertEquals(new ResponseIdUtil.ResponseIdParts(null, "plugin-resp-1", "app"), ResponseIdUtil.unwrapResponseId(dialId));
         assertNotNull(dial.getProxy().getResponseMetadataService().getMetadata(dialId));
 
         verify(send(HttpMethod.GET, "/openai/v1/responses/" + dialId, null, ""), 200);

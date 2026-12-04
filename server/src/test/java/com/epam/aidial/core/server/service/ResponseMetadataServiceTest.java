@@ -8,6 +8,8 @@ import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.NodeType;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
+import com.epam.aidial.core.storage.http.HttpException;
+import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -31,6 +33,7 @@ import java.util.Map;
 import java.util.concurrent.Callable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -149,10 +152,66 @@ public class ResponseMetadataServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"dial_gpt-4_abc123", "..", "a/b", "resp_1", ""})
-    void testNotAResponseIdReadsNothing(String id) {
+    @ValueSource(strings = {"..", ".", "a/b", "a\\b", "a b", ""})
+    void testIdThatCannotNameARecordReadsNothing(String id) {
         assertNull(service.getMetadata(id));
 
+        verifyNoMoreInteractions(resourceService);
+    }
+
+    // an interceptor may hand out an id of its own
+    @ParameterizedTest
+    @ValueSource(strings = {"resp_1", "dial_gpt-4_abc123"})
+    void testIdOfAnInterceptorReadsItsRecord(String id) {
+        when(resourceService.getResource(ResponseIdUtil.getResponseMetadataDescriptor(id))).thenReturn(METADATA_JSON);
+
+        assertEquals(metadata("deploy1"), service.getMetadata(id));
+    }
+
+    @Test
+    void testClaimWritesANewRecord() {
+        assertTrue(service.claimMetadata(RESPONSE_ID, metadata("deploy1")));
+
+        verify(resourceService).putResource(eq(DESCRIPTOR), anyString(), eq(EtagHeader.NEW_ONLY));
+        verifyNoMoreInteractions(resourceService);
+    }
+
+    @Test
+    void testClaimKeepsTheRecordOfTheSameOwnerAndDeployment() {
+        when(resourceService.putResource(eq(DESCRIPTOR), anyString(), eq(EtagHeader.NEW_ONLY)))
+                .thenThrow(new HttpException(HttpStatus.PRECONDITION_FAILED, "Resource already exists"));
+        when(resourceService.getResource(DESCRIPTOR)).thenReturn(METADATA_JSON);
+        ResponseMetadata metadata = metadata("deploy1");
+        metadata.setRouter(null);
+
+        assertTrue(service.claimMetadata(RESPONSE_ID, metadata));
+
+        verify(resourceService).getResource(DESCRIPTOR);
+        verifyNoMoreInteractions(resourceService);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Users/other-user/", "deployment"})
+    void testClaimRefusesTheRecordOfAnotherResponse(String differs) {
+        when(resourceService.putResource(eq(DESCRIPTOR), anyString(), eq(EtagHeader.NEW_ONLY)))
+                .thenThrow(new HttpException(HttpStatus.PRECONDITION_FAILED, "Resource already exists"));
+        when(resourceService.getResource(DESCRIPTOR)).thenReturn(METADATA_JSON);
+        ResponseMetadata metadata = metadata("deploy1");
+        if ("deployment".equals(differs)) {
+            metadata.setDeploymentName("deploy2");
+        } else {
+            metadata.setInitiatorBucket(differs);
+        }
+
+        assertFalse(service.claimMetadata(RESPONSE_ID, metadata));
+    }
+
+    @Test
+    void testClaimPassesOtherFailures() {
+        when(resourceService.putResource(eq(DESCRIPTOR), anyString(), eq(EtagHeader.NEW_ONLY)))
+                .thenThrow(new HttpException(HttpStatus.SERVICE_UNAVAILABLE, "down"));
+
+        assertThrows(HttpException.class, () -> service.claimMetadata(RESPONSE_ID, metadata("deploy1")));
         verifyNoMoreInteractions(resourceService);
     }
 

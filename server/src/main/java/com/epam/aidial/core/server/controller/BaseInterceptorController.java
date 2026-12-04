@@ -212,14 +212,24 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
                 .onFailure(this::handleResponseError);
     }
 
+    /**
+     * Runs once the interceptor's whole answer is relayed and before the answer ends: a failure resets the client's
+     * connection, so the client never sees the answer complete.
+     */
+    protected Future<Void> afterResponse(Buffer responseBody) {
+        return Future.succeededFuture();
+    }
+
     private void handleResponse(BufferingReadStream responseStream) {
         Buffer responseBody = responseStream.getContent();
-        collectResponseAttachments(responseBody, createAttachmentFn(proxy, context)).onComplete(result -> {
-            if (result.failed()) {
-                log.warn("Failed to collect attachments from response. Error:", result.cause());
-            }
-            completeProxyResponse(responseStream);
-        });
+        afterResponse(responseBody)
+                .onFailure(this::handleResponseError)
+                .onSuccess(ignored -> collectResponseAttachments(responseBody, createAttachmentFn(proxy, context)).onComplete(result -> {
+                    if (result.failed()) {
+                        log.warn("Failed to collect attachments from response. Error:", result.cause());
+                    }
+                    completeProxyResponse(responseStream);
+                }));
     }
 
     private void completeProxyResponse(BufferingReadStream responseStream) {

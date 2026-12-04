@@ -9,6 +9,8 @@ import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.NodeType;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
+import com.epam.aidial.core.storage.http.HttpException;
+import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -17,6 +19,7 @@ import io.vertx.core.Vertx;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import javax.annotation.Nullable;
 
@@ -48,11 +51,32 @@ public class ResponseMetadataService {
     }
 
     /**
-     * @return the record, or null when the id is not a response id of Core or has no record
+     * Writes the record of an id that an interceptor handed out, unless the id already has one: an interceptor that
+     * relays the id of the hop behind it hands out an id whose record that hop has written.
+     *
+     * @return whether the id's record, written now or before, names the same owner and deployment
+     */
+    public boolean claimMetadata(String dialId, ResponseMetadata metadata) {
+        try {
+            saveMetadata(dialId, metadata);
+            return true;
+        } catch (HttpException e) {
+            if (e.getStatus() != HttpStatus.PRECONDITION_FAILED) {
+                throw e;
+            }
+        }
+        ResponseMetadata existing = getMetadata(dialId);
+        return existing != null
+                && Objects.equals(existing.getInitiatorBucket(), metadata.getInitiatorBucket())
+                && Objects.equals(existing.getDeploymentName(), metadata.getDeploymentName());
+    }
+
+    /**
+     * @return the record, or null when the id cannot name a record (see {@link ResponseIdUtil#isStorableId}) or has none
      */
     @Nullable
     public ResponseMetadata getMetadata(String dialId) {
-        if (ResponseIdUtil.unwrapResponseId(dialId) == null) {
+        if (!ResponseIdUtil.isStorableId(dialId)) {
             return null;
         }
         String json = resourceService.getResource(ResponseIdUtil.getResponseMetadataDescriptor(dialId));

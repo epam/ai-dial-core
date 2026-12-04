@@ -400,7 +400,9 @@ public class ResponsesControllerTest {
 
         verify(httpClient).request(argThat(req ->
                 "/responses?arg=value".equals(req.getURI().toString())));
-        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId(null, "upstream-id", "test") + "\"")),
+        String dialId = ProxyUtil.MAPPER.readTree(context.getResponseBody().getBytes()).path("id").asText();
+        assertResponseId(dialId, "upstream-id", "test");
+        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + dialId + "\"")),
                 context.getResponseBody());
         assertEquals(tokenUsage, context.getTokenUsage());
         // Ensure the list of attached files is updated before it's saved
@@ -511,7 +513,9 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + ResponseIdUtil.wrapResponseId(null, "upstream-id", "test") + "\"")),
+        String dialId = ProxyUtil.MAPPER.readTree(context.getResponseBody().getBytes()).path("id").asText();
+        assertResponseId(dialId, "upstream-id", "test");
+        assertEquals(Buffer.buffer(responseBody.toString().replace("\"upstream-id\"", "\"" + dialId + "\"")),
                 context.getResponseBody());
 
         TokenUsage expectedOwnUsage = new TokenUsage();
@@ -574,7 +578,6 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = ResponseIdUtil.wrapResponseId(null, "upstream-resp-id", "test");
         ResponseMetadata expectedMapping = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
@@ -639,11 +642,12 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMapping));
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
-        assertEquals(expectedDialId, sentJson.path("id").asText());
+        String dialId = sentJson.path("id").asText();
+        assertResponseId(dialId, "upstream-resp-id", "test");
+        verify(responseMetadataService).saveMetadata(eq(dialId), eq(expectedMapping));
     }
 
     @Test
@@ -661,7 +665,6 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\"}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = ResponseIdUtil.wrapResponseId(null, "upstream-resp-id", "test");
         ResponseMetadata expectedMapping = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
@@ -718,7 +721,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMapping));
+        verify(responseMetadataService).saveMetadata(argThat(id -> isResponseId(id, "upstream-resp-id", "test")), eq(expectedMapping));
         verify(context).respond(eq(HttpStatus.BAD_GATEWAY), any(ErrorData.class));
         // the client never gets the id of a response that has no owner record
         verify(response, never()).end(any(Buffer.class));
@@ -738,7 +741,6 @@ public class ResponsesControllerTest {
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         String upstreamId = "upstream-resp-stream";
-        String expectedDialId = ResponseIdUtil.wrapResponseId(null, upstreamId, "test");
         String sseContent = "event: response.created\n"
                 + "data: {\"response\":{\"id\":\"" + upstreamId + "\"}}\n\n"
                 + "event: response.completed\n"
@@ -830,10 +832,13 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(proxy.getResponseMetadataService()).saveMetadata(eq(expectedDialId), eq(ResponseMetadata.builder()
+        ArgumentCaptor<String> idCaptor = ArgumentCaptor.forClass(String.class);
+        verify(proxy.getResponseMetadataService()).saveMetadata(idCaptor.capture(), eq(ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
                 .build()));
+        String expectedDialId = idCaptor.getValue();
+        assertResponseId(expectedDialId, upstreamId, "test");
 
         // Non-last SSE event (response.created) written with rewritten dial id
         assertEquals(1, writtenChunks.size());
@@ -1117,5 +1122,14 @@ public class ResponsesControllerTest {
 
     private static String normalizeJson(String json) throws IOException {
         return ProxyUtil.convertToString(ProxyUtil.MAPPER.readTree(json));
+    }
+
+    // a deployment without configured upstreams gets an id with a random part, so only its parts are known
+    private static boolean isResponseId(String id, String originId, String deployment) {
+        return new ResponseIdUtil.ResponseIdParts(null, originId, deployment).equals(ResponseIdUtil.unwrapResponseId(id));
+    }
+
+    private static void assertResponseId(String id, String originId, String deployment) {
+        assertEquals(new ResponseIdUtil.ResponseIdParts(null, originId, deployment), ResponseIdUtil.unwrapResponseId(id));
     }
 }
