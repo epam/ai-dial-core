@@ -15,6 +15,7 @@ import org.apache.hc.client5.http.entity.mime.MultipartEntityBuilder;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -48,6 +49,11 @@ public class SkillResourceApiTest extends ResourceBaseTest {
 
             Body of the skill.
             """;
+
+    @BeforeEach
+    void retryFilesystemCalls() {
+        installFilesystemRetries();
+    }
 
     @Test
     void testCreateAndDownloadRoundTrip() {
