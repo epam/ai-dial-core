@@ -282,6 +282,8 @@ public class ResponsesController extends BaseDeploymentPostController {
     private Void setupDeployment(String model) {
         BudgetHeaders.verifyRootCall(context);
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
+        // secured from here on: an error row written before setDeployment must not keep the bodies either
+        context.markAnalyticsSecured(deployment);
         proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.OPENAI_RESPONSES);
 
         Features features = deployment.resolveFeatures(InterfaceType.OPENAI_RESPONSES);

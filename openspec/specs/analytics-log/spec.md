@@ -8,15 +8,14 @@ Core leaves the bodies out. Which passes write a row, and the usage and trace fi
 ## Requirements
 
 ### Requirement: Bodies in the analytics row
-For a caller that is not secured (see "Secured callers"), Core SHALL write the request body as `request.body` and the
-response body as `response.body`, a body over 4 MiB cut there and ending in `>>`, and, for a streamed response that Core
-assembled, the assembled response as `assembled_response`, except while the log writer is behind or in the row of an
-alias pass (see the two requirements on rows without bodies). For a secured caller, Core SHALL write none of these three
-fields.
+Core SHALL write the request body as `request.body`, the response body as `response.body` (a body over 4 MiB cut
+there, ending in `>>`) and a streamed response it assembled as `assembled_response`, except for a secured caller (see
+"Secured callers"), while the log writer is behind, in an alias pass's row, and in the rows "Secured deployments"
+names, which have none of the three.
 
 #### Scenario: Key not secured
 - **WHEN** a pass with a key that is not `secured`, whose caller matches no `analytics.securedSubject` rule, writes its
-  row
+  row, and no deployment of its trace has `analyticsSecured: true`
 - **THEN** the row has `request.body` and `response.body` with the bodies of that pass
 
 #### Scenario: Secured key
@@ -25,13 +24,14 @@ fields.
 
 #### Scenario: Call from an origin plugin
 - **WHEN** plugin `p1` serving application `app` calls model `m` with a key that is not `secured`, whose caller matches
-  no `analytics.securedSubject` rule, and both passes write their rows
+  no `analytics.securedSubject` rule, neither `app` nor `m` has `analyticsSecured: true`, and both passes write their
+  rows
 - **THEN** `app`'s row and `m`'s row each have their `request.body` and `response.body`
 
 ### Requirement: A limit on bodies waiting to be logged by default
 When `analytics.maxPendingBodyHeapPercent` (env `aidial.analytics.maxPendingBodyHeapPercent`) is absent, Core SHALL
-take it as `10`. When it is 0 or below, Core SHALL keep the bodies of every row of a caller that is not secured,
-whatever the backlog.
+take it as `10`. When it is 0 or below, Core SHALL keep the bodies of every row that "Bodies in the analytics row" says
+carries them, whatever the backlog.
 
 #### Scenario: Setting absent
 - **WHEN** the JVM's maximum heap is 10,000 bytes, Core runs without `analytics.maxPendingBodyHeapPercent` (a limit of
@@ -461,3 +461,158 @@ background job's row included.
   `PUT /v1/settings/platform/global` with `{}`, and a user with role `legal` calls model `m`
 - **THEN** `m`'s row has its `request.body`; after `DELETE /v1/settings/platform/global`, the user's next row has no
   `request.body`
+
+### Requirement: Secured deployments
+A pass that serves a deployment with `analyticsSecured: true` in the config in force when it runs, or one of its
+interceptors, that is reached with a per-request key minted at or below such a pass, or that starts under a caller
+already above one, SHALL be a secured pass. Core SHALL write the rows of a secured pass and of every pass above one in
+the same trace written after it started, error and MCP rows included, without `request.body`, `response.body` and
+`assembled_response`.
+
+#### Scenario: Secured model
+- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured calls `m`
+- **THEN** `m`'s row has no `request.body`, `response.body` or `assembled_response`, and has its `deployment`, user
+  and token usage
+
+#### Scenario: Streamed call to a secured model
+- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured sends `m` a streamed chat completion
+- **THEN** `m`'s row has no `assembled_response`
+
+#### Scenario: Secured application calls a model
+- **WHEN** application `app` has `analyticsSecured: true`, model `m` does not, a caller that is not secured calls
+  `app`, and `app` calls `m` with its per-request key
+- **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
+
+#### Scenario: Application calls a secured model
+- **WHEN** model `m` has `analyticsSecured: true`, application `app` does not, and `app`, called by a caller that is not
+  secured, calls `m` with its per-request key and then answers its caller
+- **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
+
+#### Scenario: Two levels above
+- **WHEN** application `a` calls application `b` with its per-request key, `b` calls model `m`, only `m` has
+  `analyticsSecured: true`, and each answers after its call returns
+- **THEN** none of the rows of `a`, `b` and `m` has a `request.body` or `response.body`
+
+#### Scenario: Sibling call after the secured one
+- **WHEN** application `app`, not `analyticsSecured`, calls model `m`, which has `analyticsSecured: true`, and then
+  calls model `m2`, which does not
+- **THEN** `m2`'s row has no `request.body` or `response.body`
+
+#### Scenario: Sibling call before the secured one
+- **WHEN** application `app`, not `analyticsSecured`, calls model `m2`, which does not have `analyticsSecured`, and
+  then calls model `m`, which has `analyticsSecured: true`
+- **THEN** `m2`'s row has its `request.body` and `response.body`
+
+#### Scenario: Call of a caller further up after the secured one
+- **WHEN** application `a` calls application `b` with its per-request key, `b` calls model `m`, which has
+  `analyticsSecured: true`, and after `b` answers, `a` calls model `m2`, which does not
+- **THEN** `m2`'s row has no `request.body` or `response.body`
+
+#### Scenario: Broken stream above a secured call
+- **WHEN** application `app`, not `analyticsSecured`, calls model `m`, which has `analyticsSecured: true`, and then
+  its streamed answer breaks before it ends
+- **THEN** `app`'s error row has no `request.body` or `response.body`
+
+#### Scenario: MCP call above a secured call
+- **WHEN** toolset `t`, not `analyticsSecured`, gets the per-request key, and its MCP server calls model `m`, which has
+  `analyticsSecured: true`, with that key before it answers an MCP request
+- **THEN** `t`'s row has no `request.body` or `response.body`
+
+#### Scenario: Interceptor of a secured model
+- **WHEN** model `m` has `analyticsSecured: true` and interceptor `i` in its `interceptors`, `i` does not, a caller
+  that is not secured calls `m`, and `i` calls model `guard` with its per-request key before passing the request on
+- **THEN** neither `m`'s row nor `guard`'s row has a `request.body` or `response.body`
+
+#### Scenario: Secured interceptor
+- **WHEN** interceptor `i` has `analyticsSecured: true`, models `m1` and `m2` list it in their `interceptors` and do
+  not have the flag, a caller that is not secured calls `m1` and then `m2`, and `i` calls model `guard` with its
+  per-request key each time
+- **THEN** none of the rows of `m1`, `m2` and `guard` has a `request.body` or `response.body`
+
+#### Scenario: Secured router
+- **WHEN** router `r` has `analyticsSecured: true`, decides for model `m`, which does not, and a caller that is not
+  secured calls `r`
+- **THEN** `m`'s row has no `request.body` or `response.body`
+
+#### Scenario: Fallback after a secured candidate
+- **WHEN** router `r`, which does not have `analyticsSecured`, decides for models `m1`, which has `analyticsSecured:
+  true`, and `m2`, which does not, and `m1` fails so the pass falls back to `m2`
+- **THEN** `m2`'s row has no `request.body` or `response.body`: the pass already served a secured deployment
+
+#### Scenario: Secured alias
+- **WHEN** alias `a` has `analyticsSecured: true` and targets model `m`, which does not, and a caller that is not
+  secured calls `a`, then calls `m` directly
+- **THEN** `m`'s row of the call through `a` has no `request.body` or `response.body`, and `m`'s row of the direct
+  call has both
+
+#### Scenario: Secured application served by an origin plugin
+- **WHEN** plugin `p1` serves application `app`, which has `analyticsSecured: true`, and calls model `m` in process
+- **THEN** neither `app`'s row nor `m`'s row has a `request.body` or `response.body`
+
+#### Scenario: Public application secured by an admin
+- **WHEN** an admin sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: true`, and a caller that is not
+  secured calls it
+- **THEN** its row has no `request.body` or `response.body`
+
+#### Scenario: Background job of a secured model
+- **WHEN** model `m` has `analyticsSecured: true` and a caller that is not secured sends `m` a Responses API request
+  with `background: true`, and the job completes
+- **THEN** the job's row has no `request.body` or `response.body`
+
+#### Scenario: Flag turned off
+- **WHEN** model `m` had `analyticsSecured: true`, the config is reloaded with `m` not `analyticsSecured`, and a caller
+  that is not secured calls `m`
+- **THEN** `m`'s row has its `request.body` and `response.body`
+
+### Requirement: MCP call in a row
+Core SHALL write every MCP row with `mcp`, secured or not, with or without bodies. `mcp` SHALL hold the JSON-RPC
+`method`, the `tool` name of a `tools/call`, and, for a 2xx answer of at most 4 MiB that a secured row had or that the
+row keeps, the `outcome` and an error's `error_code`. A secured row SHALL have its outcome read when it is queued, so
+it does not depend on the log writer. It SHALL NOT hold arguments, results or error messages.
+
+#### Scenario: Secured tool call that succeeds
+- **WHEN** a secured caller sends toolset `t` `{"method": "tools/call", "params": {"name": "search", "arguments":
+  {"q": "board minutes"}}}` and `t` answers `200` with a `result` that has no `isError: true`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`, no `request.body`
+  and no `response.body`
+
+#### Scenario: Secured tool call with a tool error
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with a `result`
+  that has `isError: true`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "tool_error"}`
+
+#### Scenario: Secured tool call with a JSON-RPC error
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with
+  `{"error": {"code": -32602, "message": "Unknown tool: search"}}`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "error", "error_code": -32602}`,
+  and the row holds no error message
+
+#### Scenario: Secured tool call answered as an event stream
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with
+  `text/event-stream`, a progress notification and then a message with a `result`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`
+
+#### Scenario: Secured MCP call that is not a tool call
+- **WHEN** a secured caller sends toolset `t` `{"method": "tools/list"}` and `t` answers `200` with a `result`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/list", "outcome": "success"}`
+
+#### Scenario: Secured tool call refused by the toolset's origin
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `500`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search"}` and `response.status` `500`
+
+#### Scenario: Tool call row that keeps its bodies
+- **WHEN** a caller that is not secured sends toolset `t` a `tools/call` of tool `search`, no deployment of the trace
+  has `analyticsSecured: true`, and `t` answers `200` with a `result`
+- **THEN** `t`'s row has its `request.body` and `response.body`, and `mcp`
+  `{"method": "tools/call", "tool": "search", "outcome": "success"}`
+
+#### Scenario: MCP row while the log writer is behind
+- **WHEN** the bodies waiting to be written reach the limit, and a caller that is not secured sends a `tools/call` of
+  tool `search`
+- **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search"}`, no `request.body` and no `response.body`
+
+#### Scenario: Secured MCP row while the log writer is behind
+- **WHEN** the bodies waiting to be written reach the limit, and a secured caller sends a `tools/call` of tool
+  `search` that `t` answers `200` with a `result`
+- **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`, and the row is not
+  counted in `dial_analytics_log_bodies_skipped_total`

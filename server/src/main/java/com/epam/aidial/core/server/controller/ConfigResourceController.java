@@ -1811,7 +1811,7 @@ public class ConfigResourceController implements Controller {
                     }
                     case TOOL_SET  -> {
                         ToolSet toolSet = ConfigEntityCodec.treeToEntity(requestNode, ToolSet.class);
-                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true);
+                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
                         yield toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
                     }
                     default -> throw new IllegalArgumentException("Unexpected resource type: " + type);

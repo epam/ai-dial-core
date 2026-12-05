@@ -4,6 +4,8 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.plugin.Call;
+import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
@@ -31,6 +33,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
+import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpHeaders;
@@ -61,7 +64,9 @@ import org.slf4j.LoggerFactory;
 import redis.embedded.RedisServer;
 
 import java.io.File;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -474,6 +479,7 @@ public class ResourceBaseTest {
 
     // Structurally valid Base64 that no key decrypts, standing in for a secret whose key is lost.
     protected static final String CORRUPTED_CIPHERTEXT = Base64.getEncoder().encodeToString(new byte[64]);
+    private static final String CRLF = "\r\n";
 
     protected String userApplicationUrl(String role, String appName) throws Exception {
         Response bucket = send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", role);
@@ -619,6 +625,47 @@ public class ResourceBaseTest {
             }
             Thread.sleep(10);
         }
+    }
+
+    /**
+     * The status of a chat completion to a deployment that does not exist, made through a host the test plugin recorded,
+     * on the plugin's context: {@code 404} while the host's pass lasts, {@code 401} once it has ended.
+     */
+    @SneakyThrows
+    static int callThrough(TestOriginPluginProvider.Host kept) {
+        CompletableFuture<com.epam.aidial.core.plugin.Response> answer = new CompletableFuture<>();
+        kept.context().runOnContext(ignored -> kept.host()
+                .call(new Call("/openai/deployments/missing/chat/completions", MultiMap.caseInsensitiveMultiMap(),
+                        ProxyUtil.MAPPER.createObjectNode().put("model", "m")))
+                .onComplete(result -> {
+                    if (result.succeeded()) {
+                        result.result().cancel();
+                        answer.complete(result.result());
+                    } else {
+                        answer.completeExceptionally(result.cause());
+                    }
+                }));
+        return answer.get(5, TimeUnit.SECONDS).statusCode();
+    }
+
+    /**
+     * A request with key {@code proxyKey1} sent over a socket of its own, so that closing the socket is a client going
+     * away at once.
+     */
+    @SneakyThrows
+    Socket openRequest(String path, String body, String... headers) {
+        Socket socket = new Socket("localhost", serverPort);
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        StringBuilder head = new StringBuilder("POST " + path + " HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "api-key: proxyKey1" + CRLF
+                + "content-type: application/json" + CRLF + "content-length: " + bytes.length + CRLF);
+        for (int i = 0; i < headers.length; i += 2) {
+            head.append(headers[i]).append(": ").append(headers[i + 1]).append(CRLF);
+        }
+        OutputStream out = socket.getOutputStream();
+        out.write(head.append(CRLF).toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+        return socket;
     }
 
     /**

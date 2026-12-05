@@ -159,6 +159,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
             BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
+            // secured from here on: an error row written before setDeployment must not keep the bodies either
+            context.markAnalyticsSecured(dep);
             proxy.getConsentService().verifyUserConsent(context, dep, requestedInterface());
             return dep;
         }))
@@ -271,6 +273,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
         setupProxyApiKeyData(new ApiKeyData());
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            context.getProxyApiKeyData().setAnalyticsSecured(context.isAnalyticsSecured());
             readRequestBody()
                     .onSuccess(body -> proxy.getTaskExecutor().submit(() -> {
                         handleRequestBody(body);

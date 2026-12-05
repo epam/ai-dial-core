@@ -86,6 +86,12 @@
     }
   },
   "models": {
+    "secured-gpt": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}},
+      "analyticsSecured": true
+    },
     "gpt-4": {
       "type": "chat",
       "baseUrl": "http://localhost:4848",

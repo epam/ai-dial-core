@@ -96,6 +96,8 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
                 context.getRequest().headers().size());
 
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            proxyApiKeyData.setAnalyticsSecured(context.isAnalyticsSecured());
             // an in-process call's pass has its tree instead of a body until the chain below serialises it
             Future<Buffer> body = context.getRequestBody() == null && context.getCallTree() == null
                     ? context.getRequest().body()
@@ -144,11 +146,9 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
     private void sendRequest() {
         String uri = buildUri(context);
-        // an interceptor hop is always an HTTP request: a translator whose baseUrl is a plugin url cannot serve it
-        Future<ProxyRequest> proxyRequest = uri != null && uri.startsWith(DeploymentEndpointUtil.PLUGIN_URL_PREFIX)
-                ? Future.failedFuture("A plugin is not supported for an interceptor: " + context.getDeployment().getName())
-                : createProxyRequest(uri);
-        proxyRequest.onSuccess(this::handleProxyRequest)
+        String plugin = DeploymentEndpointUtil.resolvePlugin(context.getDeployment(), interfaceType(), context.getConfig().getTranslators());
+        createProxyRequest(uri, plugin)
+                .onSuccess(this::handleProxyRequest)
                 .onFailure(this::handleProxyConnectionError);
     }
 

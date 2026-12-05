@@ -42,6 +42,7 @@ An object containing parameters for each [interceptor](#interceptors).
 * `description`: A brief summary of what this interceptor does and any parameters it uses (e.g. BLACKLIST=bar or Logs request/response payloads).
 * `displayName`: A string with the interceptor's name. Display name is shown in all DIAL client UI dropdowns, tables, and logs so operators can quickly identify the interceptor.
 * `forwardAuthToken`: A boolean parameter that specifies whether to forward an Auth Token to your interceptor's endpoint. Use this when your interceptor service requires its own authentication. If flag is set to `true` forward Http header with authorization token to chat completion endpoint of the interceptor. On the Anthropic Messages API the client's `Authorization` header reaches the interceptor only with this flag set. Refer to [Interceptors](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/6.interceptors.md) to learn more.
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, every deployment the interceptor is in front of is treated as secured: the analytics log rows of the deployment's calls, of the calls the interceptor makes, and of the callers above them are written without bodies. An interceptor writes no row of its own. Refer to [Secured deployments](analytics.md#secured-deployments).
 * `author`: The interceptor's developer. 
 * `createdAt`: The date of the interceptor creation. 
 * `updatedAt`: The date of the last interceptor update.
@@ -64,7 +65,7 @@ Interceptors support three interface types:
 
 > Other interface types are **not** supported for interceptors.
 
-> A plugin is **not** supported for interceptors: an interceptor with a plugin URL (`dial-plugin://<name>`) in its `baseUrl`, an interface's `base_url` or an inline translator's `baseUrl` is rejected on config load and on write.
+> An interceptor may be served by a plugin that DIAL Core runs in process instead of an HTTP service. Refer to [Interceptors served by a plugin](#interceptors-served-by-a-plugin).
 
 Each value is an object with the following fields:
 
@@ -122,6 +123,36 @@ Each value is an object with the following fields:
 ```
 
 A request to `POST /anthropic/v1/messages` for `gpt-5.5` goes to `http://safety-check:5000/anthropic/v1/messages`. When `safety-check` calls DIAL Core back, the request goes on to the translator. A chat completion for `gpt-5.5` skips `safety-check`, which declares no `openaiChatCompletions` interface.
+
+### Interceptors served by a plugin
+
+An interceptor may name a [plugin](plugins.md#origin-plugins) by a plugin URL, `dial-plugin://<plugin_name>`, wherever a model or an application may: in its `baseUrl`, in an interface's `base_url`, or in the `baseUrl` of its translator, inline or named. DIAL Core then hands the interceptor's hop to the plugin in process, with no HTTP request out of DIAL Core and none back into it. The plugin answers the hop as the interceptor service would.
+
+```json
+"plugins": {
+    "pii-mask": { "pluginId": "pii-mask", "settings": {} }
+},
+"interceptors": {
+    "pii-mask": {
+        "interfaces": {
+            "openaiChatCompletions": { "base_url": "dial-plugin://pii-mask" }
+        }
+    }
+}
+```
+
+* **Which routes run it:** the same as for an HTTP interceptor. An interceptor runs on the routes its interfaces declare, whether a plugin or an HTTP service serves them, and an `anthropicMessages` entry in translator mode is skipped.
+* **What the plugin receives:** what an HTTP interceptor at the plugin URL would get: the client's method, the path after the plugin's name followed by the path and query DIAL Core appends (`/openai/deployments/pii-mask/chat/completions` for a chat completion), the headers DIAL Core sends an interceptor, with the per-request key in `API-KEY` and the deployment the client called in `X-DIAL-DEPLOYMENT-ID`, and the body. As every plugin, it also gets the body as a parsed object (`bodyTree`) and the caller. There is no `traceparent` header.
+* **How it goes on:** the plugin calls DIAL Core through its `HostDelegate` on the paths an HTTP interceptor calls back on. Its calls carry the interceptor's per-request key, so on deployments-POST a call to `/openai/deployments/interceptor/<action>` reaches the next interceptor, and after the last one the deployment the client called. `/openai/v1/chat/completions`, the Responses API and `/anthropic/v1/messages` go on as for an HTTP interceptor (see [Interceptors on the Anthropic Messages API](#interceptors-on-the-anthropic-messages-api)). A call naming another deployment calls that deployment, through its own interceptors. On deployments-POST, do not call the chain's own deployment by name: while interceptors remain after the caller, that call starts the chain again at its first interceptor, which loops until the depth limit below. Chains that mix plugin and HTTP interceptors work in either order.
+* **Answering by itself:** a plugin may answer without calling DIAL Core, as a guard that blocks a request does. The chain ends there: no later interceptor and not the deployment receive the request.
+* **What the client gets:** the plugin's answer, its status, headers and body as it arrives, streamed or not. DIAL Core writes no analytics row for the interceptor's hop, as for an HTTP interceptor; the deployment's pass writes its row and is charged to the caller.
+* **Its calls are a plugin's calls:** the rules of [Calling another deployment](plugins.md#calling-another-deployment) apply. A Responses create with `"background": true` that the plugin passes on fails, so the client gets `502`; a plugin interceptor that declares `openaiResponses` answers background creates itself, or the interceptor declares no `openaiResponses`. The headers DIAL Core sets for an origin (`X-DIAL-OVERRIDE-NAME`, `X-DIAL-DEPLOYMENT-ID`, the upstream, application and features headers) are dropped from its calls, and the body of a call to a create operation is not measured against `resources.maxSize`.
+* **Failures:** DIAL Core answers `502` `Failed to connect to upstream server` when no `plugins` entry has the name, its plugin code is not loaded, or the plugin cannot be created from its settings. A plugin that fails its answer, or completes with none, gets the client `502` `Failed to receive response header from interceptor`. In both cases the deployment receives nothing. A plugin URL with a blank name (`dial-plugin://`) is rejected on write and on load; a name no `plugins` entry has yet is accepted.
+* **Client gone:** DIAL Core cancels the plugin's answer when the client goes away during the relay, and tells the plugin through `HostDelegate.cancelled()` when the client goes away before it answers. The hop's per-request key is deleted when the hop ends, however it ends.
+* **Depth limit:** a loop of in-process calls stops at 32 deployments: the call past that gets the answer `400` `Call depth limit reached: 32`.
+* **Rollout:** roll the DIAL Core version that serves interceptors by a plugin out on every pod first, then write the `plugins` entry and the interceptor's plugin URL: an older DIAL Core rejects an interceptor with a plugin URL. To roll back, write the interceptor's HTTP URL back, then roll DIAL Core back.
+
+The plugin runs on DIAL Core's event loop for every request of every deployment it fronts, and a global interceptor for every request: it must not block.
 
 ### interceptors.<interceptor_name>.defaultHeaders
 

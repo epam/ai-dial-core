@@ -125,12 +125,29 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
         verify(adminGet("/v1/applications/platform/a"), 200);
     }
 
+    // deployment-interfaces-config "Interceptor with a plugin interface base url", and "Interceptor plugin not
+    // registered yet": no plugins.p1 exists here
     @Test
+    @SneakyThrows
     void testEmbeddedInterceptor() {
-        Response put = adminPut("/v1/interceptors/platform/i", embeddedChat("p1"));
+        verify(adminPut("/v1/interceptors/platform/pi", embeddedChat("p1")), 200);
+
+        Response read = adminGet("/v1/interceptors/platform/pi");
+        verify(read, 200);
+        assertEquals("dial-plugin://p1",
+                ProxyUtil.MAPPER.readTree(read.body()).path("interfaces").path("openaiChatCompletions").path("base_url").asText(), read.body());
+    }
+
+    // deployment-interfaces-config "Interceptor plugin url with a blank name"
+    @Test
+    void testInterceptorPluginUrlWithBlankName() {
+        Response put = adminPut("/v1/interceptors/platform/pi", """
+                {"baseUrl": "dial-plugin:///v1", "interfaces": {"openaiChatCompletions": {}}}
+                """);
 
         assertEquals(422, put.status(), put.body());
-        assertTrue(put.body().contains("A plugin is not supported for an interceptor"), put.body());
+        assertTrue(put.body().contains("A plugin name cannot be blank"), put.body());
+        assertEquals(404, adminGet("/v1/interceptors/platform/pi").status());
     }
 
     @Test
@@ -268,13 +285,10 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
     // deployment-interfaces-config "Interceptor with a plugin baseUrl"
     @Test
     void testInterceptorWithPluginBaseUrl() {
-        Response put = adminPut("/v1/interceptors/platform/i", """
+        verify(adminPut("/v1/interceptors/platform/pi", """
                 {"baseUrl": "dial-plugin://p1", "interfaces": {"openaiChatCompletions": {}}}
-                """);
-
-        assertEquals(422, put.status(), put.body());
-        assertTrue(put.body().contains("A plugin is not supported for an interceptor"), put.body());
-        assertEquals(404, adminGet("/v1/interceptors/platform/i").status());
+                """), 200);
+        verify(adminGet("/v1/interceptors/platform/pi"), 200);
     }
 
     // deployment-interfaces-config "Custom application with a plugin baseUrl refused on write"

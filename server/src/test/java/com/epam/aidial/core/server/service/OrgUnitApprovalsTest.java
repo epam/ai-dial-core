@@ -175,6 +175,25 @@ class OrgUnitApprovalsTest {
     }
 
     @Test
+    void testApplicationReadsReviewCopiesOnlyAsItsUsersReach() {
+        OrgUnitApprovals approvals = approvals(true);
+        ProxyContext app = person("bob@acme.com");
+        app.getApiKeyData().setPerRequestKey("prk");
+        Publication pending = publication("public/Acme/", "files/public/Acme/a.txt");
+        Publication approved = publication("public/Acme/", "files/public/Acme/b.txt").setUrl("publications/enc-Users_alice_/8")
+                .setStatus(Publication.Status.APPROVED);
+        when(resources.getResource(argThat(descriptor -> descriptor != null && descriptor.getType() == ResourceTypes.PUBLICATION)))
+                .thenReturn(ProxyUtil.convertToString(Map.of(pending.getUrl(), pending, approved.getUrl(), approved)));
+
+        assertFalse(approvals.mayReadReviewCopy(app, review("Users/alice/publications/7/", "a.txt")), "a key never reviews");
+        assertTrue(approvals.initiatorMayReadReviewCopy(app, review("Users/alice/publications/7/", "a.txt")));
+        assertFalse(approvals.initiatorMayReadReviewCopy(app, review("Users/alice/publications/8/", "b.txt")), "approved");
+        ProxyContext outsider = person("nobody@acme.com");
+        outsider.getApiKeyData().setPerRequestKey("prk");
+        assertFalse(approvals.initiatorMayReadReviewCopy(outsider, review("Users/alice/publications/7/", "a.txt")));
+    }
+
+    @Test
     void testOneUnitListReadPerDecisionAndNoRequestReadForOutsiders() {
         OrgUnitApprovals approvals = approvals(true);
         String[] targets = new String[20];

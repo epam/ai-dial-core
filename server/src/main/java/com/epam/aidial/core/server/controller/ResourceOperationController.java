@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.data.MoveResourcesRequest;
 import com.epam.aidial.core.server.data.SubscribeResourcesRequest;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
+import com.epam.aidial.core.server.service.AdminManagedFieldsWriteMode;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
@@ -163,11 +164,15 @@ public class ResourceOperationController {
                         throw new PermissionDeniedException("No write access to destination resource");
                     }
 
+                    // only a DIAL admin's move keeps analyticsSecured: anyone else could carry it into a bucket they control
+                    AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = accessService.hasAdminAccess(context)
+                            ? AdminManagedFieldsWriteMode.ADMIN_MOVE
+                            : AdminManagedFieldsWriteMode.INHERIT_ONLY;
                     List<String> buckets = List.of(source.getBucketLocation(), destination.getBucketLocation());
                     return taskExecutor.submit(() -> lockService.underBucketLocks(buckets, () -> {
                         orgUnitService.requireSameUnit(source, destination);
                         resourceOperationService.moveResourceLocked(context, source, destination, request.isOverwrite(),
-                                deployment -> checkSharedCopy(deployment, source, destination));
+                                adminManagedFieldsWriteMode, deployment -> checkSharedCopy(deployment, source, destination));
                         return null;
                     }));
                 })
