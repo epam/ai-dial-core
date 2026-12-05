@@ -13,6 +13,7 @@ import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SpecVersion;
 import com.networknt.schema.ValidationMessage;
 import com.networknt.schema.resource.AllowSchemaLoader;
+import io.vertx.core.impl.WorkerPool;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import lombok.extern.slf4j.Slf4j;
@@ -116,6 +117,16 @@ public final class PluginRegistry {
      *                               or reading what a provider declares throws
      */
     public static PluginRegistry load(JsonObject settings) {
+        return load(settings, null);
+    }
+
+    /**
+     * As {@link #load(JsonObject)}, with the worker pool of the plugins' contexts.
+     *
+     * @param workerPool where a plugin's {@code executeBlocking} runs: Core's ({@code AsyncTaskExecutor.workerPool()});
+     *                   null for Vert.x's worker pool
+     */
+    public static PluginRegistry load(JsonObject settings, @Nullable WorkerPool workerPool) {
         Path dir = Path.of(settings.getString("dir", "plugins"));
         List<String> include = patterns(settings, "include", "*");
         if (include.isEmpty()) {
@@ -147,7 +158,7 @@ public final class PluginRegistry {
             log.info("Loaded plugin directory {}: ids {}", directory, ids);
         }
         // Wrapped last, so the checks above name the providers' own classes
-        entries.replaceAll((id, entry) -> entry.directory() == null ? entry : entry.scoped(loaderByDirectory.get(entry.directory())));
+        entries.replaceAll((id, entry) -> entry.directory() == null ? entry : entry.scoped(loaderByDirectory.get(entry.directory()), workerPool));
         return new PluginRegistry(entries);
     }
 
@@ -493,8 +504,8 @@ public final class PluginRegistry {
          * This entry with its provider wrapped, so every later call into the provider's code runs under its plugin
          * directory's loader.
          */
-        Entry scoped(ClassLoader loader) {
-            return new Entry(id, new ScopedPlugins.ScopedProvider(provider, loader), directory, version, description, targets, settingsSchema,
+        Entry scoped(ClassLoader loader, @Nullable WorkerPool workerPool) {
+            return new Entry(id, new ScopedPlugins.ScopedProvider(provider, loader, workerPool), directory, version, description, targets, settingsSchema,
                     compiledSchema);
         }
 

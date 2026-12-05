@@ -14,6 +14,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.VertxInternal;
+import io.vertx.core.impl.WorkerPool;
 import io.vertx.core.streams.ReadStream;
 
 import java.util.List;
@@ -63,8 +64,8 @@ final class ScopedPlugins {
 
     record ScopedProvider(PluginProvider delegate, PluginContexts contexts) implements PluginProvider {
 
-        ScopedProvider(PluginProvider delegate, ClassLoader loader) {
-            this(delegate, new PluginContexts(loader));
+        ScopedProvider(PluginProvider delegate, ClassLoader loader, @Nullable WorkerPool workerPool) {
+            this(delegate, new PluginContexts(loader, workerPool));
         }
 
         // Every method of the provider, default ones included: a wrapper that kept a default would hide what the

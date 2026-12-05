@@ -6,6 +6,8 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
+import io.vertx.core.impl.ContextInternal;
+import io.vertx.core.impl.VertxInternal;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -139,6 +142,49 @@ class AsyncTaskExecutorTest {
 
         assertThrows(IllegalStateException.class, () -> executor.submit(() -> "never runs"));
         assertEquals(queuedBefore, queuedTasks());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void workerPoolRunsContextBlockingTasksAsMeasuredTasks(boolean useVirtualThreads) throws Exception {
+        AsyncTaskExecutor executor = new AsyncTaskExecutor(vertx, new JsonObject().put("useVirtualThreads", useVirtualThreads));
+        assertSame(executor.workerPool(), executor.workerPool());
+        VertxInternal internal = (VertxInternal) vertx;
+        ContextInternal context = internal.createEventLoopContext(internal.nettyEventLoopGroup().next(), executor.workerPool(),
+                getClass().getClassLoader());
+        double queuedBefore = queuedTasks();
+        long startDelaysBefore = startDelays();
+        long durationsBefore = durations().count();
+
+        for (boolean ordered : new boolean[] {false, true}) {
+            Boolean virtual = context.executeBlocking(() -> Thread.currentThread().isVirtual(), ordered)
+                    .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(useVirtualThreads, virtual, "ordered " + ordered);
+        }
+
+        assertEquals(startDelaysBefore + 2, startDelays());
+        // the task completes its promise before its duration is recorded
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (durations().count() < durationsBefore + 2 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+        assertEquals(durationsBefore + 2, durations().count());
+        assertEquals(queuedBefore, queuedTasks());
+    }
+
+    @Test
+    void workerPoolFailedTaskFailsItsFuture() {
+        AsyncTaskExecutor executor = new AsyncTaskExecutor(vertx, new JsonObject());
+        VertxInternal internal = (VertxInternal) vertx;
+        ContextInternal context = internal.createEventLoopContext(internal.nettyEventLoopGroup().next(), executor.workerPool(),
+                getClass().getClassLoader());
+
+        CompletableFuture<Object> result = context.executeBlocking(() -> {
+            throw new IllegalStateException("boom");
+        }, false).toCompletionStage().toCompletableFuture();
+
+        ExecutionException error = assertThrows(ExecutionException.class, () -> result.get(5, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, error.getCause());
     }
 
     private double queuedTasks() {

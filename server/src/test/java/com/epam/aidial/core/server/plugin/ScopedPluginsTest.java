@@ -55,7 +55,7 @@ class ScopedPluginsTest {
         when(delegate.validate(any())).thenAnswer(ignored -> expectOrigin(List.of()));
         when(delegate.create(any(), any())).thenAnswer(ignored -> expectOrigin(plugin));
         doAnswer(ignored -> expectOrigin(null)).when(plugin).close();
-        PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin);
+        PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin, null);
 
         // what the provider declares reaches Core through the wrapper, not the interface's defaults
         assertEquals("t", provider.id());
@@ -75,7 +75,7 @@ class ScopedPluginsTest {
     @Test
     void testNullsStayNull() {
         PluginProvider delegate = mock(PluginProvider.class);
-        assertNull(new ScopedPlugins.ScopedProvider(delegate, origin).create(JsonNodeFactory.instance.objectNode(), null));
+        assertNull(new ScopedPlugins.ScopedProvider(delegate, origin, null).create(JsonNodeFactory.instance.objectNode(), null));
         Plugin plugin = mock(Plugin.class);
         assertNull(new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null));
         when(plugin.handle(any(), any())).thenReturn(Future.succeededFuture());
@@ -140,7 +140,7 @@ class ScopedPluginsTest {
                 vertx.setTimer(1, id -> tick.complete(Thread.currentThread().getContextClassLoader()));
                 return mock(Plugin.class);
             });
-            PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin);
+            PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin, null);
             ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
             request.putLocal("request", "r1");
             CompletableFuture<Object[]> after = new CompletableFuture<>();

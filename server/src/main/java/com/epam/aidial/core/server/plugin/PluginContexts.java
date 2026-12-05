@@ -5,6 +5,7 @@ import io.netty.channel.EventLoop;
 import io.vertx.core.Handler;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.VertxInternal;
+import io.vertx.core.impl.WorkerPool;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,14 +23,29 @@ import javax.annotation.Nullable;
  * plugin and Core still take turns on one thread. The duplicate starts with a copy of the request context's locals
  * (the request's {@code ProxyContext} for the log layout, the OpenTelemetry context, ...), so logs and traces of the
  * plugin's code stay attributed to the request.
+ *
+ * <p>The base contexts take Core's worker pool ({@code AsyncTaskExecutor.workerPool()}), so a plugin's
+ * {@code executeBlocking} runs as Core's own blocking tasks do: a virtual thread per task, or Vert.x's worker pool when
+ * {@code asyncTaskExecutor.useVirtualThreads} is {@code false}, measured by the same {@code dial_async_task*} meters.
+ * Without one, Vert.x's worker pool, unmeasured.
  */
 public final class PluginContexts {
 
     private final ClassLoader loader;
+    @Nullable
+    private final WorkerPool workerPool;
     private final Map<EventLoop, ContextInternal> bases = new ConcurrentHashMap<>();
 
     PluginContexts(ClassLoader loader) {
+        this(loader, null);
+    }
+
+    /**
+     * @param workerPool the pool of the contexts' {@code executeBlocking}; null for Vert.x's worker pool
+     */
+    PluginContexts(ClassLoader loader, @Nullable WorkerPool workerPool) {
         this.loader = loader;
+        this.workerPool = workerPool;
     }
 
     /**
@@ -77,8 +93,8 @@ public final class PluginContexts {
      */
     ContextInternal base(VertxInternal vertx, @Nullable ContextInternal near) {
         EventLoop eventLoop = (near != null ? near : vertx.getOrCreateContext()).nettyEventLoop();
-        // Vert.x's own worker pool; the context belongs to no deployment, so nothing undeploys it
-        return bases.computeIfAbsent(eventLoop, loop -> vertx.createEventLoopContext(loop, null, loader));
+        // the context belongs to no deployment, so nothing undeploys it, nor closes the worker pool
+        return bases.computeIfAbsent(eventLoop, loop -> vertx.createEventLoopContext(loop, workerPool, loader));
     }
 
     private ContextInternal duplicate(ContextInternal requestContext) {

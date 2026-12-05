@@ -93,10 +93,11 @@ public class ContextProbePluginProvider implements PluginProvider {
                 timer.complete();
             });
             // read on the worker thread, written to seen back on the call context
-            Future<Void> blocking = vertx.executeBlocking(() -> new boolean[] {ownLoader(), requestLocal()}, false)
+            Future<Void> blocking = vertx.executeBlocking(() -> new boolean[] {ownLoader(), requestLocal(), Thread.currentThread().isVirtual()}, false)
                     .map(result -> {
                         seen.put("blockingLoader", result[0]);
                         seen.put("blockingRequestLocal", result[1]);
+                        seen.put("blockingVirtual", result[2]);
                         return null;
                     });
             Promise<Void> callRead = Promise.promise();

@@ -63,6 +63,8 @@ class PluginContextApiTest extends ResourceBaseTest {
         assertTrue(seen.path("handleRequestLocal").asBoolean(), seen.toString());
         assertTrue(seen.path("timerRequestLocal").asBoolean(), seen.toString());
         assertTrue(seen.path("blockingRequestLocal").asBoolean(), seen.toString());
+        // on Core's blocking threads: asyncTaskExecutor.useVirtualThreads is true by default
+        assertTrue(seen.path("blockingVirtual").asBoolean(), seen.toString());
         assertTrue(seen.path("answerOnCallContext").asBoolean(), seen.toString());
         assertEquals(200, seen.path("callStatus").asInt(), seen.toString());
         // the plugin's code sees the request's trace, the one Core reports to the client

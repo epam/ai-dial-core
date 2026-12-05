@@ -165,7 +165,7 @@ DIAL Core runs plugin code on Vert.x contexts of the plugin's own, created with 
 | Code | The plugin's loader is set |
 | --- | --- |
 | `create`, `handle`, `close`, `validate`, what a provider declares, DIAL Core's calls into the answer and its body | yes |
-| What the plugin schedules on Vert.x from that code: timers, `runOnContext`, `executeBlocking` (on Vert.x's worker threads), the event bus, its own Vert.x clients' callbacks | yes |
+| What the plugin schedules on Vert.x from that code: timers, `runOnContext`, `executeBlocking` (on DIAL Core's blocking threads), the event bus, its own Vert.x clients' callbacks | yes |
 | The futures of `HostDelegate.call` and `HostDelegate.cancelled`, and the handlers set on the body of a call's answer | yes |
 | Threads the plugin creates while its code runs, platform or virtual, and the pools that create threads on demand from plugin code: a new thread takes the context class loader of the thread that creates it | yes |
 | `ForkJoinPool.commonPool`: `CompletableFuture.*Async` without an executor, parallel streams, and libraries that use it | **no**: its threads always take DIAL Core's loader |
@@ -177,7 +177,7 @@ Rules:
 
 * Do asynchronous work through Vert.x, from plugin code. Pass an executor of the plugin's own to `CompletableFuture.*Async`, and avoid parallel streams.
 * Run blocking work with `vertx.executeBlocking(task, false)`. The default, `ordered` set to `true`, runs the blocking tasks of every request on an event loop one at a time.
-* Expect contention on `vertx.executeBlocking` under high load. It runs on Vert.x's worker pool, one pool of `vertx.workerPoolSize` threads (64 by default) for the whole JVM: DIAL Core uses it too when the `asyncTaskExecutor.useVirtualThreads` setting is `false`, and so does every other plugin. Once its threads are busy, every blocking task waits in its queue, those of DIAL Core and of other plugins included. Keep such tasks short. For heavy or long blocking work, use a pool of the plugin's own: `vertx.createSharedWorkerExecutor(name, size)` with a name no other plugin uses, closed in `close`. Its tasks run on the calling context, so they keep the plugin's loader.
+* `vertx.executeBlocking` runs a plugin's blocking tasks as DIAL Core runs its own: a virtual thread per task, with no pool to run out of, or Vert.x's worker pool of `vertx.workerPoolSize` threads when the `asyncTaskExecutor.useVirtualThreads` setting is `false`. They count in the same metrics as DIAL Core's: `dial_async_tasks_queued`, `dial_async_task_start_delay` and `dial_async_task_duration` (see [tracing](../tracing.md)). A pool the plugin creates itself, such as `vertx.createSharedWorkerExecutor(name, size)`, is bounded and not measured: prefer `executeBlocking`.
 * Where a library runs plugin code on a thread from the **no** rows, set the plugin's loader around it and restore the previous one afterwards, or hand the library a loader explicitly (`ServiceLoader.load(type, loader)`, `ObjectMapper.findAndRegisterModules()` replaced by `registerModules(ObjectMapper.findModules(loader))`).
 * A library that sets the context class loader itself owns what follows; set it back if the library does not.
 * Stop in `close` every thread, pool and timer the plugin started. Its contexts are never closed: a timer left running keeps firing after a settings change has replaced the plugin, beside the timers of its replacement.
