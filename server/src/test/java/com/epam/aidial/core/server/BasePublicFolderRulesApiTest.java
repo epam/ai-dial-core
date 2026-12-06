@@ -7,6 +7,7 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -81,6 +82,44 @@ abstract class BasePublicFolderRulesApiTest extends ResourceBaseTest {
         apiKeyStore.assignPerRequestApiKey(key);
         assertEquals(403, grant(key.getPerRequestKey(), "files/public/pf/").status());
         assertEquals(200, grant(key.getPerRequestKey(), "files/public/pf/open/").status());
+    }
+
+    @Test
+    void testFolderInResponseNeedsTheRulesOfEveryFolderBelow() {
+        ApiKeyData key = createAppKey("user", Map.of());
+        key.setExecutionPath(List.of());
+        apiKeyStore.assignPerRequestApiKey(key);
+        String answer = new JsonObject(ANSWER).put("choices", new JsonArray().add(new JsonObject().put("index", 0).put("finish_reason", "stop")
+                .put("message", new JsonObject().put("role", "assistant").put("content", "hi").put("custom_content", new JsonObject()
+                        .put("attachments", new JsonArray().add(new JsonObject().put("type", "text/plain").put("url", "files/public/pf/"))))))).encode();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> TestWebServer.createResponse(200, answer, "Content-Type", "application/json"));
+
+            Response chat = send(HttpMethod.POST, "/openai/deployments/gpt-3-turbo/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", key.getPerRequestKey(), "content-type", "application/json");
+            assertEquals(200, chat.status(), chat.body());
+        }
+
+        assertEquals(403, send(HttpMethod.GET, "/v1/files/public/pf/hidden/h.txt", null, "", "api-key", key.getPerRequestKey()).status());
+    }
+
+    @Test
+    void testFolderFilePropertyNeedsTheRulesOfEveryFolderBelow() {
+        Response bucket = send(HttpMethod.GET, "/v1/bucket", null, null, "authorization", "user");
+        String path = "/v1/applications/" + new JsonObject(bucket.body()).getString("bucket") + "/app";
+
+        Response refused = putAppWithFiles(path, "files/public/pf/");
+        assertEquals(403, refused.status(), refused.body());
+        assertEquals("No read access to file: files/public/pf/", refused.body());
+        Response saved = putAppWithFiles(path, "files/public/pf/open/");
+        assertEquals(200, saved.status(), saved.body());
+    }
+
+    private Response putAppWithFiles(String path, String file) {
+        return send(HttpMethod.PUT, path, null, """
+                {"displayName": "App", "applicationTypeSchemaId": "https://mydial.somewhere.com/custom_application_schemas/specific_application_type",
+                 "applicationProperties": {"property1": "p1", "property2": "p2", "property3": ["%s"]}}
+                """.formatted(file), "authorization", "user");
     }
 
     private Response grant(String key, String url) {

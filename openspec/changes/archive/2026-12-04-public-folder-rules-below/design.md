@@ -45,6 +45,8 @@ keeps `READ` (#2445).
 |---|---|---|---|
 | Attaching a public folder with a folder below the caller may not read | succeeds | `403` | Handing on a public folder |
 | `per-request-permissions/grant` with `READ` on such a folder | `200` | `403` | Handing on a public folder |
+| Such a folder as a schema-rich application's file property, on `PUT` | saved | `403` `No read access to file: <url>` | Handing on a public folder |
+| Such a folder attached in a deployment's response | granted to the caller's key | left out | Handing on a public folder |
 | Resource dependency on such a folder | granted | not granted (a `required` one fails the call) | The initiator's reach |
 | The same with the folder below empty, or its rule inside an org unit | — | empty: refused; inside a unit: unchanged | Handing on a public folder |
 
