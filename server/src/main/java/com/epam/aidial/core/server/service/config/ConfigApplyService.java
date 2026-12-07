@@ -204,7 +204,7 @@ public class ConfigApplyService {
                 }
                 yield error != null
                         ? new EntityResult(id, AdminApplyStatus.FAILED, error)
-                        : applyManagedEntity(policyPackage.spec(), id, parsed.name(), ResourceTypes.PACKAGE, scratch, pending);
+                        : applyManagedEntity(policyPackage.spec(), id, parsed.name(), ResourceTypes.PACKAGE, scratch, pending, author);
             }
             case AdminPolicyManifest policy -> {
                 policyService.putPolicy(parsed.name().name(), policy.spec(), EtagHeader.ANY, author);
