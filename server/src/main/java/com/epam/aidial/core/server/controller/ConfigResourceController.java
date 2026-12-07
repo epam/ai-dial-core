@@ -1237,7 +1237,7 @@ public class ConfigResourceController implements Controller {
                             @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
                     },
                     responses = {
-                            @ApiResponse(code = 200, description = "Success: presentAs, target, userRoles, defaultHeaders and the display fields, "
+                            @ApiResponse(code = 200, description = "Success: presentAs, target, userRoles, defaultHeaders, analyticsSecured and the display fields, "
                                     + "with status valid, or the stored body with status invalid and validationWarnings when calls ignore it",
                                     body = @ApiSchema(allOf = {Alias.class, EntityMetadata.class}),
                                     headers = {
@@ -1268,8 +1268,8 @@ public class ConfigResourceController implements Controller {
                                     headers = {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved alias", required = true)
                                     }),
-                            @ApiResponse(code = 400, description = "Invalid body, a field other than presentAs, target, userRoles, defaultHeaders "
-                                    + "and the display fields, non-empty defaultHeaders on an alias of type toolset, a body name other than the "
+                            @ApiResponse(code = 400, description = "Invalid body, a field other than presentAs, target, userRoles, defaultHeaders, "
+                                    + "analyticsSecured and the display fields, non-empty defaultHeaders on an alias of type toolset, a body name other than the "
                                     + "path name, an invalid name or one the url encoding changes, or a target that does not fit presentAs"),
                             @ApiResponse(code = 403),
                             @ApiResponse(code = 404),
@@ -1693,6 +1693,7 @@ public class ConfigResourceController implements Controller {
         body.set("retriableErrorCodes", ProxyUtil.MAPPER.valueToTree(config.getRetriableErrorCodes()));
         body.set("rateLimitSchedule", ProxyUtil.MAPPER.valueToTree(config.getRateLimitSchedule()));
         body.set("spendingLimits", ProxyUtil.MAPPER.valueToTree(config.getSpendingLimits()));
+        body.set("analytics", ProxyUtil.MAPPER.valueToTree(config.getAnalytics()));
         body.put("name", SETTINGS_SINGLETON_NAME);
         body.put("status", "valid");
         context.respond(HttpStatus.OK, body);
@@ -1810,7 +1811,7 @@ public class ConfigResourceController implements Controller {
                     }
                     case TOOL_SET  -> {
                         ToolSet toolSet = ConfigEntityCodec.treeToEntity(requestNode, ToolSet.class);
-                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true);
+                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
                         yield toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
                     }
                     default -> throw new IllegalArgumentException("Unexpected resource type: " + type);

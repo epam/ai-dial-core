@@ -58,11 +58,15 @@ public class AnalyticsLogContext {
     private final String sessionId;
     private final String jobTitle;
     private final boolean securedApiKey;
+    // the pass is secured or above a secured one (see ProxyContext#isAnalyticsSecured): written without bodies
+    private final boolean securedDeployment;
     // what the pre-call budget check found for a JWT caller's model call; null when budgets were not considered
     private final BudgetCheck budgetCheck;
 
     private final String userId;
     private final List<String> userRoles;
+    // what an email rule of analytics.securedSubject matches; not written to the row
+    private final String userEmail;
     private final String userDisplayName;
     // the whole claim payload as the identity provider returned it; filtered by analytics.claimsAllowlist on write
     private final ObjectNode userClaims;
@@ -89,11 +93,17 @@ public class AnalyticsLogContext {
     private final String routeName;
     private final String routeType;
 
+    // the JSON-RPC method and the tools/call tool name of an MCP pass, for the row's mcp field (see ToolTrace)
+    private final McpCall mcpCall;
+
     private final int responseStatusCode;
     private final Buffer responseBody;
     private final String assembledStreamingResponse;
     // true for a copy made by withoutBodies(); the row is then written like one for a secured key
     private final boolean bodiesOmitted;
+    // a secured MCP row's mcp field, read from its answer by ToolTrace#readTrace before the bodies are dropped; null on
+    // other rows, which read it when they are written
+    private final ToolTrace.Mcp tracedMcp;
 
     private final TokenUsage tokenUsage;
     private final List<UsagePerModel> usagePerModel;
@@ -128,9 +138,11 @@ public class AnalyticsLogContext {
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
+                .securedDeployment(context.isAnalyticsSecured() || context.isSecuredBelow())
                 .budgetCheck(context.getBudgetCheck())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(toHeadersMap(context.getRequest().headers()))
@@ -152,6 +164,7 @@ public class AnalyticsLogContext {
                 .upstreamId(resolveUpstreamId(context))
                 .routeName(route == null ? null : route.getName())
                 .routeType(routeType == null ? null : routeType.getValue())
+                .mcpCall(context.getMcpCall())
                 .responseStatusCode(context.getResponse().getStatusCode())
                 .responseBody(responseBody)
                 .assembledStreamingResponse(assembledStreamingResponse)
@@ -163,7 +176,13 @@ public class AnalyticsLogContext {
         return context.getDeployment() instanceof AliasPass ? row.withoutBodies() : row;
     }
 
-    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel) {
+    /**
+     * The row of a background job, written when it ends.
+     *
+     * @param securedBelow the usage read before the row found the job's span marked by a secured pass at or below it
+     */
+    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel,
+                                           boolean securedBelow) {
         return AnalyticsLogContext.builder()
                 .traceId(record.traceId())
                 .spanId(record.spanId())
@@ -176,8 +195,10 @@ public class AnalyticsLogContext {
                 .sessionId(record.sessionId())
                 .jobTitle(record.jobTitle())
                 .securedApiKey(record.securedApiKey())
+                .securedDeployment(record.analyticsSecured() || securedBelow)
                 .userId(record.userId())
                 .userRoles(record.userRoles())
+                .userEmail(record.userEmail())
                 .userDisplayName(record.userDisplayName())
                 .userClaims(record.userClaims())
                 .requestHeaders(record.requestHeaders())

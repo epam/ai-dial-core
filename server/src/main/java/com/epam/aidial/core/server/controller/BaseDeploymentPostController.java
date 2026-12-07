@@ -22,6 +22,7 @@ import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
@@ -48,6 +49,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
@@ -115,36 +117,46 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<?> respond(HttpStatus status, String errorMessage) {
-        finalizeRequest();
-        Future<?> answered = context.respond(status, errorMessage);
-        saveErrorResponse();
-        return answered;
+        return respondWithErrorRow(() -> context.respond(status, errorMessage));
     }
 
     protected void respond(HttpException exception) {
-        finalizeRequest();
-        context.respond(exception);
-        saveErrorResponse();
+        respondWithErrorRow(() -> context.respond(exception));
     }
 
     protected void respond(HttpStatus status) {
-        finalizeRequest();
-        context.respond(status);
-        saveErrorResponse();
+        respondWithErrorRow(() -> context.respond(status));
     }
 
     protected void respond(HttpStatus status, Object result) {
-        finalizeRequest();
-        context.respond(status, result);
-        saveErrorResponse();
+        respondWithErrorRow(() -> context.respond(status, result));
     }
 
-    /** Saves the error row of an answer Core gave itself; call it right after {@code context.respond(...)}. */
-    protected void saveErrorResponse() {
+    // the span ends after the error row has read the trace's record, which the root's endSpan deletes
+    private Future<?> respondWithErrorRow(Supplier<Future<?>> respond) {
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        Future<?> answered = respond.get();
+        saveErrorResponse().onComplete(rowSaved);
+        return answered;
+    }
+
+    /**
+     * Saves the error row of an answer Core gave itself; call it right after {@code context.respond(...)}. A row that
+     * keeps its bodies first reads whether a secured pass is below this one.
+     */
+    protected Future<Void> saveErrorResponse() {
+        LogStore logStore = proxy.getLogStore();
         // the setting first: with it off, an error answer reads one boolean
-        if (proxy.getLogStore().isErrorRowsEnabled() && isErrorRowAllowed()) {
-            proxy.getLogStore().saveErrorResponse(context);
+        if (!logStore.isErrorRowsEnabled() || !isErrorRowAllowed()) {
+            return Future.succeededFuture();
         }
+        Future<Void> read = logStore.isErrorResponseWithBodies(context)
+                ? proxy.getTokenStatsTracker().readSecuredBelow(context) : Future.succeededFuture();
+        return read.map(ignore -> {
+            logStore.saveErrorResponse(context);
+            return null;
+        });
     }
 
     /**
@@ -245,6 +257,13 @@ public class BaseDeploymentPostController {
     }
 
     protected void finalizeRequest() {
+        finalizeRequest(Future.succeededFuture());
+    }
+
+    /**
+     * @param rowSaved completes when the pass's error row is saved: the root's endSpan deletes the record it reads
+     */
+    private void finalizeRequest(Future<Void> rowSaved) {
         // every terminal path of all four LLM surfaces reaches here, including the respond(...) helpers above;
         // ResponseItemController, which is not one of them, closes its child passes in its own finalizeRequest
         context.closeHostDelegates();
@@ -252,8 +271,8 @@ public class BaseDeploymentPostController {
         // the router row reads the span's stats, which a root's endSpan deletes
         decisions.writeRouterRow()
                 .onFailure(error -> log.warn("Router row is not written", error))
-                .onComplete(ignore -> proxy.getTokenStatsTracker().endSpan(context)
-                        .onFailure(error -> log.error("Error occurred at completing span", error)));
+                .onComplete(ignore -> rowSaved.onComplete(ignored -> proxy.getTokenStatsTracker().endSpan(context)
+                        .onFailure(error -> log.error("Error occurred at completing span", error))));
         ApiKeyData proxyApiKeyData = context.getProxyApiKeyData();
         if (proxyApiKeyData != null) {
             proxy.getApiKeyStore().invalidatePerRequestApiKey(proxyApiKeyData)
@@ -315,9 +334,10 @@ public class BaseDeploymentPostController {
         if (deployment instanceof Model) {
             // make sure we collect token usage in case if client accidentally closed the connection
             responseStream.endStreamFuture()
-                    .onFailure(ignore -> {
+                    .recover(streamError -> {
                         context.getProxyRequest().reset(); // drop connection to stop origin response
-                        saveBrokenStreamRow();
+                        // the span ends after the row has read the trace's record
+                        return saveBrokenStreamRow().compose(ignore -> Future.failedFuture(streamError));
                     })
                     .compose(ignore -> {
                         Buffer responseBody = responseStream.getContent();
@@ -336,11 +356,16 @@ public class BaseDeploymentPostController {
         }
     }
 
-    // a recorded background job's terminal row is written by BackgroundJobService, once the job ends
-    private void saveBrokenStreamRow() {
-        if (proxy.getLogStore().isErrorRowsEnabled() && isErrorRowAllowed() && !context.isBackgroundJobRecorded()) {
-            proxy.getLogStore().saveErrorRow(context);
+    // a recorded background job's terminal row is written by BackgroundJobService, once the job ends. The row keeps its
+    // bodies, so it first reads whether a secured pass is below this one
+    private Future<Void> saveBrokenStreamRow() {
+        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed() || context.isBackgroundJobRecorded()) {
+            return Future.succeededFuture();
         }
+        return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
+            proxy.getLogStore().saveErrorRow(context);
+            return null;
+        });
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
@@ -461,6 +486,7 @@ public class BaseDeploymentPostController {
             }
             TokenStatsTracker.UsageStats stats = result.result();
             context.setUsagePerModel(stats.usagePerModel());
+            context.addSecuredBelow(stats.securedBelow());
             if (context.getDecision() != null) {
                 context.setSpanUsageStats(stats);
             }
@@ -540,13 +566,6 @@ public class BaseDeploymentPostController {
             UsagePerModelInjector.inject(object, usagePerModel);
         }
         return Buffer.buffer(ProxyUtil.convertToString(object));
-    }
-
-    /**
-     * Low-level: build and issue the proxy request to an already-resolved absolute URI, over HTTP.
-     */
-    protected Future<ProxyRequest> createProxyRequest(String absoluteUri) {
-        return createProxyRequest(absoluteUri, null);
     }
 
     /**
@@ -687,11 +706,11 @@ public class BaseDeploymentPostController {
     }
 
     /**
-     * The deployment's interceptors for this pass. In the pass an interceptor chain hands to a router, the chosen
-     * deployment skips the interceptors that chain already ran, as a direct call runs them once.
+     * The deployment's interceptors for this pass, called on {@code hop}. In the pass an interceptor chain hands to a
+     * router, the chosen deployment skips the interceptors that chain already ran, as a direct call runs them once.
      */
-    protected List<String> resolveInterceptors(Deployment deployment) {
-        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment);
+    protected List<String> resolveInterceptors(Deployment deployment, InterfaceType hop) {
+        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment, hop);
         if (context.getDecision() != null && context.getApiKeyData().isInterceptor()) {
             List<String> ran = context.getApiKeyData().getInterceptors();
             return interceptors.stream().filter(interceptor -> !ran.contains(interceptor)).toList();

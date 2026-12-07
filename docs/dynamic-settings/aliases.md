@@ -41,6 +41,9 @@ A map of aliases and their [parameters](#aliasesalias_name):
 * `defaultHeaders`: Headers the alias sets on each call under every name the client did not send, as a deployment's
   `defaultHeaders` do; a value the client sent wins. The target receives them as client headers. Not for an alias
   of type `toolset`: the config file ignores them there, and a stored alias with them answers `400`.
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the calls made through the
+  alias are secured: the target's analytics log row of such a call has no bodies, while a direct call to the target
+  keeps them. Refer to [Secured deployments](analytics.md#secured-deployments).
 * `displayName`, `description`, `iconUrl`, `intro`, `descriptionKeywords`: Shown in listings. When not set, the
   target's are shown, read on every listing, so they follow changes of the target.
 * `displayVersion`, `author`, `createdAt`, `updatedAt`, `catalogSchemaId`, `catalogProperties`: Shown in listings.
@@ -231,7 +234,7 @@ so that the id listings show is the id callers send. `GET` of a blob that calls 
 example without `target`) answers it with `status: invalid` and its `validationWarnings`. If storage cannot list the
 stored aliases, listings answer without them.
 
-**Body.** Only `target`, `presentAs`, `userRoles`, `defaultHeaders` and the display fields `displayName`,
+**Body.** Only `target`, `presentAs`, `userRoles`, `defaultHeaders`, `analyticsSecured` and the display fields `displayName`,
 `displayVersion`, `iconUrl`, `description`, `intro` and `descriptionKeywords`, with the meaning above;
 non-empty `defaultHeaders` on an alias of type `toolset` answers `400`. Any other field answers `400` (`status` and a `name` equal to `<alias_name>` from a `GET` answer are ignored, so it can be sent back;
 another `name` answers `400`).

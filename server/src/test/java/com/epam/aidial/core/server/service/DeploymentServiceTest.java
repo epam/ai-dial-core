@@ -1,13 +1,23 @@
 package com.epam.aidial.core.server.service;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.DeploymentInterface;
+import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceMode;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -23,6 +33,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -264,9 +275,116 @@ public class DeploymentServiceTest {
         when(applicationSchemaService.getInterceptors(application)).thenReturn(List.of("i3", "i2"));
         application.setInterceptors(List.of("i4", "i3"));
 
-        List<String> result = service.getInterceptors(context, application);
+        List<String> result = service.getInterceptors(context, application, InterfaceType.OPENAI_CHAT_COMPLETIONS);
 
         assertEquals(List.of("i1", "i2", "i3", "i4"), result);
+    }
+
+    @Test
+    public void testGetInterceptorsOnTheMessagesRouteKeepsThoseDeclaringIt() {
+        Model model = modelWithMixedInterceptors();
+
+        List<String> result = service.getInterceptors(context, model, InterfaceType.ANTHROPIC_MESSAGES);
+
+        // a name the config does not hold stays, so its pass answers that it is not found
+        assertEquals(List.of("messages", "both", "missing"), result);
+    }
+
+    @Test
+    public void testGetInterceptorsOnOtherRoutesSkipsInterceptorsWithoutTheirInterface() {
+        Model model = modelWithMixedInterceptors();
+
+        assertEquals(List.of("chat", "both", "missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        // neither "chat" nor "both" has a Responses url
+        assertEquals(List.of("missing"), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    @Test
+    public void testInterceptorWithUnregisteredTranslatorStaysOnItsRoute() {
+        DeploymentInterface translated = new DeploymentInterface();
+        translated.setMode(InterfaceMode.TRANSLATOR);
+        translated.setTranslator(TranslatorRef.named("dropped"));
+        Interceptor guard = interceptor(null, null);
+        guard.setInterfaces(Map.of(InterfaceType.OPENAI_CHAT_COMPLETIONS.getValue(), translated));
+        when(config.getInterceptors()).thenReturn(Map.of("guard", guard));
+        Model model = new Model();
+        model.setInterceptors(List.of("guard"));
+
+        // its pass fails the request rather than letting it reach the model unguarded
+        assertEquals(List.of("guard"), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    @Test
+    public void testSkippedInterceptorIsLogged() {
+        Model model = modelWithMixedInterceptors();
+        model.setName("gpt");
+        Logger logger = (Logger) LoggerFactory.getLogger(DeploymentService.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.INFO);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS);
+
+            // "missing" stays in the chain, so only "messages" is skipped
+            assertEquals(1, appender.list.size(), appender.list::toString);
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.INFO, event.getLevel());
+            assertEquals("Skipping interceptor messages of deployment gpt: it does not serve openaiChatCompletions",
+                    event.getFormattedMessage());
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(previousLevel);
+        }
+    }
+
+    @Test
+    public void testMessagesInterceptorsRequirePassthroughWithUrl() {
+        DeploymentInterface translated = new DeploymentInterface();
+        translated.setMode(InterfaceMode.TRANSLATOR);
+        translated.setTranslator(TranslatorRef.inline(new Translator(InterfaceType.ANTHROPIC_MESSAGES,
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, "http://translator")));
+        Interceptor translatedGuard = interceptor(null, null);
+        translatedGuard.setBaseUrl("http://guard");
+        translatedGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), translated));
+        Interceptor unservedGuard = interceptor(null, null);
+        unservedGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), new DeploymentInterface()));
+        Interceptor sharedBaseGuard = interceptor(null, null);
+        sharedBaseGuard.setBaseUrl("http://shared-guard");
+        DeploymentInterface passthrough = new DeploymentInterface();
+        passthrough.setMode(InterfaceMode.PASSTHROUGH);
+        sharedBaseGuard.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), passthrough));
+        when(config.getInterceptors()).thenReturn(Map.of("translated", translatedGuard, "unserved", unservedGuard,
+                "shared", sharedBaseGuard, "direct", interceptor(null, "http://direct-guard")));
+        Model model = new Model();
+        model.setInterceptors(List.of("translated", "unserved", "shared", "direct"));
+
+        assertEquals(List.of("shared", "direct"), service.getInterceptors(context, model, InterfaceType.ANTHROPIC_MESSAGES));
+        // none of them has a chat completions or Responses url
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertEquals(List.of(), service.getInterceptors(context, model, InterfaceType.OPENAI_RESPONSES));
+    }
+
+    private Model modelWithMixedInterceptors() {
+        when(config.getGlobalInterceptors()).thenReturn(List.of());
+        when(config.getInterceptors()).thenReturn(Map.of(
+                "chat", interceptor("http://chat", null),
+                "messages", interceptor(null, "http://guard"),
+                "both", interceptor("http://chat", "http://guard")));
+        Model model = new Model();
+        model.setInterceptors(List.of("chat", "messages", "both", "missing"));
+        return model;
+    }
+
+    private static Interceptor interceptor(String endpoint, String messagesUrl) {
+        Interceptor interceptor = new Interceptor();
+        interceptor.setEndpoint(endpoint);
+        if (messagesUrl != null) {
+            interceptor.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), new DeploymentInterface(messagesUrl)));
+        }
+        return interceptor;
     }
 
     @Test

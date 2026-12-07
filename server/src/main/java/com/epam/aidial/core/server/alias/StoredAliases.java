@@ -24,16 +24,16 @@ import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_
 
 /**
  * The body of an alias stored under {@code aliases/public/<name>} or {@code aliases/platform/<name>}:
- * {@code presentAs}, {@code target}, {@code userRoles}, {@code defaultHeaders} and the display fields, nothing else.
- * {@code userRoles} decides who may call it and {@code defaultHeaders} what its calls send, as for an alias of the
- * config file (no {@code userRoles} means the target's); pricing, features and interfaces come from the target, so it
- * has none of those.
+ * {@code presentAs}, {@code target}, {@code userRoles}, {@code defaultHeaders}, {@code analyticsSecured} and the display
+ * fields, nothing else. {@code userRoles} decides who may call it, {@code defaultHeaders} what its calls send and
+ * {@code analyticsSecured} whether their analytics rows keep bodies, as for an alias of the config file (no
+ * {@code userRoles} means the target's); pricing, features and interfaces come from the target, so it has none of those.
  */
 @UtilityClass
 public class StoredAliases {
 
     // the fields a stored alias keeps, by the name it is written under
-    private static final List<String> FIELDS = List.of("presentAs", "target", "userRoles", "defaultHeaders", "displayName",
+    private static final List<String> FIELDS = List.of("presentAs", "target", "userRoles", "defaultHeaders", "analyticsSecured", "displayName",
             "displayVersion", "iconUrl", "description", "intro", "descriptionKeywords");
 
     // the other spellings Alias accepts for the same fields
@@ -42,6 +42,7 @@ public class StoredAliases {
             "user_roles", "userRoles",
             "dial:userRoles", "userRoles",
             "default_headers", "defaultHeaders",
+            "analytics_secured", "analyticsSecured",
             "display_name", "displayName",
             "display_version", "displayVersion",
             "icon_url", "iconUrl",
@@ -82,7 +83,7 @@ public class StoredAliases {
         }
         if (!unsupported.isEmpty()) {
             throw new IllegalArgumentException("Fields not supported for a stored alias: " + String.join(", ", unsupported)
-                    + ". An alias keeps presentAs, target, userRoles, defaultHeaders and the display fields; the rest comes from its target.");
+                    + ". An alias keeps presentAs, target, userRoles, defaultHeaders, analyticsSecured and the display fields; the rest comes from its target.");
         }
         Alias alias = ConfigEntityCodec.treeToEntity(kept, Alias.class);
         if (!alias.getDefaultHeaders().isEmpty() && alias.getEffectivePresentation() == AliasPresentation.TOOLSET) {
@@ -123,6 +124,9 @@ public class StoredAliases {
         // a toolset pass sends no headers: GET, the blob and the platform reload drop those of a blob written around the API
         if (!alias.getDefaultHeaders().isEmpty() && alias.getEffectivePresentation() != AliasPresentation.TOOLSET) {
             node.set("defaultHeaders", BLOB_MAPPER.valueToTree(alias.getDefaultHeaders()));
+        }
+        if (alias.isAnalyticsSecured()) {
+            node.put("analyticsSecured", true);
         }
         putIfSet(node, "displayName", alias.getDisplayName());
         putIfSet(node, "displayVersion", alias.getDisplayVersion());

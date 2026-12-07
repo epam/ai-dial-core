@@ -416,7 +416,10 @@ class AliasPublicApiTest extends ResourceBaseTest {
         Response review = send(HttpMethod.GET, "/v1/consent/aliases/public/declaring-v1", null, null, "api-key", "default-key");
         assertEquals(200, review.status(), review.body());
         JsonObject consent = new JsonObject(review.body());
-        assertFalse(consent.getBoolean("accepted"), review.body());
+        // no deployment requires consent; the entries are the resource consent's
+        assertTrue(consent.getBoolean("accepted"), review.body());
+        assertEquals("files/{current-user}/reports/",
+                consent.getJsonObject("resourceConsentStatus").getJsonArray("entries").getJsonObject(0).getString("url"), review.body());
         JsonArray resources = consent.getJsonObject("consent").getJsonArray("resources");
         assertNotNull(resources, review.body());
         assertTrue(resources.encode().contains("files/{current-user}/reports/"), review.body());

@@ -319,7 +319,7 @@ public class RouterDecisionFlow {
      * candidate is called from another pass, which this one cannot fall back from.
      */
     @SneakyThrows
-    void handOffToInterceptors(RequestObject request, String candidate) {
+    public void handOffToInterceptors(RequestObject request, String candidate) {
         RouterDecision decision = context.getDecision();
         decision.setResolving(false);
         decision.close();
@@ -487,6 +487,7 @@ public class RouterDecisionFlow {
                     return TokenStatsTracker.UsageStats.EMPTY;
                 })
                 .map(usage -> {
+                    context.addSecuredBelow(usage.securedBelow());
                     AnalyticsLogContext serving = AnalyticsLogContext.from(context, null);
                     proxy.getLogStore().save(AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), decision.getHop(), usage));
                     return null;
