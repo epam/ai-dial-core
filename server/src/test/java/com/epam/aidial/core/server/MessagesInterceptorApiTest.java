@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -234,9 +235,10 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
 
             assertEquals(200, response.status(), response.body());
             assertEquals(fromLastInterceptor ? 1 : 0, chatSecond.get());
-            int expectedMessagesInterceptors = deployment.equals("dual-guarded-chain") ? 1 : 0;
-            assertEquals(expectedMessagesInterceptors, first.size());
-            assertEquals(expectedMessagesInterceptors, second.size());
+            boolean guarded = deployment.equals("dual-guarded-chain");
+            // each Anthropic interceptor receives the path the chat interceptor called back on
+            assertEquals(guarded ? List.of("/i1" + path) : List.of(), first.stream().map(RecordedRequest::getPath).toList());
+            assertEquals(guarded ? List.of("/i2" + path) : List.of(), second.stream().map(RecordedRequest::getPath).toList());
             assertEquals(1, origin.get());
         }
     }
@@ -431,7 +433,7 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
     // deployment-interfaces-config "Interceptors on Anthropic messages and token counting"
     @Test
     @DialConfigLocation(CONFIG)
-    void countTokensIsIntercepted() throws IOException {
+    void countTokensIsIntercepted() throws IOException, InterruptedException {
         List<RecordedRequest> received = new CopyOnWriteArrayList<>();
         AtomicInteger origin = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(4848)) {
@@ -456,6 +458,8 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
             assertNotEquals("proxyKey1", request.getHeader("api-key"));
 
             List<AnalyticsLogContext> rows = awaitAnalyticsRows(1);
+            Thread.sleep(700); // long enough for a row of the interceptor's pass, if one were written, to arrive
+            assertEquals(1, analyticsRows.size(), () -> analyticsRows.stream().map(AnalyticsLogContext::getDeploymentName).toList().toString());
             assertEquals("claude-guarded", rows.getFirst().getDeploymentName());
             assertEquals(List.of("i1", "claude-guarded"), rows.getFirst().getExecutionPath());
             assertUsed("claude-guarded", 0);
@@ -487,7 +491,7 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
         }
     }
 
-    // deployment-interfaces-config "Interceptors on Anthropic messages and token counting"
+    // deployment-interfaces-config "Interceptors on Anthropic messages and token counting", "Defaults on a token count"
     @Test
     @DialConfigLocation(CONFIG)
     void countTokensAppliesTheInterceptorsDefaults() throws IOException {
@@ -503,6 +507,37 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
             assertEquals(200, response.status(), response.body());
             assertEquals(1, bodies.size());
             assertEquals("guarded", ProxyUtil.MAPPER.readTree(bodies.getFirst()).path("system").asText(), bodies.getFirst());
+            // a count takes no generation fields
+            assertFalse(ProxyUtil.MAPPER.readTree(bodies.getFirst()).has("temperature"), bodies.getFirst());
+        }
+    }
+
+    // interceptors.md: a router's candidate runs only the interceptors that did not already run in front of the router
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interceptorCallsRouterThatPicksTheChainsDeployment() {
+        List<RecordedRequest> second = new CopyOnWriteArrayList<>();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/i1" + COUNT_TOKENS_PATH, request -> {
+                Response routed = send(HttpMethod.POST, COUNT_TOKENS_PATH, null, requestBody("claude-router", false),
+                        "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                return TestWebServer.createResponse(routed.status(), routed.body(), "Content-Type", "application/json");
+            });
+            mapInterceptor(server, "i2", second);
+            server.map(HttpMethod.POST, "/router/decide", 200, "{\"candidates\":[\"claude-chain\"]}", "Content-Type", "application/json");
+            server.map(HttpMethod.POST, COUNT_TOKENS_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, COUNT, "Content-Type", "application/json");
+            });
+
+            Response response = postCountTokens(requestBody("claude-chain", false));
+
+            assertEquals(200, response.status(), response.body());
+            // i1 ran before the router, so the candidate runs i2 only, then its origin
+            assertEquals("{\"via_i2\":true,\"input_tokens\":5}", response.body());
+            assertEquals(List.of("/i2" + COUNT_TOKENS_PATH), second.stream().map(RecordedRequest::getPath).toList());
+            assertEquals(1, origin.get());
         }
     }
 

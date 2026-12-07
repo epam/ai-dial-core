@@ -244,6 +244,7 @@ public class ApplyDefaultDeploymentSettingsFnTest {
         model.setResponsesDefaults(Map.of("store", false));
         model.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), anthropic));
         stubDeployment(model);
+        stubRequestPath("/anthropic/v1/messages");
         ObjectNode result = emptyBody();
 
         new ApplyDefaultDeploymentSettingsFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES)
@@ -253,6 +254,25 @@ public class ApplyDefaultDeploymentSettingsFnTest {
         assertEquals(0.5, result.get("temperature").asDouble());
         assertFalse(result.has("seed"));
         assertFalse(result.has("store"));
+    }
+
+    @Test
+    public void testDefaults_WhenAnthropicTokenCount() throws JsonProcessingException {
+        DeploymentInterface anthropic = new DeploymentInterface("http://anthropic");
+        anthropic.setDefaults(Map.of("system", "guarded", "max_tokens", 4096, "temperature", 0.5));
+        Model model = new Model();
+        model.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), anthropic));
+        stubDeployment(model);
+        stubRequestPath("/anthropic/v1/messages/count_tokens");
+        ObjectNode result = emptyBody();
+
+        new ApplyDefaultDeploymentSettingsFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES)
+                .apply(new MessagesApiRequest(result));
+
+        // a count takes no generation fields, so only the ones it takes are defaulted
+        assertEquals("guarded", result.get("system").asText());
+        assertFalse(result.has("max_tokens"));
+        assertFalse(result.has("temperature"));
     }
 
     @Test
@@ -448,5 +468,11 @@ public class ApplyDefaultDeploymentSettingsFnTest {
         when(request.headers()).thenReturn(requestHeaders);
         when(context.getRequest()).thenReturn(request);
         return requestHeaders;
+    }
+
+    private void stubRequestPath(String path) {
+        HttpServerRequest request = mock(HttpServerRequest.class);
+        when(request.path()).thenReturn(path);
+        when(context.getRequest()).thenReturn(request);
     }
 }

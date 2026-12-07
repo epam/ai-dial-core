@@ -8,13 +8,24 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.google.common.collect.Maps;
 import io.vertx.core.MultiMap;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<RequestObject> {
+
+    /**
+     * The top-level body fields of Anthropic's token count, beta ones included. A generation default such as
+     * {@code max_tokens} or {@code temperature} is not one of them, so it never reaches a count body.
+     */
+    private static final Set<String> COUNT_TOKENS_FIELDS = Set.of("model", "messages", "system", "tools", "tool_choice",
+            "thinking", "cache_control", "output_config", "output_format", "speed", "mcp_servers", "context_management",
+            "compaction", "billing_policy");
 
     /**
      * The interface the client called. Every deployment this hop applies settings for resolves them under
@@ -60,7 +71,11 @@ public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<Reques
      * take precedence over the ones of the deployment it fronts.
      */
     private void applyDefaults(RequestObject request, Deployment deployment) {
-        request.applyDefaults(deployment.resolveDefaults(interfaceType));
+        Map<String, Object> defaults = deployment.resolveDefaults(interfaceType);
+        if (interfaceType == InterfaceType.ANTHROPIC_MESSAGES && Strings.CS.endsWith(context.getRequest().path(), "/count_tokens")) {
+            defaults = Maps.filterKeys(defaults, COUNT_TOKENS_FIELDS::contains);
+        }
+        request.applyDefaults(defaults);
         applyDefaultHeaders(deployment);
     }
 

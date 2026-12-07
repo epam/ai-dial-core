@@ -33,7 +33,7 @@
       }}
     },
     "defaults-guard": {
-      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/defaults-guard", "defaults": {"system": "guarded"}}}
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/defaults-guard", "defaults": {"system": "guarded", "temperature": 0.5}}}
     }
   },
   "models": {

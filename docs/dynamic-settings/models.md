@@ -374,7 +374,7 @@ Unlike `defaultHeaders`, the model-level defaults are **not** shared by every in
 | `openaiResponses` | `responsesDefaults` | `interfaces.openaiResponses.defaults` |
 | `anthropicMessages` | *none* | `interfaces.anthropicMessages.defaults` |
 
-`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere.
+`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere. On `/anthropic/v1/messages/count_tokens` only the fields Anthropic's token count takes (`system`, `tools`, `tool_choice`, `thinking` and its other body fields) are added; a generation default such as `max_tokens` or `temperature` is left out of a count, which does not take it.
 
 Unlike `defaultHeaders`, the two levels are **not** merged. An interface entry declaring `defaults` states the whole set for that interface, and the model-level source is not laid under it — a key it does not name is simply not defaulted. The model-level source applies only where the entry declares no `defaults` at all.
 

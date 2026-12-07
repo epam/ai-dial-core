@@ -43,7 +43,8 @@ public class MessagesCountTokensController extends MessagesBaseController {
                                     description = "The Anthropic API version (e.g., 2023-06-01)")
                     },
                     responses = {
-                            @ApiResponse(code = 200, description = OpenApiDescriptions.RESPONSE_SUCCESS,
+                            @ApiResponse(code = 200, description = OpenApiDescriptions.RESPONSE_SUCCESS + ". With an interceptor in front of "
+                                    + "the model, global interceptors included, the client gets what the interceptor answers, any status",
                                     body = @ApiSchema(schemaRef = "ProxyResponse"),
                                     headers = {
                                             @ApiHeader(name = Proxy.HEADER_UPSTREAM_ATTEMPTS, description = "Number of upstream attempts performed before returning the response")

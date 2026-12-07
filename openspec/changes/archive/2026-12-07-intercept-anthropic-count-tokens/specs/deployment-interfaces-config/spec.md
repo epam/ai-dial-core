@@ -70,6 +70,18 @@ naming the called deployment, a per-request key as `API-KEY`, and the client's `
   with body `model: m` and no `system`
 - **THEN** `i1` receives the body with `system: "guarded"`
 
+### Requirement: Defaults on a token count
+On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add from `anthropicMessages.defaults`, the interceptor's and
+the deployment's, only the top-level fields Anthropic's token count takes: `model`, `messages`, `system`, `tools`,
+`tool_choice`, `thinking`, `cache_control`, `output_config`, `output_format`, `speed`, `mcp_servers`,
+`context_management`, `compaction` and `billing_policy`.
+
+#### Scenario: A generation default stays out of a count
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded", "temperature": 0.5}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m` and neither `system` nor `temperature`
+- **THEN** `i1` receives the body with `system: "guarded"` and no `temperature`
+
 ## MODIFIED Requirements
 
 ### Requirement: Route rules for a plugin interceptor
