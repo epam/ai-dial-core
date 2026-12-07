@@ -1,3 +1,12 @@
+pluginManagement {
+    repositories {
+        // Maven Central mirror by Google first: to avoid 429s from Maven Central, especially in CI/CD
+        // The Plugin Portal serves the rest, including what the mirror doesn't have yet (it may be ~1-1.5 days behind)
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        gradlePluginPortal()
+    }
+}
+
 plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
 }
