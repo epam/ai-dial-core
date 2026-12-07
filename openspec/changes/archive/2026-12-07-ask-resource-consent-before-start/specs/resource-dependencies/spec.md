@@ -155,6 +155,31 @@ application's name in `application`.
 - **WHEN** a declares an application the caller may not call with their own rights
 - **THEN** `dependencyResourceConsentStatus` has no key for it
 
+### Requirement: The star of an application without a list
+For an application without a list, Core SHALL NOT read the user's record when it issues the key. The key's star SHALL be
+decided on each request made with it, from the record, the application's creation time and current list, and the
+user's right to call it along the path of the call, and only for a resource the star could add to; such a key carries
+the star while this covers it. A consent given after the key was issued SHALL reach it.
+
+#### Scenario: No record read for a call that needs no star
+- **WHEN** a user calls an application without a list, which reads only its own files and attachments from other
+  buckets
+- **THEN** Core reads no consent record of the user for the call
+
+#### Scenario: Consent after the start
+- **WHEN** an application without a list holds a key of a user's call, and the user then consents to its star
+- **THEN** the key's next request reads `files/<user bucket>/a.txt`
+
+#### Scenario: List added after the start
+- **WHEN** the user consented to the star of an application without a list with `read` and `write`, it holds a key of a
+  call, and its author then declares the star with `["read"]`
+- **THEN** the key's next write of `files/<user bucket>/a.txt` gets `403` and its next read `200`
+
+#### Scenario: Toolset with an uncovered star
+- **WHEN** the user did not consent to the star of an application without a list, and it sends
+  `POST /v1/ops/toolset/signout` for the user's own toolset with its key
+- **THEN** Core handles it as for a key without a star
+
 ## MODIFIED Requirements
 
 ### Requirement: Entries that are not granted
@@ -194,3 +219,110 @@ for an entry declared `required`.
 #### Scenario: Required entry in the status
 - **WHEN** a user reads `GET /v1/consent/applications/<own bucket>/a`, whose star is `required`
 - **THEN** the star entry of `resourceConsentStatus` has `required: true`, and an optional entry has no `required`
+
+### Requirement: Dependencies resolved into the per-request key
+On the chat completions, Responses and Messages routes (`/openai/deployments/{id}/chat/completions`, `/completions`,
+`/embeddings`, `/openai/v1/chat/completions`, `/openai/[v1/]responses`, `/anthropic/v1/messages[/count_tokens]`) and
+application MCP calls, Core SHALL add to the application's key each covered explicit entry the initiator reaches with
+every covered right, and SHALL record a star covered at issue, declared or not, with its rights and the covering
+record. Entries for one URL add up.
+
+#### Scenario: Chat completion receives the grant
+- **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
+- **THEN** the application can write under `prompts/<user bucket>/dep-smoke/` with the key it received, and gets `403`
+  outside that folder
+
+#### Scenario: Skill and project written through the key
+- **WHEN** an approved application declaring `skills/{current-user}/` (or `projects/{current-user}/`) with `read` and
+  `write` is called by a user
+- **THEN** the application writes a skill (a project) into the user's bucket and reads it back with its key
+
+#### Scenario: Messages and Responses
+- **WHEN** a user calls the approved application through `/anthropic/v1/messages` and `/openai/v1/responses`
+- **THEN** the key the application receives on each carries the grant
+
+#### Scenario: Token counting
+- **WHEN** a user calls the application through `/anthropic/v1/messages/count_tokens`, before and after its `required`
+  entry is approved
+- **THEN** the first call is answered `403` without reaching the upstream, and on the second the application's key
+  carries the grant
+
+#### Scenario: Interceptor in front of the application
+- **WHEN** the approved application is protected by an interceptor and a user calls it
+- **THEN** the application's key carries the grant
+
+#### Scenario: Explicit entry consented by the user
+- **WHEN** a user consented to `files/{current-user}/reports/` (`read`) of an application no administrator approved,
+  and calls it
+- **THEN** the application reads under `files/<user bucket>/reports/` with its key
+
+### Requirement: The star of each called application
+Only a called application whose own cover holds SHALL get the star: the key it sends on SHALL give the next
+application the star only when that application is covered too, and an interceptor's key SHALL give none.
+
+#### Scenario: Star of a called application
+- **WHEN** the user consented to the stars of applications A and B, calls A, and A calls B with its key
+- **THEN** B reads `files/<user bucket>/a.txt` with the key it received
+
+#### Scenario: Star of the calling application only
+- **WHEN** the user consented to the star of A only, calls A, and A calls B with its key
+- **THEN** A reads `files/<user bucket>/a.txt` with its key, and B gets `403` on it with the key it received
+
+#### Scenario: Interceptor in front of a star application
+- **WHEN** the user consented to the star of an application protected by an interceptor, and calls it
+- **THEN** the application reads `files/<user bucket>/a.txt` with its key, and the interceptor gets `403` on it with
+  its own
+
+### Requirement: When the cover is decided
+Core SHALL decide the cover when it issues the key, except the star of an application without a list (its own
+requirement). A lost call right and an administrator's edit of the approved list SHALL reach an issued key only from
+the next call, and an explicit entry SHALL stay granted on it after a revocation or a re-creation; the star follows its
+record and the application's creation time on every request ("What the star grants"). An overwrite keeps the creation
+time and SHALL count as an edit.
+
+#### Scenario: Explicit entry after a revocation
+- **WHEN** the user consented to `files/{current-user}/reports/`, an application holds a key granted under it, and the
+  user revokes the entry
+- **THEN** that key still reads under the folder, and the key of the next call does not
+
+#### Scenario: Administrator edits the approved list
+- **WHEN** an administrator approved the list of an application declaring the star, a key of it carries the star with
+  `"coveredBy": "admin"`, and an administrator then changes the list
+- **THEN** that key still reads `files/<user bucket>/a.txt`, and the key of the next call carries no star until the new
+  list is approved
+
+#### Scenario: Move and copy
+- **WHEN** the user consented to the star of `applications/<own bucket>/x`, and the application is moved to `y` or
+  copied to `z`
+- **THEN** the consent covers neither `y` nor `z`
+
+#### Scenario: Overwrite is an edit
+- **WHEN** the user consented to the star of `applications/<own bucket>/x`, which is then overwritten by a copy of
+  another application
+- **THEN** the consent still covers `x`
+
+### Requirement: When a user's consent covers
+A user's consent SHALL cover only for a user initiator, only while the user may call the application with their own
+rights along the path of the call: the application itself, or the alias the call came through; a grant of a delegated
+link SHALL NOT count. For an API-key initiator Core SHALL not read user consents.
+
+#### Scenario: The user may no longer call the application
+- **WHEN** the user consented to the star of a config application with a list and its `userRoles` then stop admitting
+  the user
+- **THEN** a key already issued keeps the star until its call ends, and the key of a later call minted through a
+  delegated link carries no star
+
+#### Scenario: The user may no longer call an application without a list
+- **WHEN** the user consented to the star of a config application without a list, it holds a key of a call, and its
+  `userRoles` then stop admitting the user
+- **THEN** that key's next request gets `403` on `files/<user bucket>/a.txt`
+
+#### Scenario: Through an alias that admits the user
+- **WHEN** a config application T's `userRoles` do not admit the user, the user consented through
+  `aliases/public/a1`, whose `userRoles` admit the user, and T is then called once through `a1` and once by another
+  application through a delegated link to T
+- **THEN** T's key carries the star on the call through `a1` and no star on the call through the link
+
+#### Scenario: API-key initiator
+- **WHEN** `proxyKey1` calls an application declaring the star and no administrator approved its list
+- **THEN** the application gets `403` on `files/<b1>/a.txt`; once the list is approved, it reads it

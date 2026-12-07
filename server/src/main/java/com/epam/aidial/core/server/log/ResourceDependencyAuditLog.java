@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.consent.Consent;
 import org.slf4j.Logger;
@@ -59,6 +60,14 @@ public final class ResourceDependencyAuditLog {
     /** One event per run whose declared dependencies resolved into grants, listing what was granted. */
     public static void grant(ProxyContext context, String applicationId, List<Consent.ResourceEntry> granted) {
         logRun("resource_dependency_grant", "SUCCESS", context, applicationId, granted);
+    }
+
+    /**
+     * One event per request in which the star of an application that declared no list gave its rights to a check: the
+     * key was issued without a covered star, so it leaves no grant line.
+     */
+    public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
+        logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));
     }
 
     /**

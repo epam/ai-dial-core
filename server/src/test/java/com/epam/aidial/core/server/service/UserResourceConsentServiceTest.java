@@ -1,8 +1,13 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
+import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -28,7 +33,9 @@ class UserResourceConsentServiceTest {
     private static final Set<ResourceAccessType> READ = Set.of(ResourceAccessType.READ);
 
     private final ResourceService resources = mock(ResourceService.class);
-    private final UserResourceConsentService service = new UserResourceConsentService(resources, mock(DeploymentService.class));
+    private final DeploymentService deploymentService = mock(DeploymentService.class);
+    private final UserResourceConsentService service = new UserResourceConsentService(resources, deploymentService);
+    private final ProxyContext context = mock(ProxyContext.class);
     private final AtomicReference<String> stored = new AtomicReference<>();
 
     @SuppressWarnings("unchecked")
@@ -86,6 +93,102 @@ class UserResourceConsentServiceTest {
         assertEquals("applications/b/my%20app", AdminConsentService.recordPath("applications/b/my%20app"));
         assertEquals("applications/b/my%20app", AdminConsentService.applicationNameOf("applications/b/my%20app"));
         assertTrue(UserResourceConsentService.findDescriptor(LOCATION, "my app").getUrl().endsWith("/my%20app"));
+    }
+
+    // ---- the star of an application without a list ----
+
+    private Application storedApplication(long createdAt, ResourceDependency... declared) {
+        Application application = new Application();
+        application.setName("applications/b/app");
+        application.setCreatedAt(createdAt);
+        application.setResourceDependencies(List.of(declared));
+        when(deploymentService.findApplication(context, "applications/b/app")).thenReturn(application);
+        return application;
+    }
+
+    private void recordOf(String json) {
+        when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        when(context.getUserId()).thenReturn("user");
+        when(resources.getResource(any(ResourceDescriptor.class))).thenReturn(json);
+    }
+
+    private static final String STAR_RW_AT_7 = "{\"createdAt\": 7, \"entries\": [{\"url\": \"*\", \"access\": [\"READ\", \"WRITE\"]}]}";
+
+    @Test
+    void pendingStarOfTheRecordWhenTheUserMayCall() {
+        recordOf(STAR_RW_AT_7);
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                service.findPendingStar(context, "applications/b/app", null).access());
+    }
+
+    @Test
+    void pendingStarWithoutRecordReadsNoApplication() {
+        recordOf(null);
+
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+        verify(deploymentService, never()).findApplication(any(), any());
+    }
+
+    @Test
+    void pendingStarWithoutTheStarInTheRecordReadsNoApplication() {
+        recordOf("{\"createdAt\": 7, \"entries\": [{\"url\": \"files/{current-user}/r/\", \"access\": [\"READ\"]}]}");
+
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+        verify(deploymentService, never()).findApplication(any(), any());
+    }
+
+    @Test
+    void pendingStarOfAnotherCreationTime() {
+        recordOf(STAR_RW_AT_7);
+        storedApplication(8);
+
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+        verify(deploymentService, never()).mayInitiatorCall(any(), any(), any());
+    }
+
+    @Test
+    void pendingStarOfAnApplicationThatIsGone() {
+        recordOf(STAR_RW_AT_7);
+
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+    }
+
+    @Test
+    void pendingStarWhenTheUserMayNoLongerCall() {
+        recordOf(STAR_RW_AT_7);
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
+
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+    }
+
+    @Test
+    void pendingStarCallRightThroughTheAliasTheKeyNames() {
+        recordOf(STAR_RW_AT_7);
+        Application application = storedApplication(7);
+        Alias alias = new Alias();
+        when(deploymentService.findAlias(context, "aliases/public/a1")).thenReturn(alias);
+        when(deploymentService.mayInitiatorCall(context, application, alias)).thenReturn(true);
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                service.findPendingStar(context, "applications/b/app", "aliases/public/a1").access());
+    }
+
+    @Test
+    void pendingStarNarrowedByTheCurrentDeclarationFirstStarCounting() {
+        recordOf(STAR_RW_AT_7);
+        Application application = storedApplication(7, star(ResourceAccessType.READ), star(ResourceAccessType.READ, ResourceAccessType.WRITE));
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(READ, service.findPendingStar(context, "applications/b/app", null).access());
+    }
+
+    private static ResourceDependency star(ResourceAccessType... access) {
+        return new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("all")
+                .setTarget(new ResourceDependency.Target().setUrl("*")).setAccess(Set.of(access));
     }
 
     private static Consent.ResourceEntry entry(String url, Set<ResourceAccessType> access) {

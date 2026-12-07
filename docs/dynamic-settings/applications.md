@@ -376,6 +376,7 @@ An entry whose `target.url` is `*` stands for everything the calling user can re
 * A list holds at most one star, and the star is never a delegated link.
 * The star is carried in the per request API key as `initiatorAccess` and decided on every request made with the key: a revocation, a narrowed consent and a withdrawn approval reach the next request, also in a running call. Administrative actions stay with the user's own token: a per request API key never approves, publishes or manages anything, whatever its star.
 * A user may consent to the star of any application, whether or not its list declares it, so existing applications reach the user's projects without a change of their stored data.
+* For an application without a list, Core does not read the user's consent when it issues the key: the key carries `pendingStar`, and the star is decided when the application uses the key on a resource the star could add to, with the user's right to call the application checked then. A consent given during a call reaches the running key.
 
 ##### The user's consent
 

@@ -261,10 +261,13 @@ public class DeploymentService {
 
     /**
      * The alias named {@code name}: of the config (platform aliases included), or stored at {@code aliases/public/<name>};
-     * null when there is none.
+     * null when there is none or {@code name} is null. May read a stored alias.
      */
     @Nullable
-    private Alias findAlias(ProxyContext context, String name) {
+    public Alias findAlias(ProxyContext context, @Nullable String name) {
+        if (name == null) {
+            return null;
+        }
         Alias alias = context.getConfig().getAliases().get(name);
         if (alias != null || !name.startsWith(ALIAS.group() + ResourceDescriptor.PATH_SEPARATOR)) {
             return alias;

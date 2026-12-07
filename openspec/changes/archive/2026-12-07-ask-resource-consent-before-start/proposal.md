@@ -19,6 +19,9 @@ application the called one declares in `dependencies`, which today fails only mi
   status for each application of the chain they may call, by the id to post to; a status entry carries `required: true`
   when the application declares it so. The check before the start skips a dependency that is gone or that the caller
   cannot see; the document answers as today.
+- **No consent read for an application without a list.** Core does not read the user's record when it issues the key
+  of an application that declares nothing; the key holds `pendingStar`, and the star is decided when the key is used,
+  only on a resource it could add to, with the user's right to call the application checked then.
 - **Everything else stays.** A `required` explicit entry, an API-key initiator, a chained call, an application the user
   may not call with their own rights, an MCP application without key forwarding and a component the chain does not
   declare keep the plain `403` of today.

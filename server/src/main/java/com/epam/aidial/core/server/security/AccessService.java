@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.data.FileTarget;
 import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
+import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
 import com.epam.aidial.core.server.service.AdminConsentService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
@@ -48,6 +49,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
+import javax.annotation.Nullable;
 
 @Slf4j
 public class AccessService {
@@ -68,6 +70,8 @@ public class AccessService {
 
     private static final Set<ResourceType> DEPLOYMENT_TYPES = Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET);
 
+    private final PermissionRule starRule = this::getStarAccess;
+
     private final List<PermissionRule> permissionRulesBesidesUnitRoles = List.of(
             AccessService::getOwnResourcesAccess,
             this::getAdminAccess,
@@ -81,7 +85,7 @@ public class AccessService {
             AccessService::getAppSelfAccess,
             this::getOwnResourcesAccessForChainedSchemaRichApplication,
             // last: it looks the initiator's reach up again
-            this::getStarAccess);
+            starRule);
 
     /**
      * Reach of the request initiator at any call-chain depth: own bucket, admin rights as read, shared, review copies,
@@ -292,7 +296,8 @@ public class AccessService {
     }
 
     /**
-     * All permissions on the resource, for a caller that refuses the request without {@code needed}.
+     * The permissions on the resource, for a caller that refuses the request without {@code needed}: all of them, except
+     * that a key's star is not asked once the other rules have given {@code needed}.
      */
     public Set<ResourceAccessType> lookupPermissions(ResourceDescriptor resource, ProxyContext context, Set<ResourceAccessType> needed) {
         return lookupPermissions(Set.of(resource), context, ResourceAccessType.ALL, permissionRules, needed).get(resource);
@@ -328,8 +333,13 @@ public class AccessService {
         Set<ResourceDescriptor> remainingResources = new HashSet<>(resources);
         remainingResources.addAll(owners.values());
         for (PermissionRule permissionRule : rules) {
+            // the star can only add what the other rules left: it costs a read of the user's record, and gives nothing on
+            // a resource the others already give what it could, or what the caller needs
+            Set<ResourceDescriptor> askedResources = permissionRule == starRule
+                    ? remainingResources.stream().filter(resource -> !isSatisfiedBeforeStar(result.get(resource), resource, needed)).collect(Collectors.toSet())
+                    : remainingResources;
             Map<ResourceDescriptor, Set<ResourceAccessType>> rulePermissions =
-                    permissionRule.apply(remainingResources, context);
+                    permissionRule.apply(askedResources, context);
 
             // Merge permissions returned by the rule with previously collected permissions
             rulePermissions.forEach((resource, permissions) -> {
@@ -362,6 +372,15 @@ public class AccessService {
         }
 
         return result;
+    }
+
+    private static boolean isSatisfiedBeforeStar(@Nullable Set<ResourceAccessType> collected, ResourceDescriptor resource,
+                                                 @Nullable Set<ResourceAccessType> needed) {
+        if (collected == null) {
+            return false;
+        }
+        return collected.containsAll(ResourceDependencyValidator.starRightsOn(resource.getType(), ResourceDependencyValidator.STAR_RIGHTS))
+                || needed != null && !needed.isEmpty() && collected.containsAll(needed);
     }
 
     /**
@@ -412,33 +431,78 @@ public class AccessService {
     }
 
     /**
-     * What a key's covered star gives: the initiator's reach now, within the star's rights the covering record still
-     * covers; never {@code SHARE}, and no more than {@code READ} on applications and toolsets.
+     * What a key's star gives: the initiator's reach now, within the star's rights the covering record still covers;
+     * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered when it was
+     * issued, or one pending: the application declared no list, and the user's consent is read on the request.
      */
-    private Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
-        InitiatorAccess star = context.getApiKeyData().getInitiatorAccess();
-        if (star == null || context.isOriginalRequest()) {
+    @VisibleForTesting
+    Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
+        if (!hasStarKey(context.getApiKeyData()) || context.isOriginalRequest()) {
             return Map.of();
         }
-        Set<ResourceAccessType> rights = resolveStarRights(context, star);
+        Set<ResourceDescriptor> starResources = filterStarCandidates(resources, context);
+        if (starResources.isEmpty()) {
+            return Map.of();
+        }
+        Set<ResourceAccessType> rights = resolveStarRights(context);
         if (rights.isEmpty()) {
             return Map.of();
         }
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
-        lookupInitiatorPermissions(resources, context).forEach((resource, reach) -> {
+        lookupInitiatorPermissions(starResources, context).forEach((resource, reach) -> {
             Set<ResourceAccessType> access = ResourceDependencyValidator.starRightsOn(resource.getType(), Sets.intersection(reach, rights));
             if (!access.isEmpty()) {
                 result.put(resource, access);
             }
         });
+        if (!result.isEmpty() && context.getApiKeyData().isPendingStar() && !context.isStarUseLogged()) {
+            context.setStarUseLogged(true);
+            ResourceDependencyAuditLog.starUse(context, context.getApiKeyData().getSourceDeployment(),
+                    ResourceDependencyValidator.consentedStar(rights));
+        }
         return result;
     }
 
+    /**
+     * Whether the key's star gives anything now: a covered one, or a pending one whose consent, creation time and call
+     * right still hold.
+     */
+    public boolean hasStar(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        return apiKeyData.getInitiatorAccess() != null || apiKeyData.isPendingStar() && !resolveStarRights(context).isEmpty();
+    }
+
+    private static boolean hasStarKey(ApiKeyData apiKeyData) {
+        return apiKeyData.getInitiatorAccess() != null || apiKeyData.isPendingStar();
+    }
+
+    /**
+     * Keeps the resources the star could add to, without reading storage. The rules before the star already run the
+     * shared and public rules with the initiator's bucket and claims for a per request key, and the initiator rules give
+     * nothing else outside these: the initiator's own bucket, review copies, public resources where org units grant
+     * roles, and for an initiator admin public resources and the public application sources.
+     */
+    private Set<ResourceDescriptor> filterStarCandidates(Set<ResourceDescriptor> resources, ProxyContext context) {
+        if (context.getUserId() == null && context.getProject() == null) {
+            return Set.of();
+        }
+        String initiatorBucket = BucketBuilder.buildInitiatorBucket(context);
+        boolean isAdmin = isInitiatorAdmin(context);
+        boolean areUnitsEnabled = orgUnitGrants.isEnabled();
+        return resources.stream()
+                .filter(resource -> resource.getBucketLocation().equals(initiatorBucket)
+                        || PublicationService.isReviewBucket(resource)
+                        || resource.isPublic() && (areUnitsEnabled || isAdmin)
+                        || isAdmin && ApplicationService.isPublicApplicationSourceDirectory(resource))
+                .collect(Collectors.toSet());
+    }
+
     /** The star's rights within what its covering record still covers, read at most once per request. */
-    private static Set<ResourceAccessType> resolveStarRights(ProxyContext context, InitiatorAccess star) {
+    private static Set<ResourceAccessType> resolveStarRights(ProxyContext context) {
         Set<ResourceAccessType> rights = context.getStarRights();
         if (rights == null) {
-            rights = readStarRights(context, star);
+            InitiatorAccess star = context.getApiKeyData().getInitiatorAccess();
+            rights = star != null ? readStarRights(context, star) : readPendingStarRights(context);
             context.setStarRights(rights);
         }
         return rights;
@@ -464,6 +528,16 @@ public class AccessService {
             covered = UserResourceConsentService.consentedRights(consent, ResourceDependencyValidator.STAR);
         }
         return Set.copyOf(Sets.intersection(covered, star.access()));
+    }
+
+    private static Set<ResourceAccessType> readPendingStarRights(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        if (apiKeyData.getSourceDeployment() == null) {
+            return Set.of();
+        }
+        InitiatorAccess star = context.getProxy().getUserResourceConsentService()
+                .findPendingStar(context, apiKeyData.getSourceDeployment(), apiKeyData.getAliasName());
+        return star == null ? Set.of() : star.access();
     }
 
     @VisibleForTesting

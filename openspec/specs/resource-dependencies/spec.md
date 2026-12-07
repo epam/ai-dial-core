@@ -300,8 +300,8 @@ delete the approval of an application that declares a list.
 On the chat completions, Responses and Messages routes (`/openai/deployments/{id}/chat/completions`, `/completions`,
 `/embeddings`, `/openai/v1/chat/completions`, `/openai/[v1/]responses`, `/anthropic/v1/messages[/count_tokens]`) and
 application MCP calls, Core SHALL add to the application's key each covered explicit entry the initiator reaches with
-every covered right, and SHALL record a covered star, declared or not, with its rights and the record that covered it.
-Entries for one URL add up.
+every covered right, and SHALL record a star covered at issue, declared or not, with its rights and the covering
+record. Entries for one URL add up.
 
 #### Scenario: Chat completion receives the grant
 - **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
@@ -876,8 +876,8 @@ the application's creation time. On `applications` and `toolsets` the star SHALL
 - **THEN** A gets `403` under the folder on its next request, and B's key keeps writing under it until B's call ends
 
 ### Requirement: The star of each called application
-Only a called application whose own cover holds SHALL get the star: a key it sends on SHALL carry the star of the next
-application only when that application is covered too, and an interceptor's key SHALL carry none.
+Only a called application whose own cover holds SHALL get the star: the key it sends on SHALL give the next
+application the star only when that application is covered too, and an interceptor's key SHALL give none.
 
 #### Scenario: Star of a called application
 - **WHEN** the user consented to the stars of applications A and B, calls A, and A calls B with its key
@@ -1093,11 +1093,37 @@ consented, and the star with the rights consented, within the declared ones when
 - **WHEN** the user consented to `files/{current-user}/reports/`, the author removes the entry and later adds it back
 - **THEN** the entry is covered again without a new decision
 
+### Requirement: The star of an application without a list
+For an application without a list, Core SHALL NOT read the user's record when it issues the key. The key's star SHALL be
+decided on each request made with it, from the record, the application's creation time and current list, and the
+user's right to call it along the path of the call, and only for a resource the star could add to; such a key carries
+the star while this covers it. A consent given after the key was issued SHALL reach it.
+
+#### Scenario: No record read for a call that needs no star
+- **WHEN** a user calls an application without a list, which reads only its own files and attachments from other
+  buckets
+- **THEN** Core reads no consent record of the user for the call
+
+#### Scenario: Consent after the start
+- **WHEN** an application without a list holds a key of a user's call, and the user then consents to its star
+- **THEN** the key's next request reads `files/<user bucket>/a.txt`
+
+#### Scenario: List added after the start
+- **WHEN** the user consented to the star of an application without a list with `read` and `write`, it holds a key of a
+  call, and its author then declares the star with `["read"]`
+- **THEN** the key's next write of `files/<user bucket>/a.txt` gets `403` and its next read `200`
+
+#### Scenario: Toolset with an uncovered star
+- **WHEN** the user did not consent to the star of an application without a list, and it sends
+  `POST /v1/ops/toolset/signout` for the user's own toolset with its key
+- **THEN** Core handles it as for a key without a star
+
 ### Requirement: When the cover is decided
-Core SHALL decide the cover when it issues the key. Losing the right to call the application and an administrator's
-edit of the approved list SHALL reach a key already issued only from the next call, and an explicit entry SHALL stay
-granted on such a key after a revocation or a re-creation of the application; the star follows its record and the
-application's creation time on every request ("What the star grants"). Overwriting an application keeps its creation time and SHALL count as an edit.
+Core SHALL decide the cover when it issues the key, except the star of an application without a list (its own
+requirement). A lost call right and an administrator's edit of the approved list SHALL reach an issued key only from
+the next call, and an explicit entry SHALL stay granted on it after a revocation or a re-creation; the star follows its
+record and the application's creation time on every request ("What the star grants"). An overwrite keeps the creation
+time and SHALL count as an edit.
 
 #### Scenario: Explicit entry after a revocation
 - **WHEN** the user consented to `files/{current-user}/reports/`, an application holds a key granted under it, and the
@@ -1126,9 +1152,15 @@ rights along the path of the call: the application itself, or the alias the call
 link SHALL NOT count. For an API-key initiator Core SHALL not read user consents.
 
 #### Scenario: The user may no longer call the application
-- **WHEN** the user consented to the star of a config application and its `userRoles` then stop admitting the user
+- **WHEN** the user consented to the star of a config application with a list and its `userRoles` then stop admitting
+  the user
 - **THEN** a key already issued keeps the star until its call ends, and the key of a later call minted through a
   delegated link carries no star
+
+#### Scenario: The user may no longer call an application without a list
+- **WHEN** the user consented to the star of a config application without a list, it holds a key of a call, and its
+  `userRoles` then stop admitting the user
+- **THEN** that key's next request gets `403` on `files/<user bucket>/a.txt`
 
 #### Scenario: Through an alias that admits the user
 - **WHEN** a config application T's `userRoles` do not admit the user, the user consented through

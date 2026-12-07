@@ -65,8 +65,14 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         boolean hasKeyToBakeInto = context.getProxyApiKeyData() != null;
         try {
             boolean asksUser = hasKeyToBakeInto && proxy.getDeploymentService().isUsersOwnCall(context, type);
+            // an application without a list reads no consent: its star is decided when the key is used, where the star could add
+            if (declaration.isEmpty() && hasKeyToBakeInto && context.getExtractedClaims() != null
+                    && (context.getUserId() != null || context.getProject() != null)) {
+                context.getProxyApiKeyData().setPendingStar(true);
+            }
             // an API-key initiator holds no consent, so its call never reads one
-            UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null ? findCoveringConsent(application) : null;
+            UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null && !declaration.isEmpty()
+                    ? findCoveringConsent(application) : null;
             boolean hasChainToCheck = asksUser && !application.getDependencies().isEmpty();
             if (declaration.isEmpty() && consent == null && !hasChainToCheck) {
                 return false;
@@ -122,13 +128,10 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         List<ResolvedTarget> resolvedTargets = new ArrayList<>();
         List<ResourceDependency> granted = new ArrayList<>();
         List<ResourceDependency> unresolved = new ArrayList<>();
-        ResourceDependency declaredStar = null;
+        ResourceDependency declaredStar = ResourceDependencyValidator.firstStar(declaration);
         for (ResourceDependency dependency : declaration) {
             if (ResourceDependencyValidator.isStar(dependency)) {
-                // a list holds one star; a config file may hold more, and only the first counts
-                if (declaredStar == null) {
-                    declaredStar = dependency;
-                } else {
+                if (dependency != declaredStar) {
                     unresolved.add(dependency);
                 }
                 continue;
@@ -145,20 +148,13 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         InitiatorAccess star = cover.coverStar(declaredStar);
         if (star != null) {
             context.getProxyApiKeyData().setInitiatorAccess(star);
-            granted.add(declaredStar != null ? declaredStar : consentedStar(star));
+            granted.add(declaredStar != null ? declaredStar : ResourceDependencyValidator.consentedStar(star.access()));
         } else if (declaredStar != null) {
             unresolved.add(declaredStar);
         }
         Resolution reachable = bakeReachableGrants(resolvedTargets);
         return new Resolution(Stream.concat(granted.stream(), reachable.granted().stream()).toList(),
                 Stream.concat(unresolved.stream(), reachable.unresolved().stream()).toList());
-    }
-
-    /** An undeclared star the user consented to, for the audit line. */
-    private static ResourceDependency consentedStar(InitiatorAccess star) {
-        return new ResourceDependency().setKind(ResourceDependency.KIND)
-                .setTarget(new ResourceDependency.Target().setUrl(ResourceDependencyValidator.STAR))
-                .setAccess(star.access());
     }
 
     /**

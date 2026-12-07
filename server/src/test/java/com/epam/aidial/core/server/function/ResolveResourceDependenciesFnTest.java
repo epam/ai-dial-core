@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -769,6 +770,75 @@ public class ResolveResourceDependenciesFnTest {
 
         verify(deploymentService, never()).getInterceptors(any(), any(), any());
         verifyNoInteractions(consents, userResourceConsentService);
+    }
+
+    @Test
+    void testPendingStarOfApplicationWithoutList() {
+        asUser();
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testNoPendingStarForApiKeyInitiator() {
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+    }
+
+    @Test
+    void testNoPendingStarForTokenWithoutUserIdAndProject() {
+        asUser();
+        when(context.getUserId()).thenReturn(null);
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testNoPendingStarWithoutKeyToBakeInto() {
+        when(context.getDeployment()).thenReturn(application);
+        when(context.getProxyApiKeyData()).thenReturn(null);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testPendingStarOnTheChainPath() {
+        asUser();
+        application.setDependencies(List.of("applications/public/b"));
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testDeclaredApplicationReadsTheRecordAndIsNotPending() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verify(userResourceConsentService).findCoveringConsent(context, application, null);
     }
 
     private ResourceDescriptor userSkillsFolder() {

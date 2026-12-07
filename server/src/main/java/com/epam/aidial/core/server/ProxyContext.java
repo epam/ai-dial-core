@@ -208,7 +208,10 @@ public class ProxyContext {
     private Set<String> unitsAboveHeldRoles;
 
     // the star rights the covering record still allows, read at most once per request
-    private Set<ResourceAccessType> starRights;
+    private volatile Set<ResourceAccessType> starRights;
+
+    // the use of a pending star was written to the audit log, once per request
+    private volatile boolean starUseLogged;
 
     // stands for "nothing to read" in masterApiKeyData, so a miss or a failed read is not repeated
     private static final ApiKeyData NO_MASTER_COPY = new ApiKeyData();

@@ -139,6 +139,22 @@ together with `resourceConsent` ("Deployment consent and resource consent in one
 
 **Rejected: one combined refusal** - would change the answer of a `consentRequired` application without a star.
 
+### D11. The star of an application without a list is decided when the key is used
+Any application may get the user's star, so the user's record was read on every pass of a user's call, also for an
+application that declares nothing. For such an application Core no longer reads the record when it issues the key; the
+key holds `pendingStar`. When the key is used, the star is asked only for a resource it could add to: the initiator's
+bucket, review copies, public resources while org units are on, and for an administrator the public and public
+application sources; the other rules already grant shares and public resources with the initiator's rights. There it
+reads the record first and stops without a `*` entry; otherwise the application's creation time, its current list and
+the user's right to call it along the path of the call. The star is not asked when the rights the caller needs, or
+all it could give, are already collected. A star in use is logged once per request (`resource_dependency_star_use`).
+An application with a list is decided at issue, as before.
+
+**Rejected: the star only for applications that declare it** - existing applications would need their stored data
+changed. **Rejected: decide on first use without the filter** - an application downloading the user's files would read
+the record once per file instead of once per pass. **Rejected: the call right on each request for every star** - it
+adds reads to every request of an application with a consented star.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -152,6 +168,9 @@ together with `resourceConsent` ("Deployment consent and resource consent in one
 | A token without a user id or project, an application with a list | `500 Failed to resolve resource dependencies` | the list resolves; a `{current-user}` target resolves to nothing, so a `required` one gives the plain `403` | Entries that are not granted |
 | `/openai/deployments/{id}/…` and MCP answering this refusal | headers dropped | `Content-Type: application/json` kept; other refusals unchanged | The coded refusal |
 | Audit of this refusal | — | event `resource_dependency_consent_required` with `applications=` | — |
+| User's call of an application without a list | the user's record read at issue; a consented star in the key as `initiatorAccess` | no read at issue; `pendingStar` in the key, decided on its use (D11) | The star of an application without a list |
+| Such a key, the user's consent given or the right to call lost during the call | not seen until the next call | seen on the key's next request | The star of an application without a list |
+| Audit of such a star | `resource_dependency_grant` for `*` at issue | `resource_dependency_star_use` once per request that uses it | — |
 
 The star is new in `resource-dependency-consents`, so no stored application reaches the first three rows today.
 
@@ -161,7 +180,8 @@ Counted as resource-service calls by the code path.
 
 | Call | Today | After |
 |---|---|---|
-| User's own call of an application without `dependencies` | the called application's admin approval and the user's consent (1 each, cached), and the call right when a consent is found | the same; the root's cover is computed once and reused by the resolver; on the refusal path, the call right once more for a stored root |
+| User's own call of an application without `dependencies` | the called application's admin approval and the user's consent (1 each, cached), and the call right when a consent is found | with a list: the same; the root's cover is computed once and reused by the resolver; on the refusal path, the call right once more for a stored root. Without a list: none at issue |
+| A request made with the key of an application without a list (D11) | none for the star without a consent; with one, the record once per request | none unless the resource is one the star could add to and the needed rights are not yet held; then the record (1, cached), and with a `*` entry the application, and the call right (config: none; stored: a share lookup; a stored alias: its read), once per request |
 | User's own call of an application with `dependencies` | as above | plus, per declared application: its definition (config: none; stored: an access check and a read, cached; an alias: its own read and its target's); for one with a `required` star, its admin approval and the user's consent (1 each), the call right (config: none; stored: a share lookup), and, for one that would be named, its MCP settings (from the type schema, cached, when it has one) |
 | A chained call, an API-key call | as today | none |
 | An MCP application's JSON-RPC request on the user's own call | as above, once per request | the same walk, once per request of the session |
@@ -189,6 +209,11 @@ The accepted risks of `resource-dependency-consents` ("Risks / Trade-offs") stan
   request of an MCP session; the reads are cached.
 - **A chain with a member the caller cannot see** (D8). `GET /v1/consent/{id}` answers `403` or `404` as before, so a
   client sent there by the refusal finds no document; it can still post the star to the ids the refusal names.
+
+- **The star of an application without a list on a mixed cluster** (D11). A Core of `0.51.0-rc.4` ignores
+  `pendingStar`: a key it serves has no star, and a key it rewrites (a per-request grant, response attachments) loses
+  it. Only during an upgrade from that pre-release.
+- **A consent given during a call** (D11) reaches the running key of an application without a list.
 
 ## Migration Plan
 

@@ -347,7 +347,8 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
         ApiKeyData key = callAndCaptureKey("aliases/public/a2", 9876, "authorization", "roles:outsider");
 
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), key.getInitiatorAccess());
+        assertTrue(key.isPendingStar(), "secured-app has no list: its star is decided when the key is used");
+        assertNull(key.getInitiatorAccess());
     }
 
     @Test
@@ -394,14 +395,18 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
         ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
 
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), key.getInitiatorAccess());
+        assertTrue(key.isPendingStar());
+        assertNull(key.getInitiatorAccess(), "the record is not read when the key is issued");
     }
 
     @Test
     void testNoInitiatorAccessWithoutStar() {
         String app = putApp("plain-app", null);
 
-        assertNull(callAndCaptureKey(app, "authorization", "user").getInitiatorAccess());
+        ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
+
+        assertNull(key.getInitiatorAccess());
+        assertTrue(key.isPendingStar());
     }
 
     @Test
@@ -440,6 +445,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         assertEquals(Set.of(ResourceAccessType.READ),
                 key.getPerRequestSharedResources().get("files/" + userBucket + "/reports/").permissions());
         assertNull(key.getInitiatorAccess());
+        assertFalse(key.isPendingStar(), "the application declares a list");
     }
 
     @Test
@@ -461,7 +467,10 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
                 {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star", "resource_dependencies": [%s]}"""
                 .formatted(STAR_RW)), 200);
 
-        assertNull(callAndCaptureKey(app, "api-key", "proxyKey1").getInitiatorAccess());
+        ApiKeyData key = callAndCaptureKey(app, "api-key", "proxyKey1");
+
+        assertNull(key.getInitiatorAccess());
+        assertFalse(key.isPendingStar(), "an API-key initiator holds no consent");
     }
 
     // ---- cover ----

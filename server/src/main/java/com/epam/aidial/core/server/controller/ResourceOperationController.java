@@ -312,9 +312,8 @@ public class ResourceOperationController {
 
         context.getRequest()
                 .body()
-                .compose(buffer -> {
-                    Set<ResourceDescriptor> resources = parseAndVerifySubscriptionRequest(buffer);
-
+                .compose(buffer -> taskExecutor.submit(() -> parseAndVerifySubscriptionRequest(buffer)))
+                .compose(resources -> {
                     response.setChunked(true)
                             .setStatusCode(200)
                             .putHeader(HttpHeaders.CONTENT_TYPE, "text/event-stream")

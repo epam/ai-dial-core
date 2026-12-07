@@ -49,3 +49,12 @@ ones.
   `applications`); `docs/dynamic-settings/applications.md` (when Core asks before the start, when it gives the plain
   `403` and why, and what a client does with `applications`).
 - [x] 3.3 `review.md`; archive; `validate --specs --strict`.
+
+## 4. The star of an application without a list (review of #2454, D11)
+
+- [x] 4.1 `ApiKeyData.pendingStar`; the resolver reads no consent for an application without a list.
+- [x] 4.2 `AccessService`: the filter of resources the star could add to; the pending star from the record, the creation
+  time, the current list and the call right (`UserResourceConsentService`); the star not asked once the needed or all
+  its rights are held; `resource_dependency_star_use`.
+- [x] 4.3 Toolset guard and subscription check off the event loop for a pending star.
+- [x] 4.4 Spec ("The star of an application without a list" and the requirements it qualifies), docs, tests.
