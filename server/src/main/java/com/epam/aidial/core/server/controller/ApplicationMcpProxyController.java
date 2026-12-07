@@ -59,7 +59,7 @@ public class ApplicationMcpProxyController extends McpProxyController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "ProxyResponse")),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500)
                     })

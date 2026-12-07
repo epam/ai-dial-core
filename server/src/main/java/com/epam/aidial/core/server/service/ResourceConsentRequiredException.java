@@ -6,6 +6,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.http.HttpHeaders;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import java.util.Map;
  * the answer's body in the OpenAI shape; routes with another error shape build theirs from {@link #getReason()} and
  * {@link #getApplications()}.
  */
+@Slf4j
 @Getter
 public class ResourceConsentRequiredException extends HttpException {
 
@@ -33,6 +35,11 @@ public class ResourceConsentRequiredException extends HttpException {
         super(HttpStatus.FORBIDDEN, buildBody(applications, reason), Map.of(HttpHeaders.CONTENT_TYPE.toString(), "application/json"));
         this.applications = List.copyOf(applications);
         this.reason = reason;
+    }
+
+    /** The log line of the refusal: an expected answer, logged without a stack. */
+    public void logRefusal(String deploymentId) {
+        log.info("Resource consent required for deployment {}: {}", deploymentId, applications);
     }
 
     private static String buildReason(List<String> applications) {

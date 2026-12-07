@@ -336,8 +336,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
             });
             log.warn("Deployment error {}", deploymentId, error);
         } else if (error instanceof ResourceConsentRequiredException refusal) {
-            respond(AnthropicLimitResponses.consentRequired(refusal));
-            log.info("Resource consent required for deployment {}: {}", deploymentId, refusal.getApplications());
+            respondConsentRequired(deploymentId, refusal, answer -> respond(AnthropicLimitResponses.consentRequired(answer)));
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
             log.warn("Deployment error {}", deploymentId, error);

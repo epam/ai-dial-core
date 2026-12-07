@@ -66,7 +66,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionResponse")),
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionStreamResponse"), contentTypes = {"text/event-stream"}),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),

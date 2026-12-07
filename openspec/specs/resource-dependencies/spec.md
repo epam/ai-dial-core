@@ -1381,15 +1381,3 @@ application's name in `application`.
 #### Scenario: Dependency the caller may not call
 - **WHEN** a declares an application the caller may not call with their own rights
 - **THEN** `dependencyResourceConsentStatus` has no key for it
-
-### Requirement: The consent document skips what the caller cannot see
-`GET /v1/consent/{id}` SHALL walk the declared chain without a dependency that is gone or that the caller cannot see,
-leaving it out of `consent.deployments` too, and SHALL answer `200`.
-
-#### Scenario: Deleted dependency
-- **WHEN** a declares an application that was deleted, and the user reads `GET /v1/consent/applications/<own bucket>/a`
-- **THEN** Core answers `200`, and the deleted application is not in `consent.deployments`
-
-#### Scenario: Dependency the caller cannot see
-- **WHEN** a declares a config application whose `userRoles` do not admit the caller
-- **THEN** Core answers `200` without it, where it answered `403 Forbidden deployment` before

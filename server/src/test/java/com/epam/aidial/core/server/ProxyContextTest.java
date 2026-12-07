@@ -304,6 +304,17 @@ public class ProxyContextTest {
         assertFalse(context.isChainContinuation(InterfaceType.ANTHROPIC_MESSAGES));
     }
 
+    @Test
+    public void testIsChainContinuationOfNamedDeployment() {
+        ProxyContext context = context(null);
+        context.getApiKeyData().setInitialDeployment("my router[1m]");
+        context.getApiKeyData().setInitialDeploymentApi(InterfaceType.ANTHROPIC_MESSAGES.getValue());
+
+        assertTrue(context.isChainContinuation("my%20router[1m]", InterfaceType.ANTHROPIC_MESSAGES));
+        assertFalse(context.isChainContinuation("my%20router[1m]", InterfaceType.OPENAI_CHAT_COMPLETIONS));
+        assertFalse(context.isChainContinuation("other", InterfaceType.ANTHROPIC_MESSAGES));
+    }
+
     private static ProxyContext context(ExtractedClaims claims) {
         return context(claims, mock(HttpServerRequest.class, RETURNS_DEEP_STUBS));
     }

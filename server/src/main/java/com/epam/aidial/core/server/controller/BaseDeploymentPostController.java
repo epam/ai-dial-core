@@ -133,10 +133,18 @@ public class BaseDeploymentPostController {
         respondWithErrorRow(() -> context.respond(status, result));
     }
 
-    /** Answers the call that needs the user's consent first; an expected refusal, logged without a stack. */
+    /** Answers the call that needs the user's consent first in the OpenAI shape; an expected refusal, logged without a stack. */
     protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal) {
-        respond(refusal);
-        log.info("Resource consent required for deployment {}: {}", deploymentId, refusal.getApplications());
+        respondConsentRequired(deploymentId, refusal, answer -> respond(answer));
+    }
+
+    /**
+     * @param clientAnswer answers the call, the route's way
+     */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal,
+                                          Consumer<ResourceConsentRequiredException> clientAnswer) {
+        clientAnswer.accept(refusal);
+        refusal.logRefusal(deploymentId);
     }
 
     // the span ends after the error row has read the trace's record, which the root's endSpan deletes

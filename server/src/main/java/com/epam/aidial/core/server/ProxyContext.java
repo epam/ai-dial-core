@@ -466,7 +466,12 @@ public class ProxyContext {
      * tells the chain: behind a router the key's list lacks the interceptors that ran in front of it.
      */
     public boolean isChainContinuation(InterfaceType type) {
-        return UrlUtil.tryDecodePath(deployment.getName()).equals(apiKeyData.getInitialDeployment())
+        return isChainContinuation(deployment.getName(), type);
+    }
+
+    /** Whether the deployment {@code deploymentName} is the initial one of the key's interceptor chain, called on {@code type}. */
+    public boolean isChainContinuation(String deploymentName, InterfaceType type) {
+        return UrlUtil.tryDecodePath(deploymentName).equals(apiKeyData.getInitialDeployment())
                 && type.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
 

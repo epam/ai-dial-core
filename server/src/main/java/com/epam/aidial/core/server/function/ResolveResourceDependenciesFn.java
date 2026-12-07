@@ -5,18 +5,14 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
-import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
-import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AuthBucket;
 import com.epam.aidial.core.server.data.InitiatorAccess;
-import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
-import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.service.ResourceCover;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
@@ -24,8 +20,6 @@ import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.epam.aidial.core.storage.util.UrlUtil;
-import com.google.common.annotations.VisibleForTesting;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -33,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -71,7 +64,7 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         // null only for an MCP application with forwardPerRequestKey=false
         boolean hasKeyToBakeInto = context.getProxyApiKeyData() != null;
         try {
-            boolean asksUser = hasKeyToBakeInto && isUsersOwnCall(context, proxy, type);
+            boolean asksUser = hasKeyToBakeInto && proxy.getDeploymentService().isUsersOwnCall(context, type);
             // an API-key initiator holds no consent, so its call never reads one
             UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null ? findCoveringConsent(application) : null;
             boolean hasChainToCheck = asksUser && !application.getDependencies().isEmpty();
@@ -89,91 +82,20 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         return false;
     }
 
-    /**
-     * Whether the pass serves the user's own call: a user's JWT with a user id, and either no per-request key (a direct
-     * call) or a key whose execution path holds only the forwarders of that call, in order: the interceptors in front of a
-     * decision router, the router, the alias the key names, the interceptors up to the key's own while the pass serves their
-     * initial deployment on {@code type}. On the router's own pass a candidate counts when the call to the router did, and
-     * the interceptors in front of the router are those the router would run, in order. A decide request's key, an
-     * interceptor calling another deployment and a key an application minted do not count: nobody there can be asked.
-     */
-    @VisibleForTesting
-    static boolean isUsersOwnCall(ProxyContext context, Proxy proxy, @Nullable InterfaceType type) {
-        if (context.getExtractedClaims() == null || context.getUserId() == null) {
-            return false;
-        }
-        ApiKeyData key = context.getApiKeyData();
-        if (context.isOriginalRequest()) {
-            return true;
-        }
-        List<String> path = key.getExecutionPath();
-        if (path == null || path.isEmpty()) {
-            return false;
-        }
-        RouterDecision decision = context.getDecision();
-        if (decision != null) {
-            // the pass serves a candidate of the router the key was minted for
-            Router router = decision.getRouter();
-            return isForwardedOnly(key, path, 0, DeploymentService.isGrantedByKey(context, router),
-                    () -> type != null && isChainTarget(key, router.getName(), type), type);
-        }
-        // a proxy router forwards the client's request to itself: its key and its calls are not the user's
-        Map<String, Router> routers = context.getConfig().getRouters();
-        int routerAt = 0;
-        while (routerAt < path.size() && !isDecisionRouter(routers.get(path.get(routerAt)))) {
-            routerAt++;
-        }
-        int index = 0;
-        if (routerAt < path.size()) {
-            Router router = routers.get(path.get(routerAt));
-            List<String> expected = type == null ? List.of() : proxy.getDeploymentService().getInterceptors(context, router, type);
-            if (!path.subList(0, routerAt).equals(expected)) {
-                return false;
-            }
-            index = routerAt + 1;
-        }
-        return isForwardedOnly(key, path, index, context.getCallingAlias() != null, () -> type != null && context.isChainContinuation(type), type);
-    }
-
-    private static boolean isDecisionRouter(@Nullable Router router) {
-        return router != null && router.getMode() == Router.Mode.DECISION;
-    }
-
-    /** Whether the key's chain targets the deployment {@code name} on {@code type}, the name being stored decoded. */
-    private static boolean isChainTarget(ApiKeyData key, String name, InterfaceType type) {
-        return UrlUtil.tryDecodePath(name).equals(key.getInitialDeployment()) && type.getValue().equals(key.getInitialDeploymentApi());
-    }
-
-    /**
-     * Whether {@code path} from {@code index} holds nothing but the alias the key names, when it granted the called
-     * deployment, and the interceptors of the key's chain up to its own, whose target is the called deployment.
-     */
-    private static boolean isForwardedOnly(ApiKeyData key, List<String> path, int index, boolean isAliasGranted,
-                                           BooleanSupplier isChainContinuation, @Nullable InterfaceType type) {
-        boolean isAliasConsumed = index < path.size() && path.get(index).equals(key.getAliasName()) && isAliasGranted;
-        if (isAliasConsumed) {
-            index++;
-        }
-        List<String> interceptorPath = path.subList(index, path.size());
-        if (!key.isInterceptor()) {
-            return isAliasConsumed && interceptorPath.isEmpty();
-        }
-        return interceptorPath.equals(key.getInterceptors().subList(0, key.getInterceptorIndex() + 1))
-                && type != null && isChainContinuation.getAsBoolean();
-    }
-
     private void resolve(Application application, List<ResourceDependency> declaration, @Nullable UserResourceConsent consent,
                          boolean hasKeyToBakeInto, boolean asksUser) {
         String applicationId = application.getName();
         boolean adminConsented = hasKeyToBakeInto && !declaration.isEmpty()
                 && proxy.getAdminConsentService().isAdminConsented(applicationId, declaration);
-        Resolution resolution = hasKeyToBakeInto ? resolveCovered(declaration, new ResourceCover(adminConsented, consent))
-                : Resolution.unresolved(declaration);
+        ResourceCover cover = new ResourceCover(adminConsented, consent);
+        Resolution resolution = hasKeyToBakeInto ? resolveCovered(declaration, cover) : Resolution.unresolved(declaration);
 
         ResourceDependencyAuditLog.grant(context, applicationId, Consent.toResourceEntries(resolution.granted()));
         ResourceDependencyAuditLog.denial(context, applicationId, Consent.toResourceEntries(resolution.unresolved()));
         List<String> requiredFailures = requiredUrlsOf(resolution.unresolved());
-        boolean isRootAskable = asksUser && isAskable(application, requiredFailures);
+        // the failure is the star alone, which the user's consent would fix: a key always takes the grants, so no schema is read
+        boolean isRootAskable = asksUser && requiredFailures.equals(List.of(ResourceDependencyValidator.STAR))
+                && proxy.getConsentService().isStarConsentMissing(context, application, context.getCallingAlias(), () -> cover);
         if (!requiredFailures.isEmpty() && !isRootAskable) {
             ResourceDependencyAuditLog.runtimeFail(context, applicationId, requiredFailures,
                     hasKeyToBakeInto ? "required dependencies unresolvable" : UNDELIVERABLE_REASON);
@@ -192,17 +114,6 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
                 throw new ResourceConsentRequiredException(consentsRequired);
             }
         }
-    }
-
-    /**
-     * Whether the user's consent to the star would fix the application's refusal: the application declares one star, which is
-     * its only required failure and nothing covers it, and the user may call the application with their own rights.
-     */
-    private boolean isAskable(Application application, List<String> requiredFailures) {
-        // a config file may declare a second star: that star is a required failure a consent would not fix
-        long stars = ResourceDependencyValidator.requestsOf(application).stream().filter(ResourceDependencyValidator::isStar).count();
-        return stars == 1 && requiredFailures.equals(List.of(ResourceDependencyValidator.STAR))
-                && proxy.getUserResourceConsentService().coversCall(context, application, context.getCallingAlias());
     }
 
     private Resolution resolveCovered(List<ResourceDependency> declaration, ResourceCover cover) {

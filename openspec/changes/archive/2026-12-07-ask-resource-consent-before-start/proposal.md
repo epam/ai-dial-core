@@ -17,8 +17,8 @@ application the called one declares in `dependencies`, which today fails only mi
   call, or the candidate a router chose for it.
 - **The chain in the consent document.** `GET /v1/consent/{id}` adds `dependencyResourceConsentStatus`, the caller's
   status for each application of the chain they may call, by the id to post to; a status entry carries `required: true`
-  when the application declares it so. The walk skips a dependency that is gone or that the caller cannot see, also in
-  the deployment consent document, which today fails as a whole on it.
+  when the application declares it so. The check before the start skips a dependency that is gone or that the caller
+  cannot see; the document answers as today.
 - **Everything else stays.** A `required` explicit entry, an API-key initiator, a chained call, an application the user
   may not call with their own rights, an MCP application without key forwarding and a component the chain does not
   declare keep the plain `403` of today.
@@ -31,8 +31,7 @@ refusal; Chat.
 
 ### Modified Capabilities
 
-- `resource-dependencies`: the coded refusal before the start; the chain's status in the consent document; the walk
-  that skips what the caller cannot see.
+- `resource-dependencies`: the coded refusal before the start; the chain's status in the consent document.
 
 ## Impact
 

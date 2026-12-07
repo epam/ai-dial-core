@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.service.AdminConsentService;
 import com.epam.aidial.core.server.service.ConsentService;
+import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -28,6 +29,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -47,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -86,6 +89,10 @@ public class ResolveResourceDependenciesFnTest {
     @Mock
     private ConsentService consents;
 
+    // the classification of the call reads the context and the key only
+    @Mock(answer = Answers.CALLS_REAL_METHODS)
+    private DeploymentService deploymentService;
+
     @InjectMocks
     private ResolveResourceDependenciesFn<RequestObject> fn;
 
@@ -110,6 +117,7 @@ public class ResolveResourceDependenciesFnTest {
         lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
         lenient().when(proxy.getEncryptionService()).thenReturn(encryptionService);
         lenient().when(proxy.getConsentService()).thenReturn(consents);
+        lenient().when(proxy.getDeploymentService()).thenReturn(deploymentService);
         lenient().when(encryptionService.encrypt(anyString())).thenReturn(USER_BUCKET);
     }
 
@@ -564,7 +572,7 @@ public class ResolveResourceDependenciesFnTest {
         application = applicationWithStar("app", true);
         when(context.getDeployment()).thenReturn(application);
         when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
-        when(userResourceConsentService.coversCall(context, application, null)).thenReturn(true);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
 
         ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
 
@@ -584,7 +592,7 @@ public class ResolveResourceDependenciesFnTest {
 
         assertFalse(error instanceof ResourceConsentRequiredException);
         assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
-        verify(userResourceConsentService, never()).coversCall(any(), any(), any());
+        // the service's predicate answers no for a list with two stars; the mock answers its default
     }
 
     @Test
@@ -597,7 +605,7 @@ public class ResolveResourceDependenciesFnTest {
         when(context.getCallingAlias()).thenReturn(alias);
         when(userResourceConsentService.findCoveringConsent(context, application, alias)).thenReturn(null);
         when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
-        when(userResourceConsentService.coversCall(context, application, alias)).thenReturn(true);
+        when(consents.isStarConsentMissing(eq(context), eq(application), eq(alias), any())).thenReturn(true);
 
         ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
 
@@ -611,7 +619,7 @@ public class ResolveResourceDependenciesFnTest {
         application = applicationWithStar("app", true);
         when(context.getDeployment()).thenReturn(application);
         when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
-        when(userResourceConsentService.coversCall(context, application, null)).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(false);
 
         HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
 
@@ -640,7 +648,7 @@ public class ResolveResourceDependenciesFnTest {
         application = applicationWithStar("app", true);
         when(context.getDeployment()).thenReturn(application);
         when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
-        when(userResourceConsentService.coversCall(context, application, null)).thenReturn(true);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
         when(consents.findDependenciesWithoutStarConsent(context, application)).thenReturn(List.of("applications/public/b", "aliases/public/cx"));
 
         ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
@@ -658,6 +666,19 @@ public class ResolveResourceDependenciesFnTest {
         ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
 
         assertEquals(List.of("applications/public/b"), error.getApplications());
+    }
+
+    @Test
+    void apply_failsWith500WhenTheCheckOfTheDependenciesFails() {
+        asUser();
+        application = applicationWithDependencies("app", "applications/public/b");
+        when(context.getDeployment()).thenReturn(application);
+        when(consents.findDependenciesWithoutStarConsent(context, application)).thenThrow(new IllegalStateException("storage unavailable"));
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, error.getStatus());
+        assertEquals("Failed to resolve resource dependencies", error.getMessage());
     }
 
     @Test
@@ -702,13 +723,13 @@ public class ResolveResourceDependenciesFnTest {
         application = applicationWithStar("app", true);
         when(context.getDeployment()).thenReturn(application);
         when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
-        when(userResourceConsentService.coversCall(context, application, null)).thenReturn(true);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
 
         assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
 
         verify(consentService, times(1)).isAdminConsented(eq("app"), any());
         verify(userResourceConsentService, times(1)).findCoveringConsent(context, application, null);
-        verify(userResourceConsentService, times(1)).coversCall(context, application, null);
+        verify(consents, times(1)).isStarConsentMissing(eq(context), eq(application), isNull(), any());
         verifyNoMoreInteractions(consentService, userResourceConsentService);
         verify(consents, times(1)).findDependenciesWithoutStarConsent(context, application);
     }
@@ -731,7 +752,7 @@ public class ResolveResourceDependenciesFnTest {
 
         assertFalse(fn.apply(request));
 
-        verify(proxy, never()).getDeploymentService();
+        verify(deploymentService, never()).getInterceptors(any(), any(), any());
         verifyNoInteractions(consents);
         verify(userResourceConsentService, never()).findCurrentConsent(any(), any());
         verify(userResourceConsentService, never()).coversCall(any(), any(), any());
@@ -746,7 +767,7 @@ public class ResolveResourceDependenciesFnTest {
 
         assertFalse(fn.apply(request));
 
-        verify(proxy, never()).getDeploymentService();
+        verify(deploymentService, never()).getInterceptors(any(), any(), any());
         verifyNoInteractions(consents, userResourceConsentService);
     }
 

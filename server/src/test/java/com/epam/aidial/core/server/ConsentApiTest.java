@@ -205,10 +205,9 @@ public class ConsentApiTest extends ResourceBaseTest {
         String a = putApp("a", "\"dependencies\": [\"" + B + "\"]");
         verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
 
-        JsonObject answer = consentOf(a);
+        Response response = send(HttpMethod.GET, "/v1/consent/" + a, null, null, "authorization", "user");
 
-        assertEquals(Set.of(a), answer.getJsonObject("consent").getJsonObject("deployments").fieldNames(), answer::encode);
-        assertFalse(answer.containsKey("dependencyResourceConsentStatus"), answer::encode);
+        verify(response, 404, "Application is not found: " + B);
     }
 
     @Test
@@ -216,10 +215,30 @@ public class ConsentApiTest extends ResourceBaseTest {
     public void testDependencyTheCallerCannotSee() {
         Response response = send(HttpMethod.GET, "/v1/consent/holder", null, null, "authorization", "roles:default-user");
 
-        verify(response, 200);
-        JsonObject answer = new JsonObject(response.body());
-        assertEquals(Set.of("holder"), answer.getJsonObject("consent").getJsonObject("deployments").fieldNames(), answer::encode);
-        assertFalse(answer.containsKey("dependencyResourceConsentStatus"), answer::encode);
+        verify(response, 403, "Forbidden deployment: hidden-star-app");
+    }
+
+    @Test
+    public void testDependencyAliasWithoutTarget() {
+        putPublicApp("b", REQUIRED_STAR);
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}", "authorization", "admin"), 200);
+        String a = putApp("a", "\"dependencies\": [\"aliases/public/bx\"]");
+        verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
+
+        Response response = send(HttpMethod.GET, "/v1/consent/" + a, null, null, "authorization", "user");
+
+        verify(response, 503, "The target of alias aliases/public/bx is not available");
+    }
+
+    @Test
+    public void testAliasWithoutTarget() {
+        putPublicApp("b", REQUIRED_STAR);
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}", "authorization", "admin"), 200);
+        verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
+
+        Response response = send(HttpMethod.GET, "/v1/consent/aliases/public/bx", null, null, "authorization", "user");
+
+        verify(response, 503, "The target of alias aliases/public/bx is not available");
     }
 
     private JsonObject consentOf(String id) {

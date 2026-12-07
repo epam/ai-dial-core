@@ -113,16 +113,18 @@ changed. An application the caller may not call is left out: Chat could not ask 
 `POST` answers `403`.
 **Rejected: a status inside `consent.deployments`** - breaks the comparison of stored deployment consents.
 
-### D8. The walk skips a dependency that is gone or that the caller cannot see
-At the start, in the status map and in the deployment consent document: a dependency `findDeployment` answers forbidden
-or not found, or an alias whose target is gone or not usable. Today the document answers `403` or `404` as a whole, so a
-chain with such a member can never be consented to; the call itself already reaches that member only at its own pass.
-Any other failure reading a dependency (a storage error, a record that does not parse) is not skipped: the document
-fails as today, and the check before the start is dropped with a warning, so the call goes on as it did before this
-change rather than answering `500`. The walk marks an alias's target as seen, so an application declared both directly
-and through an alias is named once.
+### D8. The check before the start skips a dependency that is gone or that the caller cannot see
+A dependency `findDeployment` answers forbidden or not found, or an alias whose target is gone or not usable, is left
+out of the check: the call itself reaches that member only at its own pass. The consent document keeps today's answer,
+`403` or `404` as a whole. Any other failure reading a dependency (a storage error, a record that does not parse) is
+not skipped: the check fails the call with `500`, as any other failure of the resolver does. The walk puts an alias's
+target into its seen set, as the deployment consent walk did; both callers name an application declared both directly
+and through an alias once.
 
-**Rejected: keep the document's `403`/`404`** - Chat, sent there by the refusal, would find no document.
+**Rejected: skip in the consent document too** - changes the answer of `GET /v1/consent/{id}` (`403`/`404` become
+`200`) and drops a hidden member's `consentRequired` from `accepted`.
+**Rejected: drop the check with a warning on other failures** - hides a storage error behind a plain `403` the user
+cannot act on.
 
 ### D9. A status entry says whether it is `required`
 Chat asks before the start only about `required` stars.
@@ -144,7 +146,6 @@ together with `resourceConsent` ("Deployment consent and resource consent in one
 | User's own call, the serving application's `required` star uncovered, consent would fix it | `403` plain text | `403` `resource_consent_required`, route shape, `applications` | Consent asked before the start |
 | The same through an alias, behind interceptors, or as a router's candidate | `403` plain text | as above | The user's own call |
 | A declared dependency's `required` star uncovered, consent would fix it | the root starts; the dependency's pass fails with plain `403` | coded `403` before the root starts | Consent asked before the start |
-| `GET /v1/consent/{id}` with a dependency that is gone or that the caller cannot see | `404` / `403` | `200` without it | The consent document skips what the caller cannot see |
 | `GET /v1/consent/{id}` of an application with `dependencies` | status of the called application only | plus `dependencyResourceConsentStatus` | The chain's resource consent status |
 | Status entries | `url`, `access`, `consented`, `covered` | plus `required: true` on a `required` entry | The resource consent status |
 | API-key call, chained call, MCP without key forwarding, uncovered `required` explicit entry | `403` plain text | unchanged | Entries that are not granted |
@@ -186,8 +187,8 @@ The accepted risks of `resource-dependency-consents` ("Risks / Trade-offs") stan
 - **No fallback** (D6). A router stops at the candidate that needs consent, as it does on any `required` refusal.
 - **The chain walk** (D1) runs on every user's own call of an application with `dependencies`, and on every JSON-RPC
   request of an MCP session; the reads are cached.
-- **A hidden member with deployment consent** (D8). The document leaves out a member the caller cannot see, so it may
-  show `accepted: true` while that member's `consentRequired` still refuses its pass, as the call already does today.
+- **A chain with a member the caller cannot see** (D8). `GET /v1/consent/{id}` answers `403` or `404` as before, so a
+  client sent there by the refusal finds no document; it can still post the star to the ids the refusal names.
 
 ## Migration Plan
 
@@ -195,26 +196,29 @@ none
 
 ## Code map
 
-- `ResolveResourceDependenciesFn.java:apply`, `resolve`, `resolveCovered`, `requiredUrlsOf`, `findCoveringConsent`,
-  `isUsersOwnCall` - where a `required` failure is thrown and the cover is computed; the chain check runs before the
-  early return.
-- `DependencyChainWalker.java:walk` - the one walk of the declared chain; `ResourceConsentRequiredException.java`;
+- `ResolveResourceDependenciesFn.java:apply`, `resolve`, `resolveCovered`, `requiredUrlsOf`, `findCoveringConsent` -
+  where a `required` failure is thrown and the cover is computed; the chain check runs before the early return.
+- `DependencyChainWalker.java:walk` (strict, the consent document), `walkSkippingUnseen` (the check) - the one walk of
+  the declared chain; `ResourceConsentRequiredException.java`;
   `ResourceDependencyAuditLog.java:consentRequired`; `ResourceDependencyValidator.java:resolveTarget`.
 - `UserResourceConsentService.java:findCoveringConsent`, `findCurrentConsent`, `coversCall`; `ResourceCover.java:coverStar`,
   `coverEntry`; `AdminConsentService.java:isAdminConsented`.
 - `ConsentService.java:buildConsent`, `addToConsent`, `resourceConsentStatus`, `coverOf` (one cover for the status and the
-  check), `findDependenciesWithoutStarConsent`, `isStarConsentMissing`, `isUndeliverable`, `verifyUserConsent`;
+  check), `findDependenciesWithoutStarConsent`, `isStarConsentMissing` (one predicate for the called application and its
+  chain), `isUndeliverable`, `verifyUserConsent`;
   `ApplicationSchemaService.java:resolveMcp`.
 - `DeploymentService.java:findDeployment`, `findApplication`, `mayInitiatorCall`; `AliasService.java:findTarget`.
 - `ApiKeyData.java:pathOf`, `initFromContext`, `executionPath`, `aliasName`, `interceptors`, `interceptorIndex`,
   `initialDeployment`, `initialDeploymentApi`, `isInterceptor`; `BaseInterceptorController.java` (the interceptor key);
-  `RouterDecisionFlow.java:mintDecideKey`, `aliasCalled`; `DeploymentService.java:getInterceptors`, `isGrantedByKey`;
-  `ProxyContext.java:isChainContinuation`, `isOriginalRequest`, `getDecision`.
+  `RouterDecisionFlow.java:mintDecideKey`, `aliasCalled`; `DeploymentService.java:isUsersOwnCall`, `getInterceptors`,
+  `isGrantedByKey`; `ProxyContext.java:isChainContinuation`, `isOriginalRequest`, `getDecision`.
 - `ChatCompletionsController.java:serveCandidate`, `proceedToDeployment`, `handleRequestError`;
   `RouterDecisionFlow.java:grantCurrentCandidate`, `nextCandidateOrError`.
 - `ErrorData.java`, `RateLimitResult.java:throwIfError` (the OpenAI shape); `AnthropicLimitResponses.java:errorBody`
   (the Anthropic shape); `MessagesBaseController.java:handleRequestError`, `ResponsesController.java:handleRequestError`,
   `ChatCompletionsController.java:handleRequestError`; `DeploymentPostController.java:handleRequestBody` and
   `McpProxyController.java:handleRequestBody` (they answer an `HttpException` without its headers today).
+  `BaseDeploymentPostController.java:respondConsentRequired` (one hook, the route passing its renderer);
+  `ResourceConsentRequiredException.java:logRefusal`; `OpenApiDescriptions.java:FORBIDDEN_OR_CONSENT_REQUIRED`.
 - `ResourceDependencyValidator.java:requestsOf`, `isStar`, `readTargetUrl`.
 - `ReviewConsentResponse.java`, `ResourceConsentStatus.java` - the document shapes.

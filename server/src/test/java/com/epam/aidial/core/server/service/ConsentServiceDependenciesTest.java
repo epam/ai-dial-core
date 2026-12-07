@@ -1,9 +1,5 @@
 package com.epam.aidial.core.server.service;
 
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
@@ -22,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -30,6 +25,8 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -205,6 +202,8 @@ public class ConsentServiceDependenciesTest {
         Application b = applicationWithStar("applications/public/b", true);
         when(deploymentService.getAliasService()).thenReturn(aliasService);
         when(deploymentService.findDeployment(context, "aliases/public/bx")).thenReturn(bx);
+        // b was queued before its alias resolved: it is visited too, and not named again
+        when(deploymentService.findDeployment(context, "applications/public/b")).thenReturn(b);
         when(aliasService.findTarget(context, bx)).thenReturn(b);
         when(userResourceConsentService.coversCall(context, b, bx)).thenReturn(true);
         when(adminConsentService.isAdminConsented(eq("applications/public/b"), any())).thenReturn(false);
@@ -231,23 +230,13 @@ public class ConsentServiceDependenciesTest {
     }
 
     @Test
-    void findDependenciesWithoutStarConsent_goesOnWhenTheDependencyLookupFails() {
+    void findDependenciesWithoutStarConsent_propagatesFailureOfTheDependencyLookup() {
         application = applicationWithDependencies("app", "applications/public/b");
         when(deploymentService.findDeployment(context, "applications/public/b")).thenThrow(new IllegalStateException("storage unavailable"));
-        Logger logger = (Logger) LoggerFactory.getLogger(ConsentService.class);
-        ListAppender<ILoggingEvent> appender = new ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-        try {
-            assertEquals(List.of(), service.findDependenciesWithoutStarConsent(context, application));
 
-            List<String> warnings = appender.list.stream().filter(event -> event.getLevel() == Level.WARN)
-                    .map(ILoggingEvent::getFormattedMessage).toList();
-            assertEquals(1, warnings.size(), warnings::toString);
-            assertTrue(warnings.getFirst().contains("app") && warnings.getFirst().contains("storage unavailable"), warnings.getFirst());
-        } finally {
-            logger.detachAppender(appender);
-        }
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> service.findDependenciesWithoutStarConsent(context, application));
+
+        assertEquals("storage unavailable", error.getMessage());
     }
 
     @Test
@@ -319,5 +308,40 @@ public class ConsentServiceDependenciesTest {
         verify(userResourceConsentService, times(1)).coversCall(eq(context), any(), any());
         verify(userResourceConsentService, times(1)).coversCall(context, c, null);
         verify(userResourceConsentService, times(1)).findCurrentConsent(eq(context), any());
+    }
+
+    @Test
+    void isStarConsentMissing_isFalseWhenAnotherRequiredEntryIsUncovered() {
+        Application app = applicationWithStar("app", true, dependency("files/public/policies/", true));
+        when(userResourceConsentService.coversCall(context, app, null)).thenReturn(true);
+        // nothing covers the other required entry either: a consent to the star would not fix the call
+        ResourceCover cover = new ResourceCover(false, null);
+
+        assertFalse(service.isStarConsentMissing(context, app, null, () -> cover));
+    }
+
+    @Test
+    void isStarConsentMissing_readsNoCoverWhenTheUserMayNotCall() {
+        Application app = applicationWithStar("app", true);
+        when(userResourceConsentService.coversCall(context, app, null)).thenReturn(false);
+
+        assertFalse(service.isStarConsentMissing(context, app, null, () -> {
+            throw new AssertionError("the cover is not needed");
+        }));
+    }
+
+    @Test
+    void isStarConsentMissing_isTrueWhenOnlyTheStarIsUncovered() {
+        Application app = applicationWithStar("app", true);
+        when(userResourceConsentService.coversCall(context, app, null)).thenReturn(true);
+
+        assertTrue(service.isStarConsentMissing(context, app, null, () -> new ResourceCover(false, null)));
+    }
+
+    @Test
+    void isStarConsentMissing_isFalseForAnOptionalOrSecondStar() {
+        assertFalse(service.isStarConsentMissing(context, applicationWithStar("app", false), null, () -> new ResourceCover(false, null)));
+        assertFalse(service.isStarConsentMissing(context, applicationWithStar("app", true, dependency("*", true)), null,
+                () -> new ResourceCover(false, null)));
     }
 }

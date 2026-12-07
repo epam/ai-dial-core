@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
 import lombok.experimental.UtilityClass;
@@ -28,26 +29,38 @@ public class DependencyChainWalker {
 
     /**
      * Walks the chain breadth first, visiting each id once, so a cycle ends. {@code root} and its {@code rootIds} are not
-     * visited. An alias's target counts as visited under the alias's id, so a later id that is its name is not visited again.
-     * A dependency that is gone or that the caller cannot see is skipped, and so is what it declares.
+     * visited. An alias's target name is marked seen once the alias resolves, so an id declared later that is that name is not queued;
+     * one queued before is visited too.
+     * A dependency that is gone or that the caller cannot see, and an alias whose target fails, answer as
+     * {@link DeploymentService#findDeployment} and {@link AliasService#findTarget} do: the error propagates.
      */
     public void walk(DeploymentService deploymentService, ProxyContext context, Deployment root,
                      Collection<String> rootIds, Visitor visitor) {
+        walkChain(deploymentService, context, root, rootIds, visitor, false);
+    }
+
+    /** {@link #walk} that skips a dependency that is gone or that the caller cannot see, and what it declares, instead of failing. */
+    public void walkSkippingUnseen(DeploymentService deploymentService, ProxyContext context, Deployment root,
+                                   Collection<String> rootIds, Visitor visitor) {
+        walkChain(deploymentService, context, root, rootIds, visitor, true);
+    }
+
+    private void walkChain(DeploymentService deploymentService, ProxyContext context, Deployment root,
+                           Collection<String> rootIds, Visitor visitor, boolean skipUnseen) {
         Set<String> seen = new HashSet<>(rootIds);
-        Set<String> aliasTargets = new HashSet<>();
         ArrayDeque<String> queue = new ArrayDeque<>();
         enqueueUnseen(root, seen, queue);
         while (!queue.isEmpty()) {
             String id = queue.poll();
-            if (aliasTargets.contains(id)) {
-                continue;
-            }
             Alias alias = null;
             Deployment deployment;
             try {
                 deployment = deploymentService.findDeployment(context, id);
             } catch (PermissionDeniedException | ResourceNotFoundException e) {
-                continue;
+                if (skipUnseen) {
+                    continue;
+                }
+                throw e;
             }
             if (deployment instanceof Alias found) {
                 alias = found;
@@ -55,9 +68,12 @@ public class DependencyChainWalker {
                     deployment = deploymentService.getAliasService().findTarget(context, found);
                 } catch (HttpException e) {
                     // an alias whose target is missing or not usable by the caller answers 503 or 403
-                    continue;
+                    if (skipUnseen) {
+                        continue;
+                    }
+                    throw e;
                 }
-                aliasTargets.add(deployment.getName());
+                seen.add(deployment.getName());
             }
             visitor.visit(id, deployment, alias);
             enqueueUnseen(deployment, seen, queue);

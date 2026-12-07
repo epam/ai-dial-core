@@ -70,26 +70,63 @@ class DependencyChainWalkerTest {
     }
 
     @Test
-    void testMissingAndForbiddenAreSkippedWithTheirDependencies() {
+    void testMissingPropagates() {
+        Application root = application("root", "gone");
+        when(deploymentService.findDeployment(context, "gone")).thenThrow(new ResourceNotFoundException("gone"));
+
+        assertThrows(ResourceNotFoundException.class, () -> walk(root));
+    }
+
+    @Test
+    void testForbiddenPropagates() {
+        Application root = application("root", "ok", "hidden");
+        found(application("ok"));
+        when(deploymentService.findDeployment(context, "hidden")).thenThrow(new PermissionDeniedException("hidden"));
+
+        assertThrows(PermissionDeniedException.class, () -> walk(root));
+    }
+
+    @Test
+    void testAliasWithoutUsableTargetPropagates() {
+        Application root = application("root", "x");
+        Alias alias = new Alias();
+        when(deploymentService.findDeployment(context, "x")).thenReturn(alias);
+        when(aliasService.findTarget(context, alias)).thenThrow(new HttpException(HttpStatus.SERVICE_UNAVAILABLE, "no target"));
+
+        HttpException e = assertThrows(HttpException.class, () -> walk(root));
+
+        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, e.getStatus());
+    }
+
+    @Test
+    void testSkippingOtherFailureOfTheLookupPropagates() {
+        Application root = application("root", "b");
+        when(deploymentService.findDeployment(context, "b")).thenThrow(new IllegalArgumentException("broken"));
+
+        assertThrows(IllegalArgumentException.class, () -> walkSkippingUnseen(root));
+    }
+
+    @Test
+    void testSkippingMissingAndForbiddenSkipsTheirDependencies() {
         Application root = application("root", "gone", "hidden", "ok");
         when(deploymentService.findDeployment(context, "gone")).thenThrow(new ResourceNotFoundException("gone"));
         when(deploymentService.findDeployment(context, "hidden")).thenThrow(new PermissionDeniedException("hidden"));
         found(application("ok"));
 
-        walk(root);
+        walkSkippingUnseen(root);
 
         assertEquals(List.of("ok"), visits);
     }
 
     @Test
-    void testAliasWithoutUsableTargetIsSkipped() {
+    void testSkippingAliasWithoutUsableTargetSkipsIt() {
         Application root = application("root", "x", "ok");
         Alias alias = new Alias();
         when(deploymentService.findDeployment(context, "x")).thenReturn(alias);
         when(aliasService.findTarget(context, alias)).thenThrow(new HttpException(HttpStatus.SERVICE_UNAVAILABLE, "no target"));
         found(application("ok"));
 
-        walk(root);
+        walkSkippingUnseen(root);
 
         assertEquals(List.of("ok"), visits);
     }
@@ -103,23 +140,44 @@ class DependencyChainWalkerTest {
     }
 
     @Test
-    void testTargetOfAnAliasIsNotVisitedAgainUnderItsName() {
-        Application root = application("root", "x", "t", "after");
+    void testTargetOfAnAliasIsNotQueuedUnderItsNameAfterTheAlias() {
+        Application root = application("root", "x", "after");
         Alias alias = new Alias();
         alias.setName("x");
         Application target = application("t", "e");
         when(deploymentService.findDeployment(context, "x")).thenReturn(alias);
         when(aliasService.findTarget(context, alias)).thenReturn(target);
+        found(application("after", "t"));
         found(application("e"));
-        found(application("after"));
 
         walk(root);
 
         assertEquals(List.of("x", "after", "e"), visits);
     }
 
+    @Test
+    void testTargetOfAnAliasQueuedBeforeItsAliasIsVisitedToo() {
+        Application root = application("root", "x", "t", "after");
+        Alias alias = new Alias();
+        alias.setName("x");
+        Application target = application("t", "e");
+        when(deploymentService.findDeployment(context, "x")).thenReturn(alias);
+        when(aliasService.findTarget(context, alias)).thenReturn(target);
+        found(target);
+        found(application("e"));
+        found(application("after"));
+
+        walk(root);
+
+        assertEquals(List.of("x", "t", "after", "e"), visits);
+    }
+
     private void walk(Deployment root) {
         DependencyChainWalker.walk(deploymentService, context, root, List.of(root.getName()), (id, deployment, alias) -> visits.add(id));
+    }
+
+    private void walkSkippingUnseen(Deployment root) {
+        DependencyChainWalker.walkSkippingUnseen(deploymentService, context, root, List.of(root.getName()), (id, deployment, alias) -> visits.add(id));
     }
 
     private void found(Application application) {

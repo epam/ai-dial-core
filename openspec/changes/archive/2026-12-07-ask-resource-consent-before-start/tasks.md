@@ -35,9 +35,8 @@ ones.
 
 - [x] 2.1 Tests first, in `ConsentApiTest`: `testChainResourceConsentStatus`, `testDependencyThroughAnAlias`,
   `testChainStatusLeavesOutAnApplicationTheCallerMayNotCall` ("The chain's resource consent status");
-  `testDeletedDependency`, `testDependencyTheCallerCannotSee` ("The consent document skips what the caller cannot
-  see"); in `UserResourceConsentApiTest`, `testRequiredEntryInTheStatus` ("Required entry in the status").
-- [x] 2.2 `ConsentService.buildConsent`: skip a missing or unseen dependency (D8); `dependencyResourceConsentStatus` keyed
+  `testDeletedDependency`, `testDependencyTheCallerCannotSee` (the document fails on them as before); in `UserResourceConsentApiTest`, `testRequiredEntryInTheStatus` ("Required entry in the status").
+- [x] 2.2 `ConsentService.buildConsent`: the strict walk, failing on a missing or unseen dependency as before (D8); `dependencyResourceConsentStatus` keyed
   by the declared id, with `application` (D7); `ResourceConsentStatus.Entry.required`.
 - [x] 2.3 Verify: checkstyle and `--tests` for `ConsentApiTest`, `UserResourceConsentApiTest`, `ConsentServiceTest`.
 

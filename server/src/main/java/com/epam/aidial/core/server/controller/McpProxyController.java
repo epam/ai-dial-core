@@ -197,7 +197,7 @@ public class McpProxyController implements Controller {
             } catch (Throwable e) {
                 if (e instanceof ResourceConsentRequiredException refusal) {
                     respond(refusal);
-                    log.info("Resource consent required for deployment {}: {}", deploymentId, refusal.getApplications());
+                    refusal.logRefusal(deploymentId);
                     return;
                 }
                 if (e instanceof HttpException httpException) {

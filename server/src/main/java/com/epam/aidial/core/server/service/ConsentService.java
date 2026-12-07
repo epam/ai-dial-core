@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 @Slf4j
@@ -149,8 +150,7 @@ public class ConsentService {
     /**
      * The ids, as the chain declares them, of the applications the application declares in {@code dependencies} at any depth
      * whose required star nothing covers and a consent of the user would. One that is gone or that the caller cannot see is
-     * skipped: its own pass answers for it. A failure of the check is logged and counts as no dependency to ask about: the
-     * call goes on, and the dependency answers at its own pass.
+     * skipped: its own pass answers for it. Any other failure propagates.
      */
     public List<String> findDependenciesWithoutStarConsent(ProxyContext context, Application application) {
         Alias callingAlias = context.getCallingAlias();
@@ -158,36 +158,35 @@ public class ConsentService {
         List<String> ids = new ArrayList<>();
         // an application declared by its name and through an alias is named once, under the id met first
         Set<String> named = new HashSet<>();
-        try {
-            DependencyChainWalker.walk(deploymentService, context, application, calledIds, (id, deployment, alias) -> {
-                if (deployment instanceof Application dependency && !named.contains(dependency.getName())
-                        && isStarConsentMissing(context, dependency, alias)) {
-                    named.add(dependency.getName());
-                    ids.add(id);
-                }
-            });
-        } catch (RuntimeException e) {
-            log.warn("Cannot check the dependencies of {} for a consent to the star; the call goes on: {}", application.getName(), e.toString());
-            return List.of();
-        }
+        DependencyChainWalker.walkSkippingUnseen(deploymentService, context, application, calledIds, (id, deployment, alias) -> {
+            if (deployment instanceof Application dependency && !named.contains(dependency.getName())
+                    && isStarConsentMissing(context, dependency, alias, () -> coverOf(context, dependency, ResourceDependencyValidator.requestsOf(dependency)))
+                    && !isUndeliverable(dependency)) {
+                named.add(dependency.getName());
+                ids.add(id);
+            }
+        });
         return ids;
     }
 
-    /** Whether a consent to the star is all that keeps the user from calling the dependency; reads only what that needs. */
-    private boolean isStarConsentMissing(ProxyContext context, Application dependency, @Nullable Alias alias) {
-        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(dependency);
+    /**
+     * Whether a consent of the user to the star is all that keeps the user from calling the application, by its declaration:
+     * one {@code required} star that nothing covers, every other {@code required} entry covered, and the user may call the
+     * application with their own rights. Whether the application can take the grants is {@link #isUndeliverable}'s to say.
+     * The cover is read only when the first checks pass.
+     */
+    public boolean isStarConsentMissing(ProxyContext context, Application application, @Nullable Alias alias,
+                                        Supplier<ResourceCover> cover) {
+        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
         List<ResourceDependency> stars = requests.stream().filter(ResourceDependencyValidator::isStar).toList();
         // a second star is a required failure of its own, which a consent would not fix
-        if (stars.size() != 1 || !stars.getFirst().isRequired() || !resourceConsents.coversCall(context, dependency, alias)) {
+        if (stars.size() != 1 || !stars.getFirst().isRequired() || !resourceConsents.coversCall(context, application, alias)) {
             return false;
         }
-        ResourceCover cover = coverOf(context, dependency, requests);
-        if (cover.coverStar(stars.getFirst()) != null) {
-            return false;
-        }
-        return requests.stream().filter(entry -> entry != null && entry.isRequired() && !ResourceDependencyValidator.isStar(entry))
-                .allMatch(entry -> ResourceDependencyValidator.readTargetUrl(entry) != null && !cover.coverEntry(entry).isEmpty())
-                && !isUndeliverable(dependency);
+        ResourceCover current = cover.get();
+        return current.coverStar(stars.getFirst()) == null
+                && requests.stream().filter(entry -> entry != null && entry.isRequired() && !ResourceDependencyValidator.isStar(entry))
+                .allMatch(entry -> ResourceDependencyValidator.readTargetUrl(entry) != null && !current.coverEntry(entry).isEmpty());
     }
 
     /**

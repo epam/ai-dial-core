@@ -9,8 +9,8 @@
   keeps the plain `403`; a `required` failure of the serving application that a consent would not fix comes first.
 - The user's own call is told from the request and the key's own fields (`executionPath`, `aliasName`,
   `interceptors`/`interceptorIndex`, `initialDeployment`/`initialDeploymentApi`), with no new stored field.
-- One walk of the declared chain (`DependencyChainWalker`) for the check and the consent document; it skips a
-  dependency that is gone or that the caller cannot see, so the document answers `200` where it answered `403`/`404`.
+- One walk of the declared chain (`DependencyChainWalker`) for the check and the consent document; the check skips a
+  dependency that is gone or that the caller cannot see, the document fails on it as before (review of #2454).
 - The consent document carries `dependencyResourceConsentStatus` (keyed by the id to post to, with `application`) and
   `required: true` on status entries.
 - `/openai/deployments/{id}/…` and MCP keep the refusal's `Content-Type`.
@@ -36,7 +36,7 @@
 
 - The router entry counts only for a router in decision mode (D5); a decide request's key through an alias stays
   indistinguishable and is a Risk.
-- The walk skips only what is gone or unseen; other failures leave the check out with a warning (D8). A dependency with
+- The check skips only what is gone or unseen; other failures fail the call with `500` (D8, review of #2454). A dependency with
   more than one star is not named (D2). The walk follows the `dependencies` of every deployment found, as the deployment
   consent walk does.
 
