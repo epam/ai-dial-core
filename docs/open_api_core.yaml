@@ -5367,12 +5367,12 @@ paths:
       tags:
       - User Consent
       summary: "/v1/consent/{deployment_id}"
-      description: "Revokes the caller's consent to an application's resource entries, or only the entry named by `url`. `deployment_id` is the record name as `GET /v1/consent` lists it, encoded as any resource path; it is not resolved as an alias. Answers 200 also when nothing was stored; the deployment consent is kept."
+      description: "Revokes the caller's consent to an application's resource entries, or only the entry named by `url`. `deployment_id` is the record name as `GET /v1/consent` lists it, URL-encoded as a path segment; it is not resolved as an alias. Answers 200 also when nothing was stored, so an id with no record removes nothing; the deployment consent is kept."
       operationId: revokeUserResourceConsent
       parameters:
       - name: deployment_id
         in: path
-        description: "The application's name as `GET /v1/consent` lists it, encoded as any resource path"
+        description: "The application's name as `GET /v1/consent` lists it, URL-encoded as a path segment; an id with no record answers 200 and removes nothing"
         required: true
         schema:
           type: string

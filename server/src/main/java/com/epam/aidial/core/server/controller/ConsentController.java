@@ -159,7 +159,8 @@ public class ConsentController {
             tags = {"User Consent"},
             parameters = {
                     @ApiParameter(name = "deployment_id", in = ParameterIn.PATH, required = true,
-                            description = "The application's name as `GET /v1/consent` lists it, encoded as any resource path"),
+                            description = "The application's name as `GET /v1/consent` lists it, URL-encoded as a path segment; "
+                                    + "an id with no record answers 200 and removes nothing"),
                     @ApiParameter(name = "url", in = ParameterIn.QUERY,
                             description = "Only this entry, `*` for the star")
             },

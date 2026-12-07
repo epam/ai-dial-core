@@ -1155,7 +1155,7 @@ or re-created. Only a caller with a user's JWT SHALL be served; any other caller
 
 ### Requirement: Revoke the user's consent
 `DELETE /v1/consent/{id}` SHALL remove the caller's resource consent whose application name, as `GET /v1/consent` lists
-it, `{id}` names, with the path encoded as any resource path; with `url=<target>` only that entry. Core SHALL NOT
+it, `{id}` names, URL-encoded as a path segment; with `url=<target>` only that entry. Core SHALL NOT
 resolve `{id}` as an alias or check the right to call. It SHALL leave the deployment consent, and answer `200` also when
 nothing was stored. Only a caller with a user's JWT SHALL be served; any other caller gets `403`.
 

@@ -62,7 +62,8 @@ public class UserResourceConsentService {
             throw new HttpException(BAD_REQUEST, "Resource consent names no entries");
         }
         for (Consent.ResourceEntry entry : entries) {
-            if (entry == null || entry.getUrl() == null || entry.getAccess() == null || entry.getAccess().isEmpty()) {
+            if (entry == null || entry.getUrl() == null || entry.getAccess() == null || entry.getAccess().isEmpty()
+                    || entry.getAccess().stream().anyMatch(Objects::isNull)) {
                 throw new HttpException(BAD_REQUEST, "Resource consent names no rights for: " + (entry == null ? null : entry.getUrl()));
             }
         }
@@ -161,7 +162,7 @@ public class UserResourceConsentService {
     }
 
     /**
-     * Removes the record named {@code recordName}, encoded as any resource path, or only its entry for {@code url};
+     * Removes the record named {@code recordName}, URL-encoded as a path segment, or only its entry for {@code url};
      * returns the entries removed, empty when there were none.
      */
     public List<Consent.ResourceEntry> revoke(String location, String recordName, @Nullable String url) {

@@ -383,7 +383,7 @@ A user consents to an application's entries with `POST /v1/consent/{id}` and `{"
 
 An entry is covered by the administrator's approval of the list with the declared rights; for what that does not cover, by the user's consent with the rights both declared and consented. A consent covers only while the user may call the application along the path of the call — directly, or through the alias they called; a delegated link never counts — and only for the application at the same creation time: a deleted and re-created application, a moved or a copied one, is asked again.
 
-`GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`. Neither touches the deployment consent.
+`GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`; the id is that name URL-encoded as a path segment, and an id with no record answers 200 and removes nothing. Neither touches the deployment consent.
 
 Things to know before granting the star or consenting to it:
 

@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.InitiatorAccess;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -80,6 +81,16 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
         verify(send(HttpMethod.POST, "/v1/consent/" + app, null, "{\"resourceConsent\": {\"entries\": []}}", "authorization", "user"), 400);
         verify(decide(app, "{\"url\": \"*\", \"access\": []}"), 400);
+        assertEquals(Map.of(), listed());
+    }
+
+    @Test
+    void testNullAccessElement() {
+        // an application that declares no star: the rights are checked against the star's limit, which holds no null
+        String app = putApp("plain-app", null);
+
+        verify(decide(app, "{\"url\": \"*\", \"access\": [null]}"), 400);
+
         assertEquals(Map.of(), listed());
     }
 
@@ -256,6 +267,18 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         assertEquals(Set.of(app), listed().keySet());
 
         verify(send(HttpMethod.DELETE, "/v1/consent/" + app, null, "", "authorization", "user"), 200);
+
+        assertEquals(Map.of(), listed());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/consent-config-apps.json")
+    void testRevokeConfigApplicationByListedName() {
+        String encoded = UrlUtil.encodePathSegment("spaced app%");
+        verify(decide(encoded, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        assertEquals(Set.of("spaced app%"), listed().keySet());
+
+        verify(send(HttpMethod.DELETE, "/v1/consent/" + encoded, null, "", "authorization", "user"), 200);
 
         assertEquals(Map.of(), listed());
     }

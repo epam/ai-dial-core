@@ -646,7 +646,7 @@ public class ControllerSelector {
         });
         // DELETE routes
         delete(RouteTemplate.USER_CONSENT, (proxy, context, pathMatcher) -> {
-            // the record name as listed, encoded as any resource path
+            // the record name as listed, URL-encoded as a path segment
             String recordName = pathMatcher.group(1);
             ConsentController controller = new ConsentController(context, proxy);
             return () -> controller.revokeResourceConsent(recordName);
