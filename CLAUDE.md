@@ -122,7 +122,7 @@ The workflows in `.claude/workflows/` (`sdd-baseline` for specs of existing beha
 
 ## Reviewing a PR
 
-Run `/review-pr <number>` (`.claude/commands/review-pr.md`). It runs the AI review locally and posts only the findings the reviewer confirms.
+Run `/review-pr <number> [effort]` (`.claude/commands/review-pr.md`). The optional effort (`low` to `max`) overrides the tier's review depth, but not the spec gate or the self-merge rule. It runs the AI review locally and posts only the findings the reviewer confirms.
 
 - **Tier**, by counted lines (records such as `tasks.md`/`review.md` and generated files excluded) and paths:
   - **Low:** under 300 lines and no risky path.
