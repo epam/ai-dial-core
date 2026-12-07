@@ -1,11 +1,13 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -148,7 +150,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
 
     @Test
     void testAdminStandingDoesNotWidenTheReach() {
-        // the initiator's reach is their own standing: an admin may write the public bucket, yet only reads it as a user does
+        // the initiator's reach is their own standing: an admin may write the public bucket, yet the key gets read only
         String adminBucket = bucketOf("admin");
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk_own", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"]},
@@ -176,6 +178,43 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
 
         assertEquals(200, ownViaApp.get(), "the admin's own folder must be writable by the app's key");
         assertEquals(403, publicViaApp.get(), "the admin's write access to the public bucket must not reach the app's key");
+    }
+
+    @Test
+    void testAdministratorReadsThroughAnEntry() {
+        // folder rules no one matches hide the folder; the admin's own rights read it, as read only
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"targetFolder": "public/dep-read/", "resources": [], "rules": [{"source": "title", "function": "EQUAL", "targets": ["Nobody"]}]}
+                """, "authorization", "admin");
+        verify(created, 200);
+        verify(send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode(), "authorization", "admin"), 200);
+        String file = "/v1/files/public/dep-read/a.txt";
+        verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "admin"), 200);
+        verify(send(HttpMethod.GET, file, null, "", "authorization", "user"), 403);
+        verify(putDeclaringApp("""
+                {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/public/dep-read/"}, "access": ["read"]}
+                """), 200);
+        verify(grantConsent(), 200);
+
+        assertEquals(200, readThroughTheApp("admin", file), "the admin's read reaches the app's key through the entry");
+        assertEquals(403, readThroughTheApp("user", file), "a user the rules hide the folder from gets nothing");
+    }
+
+    /** A chat completion by {@code authorization}; returns what the upstream got reading {@code path} with the app's key. */
+    private int readThroughTheApp(String authorization, String path) {
+        AtomicReference<Integer> status = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4849)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                status.set(send(HttpMethod.GET, path, null, "", "api-key", request.getHeader("Api-Key")).status());
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/applications/public/dep-e2e-app/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", authorization,
+                    "Content-Type", "application/json"), 200);
+        }
+        return status.get();
     }
 
     @Test
@@ -399,6 +438,47 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
                 """.formatted(dependenciesJson), headers);
     }
 
+    private static final String STAR = """
+            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
+
+    @Test
+    void testStarStoredAndReturned() {
+        verify(putApp(bucket + "/star-app", STAR), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/" + bucket + "/star-app", null, "");
+        verify(app, 200);
+        JsonObject entry = new JsonObject(app.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals("*", entry.getJsonObject("target").getString("url"), app.body());
+        assertEquals(Set.of("READ", "WRITE"), Set.copyOf(entry.getJsonArray("access").getList()), app.body());
+    }
+
+    @Test
+    void testSecondStarRefused() {
+        Response response = putApp(bucket + "/two-stars-app", STAR + ", " + STAR.replace("\"all\"", "\"all2\""));
+
+        verify(response, 400);
+        verify(send(HttpMethod.GET, "/v1/applications/" + bucket + "/two-stars-app", null, ""), 404);
+    }
+
+    @Test
+    void testDelegatedStarRefused() {
+        Response response = putApp("platform/star-link", STAR.replace("\"access\"", "\"delegate\": true, \"access\""),
+                "authorization", "admin");
+
+        verify(response, 400);
+        assertTrue(response.body().contains("the star is never a delegated link"), response.body());
+    }
+
+    @Test
+    void testStarIsAnAcceptedTarget() {
+        for (String target : List.of("files/public/policies/", "skills/{current-user}/", "projects/{current-user}/",
+                "prompts/public/my-prompt", "*")) {
+            Response response = putApp(bucket + "/accepted-target-app", """
+                    {"kind": "dial.resourceLink", "link_id": "l", "target": {"url": "%s"}, "access": ["read"]}""".formatted(target));
+            assertEquals(200, response.status(), () -> target + ": " + response.body());
+        }
+    }
+
     @Test
     void delegatedLinkInPublicApplicationRefused() {
         Response response = putApp("public/resource-dependency-app", LINK, "authorization", "admin");
@@ -480,5 +560,50 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
                     "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
         }
         assertEquals(200, read.get());
+    }
+
+    /** A global reader's rights never reach an application's key, whatever entry it declares. */
+    public static class GlobalReader extends ResourceBaseTest {
+
+        @Override
+        protected JsonObject additionalSettingsOverrides() {
+            return new JsonObject().put("access", new JsonObject()
+                    .put("admin", new JsonObject().put("rules", new JsonArray()
+                            .add(new JsonObject().put("source", "roles").put("function", "EQUAL").put("targets", new JsonArray().add("admin")))))
+                    .put("globalReader", new JsonObject().put("rules", new JsonArray()
+                            .add(new JsonObject().put("source", "roles").put("function", "EQUAL").put("targets", new JsonArray().add("global-reader"))))));
+        }
+
+        @Test
+        void testGlobalReaderStandingDoesNotReach() {
+            String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
+            String file = "/v1/files/%s/gr/a.txt".formatted(adminBucket);
+            verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "admin"), 200);
+            verify(send(HttpMethod.GET, file, null, "", "authorization", "roles:global-reader"), 200);
+            String app = "applications/public/gr-app";
+            verify(send(HttpMethod.PUT, "/v1/" + app, null, """
+                    {
+                      "endpoint": "http://localhost:4849/chat/completions",
+                      "display_name": "Global Reader App",
+                      "resource_dependencies": [
+                        {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/%s/gr/"}, "access": ["read"]}
+                      ]
+                    }
+                    """.formatted(adminBucket), "authorization", "admin"), 200);
+            verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+            AtomicReference<Integer> read = new AtomicReference<>();
+            try (TestWebServer server = new TestWebServer(4849)) {
+                server.map(HttpMethod.POST, "/chat/completions", request -> {
+                    read.set(send(HttpMethod.GET, file, null, "", "api-key", request.getHeader("Api-Key")).status());
+                    return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                            "Content-Type", "application/json");
+                });
+                verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "roles:global-reader",
+                        "Content-Type", "application/json"), 200);
+            }
+            assertEquals(403, read.get(), "the global reader's read of another user's bucket must not reach the app's key");
+        }
     }
 }

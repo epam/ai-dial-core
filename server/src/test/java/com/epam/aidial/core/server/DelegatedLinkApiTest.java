@@ -2,6 +2,7 @@ package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.service.BackgroundJobService;
@@ -63,6 +64,33 @@ class DelegatedLinkApiTest extends ResourceBaseTest {
     void applicationCallsHiddenModel() {
         verify(viaHolder("linked-app", "default-key", "linked-app", key -> chat("hidden-model", key)), 200);
         verify(chat("hidden-model", "default-key"), 403);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void userWhoMayNoLongerCallGetsNoStarThroughLink() {
+        // hidden-app admits nobody by its own roles; a consent the user gave it earlier covers no call through a link
+        String bucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "roles:default-user").body()).getString("bucket");
+        Consent.ResourceEntry star = new Consent.ResourceEntry();
+        star.setUrl("*");
+        star.setAccess(Set.of(ResourceAccessType.READ));
+        dial.getProxy().getUserResourceConsentService().decide(encryptionService.decrypt(bucket), "hidden-app", null, List.of(star));
+        AtomicReference<ApiKeyData> hiddenAppKey = new AtomicReference<>();
+        origins.put(originOf("hidden-app"), request -> {
+            hiddenAppKey.set(readKey(request.getHeader("api-key")));
+            return json(COMPLETION);
+        });
+        onOrigin(originOf("linked-app"), key -> verify(chat("hidden-app", key), 200));
+
+        try (TestWebServer ignored = server()) {
+            verify(send(HttpMethod.POST, originOf("linked-app"), null, CHAT_BODY, "authorization", "roles:default-user",
+                    "content-type", "application/json"), 200);
+        }
+
+        assertNotNull(hiddenAppKey.get(), "the link lets linked-app call hidden-app");
+        assertNull(hiddenAppKey.get().getInitiatorAccess(), "the user's own right to call counts, never the link");
+        verify(send(HttpMethod.POST, "/v1/consent/hidden-app", null,
+                "{\"resourceConsent\": {\"entries\": [{\"url\": \"*\", \"access\": [\"read\"]}]}}", "authorization", "roles:default-user"), 403);
     }
 
     @Test

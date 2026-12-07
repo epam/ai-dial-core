@@ -140,14 +140,20 @@ those types SHALL keep its file key (the key secret, the route name) and a blob 
 
 ### Requirement: Settings overlay
 When the blob `settings/platform/global` exists and parses, Core SHALL take `globalInterceptors`,
-`retriableErrorCodes`, `rateLimitSchedule` and `spendingLimits` from it, a missing field reading as empty
-(`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`),
-instead of from the file. Deleting the blob SHALL restore the file values.
+`retriableErrorCodes`, `rateLimitSchedule`, `spendingLimits` and `analytics` from it, a missing field reading as empty
+(`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`,
+`analytics` to `securedSubject: []`, as does `"analytics": null`), instead of from the file. Deleting the blob SHALL
+restore the file values.
 
 #### Scenario: Empty settings blob
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{}`
 - **THEN** `GET /v1/settings/platform/global` answers `globalInterceptors: []`, `retriableErrorCodes: []`,
-  `rateLimitSchedule.timezone: "UTC"` and `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`
+  `rateLimitSchedule.timezone: "UTC"`, `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`, and
+  `analytics.securedSubject: []`
+
+#### Scenario: Null analytics
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": null}`
+- **THEN** Core answers `200` and `GET /v1/settings/platform/global` answers `analytics.securedSubject: []`
 
 #### Scenario: Delete reverts to the file
 - **WHEN** an admin sends `DELETE /v1/settings/platform/global` after a `PUT`
@@ -167,6 +173,11 @@ instead of from the file. Deleting the blob SHALL restore the file values.
 #### Scenario: Delete restores the file's spending limits
 - **WHEN** the file sets `spendingLimits.mode` to `shadow`, the settings blob sets `enforce`, and the blob is deleted
 - **THEN** the effective mode is `shadow`
+
+#### Scenario: Secured subject from the blob
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"source": "user_name", "function": "EQUAL", "targets": ["test-user"]}]}}`
+- **THEN** `GET /v1/settings/platform/global` answers `analytics.securedSubject` with that one rule
 
 ### Requirement: Write visible on return
 Core SHALL apply a successful Configuration API write or delete to the merged config before answering, so the
@@ -513,9 +524,9 @@ cannot be decrypted, which answers `400`.
 ### Requirement: Settings singleton URL
 `/v1/settings/platform/global` SHALL be the only settings entity: another name SHALL answer `404` on `GET`, `PUT` and
 `DELETE`, and `POST` SHALL answer `405`.
-`GET` SHALL answer `404` while no settings blob exists, else `200` with the four fields, `name: "global"` and
-`status: "valid"`. A `PUT` SHALL drop unknown fields and answer `400` on an invalid `rateLimitSchedule` or
-`spendingLimits`, writing nothing.
+`GET` SHALL answer `404` while no settings blob exists, else `200` with the five fields, `name: "global"` and
+`status: "valid"`. A `PUT` SHALL drop unknown fields and answer `400` on an invalid `rateLimitSchedule`,
+`spendingLimits` or `analytics` (see "Secured subject validation"), writing nothing.
 
 #### Scenario: Unknown field dropped
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"globalInterceptors": ["q"], "extraField": "ignored"}`
@@ -527,6 +538,25 @@ cannot be decrypted, which answers `400`.
 
 #### Scenario: Invalid default cost object
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"spendingLimits": {"defaultCostObject": "a/b"}}`
+- **THEN** Core answers `400`
+
+### Requirement: Secured subject validation
+A settings `PUT` SHALL treat `analytics.securedSubject` as invalid when it is `null`, or when a rule has no `source` or
+`function`, has empty targets for a function other than `TRUE` and `FALSE`, or has a `REGEX` target that doesn't
+compile. An empty list SHALL be valid.
+
+#### Scenario: Secured subject rule with an invalid pattern
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"source": "user_name", "function": "REGEX", "targets": ["("]}]}}`
+- **THEN** Core answers `400`
+
+#### Scenario: Secured subject rule without a source
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"function": "EQUAL", "targets": ["test-user"]}]}}`
+- **THEN** Core answers `400`
+
+#### Scenario: Null secured subject
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": {"securedSubject": null}}`
 - **THEN** Core answers `400`
 
 ### Requirement: Metadata listing
@@ -557,11 +587,11 @@ authorized `GET`. `HEAD` and `PATCH` are not routed to the metadata API and fall
 - **WHEN** an admin sends `GET /v1/metadata/settings/platform/`
 - **THEN** Core answers `405` with `Allow: GET`
 
-### Requirement: Admin-managed application fields
-For `app_identity` and `allow_user_external_services`, a config-API `PUT` to `applications/platform/...` and an
-admin apply SHALL take the body value, absent meaning cleared; an admin Resource-API `PUT` to `public` SHALL take the
-fields present in the body and keep the stored value of an absent one. Every other application write SHALL keep the
-stored values on update and drop them on create.
+### Requirement: Admin-managed application and toolset fields
+For an application's `app_identity`, `allow_user_external_services` and `analyticsSecured`, and a toolset's
+`analyticsSecured`, a config-API `PUT` to `platform` and an admin apply SHALL take the body value (absent clears it);
+an admin `PUT` to `public` SHALL take the fields present and keep the absent ones. A move by a DIAL admin SHALL keep the
+source's `analyticsSecured`. Every other write SHALL keep the stored values on update and drop them on create.
 
 #### Scenario: Omitted fields survive an admin edit
 - **WHEN** an admin applied app `applications/public/gov-edit-app` with `app_identity` and
@@ -571,6 +601,35 @@ stored values on update and drop them on create.
 #### Scenario: User-bucket write drops them
 - **WHEN** a user creates an application in their own bucket with `app_identity` and `allow_user_external_services`
 - **THEN** a GET of it contains neither field
+
+#### Scenario: User sets analyticsSecured on their own application
+- **WHEN** a user creates application `applications/<own bucket>/my-app` with `analyticsSecured: true`, and a caller
+  that is not secured calls it
+- **THEN** a GET of it has no `analytics_secured` (the field is left out when `false`), and its analytics row has its
+  `request.body`
+
+#### Scenario: User sets analyticsSecured on their own toolset
+- **WHEN** a user creates toolset `toolsets/<own bucket>/my-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has no `analytics_secured`
+
+#### Scenario: Admin sets analyticsSecured on a public toolset
+- **WHEN** an admin sends `PUT /v1/toolsets/public/conf-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has `analytics_secured: true`
+
+#### Scenario: User edit keeps an admin's flag
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app`, and a user allowed to write it
+  sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: false`
+- **THEN** a GET of it has `analytics_secured: true`
+
+#### Scenario: Admin move keeps analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app` and moves it to
+  `applications/public/conf-app-v2` with `POST /v1/ops/resource/move`
+- **THEN** a GET of `applications/public/conf-app-v2` has `analytics_secured: true`
+
+#### Scenario: Non-admin move drops analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on toolset `toolsets/public/conf-tools`, and a user allowed to write
+  it moves it within the shared space
+- **THEN** a GET of the moved toolset has no `analytics_secured`
 
 ### Requirement: External services on write
 A Resource-API application `PUT` that omits `external_services` SHALL keep the stored services. When the body has the

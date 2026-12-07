@@ -100,6 +100,7 @@ public class ApiKeyData {
     private boolean madeByAliasPass;
     // deployment triggers interceptors
     private String initialDeployment;
+    // the interface Core called the interceptor on; the Anthropic route continues only a chain of its own
     private String initialDeploymentApi;
     // Original HTTP headers to be stored during an interceptor invocation chain
     private Map<String, String> httpHeaders = new HashMap<>();
@@ -126,6 +127,14 @@ public class ApiKeyData {
     // a stored key that has it, so a key without a root keeps the shape such a Core reads
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String rootDeployment;
+    // the key was minted at or below a pass that served a analyticsSecured deployment, see ProxyContext.isAnalyticsSecured.
+    // Left out when false, as rootDeployment is when null
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean analyticsSecured;
+    // the star covered when the key was issued, for the called application only: never copied into the keys it sends on.
+    // Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InitiatorAccess initiatorAccess;
 
     public ApiKeyData() {
     }
@@ -244,6 +253,7 @@ public class ApiKeyData {
         }
         proxyApiKeyData.setExecutionPath(pathOf(context));
         proxyApiKeyData.setRootDeployment(resolveRootDeployment(context));
+        proxyApiKeyData.setAnalyticsSecured(context.isAnalyticsSecured());
         proxyApiKeyData.setSpanId(context.getSpanId());
     }
 

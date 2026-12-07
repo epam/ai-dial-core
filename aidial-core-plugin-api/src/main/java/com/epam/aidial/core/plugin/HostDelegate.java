@@ -32,6 +32,10 @@ public interface HostDelegate {
      * <p>A call ends with the request it belongs to: once the plugin's request has ended, Core cancels the answers
      * still open and answers a later call {@code 401}.
      *
+     * <p>An interceptor's plugin goes on along the chain with its calls: they carry the interceptor's per-request key, so
+     * a call to {@code /openai/deployments/interceptor/<action>} reaches the next interceptor, and after the last one
+     * the deployment the client called, as an interceptor service's call back with that key does.
+     *
      * <p>On a router's {@code POST /decide} request, the calls carry the decide request's key instead, and they end
      * with the decide call: once the plugin's answer has been read, Core cancels the calls still open. A notice request
      * ({@code X-DIAL-ROUTER-NOTICE}) carries no key, so every call made while answering it is answered {@code 401}.

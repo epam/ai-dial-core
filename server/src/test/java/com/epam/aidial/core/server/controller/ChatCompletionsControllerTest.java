@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -125,7 +126,7 @@ public class ChatCompletionsControllerTest {
         when(taskExecutor.submit(any(Callable.class)))
                 .thenAnswer(invocation -> Future.succeededFuture(((Callable<?>) invocation.getArgument(0)).call()));
         when(proxy.getDeploymentService().findCallableDeployment(context, "test-model")).thenReturn(model);
-        when(proxy.getDeploymentService().getInterceptors(context, model)).thenReturn(List.of("interceptor1"));
+        when(proxy.getDeploymentService().getInterceptors(context, model, InterfaceType.OPENAI_CHAT_COMPLETIONS)).thenReturn(List.of("interceptor1"));
         when(context.hasNextInterceptor()).thenReturn(true);
         when(context.getDeployment()).thenReturn(model);
         when(context.getInterceptors()).thenReturn(List.of("interceptor1"));

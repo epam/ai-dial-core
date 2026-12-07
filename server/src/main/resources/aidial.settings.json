@@ -105,8 +105,7 @@
     "connectTimeout": 10000
   },
   "applications": {
-    "includeCustomApps": true,
-    "allowUserAuthoredDependencies": true
+    "includeCustomApps": true
   },
   "access": {
     "admin": {

@@ -1,20 +1,33 @@
 package com.epam.aidial.core.server.function;
 
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.security.AccessService;
+import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.vertx.core.Future;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 
@@ -237,5 +250,37 @@ class CollectResponseChatCompletionAttachmentsFnTest {
         JsonNode result = new CollectResponseChatCompletionAttachmentsFn(null, context).apply(tree).result();
 
         assertSame(tree, result);
+    }
+
+    @Test
+    public void testAccessChecksRunOnTheTaskExecutor() throws Exception {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("per-request-key");
+        apiKeyData.setSourceDeployment("app");
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.isStreamingRequest()).thenReturn(false);
+        when(context.getConfig()).thenReturn(new Config());
+        Proxy proxy = mock(Proxy.class);
+        AsyncTaskExecutor executor = mock(AsyncTaskExecutor.class);
+        AccessService accessService = mock(AccessService.class);
+        when(proxy.getTaskExecutor()).thenReturn(executor);
+        when(proxy.getEncryptionService()).thenReturn(mock(EncryptionService.class));
+        when(proxy.getAccessService()).thenReturn(accessService);
+        AtomicReference<Callable<?>> submitted = new AtomicReference<>();
+        when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
+            submitted.set(invocation.getArgument(0));
+            return Future.succeededFuture(Map.of());
+        });
+        JsonNode tree = ProxyUtil.MAPPER.readTree("""
+                {"choices": [{"index": 0, "message": {"role": "assistant", "content": "x",
+                  "custom_content": {"attachments": [{"type": "text/plain", "url": "files/public/a.txt"}]}}}]}
+                """);
+
+        new CollectResponseChatCompletionAttachmentsFn(proxy, context).apply(tree);
+
+        // the caller's thread only hands the work over; the checks run when the executor runs it
+        verify(accessService, never()).hasReadAccessToContentOf(any(), any());
+        submitted.get().call();
+        verify(accessService).hasReadAccessToContentOf(any(), any());
     }
 }

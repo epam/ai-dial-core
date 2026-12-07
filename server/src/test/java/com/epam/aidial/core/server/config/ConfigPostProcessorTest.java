@@ -1522,32 +1522,47 @@ public class ConfigPostProcessorTest {
         assertWarning(modelWarnings(new DeploymentInterface()), "declares no base_url and the model declares no baseUrl");
     }
 
+    // deployment-interfaces-config "Plugin url on an interceptor"
     @Test
-    void testEmbeddedInterceptorRejected() {
-        Interceptor interceptor = new Interceptor();
-        interceptor.setName("interceptor");
-        interceptor.setInterfaces(Map.of("openaiChatCompletions", embedded("p1")));
-
-        List<ValidationWarning> warnings = new ArrayList<>();
-        ConfigPostProcessor.validateInterfaces(interceptor, warnings);
-
-        assertWarning(warnings, "A plugin is not supported for an interceptor");
+    void testEmbeddedInterceptorAccepted() {
+        assertEquals(List.of(), interceptorWarnings(null, embedded("p1")));
     }
 
-    // deployment-interfaces-config "Interceptor with an inline translator plugin"
     @Test
-    void testInterceptorWithInlineTranslatorPluginRejected() {
+    void testInterceptorWithInlineTranslatorPluginAccepted() {
         DeploymentInterface declared = new DeploymentInterface();
         declared.setMode(InterfaceMode.TRANSLATOR);
         declared.setTranslator(TranslatorRef.inline(new Translator(null, OPENAI_RESPONSES, "dial-plugin://p1")));
+
+        assertEquals(List.of(), interceptorWarnings(null, declared));
+    }
+
+    @Test
+    void testInterceptorWithBlankPluginNameRejected() {
+        assertWarning(interceptorWarnings("dial-plugin:///v1", new DeploymentInterface()), "A plugin name cannot be blank");
+        assertWarning(interceptorWarnings(null, embedded("")), "A plugin name cannot be blank");
+    }
+
+    // deployment-interfaces-config "Config file with a plugin interceptor"
+    @Test
+    void testConfigFileWithPluginInterceptorLoads() throws Exception {
+        Config config = ProxyUtil.MAPPER.readValue("""
+                {"interceptors": {"pi": {"interfaces": {"anthropicMessages": {"base_url": "dial-plugin://p1"}}}}}
+                """, Config.class);
+
+        ConfigPostProcessor.process(config, null, PluginRegistry.EMPTY);
+
+        assertTrue(config.getInterceptors().containsKey("pi"));
+    }
+
+    private static List<ValidationWarning> interceptorWarnings(String baseUrl, DeploymentInterface declared) {
         Interceptor interceptor = new Interceptor();
         interceptor.setName("interceptor");
+        interceptor.setBaseUrl(baseUrl);
         interceptor.setInterfaces(Map.of("openaiChatCompletions", declared));
-
         List<ValidationWarning> warnings = new ArrayList<>();
         ConfigPostProcessor.validateInterfaces(interceptor, warnings);
-
-        assertWarning(warnings, "A plugin is not supported for an interceptor");
+        return warnings;
     }
 
     @Test

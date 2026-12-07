@@ -67,4 +67,12 @@ public class RouteTemplateTest {
         assertFalse(RouteTemplate.COMPLEX_RESOURCE.matches("/v2/prompts/bucket/name"));
         assertFalse(RouteTemplate.COMPLEX_RESOURCE_METADATA.matches("/v2/metadata/prompts/bucket/name"));
     }
+
+    @Test
+    void userConsentListAndRecordRoutes() {
+        assertTrue(RouteTemplate.USER_CONSENTS.matches("/v1/consent"));
+        assertFalse(RouteTemplate.USER_CONSENT.matches("/v1/consent"));
+        assertTrue(RouteTemplate.USER_CONSENT.matches("/v1/consent/applications/bucket/app"));
+        assertFalse(RouteTemplate.USER_CONSENTS.matches("/v1/consent/applications/bucket/app"));
+    }
 }

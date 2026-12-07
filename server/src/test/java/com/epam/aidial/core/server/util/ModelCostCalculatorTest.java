@@ -662,6 +662,122 @@ public class ModelCostCalculatorTest {
         assertEquals(expected, translationCost);
     }
 
+    private static Model cacheWriteTtlModel() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.000003"));
+        pricing.setCompletion(flatRate("0.000015"));
+        pricing.setCacheRead(flatRate("0.0000003"));
+        pricing.setCacheWrite(node("ttl", Operator.EQ, "1h", flatRate("0.000006"), flatRate("0.00000375")));
+        model.setPricing(pricing);
+        return model;
+    }
+
+    private static TokenUsage tokenUsage(long promptTokens, long completionTokens) {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(promptTokens);
+        tokenUsage.setCompletionTokens(completionTokens);
+        return tokenUsage;
+    }
+
+    private static BigDecimal expectedAnthropicCost(long baseTokens, long completionTokens, long writes1h, long writes5m) {
+        return new BigDecimal(baseTokens).multiply(new BigDecimal("0.000003"))
+                .add(new BigDecimal(completionTokens).multiply(new BigDecimal("0.000015")))
+                .add(new BigDecimal(writes1h).multiply(new BigDecimal("0.000006")))
+                .add(new BigDecimal(writes5m).multiply(new BigDecimal("0.00000375")));
+    }
+
+    @Test
+    public void testCalculate_AnthropicMixedTtlCacheWritesArePricedPerBucket() {
+        String response = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 50000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 },
+                    "cache_read_input_tokens": 0,
+                    "output_tokens": 100
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(response), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // cacheWrite: 20000 * 0.000006 + 30000 * 0.00000375 = 0.2325
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(cost));
+        assertEquals(0, new BigDecimal("0.23403").compareTo(cost));
+    }
+
+    @Test
+    public void testCalculate_AnthropicCacheWritesNotCoveredByCacheWriteBucketsArePricedWithoutTtl() {
+        String partialBreakdown = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 50000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 10000 }
+                  }
+                }
+                """;
+        String noBreakdown = """
+                { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 50000 } }
+                """;
+
+        BigDecimal partial = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(partialBreakdown), InterfaceType.ANTHROPIC_MESSAGES, null);
+        BigDecimal none = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(noBreakdown), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // the 20000 uncovered tokens have no ttl and fall to the ifFalse rate, as does the whole write without a breakdown
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(partial));
+        assertEquals(0, expectedAnthropicCost(10, 100, 0, 50000).compareTo(none));
+    }
+
+    @Test
+    public void testCalculate_AnthropicCacheWriteBucketsAreNeverBilledBeyondTheCacheWriteTotal() {
+        String inconsistent = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 20000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 }
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(20010, 100), null,
+                Buffer.buffer(inconsistent), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // the longest-TTL bucket is served first, so the 5m bucket is the one cut
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 0).compareTo(cost));
+    }
+
+    @Test
+    public void testCalculate_AnthropicMixedTtlCacheWritesInTranslationMode() {
+        String translatedResponse = """
+                {
+                  "usage": { "prompt_tokens": 50010, "prompt_tokens_details": { "cache_write_tokens": 50000 } },
+                  "custom_fields": {
+                    "upstream_usage": {
+                      "interface": "anthropicMessages",
+                      "usage": {
+                        "input_tokens": 10,
+                        "cache_creation_input_tokens": 50000,
+                        "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 }
+                      }
+                    }
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(translatedResponse), InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(cost));
+    }
+
     private static Pricing gpt56TerraStylePricing() {
         Pricing pricing = new Pricing();
         pricing.setUnit("token");

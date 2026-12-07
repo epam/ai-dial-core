@@ -4,7 +4,7 @@ A plugin is Java code that DIAL Core runs in process, instead of calling a servi
 
 > **Preview.** Plugins are in preview. Until they are declared stable, a DIAL Core release may change them in a backward-incompatible way: the `plugins` entries, the `dial-plugin://` base URLs that name them, the plugin endpoints of the Configuration API (`x-preview` in the OpenAPI specification), and the `aidial-core-plugin-api` module (`com.epam.aidial:aidial-core-plugin-api`) a plugin jar compiles against. A plugin jar is built for one DIAL Core version; rebuild it when you upgrade.
 
-> In this version a plugin can answer a deployment interface in place of an HTTP origin: see [Origin plugins](#origin-plugins). Request and response filters come in a later version.
+> In this version a plugin can answer a deployment interface in place of an HTTP origin, or an interceptor in place of an interceptor service: see [Origin plugins](#origin-plugins). Request and response filters come in a later version.
 
 ## plugins
 
@@ -45,7 +45,7 @@ DIAL Core checks each entry against the plugin code its `pluginId` names, on eve
 
 ## Origin plugins
 
-An origin plugin answers the requests of a deployment interface inside DIAL Core, in place of the HTTP call to the deployment's endpoint. A model or an application names it by a base URL of the form `dial-plugin://<plugin_name>`, in an interface entry's `base_url`:
+An origin plugin answers the requests of a deployment interface inside DIAL Core, in place of the HTTP call to the deployment's endpoint. A model, an application or an interceptor names it by a base URL of the form `dial-plugin://<plugin_name>`, in an interface entry's `base_url`:
 
 ```json
 "interfaces": {
@@ -56,6 +56,8 @@ An origin plugin answers the requests of a deployment interface inside DIAL Core
 or in the deployment-level `baseUrl`, which serves every interface entry that declares no `base_url` of its own. The name is the text after `dial-plugin://` up to the next `/`; a path may follow it (`dial-plugin://my-plugin/v2`), and DIAL Core keeps it in front of the path it appends, as for an HTTP base URL. The scheme is lowercase. A plugin URL with no name is rejected, and so is one in `endpoint` or `responsesEndpoint`, which no plugin serves.
 
 Any interface type can be served by a plugin: chat completions, embeddings, the Responses API with its item operations, and Anthropic Messages. An entry served by a plugin URL is a pass-through entry: `mode` stays absent or `passthrough`. Refer to [models](models.md) and [applications](applications.md) for the interface fields.
+
+An interceptor's plugin receives what an HTTP interceptor service would, goes on along the chain by calling DIAL Core through its host, and gets no analytics row for its hop: see [Interceptors served by a plugin](interceptors.md#interceptors-served-by-a-plugin). The bullets below are about a model's or an application's plugin.
 
 * **What the plugin receives.** The request DIAL Core would send to an HTTP origin at the plugin URL: the method, the path and query it would append to the base URL (after any path that follows the plugin's name), the same headers and the body. The headers carry the per-request key in `API-KEY`, `X-DIAL-DEPLOYMENT-FEATURES`, and for a model with upstreams the `X-UPSTREAM-*` headers of the chosen upstream. DIAL Core forwards the client's headers too, as it does to an HTTP origin, so trust `X-UPSTREAM-*` only for a model with upstreams: elsewhere the client may have set them. There is no `traceparent` header.
 * **More than an HTTP origin gets.** The body as a parsed JSON object as well (`bodyTree`), so the plugin needs no parse of its own; it is read-only unless the plugin passes it to a call. And the caller (`caller`): the user id of a caller with a JWT, the caller's roles, and its project: the API key's, or the one the JWT's identity provider resolves from `costObjectPath`. A routing plugin needs no `/v1/user/info` call.
@@ -90,7 +92,6 @@ A [translator](translators.md#translators-served-by-a-plugin) may name a plugin 
 * **Call `out`, never your own interface.** DIAL Core checks that the deployment serves `out` pass-through; it cannot check what the plugin calls. A plugin that calls the interface it translates is called again and again.
 * **Limits.** The client's request is neither limit-checked nor charged; the plugin's call is. A plugin that answers by itself, without the call, is charged nothing.
 * **Responses.** A plugin translating `openaiResponses` receives the item operations of the responses it created (`GET`, `DELETE`, `cancel`) and answers them itself. A call through the host refuses `"background": true`.
-* **Not for interceptors.** An interceptor is always called over HTTP: one with a plugin URL in its `baseUrl`, an interface's `base_url` or an inline translator's `baseUrl` is rejected on write, and the requests of one whose named translator has a plugin URL fail as an unreachable interceptor.
 
 ### Deciding for a router
 
@@ -190,7 +191,7 @@ A provider declares its id by overriding `id()`. A jar built against an earlier 
 A provider may also describe itself, for the admin console. DIAL Core reads all of it once, at start, and lists it at [`GET /v1/admin/plugin-providers`](#plugin-providers):
 
 * `description()`: what the plugin does, in a sentence. None by default.
-* `targets()`: the places a plugin URL may name its entries, from `PluginTarget`: `MODEL`, `APPLICATION`, `ROUTER` and `TRANSLATOR`, all four by default. A hint for the admin console, which offers the plugin's entries there: DIAL Core does not check a plugin URL against it. An empty set stops the start.
+* `targets()`: the places a plugin URL may name its entries, from `PluginTarget`: `MODEL`, `APPLICATION`, `ROUTER`, `TRANSLATOR` and `INTERCEPTOR`, all five by default. A hint for the admin console, which offers the plugin's entries there: DIAL Core does not check a plugin URL against it, so a model, an application, a router, a translator or an interceptor may name the entries of any plugin code. An empty set stops the start.
 * `settingsSchema()`: the [settings schema](#settings-schema). None by default; `validate()` accepts everything by default, so a plugin whose rules the schema says needs no check of its own.
 * The version is the `Implementation-Version` in the manifest of the jar that registers the provider. Gradle writes it with `jar { manifest { attributes("Implementation-Version": project.version) } }`.
 

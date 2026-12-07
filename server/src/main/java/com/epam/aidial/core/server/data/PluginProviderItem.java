@@ -11,7 +11,7 @@ import java.util.List;
  *
  * @param id             the id {@code plugins} entries name in {@code pluginId}
  * @param targets        where a plugin url may name its entries, a hint: {@code model}, {@code application},
- *                       {@code router}, {@code translator}
+ *                       {@code router}, {@code translator}, {@code interceptor}
  * @param directory      its plugin directory {@code <group>/<plugin>}
  * @param version        the {@code Implementation-Version} of the jar that registers it
  * @param description    what it does

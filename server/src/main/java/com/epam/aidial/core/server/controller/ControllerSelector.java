@@ -306,6 +306,10 @@ public class ControllerSelector {
             ConsentController controller = new ConsentController(context, proxy);
             return () -> controller.requestConsent(deploymentId);
         });
+        get(RouteTemplate.USER_CONSENTS, (proxy, context, pathMatcher) -> {
+            ConsentController controller = new ConsentController(context, proxy);
+            return controller::listResourceConsents;
+        });
         get(RouteTemplate.APP_SCHEMAS, (proxy, context, pathMatcher) -> {
             ApplicationTypeSchemaController controller = new ApplicationTypeSchemaController(context);
             String operation = pathMatcher.group(1);
@@ -641,6 +645,12 @@ public class ControllerSelector {
             };
         });
         // DELETE routes
+        delete(RouteTemplate.USER_CONSENT, (proxy, context, pathMatcher) -> {
+            // the record name as listed, URL-encoded as a path segment
+            String recordName = pathMatcher.group(1);
+            ConsentController controller = new ConsentController(context, proxy);
+            return () -> controller.revokeResourceConsent(recordName);
+        });
         delete(RouteTemplate.ADMIN_CONSENT, (proxy, context, pathMatcher) -> {
             String deploymentId = UrlUtil.decodePath(pathMatcher.group(1));
             ConsentController controller = new ConsentController(context, proxy);

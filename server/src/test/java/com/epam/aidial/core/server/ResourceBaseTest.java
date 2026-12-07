@@ -3,11 +3,15 @@ package com.epam.aidial.core.server;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.plugin.Call;
+import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
+import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.security.AccessTokenValidator;
 import com.epam.aidial.core.server.security.ApiKeyStore;
@@ -29,6 +33,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
+import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpHeaders;
@@ -59,7 +64,9 @@ import org.slf4j.LoggerFactory;
 import redis.embedded.RedisServer;
 
 import java.io.File;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.net.Socket;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -81,6 +88,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -144,6 +152,8 @@ public class ResourceBaseTest {
     long time = 0;
     // every analytics row this test's Core wrote, in order
     final List<AnalyticsLogContext> analyticsRows = new CopyOnWriteArrayList<>();
+    // the store the rows go on to; it decides whether a row is written without bodies
+    GfLogStore analyticsStore;
     long id = 123;
 
     int serverPort;
@@ -238,6 +248,18 @@ public class ResourceBaseTest {
                             return Future.succeededFuture(createClaims("user", authorization.substring("user@".length())));
                         }
 
+                        if (authorization.startsWith("claims:")) {
+                            return Future.succeededFuture(createClaimsOf(authorization.substring("claims:".length())));
+                        }
+
+                        if (authorization.startsWith("email:")) {
+                            return Future.succeededFuture(createEmailClaims(authorization.substring("email:".length())));
+                        }
+
+                        if (authorization.startsWith("roles:")) {
+                            return Future.succeededFuture(createRolesClaims(authorization.substring("roles:".length()).split(",")));
+                        }
+
                         if (authorization.startsWith("path:")) {
                             String[] subAndClaim = authorization.substring("path:".length()).split("@", -1);
                             return Future.succeededFuture(createSubjectClaims(subAndClaim[0], subAndClaim[1].isEmpty() ? null : subAndClaim[1], true));
@@ -268,8 +290,9 @@ public class ResourceBaseTest {
 
             dial = new AiDial() {
                 @Override
-                protected LogStore createLogStore(AnalyticsSettings analyticsSettings) {
-                    LogStore store = super.createLogStore(analyticsSettings);
+                protected LogStore createLogStore(AnalyticsSettings analyticsSettings, Supplier<Config> config) {
+                    LogStore store = super.createLogStore(analyticsSettings, config);
+                    analyticsStore = (GfLogStore) store;
                     return new LogStore() {
                         @Override
                         public void save(AnalyticsLogContext logContext) {
@@ -323,6 +346,22 @@ public class ResourceBaseTest {
         claims.put("sub", sub);
         claims.put("title", "Manager");
         return new ExtractedClaims(sub, List.of("user"), sub, claims, costObject, sub + " user", null, costObjectPathSet);
+    }
+
+    // User "user" whose token carries the given roles ("roles:legal,dev").
+    static ExtractedClaims createRolesClaims(String... roles) {
+        return new ExtractedClaims("user", List.of(roles), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", null);
+    }
+
+    // User "user" with no roles whose identity provider gives the address ("email:boss@example.com").
+    static ExtractedClaims createEmailClaims(String email) {
+        return new ExtractedClaims("user", List.of(), "user", ProxyUtil.MAPPER.createObjectNode(), null, "user", email);
+    }
+
+    // User "user" with no roles whose token carries the given claim payload ("claims:{\"user_name\":\"test-user\"}").
+    static ExtractedClaims createClaimsOf(String json) {
+        ObjectNode claims = ProxyUtil.convertToObject(json, ObjectNode.class);
+        return new ExtractedClaims("user", List.of(), "user", claims, null, "user", null);
     }
 
     // A workload (service-principal) JWT carrying an azp claim and no user roles.
@@ -440,6 +479,7 @@ public class ResourceBaseTest {
 
     // Structurally valid Base64 that no key decrypts, standing in for a secret whose key is lost.
     protected static final String CORRUPTED_CIPHERTEXT = Base64.getEncoder().encodeToString(new byte[64]);
+    private static final String CRLF = "\r\n";
 
     protected String userApplicationUrl(String role, String appName) throws Exception {
         Response bucket = send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", role);
@@ -585,6 +625,47 @@ public class ResourceBaseTest {
             }
             Thread.sleep(10);
         }
+    }
+
+    /**
+     * The status of a chat completion to a deployment that does not exist, made through a host the test plugin recorded,
+     * on the plugin's context: {@code 404} while the host's pass lasts, {@code 401} once it has ended.
+     */
+    @SneakyThrows
+    static int callThrough(TestOriginPluginProvider.Host kept) {
+        CompletableFuture<com.epam.aidial.core.plugin.Response> answer = new CompletableFuture<>();
+        kept.context().runOnContext(ignored -> kept.host()
+                .call(new Call("/openai/deployments/missing/chat/completions", MultiMap.caseInsensitiveMultiMap(),
+                        ProxyUtil.MAPPER.createObjectNode().put("model", "m")))
+                .onComplete(result -> {
+                    if (result.succeeded()) {
+                        result.result().cancel();
+                        answer.complete(result.result());
+                    } else {
+                        answer.completeExceptionally(result.cause());
+                    }
+                }));
+        return answer.get(5, TimeUnit.SECONDS).statusCode();
+    }
+
+    /**
+     * A request with key {@code proxyKey1} sent over a socket of its own, so that closing the socket is a client going
+     * away at once.
+     */
+    @SneakyThrows
+    Socket openRequest(String path, String body, String... headers) {
+        Socket socket = new Socket("localhost", serverPort);
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        StringBuilder head = new StringBuilder("POST " + path + " HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "api-key: proxyKey1" + CRLF
+                + "content-type: application/json" + CRLF + "content-length: " + bytes.length + CRLF);
+        for (int i = 0; i < headers.length; i += 2) {
+            head.append(headers[i]).append(": ").append(headers[i + 1]).append(CRLF);
+        }
+        OutputStream out = socket.getOutputStream();
+        out.write(head.append(CRLF).toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+        return socket;
     }
 
     /**

@@ -383,6 +383,36 @@ class RouterDecisionApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void backgroundJobOfSecuredSubjectHasNoBodies() throws Exception {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"r3\",\"background\":true,\"input\":\"hi\"}",
+                    "content-type", "application/json", "authorization", "roles:legal"), 200);
+            awaitRows(rows, 2);
+        }
+        // the job's row is built from the record stored at submit and decided by the log store when it is saved
+        assertTrue(analyticsStore.isSecured(row(rows, "gpt-4")));
+        assertTrue(analyticsStore.isSecured(routerRow(rows)));
+    }
+
+    // analytics-log "Secured deployments", scenario "Background job of a secured model"
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void backgroundJobOfSecuredModelHasNoBodies() throws Exception {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            verify(send(HttpMethod.POST, "/openai/v1/responses", null, "{\"model\":\"secured-gpt\",\"background\":true,\"input\":\"hi\"}",
+                    "content-type", "application/json"), 200);
+            awaitRows(rows, 1);
+        }
+        AnalyticsLogContext row = row(rows, "secured-gpt");
+        assertTrue(analyticsStore.isSecured(row));
+        assertEquals(200, row.getResponseStatusCode());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void messagesBodyModelRewritten() throws Exception {
         verdict.set("{\"candidates\": [\"claude\"]}");
         try (TestWebServer server = server()) {

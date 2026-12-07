@@ -86,6 +86,12 @@
     }
   },
   "models": {
+    "secured-gpt": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}},
+      "analyticsSecured": true
+    },
     "gpt-4": {
       "type": "chat",
       "baseUrl": "http://localhost:4848",
@@ -224,6 +230,9 @@
         "hidden-model": {"day": "1"}
       }
     }
+  },
+  "analytics": {
+    "securedSubject": [{"source": "roles", "function": "EQUAL", "targets": ["legal"]}]
   },
   "aliases": {
     "alias-m1": {

@@ -204,7 +204,8 @@ unit removes its assignments; a unit recorded again in the same place starts wit
 A caller matches a subject when the claim holds one of the targets, ignoring case, read the same way as a read rule
 reads it (`roles` means the caller's DIAL roles). Signed-in people and API keys get everything their roles grant; an API
 key has no other claims, so it matches only `roles` subjects, through its configured roles. An application's
-per-request key matches with its user's claims and only reads through what it matches. A stored subject with any
+per-request key matches with its user's claims and only reads through what it matches; an approved
+[resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key may also write there. A stored subject with any
 other function, a source that isn't a plain claim name or path, `EQUAL` without targets or `TRUE` with them grants
 nothing.
 
@@ -230,7 +231,8 @@ a DIAL admin:
 
 - `forward_auth_token` keeps its stored value on every write through a role; a new one starts without it, and so does a
   copy or a move by anyone but a DIAL admin that starts or ends in the shared space, including one into their own bucket.
-  `app_identity` and `allow_user_external_services` keep theirs, as on any non-admin write.
+  `app_identity`, `allow_user_external_services` and `analytics_secured` keep theirs, as on any non-admin write; a copy
+  or a move to a new resource starts without them.
 - An application's `interceptors` can be kept as they are on a write, even one the config no longer defines, but only a
   DIAL admin adds, removes or reorders them. A copy or a move that replaces an application in the shared space keeps
   its interceptors; one that creates an application brings interceptors only from an application already there.
@@ -248,7 +250,8 @@ a DIAL admin:
   decide, as before.
 
 An endpoint or credential change takes effect at once, so callers' keys, and tokens where forwarding is on, go to
-the server the role holder chose. Applications only read through roles; they never write or approve through them.
+the server the role holder chose. Applications only read through roles; they never write or approve through them, though
+an approved [resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key writes what it grants.
 API keys act through their roles as people do.
 
 ## Approvers

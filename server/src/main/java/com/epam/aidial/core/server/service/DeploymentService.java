@@ -5,7 +5,12 @@ import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceMode;
+import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
@@ -16,6 +21,7 @@ import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.BucketBuilder;
+import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.NodeType;
@@ -33,6 +39,7 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -504,6 +511,41 @@ public class DeploymentService {
         return resource;
     }
 
+    /** The application {@code name} names, in the config or stored, whoever may call it; null when there is none. */
+    @Nullable
+    public Application findApplication(ProxyContext context, String name) {
+        if (context.getConfig().selectDeployment(name) instanceof Application application) {
+            return application;
+        }
+        try {
+            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(name, encryptionService);
+            return descriptor.getType() == ResourceTypes.APPLICATION ? applicationService.getApplication(descriptor).getValue() : null;
+        } catch (ResourceNotFoundException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Whether the initiator may call the application with their own rights along the path of the call: through the
+     * alias the call came by when there is one, else the application's own. A delegated link and the calling key's
+     * grants never count, nor global-reader rights: the roles and the initiator's reach decide.
+     */
+    public boolean mayInitiatorCall(ProxyContext context, Application application, @Nullable Alias alias) {
+        if (alias != null && alias.getUserRoles() != null) {
+            return alias.hasAccess(context.getUserRoles());
+        }
+        if (context.getConfig().selectDeployment(application.getName()) != null) {
+            return application.hasAccess(context.getUserRoles());
+        }
+        try {
+            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(application.getName(), encryptionService);
+            return accessService.lookupInitiatorPermissions(Set.of(descriptor), context)
+                    .getOrDefault(descriptor, Set.of()).contains(ResourceAccessType.READ);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private static void throwForbiddenDeploymentError(String deploymentId) {
         throw new PermissionDeniedException("Forbidden deployment: " + deploymentId);
     }
@@ -651,19 +693,48 @@ public class DeploymentService {
         <T extends  Deployment> List<T> extract(List<Pair<ResourceItemMetadata, String>> items, ProxyContext context);
     }
 
-    public List<String> getInterceptors(ProxyContext context, Deployment deployment) {
+    /**
+     * The deployment's interceptors that run when Core calls them on {@code hop}: chat completions for a chat or
+     * embeddings request, the Responses API or Anthropic Messages for theirs.
+     */
+    public List<String> getInterceptors(ProxyContext context, Deployment deployment, InterfaceType hop) {
         if (deployment instanceof AliasPass) {
             // global and target interceptors run in the target pass, once
             return List.of();
         }
-        List<String> result = new ArrayList<>(context.getConfig().getGlobalInterceptors());
+        Config config = context.getConfig();
+        List<String> result = new ArrayList<>(config.getGlobalInterceptors());
         if (deployment instanceof Application application) {
             List<String> appTypeInterceptors = applicationSchemaService.getInterceptors(application);
             mergeInterceptors(appTypeInterceptors, result);
         }
         List<String> localInterceptors = deployment.getInterceptors();
         mergeInterceptors(localInterceptors, result);
+        result.removeIf(name -> {
+            if (isRunOn(config.getInterceptors().get(name), hop, config.getTranslators())) {
+                return false;
+            }
+            log.info("Skipping interceptor {} of deployment {}: it does not serve {}", name, deployment.getName(), hop.getValue());
+            return true;
+        });
         return result;
+    }
+
+    /**
+     * An interceptor runs on a hop only when it declares the hop's interface: a URL for it, or a translator reference,
+     * resolved or not, so a guard whose translator is gone fails the request at its pass rather than being bypassed. An
+     * Anthropic hop needs a pass-through entry with a URL, because Core calls no translator there.
+     */
+    private static boolean isRunOn(@Nullable Interceptor interceptor, InterfaceType hop, Map<String, Translator> translators) {
+        if (interceptor == null) {
+            // its pass answers that the interceptor is not found, as on every route
+            return true;
+        }
+        if (hop == InterfaceType.ANTHROPIC_MESSAGES) {
+            return DeploymentEndpointUtil.resolveMode(interceptor, hop) == InterfaceMode.PASSTHROUGH
+                    && DeploymentEndpointUtil.resolveServingEndpoint(interceptor, hop, translators) != null;
+        }
+        return DeploymentEndpointUtil.isInterfaceDeclared(interceptor, hop);
     }
 
     private static void mergeInterceptors(List<String> source, List<String> destination) {
