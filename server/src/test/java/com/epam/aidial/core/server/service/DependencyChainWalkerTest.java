@@ -101,9 +101,21 @@ class DependencyChainWalkerTest {
     @Test
     void testSkippingOtherFailureOfTheLookupPropagates() {
         Application root = application("root", "b");
-        when(deploymentService.findDeployment(context, "b")).thenThrow(new IllegalArgumentException("broken"));
+        when(deploymentService.findDeployment(context, "b")).thenThrow(new IllegalStateException("storage unavailable"));
 
-        assertThrows(IllegalArgumentException.class, () -> walkSkippingUnseen(root));
+        assertThrows(IllegalStateException.class, () -> walkSkippingUnseen(root));
+    }
+
+    @Test
+    void testSkippingInvalidIdSkipsIt() {
+        // a config file may declare an id that names no deployment: its own call would fail the same way
+        Application root = application("root", "not a deployment", "ok");
+        when(deploymentService.findDeployment(context, "not a deployment")).thenThrow(new IllegalArgumentException("Unknown resource type"));
+        found(application("ok"));
+
+        walkSkippingUnseen(root);
+
+        assertEquals(List.of("ok"), visits);
     }
 
     @Test

@@ -39,7 +39,10 @@ public class DependencyChainWalker {
         walkChain(deploymentService, context, root, rootIds, visitor, false);
     }
 
-    /** {@link #walk} that skips a dependency that is gone or that the caller cannot see, and what it declares, instead of failing. */
+    /**
+     * {@link #walk} that skips a dependency that is gone, that the caller cannot see or whose id names no deployment, and what
+     * it declares, instead of failing.
+     */
     public void walkSkippingUnseen(DeploymentService deploymentService, ProxyContext context, Deployment root,
                                    Collection<String> rootIds, Visitor visitor) {
         walkChain(deploymentService, context, root, rootIds, visitor, true);
@@ -56,7 +59,7 @@ public class DependencyChainWalker {
             Deployment deployment;
             try {
                 deployment = deploymentService.findDeployment(context, id);
-            } catch (PermissionDeniedException | ResourceNotFoundException e) {
+            } catch (PermissionDeniedException | ResourceNotFoundException | IllegalArgumentException e) {
                 if (skipUnseen) {
                     continue;
                 }

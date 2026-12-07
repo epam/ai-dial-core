@@ -22804,6 +22804,7 @@ components:
       type: object
       properties:
         accepted:
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"
