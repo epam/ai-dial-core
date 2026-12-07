@@ -207,6 +207,22 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRuleLeftInsideUnitBindsNoOne() {
+        assign("public/Acme/Risk", "viewer", "ed");
+        String answer = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"gpt-3-turbo\","
+                + "\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"hi\"}}]}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request ->
+                    TestWebServer.createResponse(200, answer, "Content-Type", "application/json"));
+
+            // a rule left inside a unit, as a failed removal leaves it, binds no one there
+            dial.getProxy().getRuleService().storeRules("public/Acme/Risk/", rolesRule("nobody"));
+            Response everyUnit = chatWithAttachment("files/public/");
+            assertEquals(200, everyUnit.status(), everyUnit.body());
+        }
+    }
+
+    @Test
     void testApplicationsKeepTheirPlatformFields() {
         assertEquals(200, send(HttpMethod.PUT, "/v1/applications/public/Acme/app", null, """
                 {"endpoint": "http://example.com/v1/completions", "display_name": "App", "forward_auth_token": true}
@@ -499,12 +515,7 @@ public class OrgUnitEditApiTest extends ResourceBaseTest {
     }
 
     private Response chatWithAttachment(String url) {
-        String body = new JsonObject().put("messages", new JsonArray().add(new JsonObject()
-                .put("role", "user").put("content", "hi")
-                .put("custom_content", new JsonObject().put("attachments", new JsonArray()
-                        .add(new JsonObject().put("type", "text/plain").put("url", url)))))).encode();
-        return send(HttpMethod.POST, "/openai/deployments/gpt-3-turbo/chat/completions", null, body,
-                "authorization", EDITOR, "content-type", "application/json");
+        return chatWithAttachment(url, EDITOR);
     }
 
     private List<String> names(String folderUrl, String caller) {
