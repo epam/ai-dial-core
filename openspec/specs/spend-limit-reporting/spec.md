@@ -129,7 +129,7 @@ For a Responses request to a deployment that Core serves through a translator, w
 - **THEN** Core answers the `usage_limit_reached` 429 without calling the translator
 
 ### Requirement: Budgets decide the caps in enforce mode
-When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. A JWT caller of anything else SHALL get no caps. API key callers and other modes keep the role limit.
+When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /anthropic/v1/messages`, `POST /openai/v1/responses` and `POST /openai/responses`, and for a JWT caller of `GET /anthropic/api/oauth/usage`, Core SHALL take the spend caps from the caller's budget in the effective cost object and SHALL NOT read or enforce the role cost limit. An API key gets them from its bound budget. A caller of anything else SHALL get no caps. Other modes keep the role limit.
 
 #### Scenario: Project budget reported on Messages
 - **WHEN** a caller whose token carries project `projA` has one budget in `projA` with a day amount of $10 and $8.20
@@ -151,7 +151,13 @@ When `spendingLimits.mode` is `enforce`, for a JWT caller of a model on `POST /a
 - **THEN** the usage endpoint returns one `monthly` row with `percent` 40
 
 #### Scenario: API key caller
-- **WHEN** an API key at 82% of its role day cost limit sends a Responses request that the upstream answers 200
+- **WHEN** an API key at 10% of its role day cost limit, whose bound budget is at 82% of its day amount, sends a
+  Responses request that the upstream answers 200
+- **THEN** the answer carries `x-codex-primary-used-percent: 82`
+
+#### Scenario: API key caller in shadow
+- **WHEN** `spendingLimits.mode` is `shadow` and an API key at 82% of its role day cost limit sends a Responses
+  request that the upstream answers 200
 - **THEN** the answer carries `x-codex-primary-used-percent: 82`
 
 #### Scenario: Call to an application
@@ -558,3 +564,22 @@ On `POST /anthropic/v1/messages`, the refusal of "No budget for the model" SHALL
   `{"candidates": ["alias-m1"]}`
 - **THEN** in each call, once `r1` has been asked three times, Core answers the 402 with the message for `m1`, and the
   upstream of `m1` is not called
+
+### Requirement: Cap refusal in the client's format
+On the Messages and Responses routes, in `enforce` mode, a call refused for a used-up standalone cap, or whose payer is
+used up by an attached cap, SHALL be answered with the route's spend-cap 429 as an exhausted budget is: `billing_error`
+on Messages, `usage_limit_reached` on Responses. It SHALL name the window and reset of the cap that is used up, and win
+over a token or request limit. A cap SHALL NOT be reported in a successful answer's headers.
+
+#### Scenario: Standalone cap on Messages
+- **WHEN** a used-up standalone day cap applies to a caller who sends a Messages request
+- **THEN** Core answers `429` without calling the upstream, with `error.type` `billing_error`,
+  `anthropic-ratelimit-unified-overage-period: daily` and a `retry-after` that counts down to the day reset
+
+#### Scenario: Attached cap on Responses
+- **WHEN** a caller's only budget is used up by an attached month cap and the caller sends a Responses request
+- **THEN** Core answers `429` with `error.type` `usage_limit_reached` and `error.limit_window_minutes` `43200`
+
+#### Scenario: Cap with room
+- **WHEN** a standalone cap has room and the budget is at 82% of its day amount
+- **THEN** the headers of a successful answer report the budget only

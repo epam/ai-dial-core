@@ -226,6 +226,45 @@ public class FileConfigStoreTest {
         assertEquals("hi", config.getPlugins().get("p1").getSettings().path("greeting").asText());
     }
 
+    @Test
+    public void testLoad_FileKeyWithIdLoads(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"proxyKey1": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"},
+                          "proxyKey2": {"project": "EDU", "role": "basic"}}}
+                """);
+
+        Config config = new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()).get();
+
+        assertEquals("keys/platform/imf-app", config.getKeys().get("proxyKey1").getId());
+        assertNull(config.getKeys().get("proxyKey2").getId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"imf-app", "keys/platform/a/b", "keys/public/imf-app", "keys/platform/a%20b"})
+    public void testLoad_MalformedKeyIdRejected(String id, @TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"proxyKey1": {"id": "%s", "project": "IMF", "role": "basic"}}}
+                """.formatted(id));
+
+        Exception error = assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
+        assertTrue(rootMessage(error).contains(id), rootMessage(error));
+    }
+
+    @Test
+    public void testLoad_TwoFileKeysWithOneIdRejected(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"k1": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"},
+                          "k2": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"}}}
+                """);
+
+        Exception error = assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
+        assertTrue(rootMessage(error).contains("keys/platform/imf-app"), rootMessage(error));
+        assertTrue(!rootMessage(error).contains("k1") && !rootMessage(error).contains("k2"), "the secret must not be named");
+    }
+
     private static JsonObject fileSettings(Path file) {
         return new JsonObject().put("files", new JsonArray().add(file.toString())).put("reload", 1000);
     }

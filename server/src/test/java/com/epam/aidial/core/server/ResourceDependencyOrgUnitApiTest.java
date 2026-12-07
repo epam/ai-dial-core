@@ -10,13 +10,14 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A dependency on a public folder that spans org units resolves only for an initiator who reads every unit under it, as a
- * folder attachment does: the grant covers everything under the folder.
+ * A dependency on a public folder that spans org units resolves only with the rights the initiator's roles give in every
+ * unit under it, as the grant covers everything under the folder; an admin's rights add read.
  */
 public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
@@ -25,8 +26,7 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
     @Override
     protected JsonObject additionalSettingsOverrides() {
-        return new JsonObject().put("orgUnits", new JsonObject().put("enabled", true))
-                .put("applications", new JsonObject().put("allowUserAuthoredDependencies", true));
+        return new JsonObject().put("orgUnits", new JsonObject().put("enabled", true));
     }
 
     @BeforeEach
@@ -66,6 +66,120 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         // with read in every unit the folder resolves
         assign("public/Acme/Risk", "viewer", "ed");
         assertOnly("event=resource_dependency_grant", captureAuditEvents(APP, () -> readThroughTheApp("authorization", "azp:ed")));
+    }
+
+    @Test
+    void testAdministratorReadsFolderSpanningUnits() {
+        // admin rights read every unit the folder spans, with no role in any of them
+        assertEquals(200, readThroughTheApp("authorization", "admin"));
+    }
+
+    @Test
+    void testUnitEditorReachesUnitFolder() {
+        String app = putApprovedApp("unit-write-app", "files/public/Acme/", "write", false);
+        assign("public/Acme/Risk", "editor", "ed");
+        // admin at Acme approves publications there with the user's own token; the key still may not
+        assign("public/Acme", "admin", "ed");
+        String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
+        String source = "files/" + adminBucket + "/p.txt";
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/" + source, null, "p", "authorization", "admin").status());
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"name": "p", "targetFolder": "public/Acme/", "resources": [{"action": "ADD", "sourceUrl": "%s", "targetUrl": "files/public/Acme/p.txt"}]}
+                """.formatted(source), "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        String publication = new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode();
+
+        AtomicReference<Integer> approval = new AtomicReference<>();
+        int upload = throughTheApp(app, "authorization", "azp:ed", key -> {
+            approval.set(send(HttpMethod.POST, "/v1/ops/publication/approve", null, publication, "api-key", key).status());
+            return upload(HttpMethod.PUT, "/v1/files/public/Acme/b.txt", null, "b", "api-key", key).status();
+        });
+
+        assertEquals(200, upload, "the editor's write in the unit reaches the app's key through the entry");
+        assertEquals(403, approval.get(), "the entry never lets the key approve");
+        assertEquals(200, send(HttpMethod.POST, "/v1/ops/publication/approve", null, publication, "authorization", "azp:ed").status(),
+                "the user's own token approves");
+    }
+
+    @Test
+    void testChainedHopWritesThroughTheInitiatorsUnitRole() {
+        // at a chained hop the reach still counts the initiator's unit writes, which the calling key never has
+        String app = putApprovedApp("unit-hop-write-app", "files/public/Acme/", "write", false);
+        assign("public/Acme/Risk", "editor", "ed");
+        ApiKeyData orchestratorKey = new ApiKeyData();
+        orchestratorKey.setExtractedClaims(createWorkloadClaims("ed"));
+        orchestratorKey.setSourceDeployment("testapp");
+        orchestratorKey.setTraceId("trace-id");
+        orchestratorKey.setExecutionPath(List.of("orchestrator"));
+        apiKeyStore.assignPerRequestApiKey(orchestratorKey);
+
+        int upload = throughTheApp(app, "api-key", orchestratorKey.getPerRequestKey(),
+                key -> upload(HttpMethod.PUT, "/v1/files/public/Acme/b.txt", null, "b", "api-key", key).status());
+
+        assertEquals(200, upload);
+    }
+
+    @Test
+    void testWriteOnFolderSpanningUnitTheUserOnlyReads() {
+        // a write grant on public/Acme/ would reach Acme/Risk, where the editor of Acme only reads
+        String app = putApprovedApp("unit-span-write-app", "files/public/Acme/", "write", true);
+        assign("public/Acme/Risk", "viewer", "ed");
+
+        Response completion = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "azp:ed", "Content-Type", "application/json");
+
+        assertEquals(403, completion.status(), completion.body());
+    }
+
+    @Test
+    void testUnitApproverReadsReviewCopyThroughAnEntry() {
+        String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
+        String source = "files/" + adminBucket + "/review.txt";
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/" + source, null, "r", "authorization", "admin").status());
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"name": "r", "targetFolder": "public/Acme/", "resources": [{"action": "ADD", "sourceUrl": "%s", "targetUrl": "files/public/Acme/review.txt"}]}
+                """.formatted(source), "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        String reviewUrl = new JsonObject(created.body()).getJsonArray("resources").getJsonObject(0).getString("reviewUrl");
+        String app = putApprovedApp("review-copy-app", reviewUrl.substring(0, reviewUrl.lastIndexOf('/') + 1), "read", true);
+        assign("public/Acme", "admin", "rv");
+
+        int read = throughTheApp(app, "authorization", "azp:rv", key -> send(HttpMethod.GET, "/v1/" + reviewUrl, null, null, "api-key", key).status());
+        Response outsider = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "azp:nobody", "Content-Type", "application/json");
+
+        assertEquals(200, read, "the approver's review copy reaches the app's key through the entry");
+        assertEquals(403, outsider.status(), "a user who reviews nothing gets no entry: " + outsider.body());
+    }
+
+    @Test
+    void testUnitEditorWritesInsideProjectThroughAnEntry() {
+        // a grant on a path inside a project holds for the key, and the editor's unit write reaches it through the entry
+        String project = "projects/public/Acme/dep-project";
+        assertEquals(200, upload(HttpMethod.PUT, "/v2/" + project, null, "seed", "authorization", "admin").status());
+        String app = putApprovedApp("unit-project-app", project + "/files/refs/", "write", false);
+
+        AtomicReference<Integer> outside = new AtomicReference<>();
+        int inside = throughTheApp(app, "authorization", "azp:ed", key -> {
+            outside.set(upload(HttpMethod.PUT, "/v1/" + project + "/files/docs/b.txt", null, "b", "api-key", key).status());
+            return upload(HttpMethod.PUT, "/v1/" + project + "/files/refs/a.txt", null, "a", "api-key", key).status();
+        });
+
+        assertEquals(200, inside, "the key writes under the entry's folder in the project");
+        assertEquals(403, outside.get(), "and nowhere else in it");
+    }
+
+    @Test
+    void testUnitViewerReadsUnitFolder() {
+        // the key reads the unit through the user's roles anyway; a required entry shows whether the entry itself is granted
+        String app = putApprovedApp("unit-read-app", "files/public/Acme/", "read", true);
+        assign("public/Acme", "viewer", "vi");
+        assign("public/Acme/Risk", "viewer", "vi");
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
+
+        int read = throughTheApp(app, "authorization", "azp:vi", key -> send(HttpMethod.GET, "/v1/files/public/Acme/a.txt", null, null, "api-key", key).status());
+
+        assertEquals(200, read, "the required entry is granted, so the call goes on and the key reads the unit");
     }
 
     @Test
@@ -360,26 +474,67 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         assertConsented(app, true);
     }
 
+    @Test
+    void testUnitEditorChangingTheListDropsApproval() {
+        String app = "applications/public/Acme/relisted-app";
+        String body = """
+                {
+                  "endpoint": "http://localhost:4850/chat/completions",
+                  "display_name": "Relisted App",
+                  "resource_dependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "%s"}, "access": ["read"]}
+                  ]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted("files/public/"), "authorization", "admin", "If-None-Match", "*"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted("prompts/public/"), "authorization", "azp:ed"), 200);
+
+        assertConsented(app, false);
+    }
+
     private void assertConsented(String app, boolean consented) {
         Response status = send(HttpMethod.GET, "/v1/admin-consent/" + app, null, "", "authorization", "admin");
         verify(status, 200);
         assertEquals(consented, new JsonObject(status.body()).getBoolean("consented"), () -> "Body: " + status.body());
     }
 
-    /** Calls the app; returns what its upstream got reading the unit file with the key it received. */
-    private Integer readThroughTheApp(String header, String credential) {
-        AtomicReference<Integer> unitFile = new AtomicReference<>();
+    /** Creates the application {@code applications/public/<name>} declaring one entry, approved by an admin. */
+    private String putApprovedApp(String name, String target, String access, boolean required) {
+        String app = "applications/public/" + name;
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, """
+                {
+                  "endpoint": "http://localhost:4850/chat/completions",
+                  "display_name": "%s",
+                  "resource_dependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "%s"}, "access": ["%s"], "required": %s}
+                  ]
+                }
+                """.formatted(name, target, access, required), "authorization", "admin", "If-None-Match", "*"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+        return app;
+    }
+
+    /** Calls the app with {@code header}; returns what its upstream got doing {@code withKey} with the key it received. */
+    private int throughTheApp(String app, String header, String credential, ToIntFunction<String> withKey) {
+        AtomicReference<Integer> status = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(4850)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
-                unitFile.set(send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", request.getHeader("Api-Key")).status());
+                status.set(withKey.applyAsInt(request.getHeader("Api-Key")));
                 return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
                         "Content-Type", "application/json");
             });
-            Response completion = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(APP), null,
+            Response completion = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
                     "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", header, credential, "Content-Type", "application/json");
             assertEquals(200, completion.status(), completion.body());
         }
-        return unitFile.get();
+        return status.get();
+    }
+
+    /** Calls the app; returns what its upstream got reading the unit file with the key it received. */
+    private Integer readThroughTheApp(String header, String credential) {
+        return throughTheApp(APP, header, credential, key -> send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", key).status());
     }
 
     private static void assertOnly(String event, List<String> events) {
@@ -392,69 +547,5 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
                 "{\"roleName\": \"%s\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"%s\"]}}"
                         .formatted(roleName, azp), "authorization", "admin");
         assertEquals(200, response.status(), response.body());
-    }
-
-    /** allowUserAuthoredDependencies is off: a unit editor may not introduce or change the list, but may omit it. */
-    public static class FlagOff extends ResourceBaseTest {
-
-        private static final String APP = "applications/public/Acme/flag-off-app";
-        private static final String DECLARING_BODY = """
-                {
-                  "endpoint": "http://localhost:4850/chat/completions",
-                  "display_name": "Flag Off App",
-                  "resource_dependencies": [
-                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/public/"}, "access": ["read"]}
-                  ]
-                }
-                """;
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject()
-                    .put("orgUnits", new JsonObject().put("enabled", true))
-                    .put("applications", new JsonObject().put("allowUserAuthoredDependencies", false));
-        }
-
-        @BeforeEach
-        void setup() {
-            Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
-                    {"targetFolder": "public/Acme/", "resources": [], "rules": [{"source": "title", "function": "EQUAL", "targets": ["Manager"]}]}
-                    """, "authorization", "admin");
-            assertEquals(200, created.status(), created.body());
-            assertEquals(200, send(HttpMethod.POST, "/v1/ops/publication/approve", null,
-                    new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode(), "authorization", "admin").status());
-            assertEquals(200, send(HttpMethod.POST, "/v1/org-units/public", null, "{\"name\": \"Acme\"}", "authorization", "admin").status());
-            Response assignment = send(HttpMethod.POST, "/v1/org-units/public/Acme/role-assignments", null,
-                    "{\"roleName\": \"editor\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"ed\"]}}",
-                    "authorization", "admin");
-            assertEquals(200, assignment.status(), assignment.body());
-
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, DECLARING_BODY, "authorization", "admin", "If-None-Match", "*"), 200);
-            String reviewed = "{\"resources\": [{\"url\": \"files/public/\", \"access\": [\"READ\"]}]}";
-            verify(send(HttpMethod.POST, "/v1/admin-consent/" + APP, null, reviewed, "authorization", "admin"), 200);
-        }
-
-        @Test
-        void testEditorWithDifferentListIsRejected() {
-            String differentList = DECLARING_BODY.replace("files/public/", "prompts/public/");
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, differentList, "authorization", "azp:ed"), 403);
-        }
-
-        @Test
-        void testEditorCreatingAppWithEmptyListIsAccepted() {
-            verify(send(HttpMethod.PUT, "/v1/applications/public/Acme/empty-list-app", null, """
-                    {"endpoint": "http://localhost:4850/chat/completions", "display_name": "Empty", "resource_dependencies": []}
-                    """, "authorization", "azp:ed", "If-None-Match", "*"), 200);
-        }
-
-        @Test
-        void testEditorOmittingTheListInheritsItAndKeepsApproval() {
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, """
-                    {"endpoint": "http://localhost:4850/chat/completions", "display_name": "Flag Off App"}
-                    """, "authorization", "azp:ed"), 200);
-            Response status = send(HttpMethod.GET, "/v1/admin-consent/" + APP, null, "", "authorization", "admin");
-            verify(status, 200);
-            assertEquals(true, new JsonObject(status.body()).getBoolean("consented"), status.body());
-        }
     }
 }

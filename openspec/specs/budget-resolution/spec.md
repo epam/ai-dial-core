@@ -203,9 +203,142 @@ against the config current at each call, so a budget withdrawn after the root re
 - **THEN** Core answers `app`'s second call with 403 and `error.code` `no_budget`
 
 ### Requirement: API key callers ignore the budget headers
-Core SHALL ignore `X-DIAL-BUDGET` and `X-DIAL-COST-OBJECT` on a call authenticated with an API key, whatever their
-value.
+Core SHALL ignore `X-DIAL-BUDGET` and `X-DIAL-COST-OBJECT` on a call authenticated with an unbound API key, whatever
+their value, and `X-DIAL-COST-OBJECT` on a call of a bound one.
 
 #### Scenario: Malformed header from an API key
-- **WHEN** an API key calls `m` with `X-DIAL-BUDGET: x`
+- **WHEN** an unbound API key calls `m` with `X-DIAL-BUDGET: x`
 - **THEN** Core does not answer 400 for the header
+
+#### Scenario: Cost object header from a bound key
+- **WHEN** a key bound in `IMF` calls `m` with `X-DIAL-COST-OBJECT: EDU`
+- **THEN** the call is charged to `IMF`
+
+### Requirement: Bound budget pays a key's calls
+In `shadow` and `enforce`, a bound key's calls to a model, and the calls its chain makes with per-request keys,
+SHALL be paid only by its bound budget, resolved against the config current at each call. The effective cost object
+SHALL be the binding's, with source `key`. Core SHALL refuse with 403 `budget_not_applicable` when the budget does
+not cover the call, and 429 `budget_exhausted` when it is used up.
+
+#### Scenario: Project API package without a header
+- **WHEN** `spendingLimits.mode` is `enforce` and key `keys/platform/imf-app` of project `platform-team` is bound to
+  `{"policy": "IMF/apps", "costObject": "IMF"}`, whose policy has `object` `"*"` and `per` `[]`
+- **THEN** the key's chat completion to `m` is paid by `IMF/key:imf-app`, and the row has `cost_object` `IMF` with
+  `source` `key`
+
+#### Scenario: Not covered, another budget would
+- **WHEN** the bound policy has `object` `["m2"]`, a budget of `IMF` with a `roles` subject matching the key covers
+  `m`, and the key calls `m`
+- **THEN** Core answers 403 with `error.code` `budget_not_applicable` and `error.message`
+  `Budget IMF/key:imf-app does not cover m`
+
+#### Scenario: Used up
+- **WHEN** `IMF/key:imf-app` has spent its day amount
+- **THEN** the key's call to `m` is answered 429 with `error.code` `budget_exhausted` and a `retry-after`
+
+#### Scenario: Rebound mid-session
+- **WHEN** the key calls application `app`, `app`'s first call to `m` is paid, the admin rebinds the key to a policy
+  that does not cover `m`, and `app` calls `m` again
+- **THEN** Core answers `app`'s second call with 403 and `error.code` `budget_not_applicable`
+
+#### Scenario: Mode off
+- **WHEN** `spendingLimits.mode` is `off` and the key is bound
+- **THEN** no budget counter is read or charged for the key's calls
+
+### Requirement: Unbound key walked in shadow
+In `shadow`, the calls of a key with an id and no `budget` SHALL be checked against the budgets of the key's `project`
+whose subject reaches the key, with the priority walk, and logged and metered like a JWT caller's. A key without an id
+and, in `off`, every key SHALL NOT be checked.
+
+#### Scenario: Unbound key with a role budget
+- **WHEN** `spendingLimits.mode` is `shadow`, key `keys/platform/edu-app` of project `EDU` has no `budget` and holds
+  role `edu-apps`, and a budget of `EDU` with the subject `roles` `CONTAIN` `edu-apps` covers `m`
+- **THEN** the key's call to `m` succeeds and is charged to that budget
+
+#### Scenario: Unbound key without a budget
+- **WHEN** `spendingLimits.mode` is `shadow` and no budget of `EDU` reaches the unbound key
+- **THEN** the call succeeds, and `dial_budget_rejections_total` with `reason` `no_budget` and `mode` `shadow` grows
+  by one
+
+### Requirement: Budget header on a key's call
+On a bound key's call that is not made with a per-request key, in every `spendingLimits.mode`, an `X-DIAL-BUDGET`
+other than the key's own instance id SHALL be refused with 400 `budget_mismatch` before calling the deployment.
+The key's own id SHALL be accepted. `X-DIAL-COST-OBJECT` SHALL be ignored.
+
+#### Scenario: Header naming another budget
+- **WHEN** key `keys/platform/imf-app`, bound in `IMF`, sends `X-DIAL-BUDGET: IMF/TKT-1` with a call to `m`
+- **THEN** Core answers 400 with `error.code` `budget_mismatch` and does not call the upstream
+
+#### Scenario: Header naming the bound budget
+- **WHEN** the same key sends `X-DIAL-BUDGET: IMF/key:imf-app`
+- **THEN** the call is paid by `IMF/key:imf-app`
+
+#### Scenario: Malformed header
+- **WHEN** `spendingLimits.mode` is `off` and the same key sends `X-DIAL-BUDGET: x`
+- **THEN** Core answers 400 with `error.code` `budget_mismatch`
+
+### Requirement: Standalone caps are checked before the payer
+On a JWT caller's call to a model, Core SHALL check every effective standalone cap before it resolves the payer, whether
+the payer is indicated, the user's default or found by the walk. When any effective standalone cap has no room in a
+window, Core SHALL refuse the call, as the refusal of the spending-refusals capability says, and SHALL NOT read or
+charge any budget. A call that no budget can pay, such as a `no_budget` refusal, SHALL still be refused first when a
+cap has no room.
+
+#### Scenario: Ceiling refuses an indicated call
+- **WHEN** a standalone cap of the cost object `IMF` with `per` `[]` has spent its day amount, and a caller indicates
+  `IMF/TKT-1`, which has room
+- **THEN** Core answers `429` with `error.code` `cap_exhausted`, and `IMF/TKT-1` is not charged
+
+#### Scenario: Ceiling refuses a default and a walked call
+- **WHEN** the same cap is used up and a caller with a default budget, and another without, each send a chat
+  completion to a model `IMF` covers
+- **THEN** both are refused with `cap_exhausted`
+
+#### Scenario: Cap before no budget
+- **WHEN** the company-wide cap is used up and a caller with no budget sends a chat completion
+- **THEN** Core answers `429` `cap_exhausted`, not `403` `no_budget`
+
+#### Scenario: Cost-object-free cap counts every cost object
+- **WHEN** a company-wide daily cap of $1 has been charged $0.60 through `IMF` and $0.40 through `EDU`
+- **THEN** a call through either cost object is refused as `cap_exhausted`
+
+#### Scenario: Room in every cap
+- **WHEN** every effective standalone cap has room
+- **THEN** the call goes on to the payer ladder as before
+
+### Requirement: Attached caps are checked inside the payer step
+Core SHALL treat a budget as used up when any effective attached cap has no room in a window, as when the budget
+has none. The walk SHALL then go on to the next candidate; an indicated or default payer SHALL be refused with `429`
+`budget_exhausted`, whose `retry-after` SHALL count down to the reset of every used-up window of the host and its caps.
+A call the cap does not cover SHALL be paid by the host as before.
+
+#### Scenario: Pool with a cap falls through
+- **WHEN** a caller holds a pool budget `IMF/pool` (priority 10) with an attached cap on `strong` that is used up, and
+  `IMF/personal` (priority 20) with room, and calls `strong`
+- **THEN** the call is paid by `IMF/personal`, and the cap and the pool are not charged
+
+#### Scenario: Indicated host with a used-up cap
+- **WHEN** the caller indicates `IMF/pool`
+- **THEN** Core answers `429` with `error.code` `budget_exhausted` and a `retry-after`, and no other budget pays
+
+#### Scenario: Call the cap does not cover
+- **WHEN** the cap covers `strong` only and the caller calls `medium`
+- **THEN** the call is paid by `IMF/pool`
+
+#### Scenario: Cap on one routing-target alias
+- **WHEN** a project cap on the alias `claude-opus-vertex` is used up, a caller calls `strong`, which reaches that alias,
+  and another call goes to model `m` directly
+- **THEN** the first call is refused for the host, and the second is paid by it
+
+#### Scenario: Retry-After covers cap and host
+- **WHEN** the host's month window and an attached cap's day window are both used up
+- **THEN** the `retry-after` counts down to the later of the two resets
+
+### Requirement: Order of the checks
+Core SHALL evaluate the checks of a call in this order: the effective standalone caps, then the payer ladder, with the
+attached caps of each payer evaluated while that payer is. The 400 refusals of the ladder SHALL still be answered before
+any of them.
+
+#### Scenario: Malformed indication with a used-up cap
+- **WHEN** a standalone cap is used up and a caller sends `X-DIAL-BUDGET: x`
+- **THEN** Core answers `400` `invalid_budget_indication`

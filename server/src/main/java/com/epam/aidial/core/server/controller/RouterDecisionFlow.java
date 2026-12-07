@@ -16,6 +16,7 @@ import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.RouterDecisionClient;
@@ -219,7 +220,18 @@ public class RouterDecisionFlow {
     @Nullable
     private String aliasCalled(Router router) {
         String aliasName = context.getApiKeyData().getAliasName();
-        return aliasName != null && DeploymentService.isGranted(context, router) ? aliasName : null;
+        // the key's entry alone: a router a holder reaches through its link has no alias in front of it
+        return aliasName != null && DeploymentService.isGrantedByKey(context, router) ? aliasName : null;
+    }
+
+    /**
+     * Grants the pass the decision's current candidate when the router has a delegated link to it, and nothing
+     * otherwise: the grant moves with the candidate walk. Run before each candidate is resolved.
+     */
+    public void grantCurrentCandidate() {
+        RouterDecision decision = context.getDecision();
+        context.setLinkGrant(DeploymentGrants.linkGrant(context.getConfig(), decision.getRouter().getResourceDependencies(),
+                decision.current()));
     }
 
     /**
@@ -307,7 +319,7 @@ public class RouterDecisionFlow {
      * candidate is called from another pass, which this one cannot fall back from.
      */
     @SneakyThrows
-    void handOffToInterceptors(RequestObject request, String candidate) {
+    public void handOffToInterceptors(RequestObject request, String candidate) {
         RouterDecision decision = context.getDecision();
         decision.setResolving(false);
         decision.close();
@@ -475,6 +487,7 @@ public class RouterDecisionFlow {
                     return TokenStatsTracker.UsageStats.EMPTY;
                 })
                 .map(usage -> {
+                    context.addSecuredBelow(usage.securedBelow());
                     AnalyticsLogContext serving = AnalyticsLogContext.from(context, null);
                     proxy.getLogStore().save(AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), decision.getHop(), usage));
                     return null;

@@ -15,6 +15,8 @@ import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.CostObjectIndex;
+import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsService;
@@ -85,6 +87,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
 
@@ -102,6 +105,7 @@ import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_
 public class ConfigResourceController implements Controller {
 
     private static final String SETTINGS_SINGLETON_NAME = "global";
+    private static final String COPY_COUNTERS_PARAM = "copyCounters";
     private static final String ALLOW_HEADER = "GET, PUT, DELETE";
 
     private final ProxyContext context;
@@ -1233,7 +1237,7 @@ public class ConfigResourceController implements Controller {
                             @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
                     },
                     responses = {
-                            @ApiResponse(code = 200, description = "Success: presentAs, target, userRoles, defaultHeaders and the display fields, "
+                            @ApiResponse(code = 200, description = "Success: presentAs, target, userRoles, defaultHeaders, analyticsSecured and the display fields, "
                                     + "with status valid, or the stored body with status invalid and validationWarnings when calls ignore it",
                                     body = @ApiSchema(allOf = {Alias.class, EntityMetadata.class}),
                                     headers = {
@@ -1264,8 +1268,8 @@ public class ConfigResourceController implements Controller {
                                     headers = {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved alias", required = true)
                                     }),
-                            @ApiResponse(code = 400, description = "Invalid body, a field other than presentAs, target, userRoles, defaultHeaders "
-                                    + "and the display fields, non-empty defaultHeaders on an alias of type toolset, a body name other than the "
+                            @ApiResponse(code = 400, description = "Invalid body, a field other than presentAs, target, userRoles, defaultHeaders, "
+                                    + "analyticsSecured and the display fields, non-empty defaultHeaders on an alias of type toolset, a body name other than the "
                                     + "path name, an invalid name or one the url encoding changes, or a target that does not fit presentAs"),
                             @ApiResponse(code = 403),
                             @ApiResponse(code = 404),
@@ -1689,6 +1693,7 @@ public class ConfigResourceController implements Controller {
         body.set("retriableErrorCodes", ProxyUtil.MAPPER.valueToTree(config.getRetriableErrorCodes()));
         body.set("rateLimitSchedule", ProxyUtil.MAPPER.valueToTree(config.getRateLimitSchedule()));
         body.set("spendingLimits", ProxyUtil.MAPPER.valueToTree(config.getSpendingLimits()));
+        body.set("analytics", ProxyUtil.MAPPER.valueToTree(config.getAnalytics()));
         body.put("name", SETTINGS_SINGLETON_NAME);
         body.put("status", "valid");
         context.respond(HttpStatus.OK, body);
@@ -1725,6 +1730,10 @@ public class ConfigResourceController implements Controller {
                 // layer doesn't re-validate against a stale snapshot.
                 ResourceItemMetadata existing = resourceService.getResourceMetadata(descriptor);
                 etag.validate(existing == null ? null : existing.getEtag());
+                String enforceBlocker = mergedConfigStore.findEnforceBlocker(settings);
+                if (enforceBlocker != null) {
+                    throw new HttpException(HttpStatus.CONFLICT, enforceBlocker);
+                }
                 ResourceItemMetadata meta = resourceService.putResource(
                         descriptor, blobBody, EtagHeader.ANY, author, false);
                 mergedConfigStore.applySettingsWrite(settings);
@@ -1787,7 +1796,7 @@ public class ConfigResourceController implements Controller {
             Application application = type == ResourceTypes.APPLICATION
                     ? ConfigEntityCodec.treeToEntity(requestNode, Application.class) : null;
             if (application != null) {
-                ResourceDependencyValidator.validateShape(application);
+                ResourceDependencyValidator.validateShape(application, true);
             }
             return taskExecutor.submit(() -> lockService.underBucketLocks(MergedConfigStore.ADMIN_BUCKET_LOCATIONS, () -> {
                 rejectDuplicateDeploymentId(type, path);
@@ -1802,7 +1811,7 @@ public class ConfigResourceController implements Controller {
                     }
                     case TOOL_SET  -> {
                         ToolSet toolSet = ConfigEntityCodec.treeToEntity(requestNode, ToolSet.class);
-                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true);
+                        toolSetService.putToolSet(descriptor, etag, author, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
                         yield toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
                     }
                     default -> throw new IllegalArgumentException("Unexpected resource type: " + type);
@@ -2110,6 +2119,9 @@ public class ConfigResourceController implements Controller {
                     if (spec.isKey()) {
                         keyEntity = (Key) entity;
                         validateKeyForApiWrite(keyEntity);
+                        rejectForeignKeyId(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        Policy boundPolicy = rejectInvalidBinding(keyEntity, MergedConfigStore.canonicalId(descriptor));
+                        rejectInvalidCounterCopy(boundPolicy);
                         rejectDuplicateKeySecret(keyEntity, oldSecret, requestNode, descriptor);
                     }
                     if (spec.hasEncryptedFields()) {
@@ -2143,8 +2155,11 @@ public class ConfigResourceController implements Controller {
                 String mapKey = putEventMetadata != null
                         ? putEventMetadata.get("$id")
                         : MergedConfigStore.resolveMapKeyFor(descriptor);
-                mergedConfigStore.applyEntityWrite(writeType, mapKey,
+                Config written = mergedConfigStore.applyEntityWrite(writeType, mapKey,
                         entity != null ? entity : requestNode);
+                if (keyEntity != null && isCounterCopyRequested()) {
+                    copyKeyCounters(keyEntity, written);
+                }
                 return meta;
             }));
         }).onSuccess(meta -> context.putHeader(HttpHeaders.ETAG, meta.getEtag())
@@ -2317,6 +2332,67 @@ public class ConfigResourceController implements Controller {
         if (error != null) {
             throw new HttpException(HttpStatus.CONFLICT, error);
         }
+    }
+
+    /**
+     * A body naming another id gets 400; an id a file key declares gets 409. The secret compared with the file key's
+     * is the plaintext one: a create carries it, and an update of an existing blob key never meets a file key holding
+     * its id, since the rebuild gave that id to the blob key.
+     */
+    private void rejectForeignKeyId(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBodyId(canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        Config snapshot = mergedConfigStore.get();
+        error = snapshot == null ? null : KeyValidator.validateIdNotHeldByFileKey(snapshot, canonicalId, keyEntity);
+        if (error != null) {
+            throw new HttpException(HttpStatus.CONFLICT, error);
+        }
+    }
+
+    /**
+     * A malformed binding, or none while spending limits are on, gets 400; one naming a policy that cannot be bound
+     * gets 422.
+     */
+    @Nullable
+    private Policy rejectInvalidBinding(Key keyEntity, String canonicalId) {
+        String error = KeyValidator.validateBudgetShape(keyEntity.getBudget());
+        if (error == null) {
+            error = KeyValidator.validateBudgetRequired(keyEntity, mergedConfigStore.get().getSpendingLimits().getMode());
+        }
+        if (error != null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, error);
+        }
+        return keyEntity.getBudget() == null ? null : new PolicyService(resourceService).checkBinding(canonicalId, keyEntity.getBudget());
+    }
+
+    private boolean isCounterCopyRequested() {
+        return "true".equals(context.getRequest().getParam(COPY_COUNTERS_PARAM));
+    }
+
+    /**
+     * The counter copy needs a binding, and a budget kept per user or as a pool: a role cost record knows the model of
+     * each charge, not the matched object.
+     */
+    private void rejectInvalidCounterCopy(@Nullable Policy boundPolicy) {
+        if (!isCounterCopyRequested()) {
+            return;
+        }
+        if (boundPolicy == null) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget on the key");
+        }
+        if (boundPolicy.getPer() != null && boundPolicy.getPer().contains(PolicyAssignmentValidator.OBJECT_PER)) {
+            throw new HttpException(HttpStatus.BAD_REQUEST, COPY_COUNTERS_PARAM + " needs a budget kept per user or as a pool, not per object");
+        }
+    }
+
+    private void copyKeyCounters(Key keyEntity, Config written) {
+        String instanceId = CostObjectIndex.resolveKeyInstanceId(keyEntity);
+        written.getCostObjectIndex().getInstances(keyEntity.getBudget().getCostObject()).stream()
+                .filter(instance -> instance.id().equals(instanceId))
+                .findFirst()
+                .ifPresent(instance -> context.getProxy().getRateLimiter().copyKeyCostsToBudget(keyEntity, instance, written));
     }
 
     private static ApiKeyData apiKeyData(Key key) {

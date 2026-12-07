@@ -7,6 +7,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -27,8 +29,36 @@ class UsageEvalContextTest {
         UsageEvalContext ctx = UsageEvalContext.build(InterfaceType.ANTHROPIC_MESSAGES, root);
 
         assertEquals(250000, ctx.resolve("promptTokens").orElseThrow().asLong());
-        assertEquals("1h", ctx.resolve("ttl").orElseThrow().asText());
         assertEquals(400, ctx.resolveCounter(StandardField.CACHED_READ_TOKENS).orElseThrow());
+        // ttl belongs to a cache-write bucket, so a context of the whole call has none
+        assertTrue(ctx.resolve("ttl").isEmpty());
+
+        UsageEvalContext fiveMinute = ctx.forBucket(new CacheWriteBucket("5m", 30));
+        assertEquals("5m", fiveMinute.resolve("ttl").orElseThrow().asText());
+        assertEquals(250000, fiveMinute.resolve("promptTokens").orElseThrow().asLong());
+    }
+
+    @Test
+    void cacheWriteBucketsFollowTheActiveInterfaceAndEnvelope() throws JsonProcessingException {
+        List<CacheWriteBucket> expected = List.of(
+                new CacheWriteBucket("1h", 20), new CacheWriteBucket("5m", 30));
+
+        UsageEvalContext passthrough = UsageEvalContext.build(InterfaceType.ANTHROPIC_MESSAGES, tree("""
+                { "usage": { "cache_creation": { "ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 20 } } }
+                """));
+        assertEquals(expected, passthrough.cacheWriteBuckets());
+
+        UsageEvalContext translated = UsageEvalContext.build(InterfaceType.OPENAI_CHAT_COMPLETIONS, tree("""
+                {
+                  "usage": {},
+                  "custom_fields": { "upstream_usage": { "interface": "anthropicMessages", "usage": {
+                    "cache_creation": { "ephemeral_5m_input_tokens": 30, "ephemeral_1h_input_tokens": 20 } } } }
+                }
+                """));
+        assertEquals(expected, translated.cacheWriteBuckets());
+
+        UsageEvalContext openAi = UsageEvalContext.build(InterfaceType.OPENAI_CHAT_COMPLETIONS, tree("{ \"usage\": {} }"));
+        assertTrue(openAi.cacheWriteBuckets().isEmpty());
     }
 
     @Test

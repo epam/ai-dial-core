@@ -87,6 +87,7 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testFixturesLoad() {
+        keyBudget("10");
         assertFixtureAnswers();
     }
 
@@ -143,7 +144,22 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testApiKeyCallerKeepsRoleCaps() {
+    void testApiKeyCallerReportsItsBoundBudget() {
+        roleSpend("Keys/spend/", "1");
+        keyBudget("10");
+        keySpend("gpt-spend", "8.2");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = send(HttpMethod.POST, RESPONSES_PATH, null, responsesBody("gpt-spend"),
+                    "content-type", "application/json", "api-key", "proxyKey1");
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("82", header(response, PRIMARY + "used-percent"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(SHADOW_CONFIG)
+    void testApiKeyCallerKeepsRoleCapsInShadow() {
         roleSpend("Keys/spend/", "8.2");
         try (TestWebServer server = upstreams(null)) {
             Response response = send(HttpMethod.POST, RESPONSES_PATH, null, responsesBody("gpt-spend"),
@@ -208,8 +224,9 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testApiKeyCallerOfApplicationKeepsRoleCostLimit() {
+    void testApiKeyCallerOfApplicationPastRoleCostLimitIsPaidByItsBudget() {
         roleSpend("Keys/spend/", "10");
+        keyBudget("10");
         AtomicInteger appCalls = new AtomicInteger();
         try (TestWebServer server = upstreams(null)) {
             server.map(HttpMethod.POST, APP_CHAIN_PATH, request -> {
@@ -220,8 +237,8 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             Response response = send(HttpMethod.POST, CHAT_PATH, null, APP_CHAIN_BODY,
                     "content-type", "application/json", "api-key", "proxyKey1");
 
-            assertEquals(429, response.status(), response.body());
-            assertEquals(0, appCalls.get());
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, appCalls.get());
         }
     }
 
@@ -1629,6 +1646,24 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
         assertThrows(ExecutionException.class, () -> load.get(10, TimeUnit.SECONDS));
     }
 
+    /**
+     * The global policy {@code proxyKey1} is bound to, in {@code spend}: its binding is withdrawn until this is written.
+     */
+    private void keyBudget(String day) {
+        verify(send(HttpMethod.PUT, POLICIES + "proxy-key-1", null, """
+                { "priority": 10, "kind": "budget", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "day": %s } }
+                """.formatted(day), "authorization", "admin"), 200);
+    }
+
+    @SneakyThrows
+    private void keySpend(String model, String dollars) {
+        Config config = dial.getProxy().getConfigStore().get();
+        new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
+                .charge("spend", instance(config, "spend/key:proxy-key-1"), "key:proxy-key-1", null, model,
+                        new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
+                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
     private void roleSpend(String bucket, String dollars) {
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromEntityPath(ResourceTypes.LIMIT, bucket, bucket, "costs");
         dial.getProxy().getResourceService().computeResource(descriptor, json -> {
@@ -1801,5 +1836,139 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
     @SneakyThrows
     private static JsonNode parse(String body) {
         return ProxyUtil.MAPPER.readTree(body);
+    }
+
+    // --- Caps ----------------------------------------------------------------------------------------------------------
+
+    /**
+     * A cap of the cost object, standalone when {@code hostId} is null, else attached to that budget. Both are pools.
+     */
+    private void putCap(String capId, String hostId, String day, String month) {
+        String costObject = capId.substring(0, capId.indexOf('/'));
+        String name = "cap-" + capId.replace('/', '-');
+        ObjectNode policy = ProxyUtil.MAPPER.createObjectNode();
+        policy.put("kind", "cap");
+        policy.put("quantity", "cost");
+        policy.put("object", "*");
+        policy.putArray("per");
+        ObjectNode cost = policy.putObject("cost");
+        if (day != null) {
+            cost.put("day", new BigDecimal(day));
+        }
+        if (month != null) {
+            cost.put("month", new BigDecimal(month));
+        }
+        if (hostId == null) {
+            policy.put("costObject", costObject);
+            policy.set("subject", parse("[ { \"source\": \"sub\", \"function\": \"TRUE\" } ]"));
+            verify(send(HttpMethod.PUT, POLICIES + costObject + "/" + name, null, policy.toString(), "authorization", "admin"), 200);
+            return;
+        }
+        verify(send(HttpMethod.PUT, POLICIES + name, null, policy.toString(), "authorization", "admin"), 200);
+        ObjectNode assignment = ProxyUtil.MAPPER.createObjectNode();
+        assignment.put("policy", name);
+        assignment.put("costObject", costObject);
+        assignment.put("attachedTo", hostId);
+        assignment.set("subject", parse(MANAGER));
+        verify(send(HttpMethod.PUT, ASSIGNMENTS + capId, null, assignment.toString(), "authorization", "admin"), 200);
+    }
+
+    @SneakyThrows
+    private void capSpend(String capId, String hostId, String dollars) {
+        Config config = dial.getProxy().getConfigStore().get();
+        String costObject = capId.substring(0, capId.indexOf('/'));
+        BudgetInstance cap = (hostId == null
+                ? config.getCostObjectIndex().getStandaloneCaps(costObject)
+                : config.getCostObjectIndex().getAttachedCaps(hostId)).stream()
+                .filter(candidate -> candidate.id().equals(hostId == null ? costObject + "/cap-" + capId.replace('/', '-') : capId))
+                .findFirst().orElseThrow();
+        new BudgetCounterStore(dial.getProxy().getTaskExecutor(), dial.getProxy().getResourceService())
+                .chargeCap(cap, "user", null, new BigDecimal(dollars), System.currentTimeMillis(), config.getRateLimitSchedule())
+                .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testStandaloneCapExhaustedOnMessages() {
+        budget("projA/a1", 10, "10", null);
+        putCap("projA/ceiling", null, "5", null);
+        capSpend("projA/ceiling", null, "5");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = postMessages("claude-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(0, upstreamCalls.get());
+            assertEquals("billing_error", parse(response.body()).get("error").get("type").asText());
+            assertEquals("daily", header(response, OVERAGE + "period"));
+            assertRetryAfterWithin(response, expectedReset(CalendarPeriod.DAY));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testStandaloneCapExhaustedOnResponses() {
+        budget("projA/a1", 10, "10", null);
+        putCap("projA/ceiling", null, "5", null);
+        capSpend("projA/ceiling", null, "5");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(0, upstreamCalls.get());
+            JsonNode error = parse(response.body()).get("error");
+            assertEquals("usage_limit_reached", error.get("type").asText());
+            assertEquals(1440, error.get("limit_window_minutes").asInt());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testAttachedCapMonthExhaustedOnResponses() {
+        budget("projA/a1", 10, "10", null);
+        putCap("projA/a1-cap", "projA/a1", null, "20");
+        capSpend("projA/a1-cap", "projA/a1", "20");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(0, upstreamCalls.get());
+            JsonNode error = parse(response.body()).get("error");
+            assertEquals("usage_limit_reached", error.get("type").asText());
+            assertEquals(43200, error.get("limit_window_minutes").asInt());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testCeilingOverCostObjectRefusesKeyCallToo() {
+        keyBudget("10");
+        putCap("spend/ceiling", null, "5", null);
+        capSpend("spend/ceiling", null, "5");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = send(HttpMethod.POST, RESPONSES_PATH, null, responsesBody("gpt-spend"),
+                    "content-type", "application/json", "api-key", "proxyKey1");
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(0, upstreamCalls.get());
+            assertEquals("usage_limit_reached", parse(response.body()).get("error").get("type").asText());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testCapWithRoomReportsTheBudgetOnly() {
+        budget("projA/a1", 10, "10", null);
+        spend("projA/a1", "gpt-spend", "8.2");
+        putCap("projA/ceiling", null, "100", null);
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("82", header(response, PRIMARY + "used-percent"));
+        }
     }
 }

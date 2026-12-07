@@ -64,6 +64,9 @@ a unit. Content enters a unit by a copy or a publication instead.
 Clients move folders item by item, so this stops a unit's folder from being renamed or moved away from its entry;
 folder moves themselves are refused by the move API as before;
 moves inside one unit work as before. To rename a unit, change its display name with `PATCH`.
+This ownership restriction also applies to the [Universal File API](universal-file-api.md) when moving individual
+files inside skills or projects, including cross-group file moves. A complex file's owning unit is the unit of its
+resource root; copying a file into another unit remains possible with the required source/destination permissions.
 
 A node refuses to start when it cannot read the tree, and a tree that isn't a JSON object of units is never read as
 empty: that would hand every unit's content to the shared space. A `public/` entry in the tree is ignored and dropped
@@ -201,7 +204,8 @@ unit removes its assignments; a unit recorded again in the same place starts wit
 A caller matches a subject when the claim holds one of the targets, ignoring case, read the same way as a read rule
 reads it (`roles` means the caller's DIAL roles). Signed-in people and API keys get everything their roles grant; an API
 key has no other claims, so it matches only `roles` subjects, through its configured roles. An application's
-per-request key matches with its user's claims and only reads through what it matches. A stored subject with any
+per-request key matches with its user's claims and only reads through what it matches; an approved
+[resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key may also write there. A stored subject with any
 other function, a source that isn't a plain claim name or path, `EQUAL` without targets or `TRUE` with them grants
 nothing.
 
@@ -227,7 +231,8 @@ a DIAL admin:
 
 - `forward_auth_token` keeps its stored value on every write through a role; a new one starts without it, and so does a
   copy or a move by anyone but a DIAL admin that starts or ends in the shared space, including one into their own bucket.
-  `app_identity` and `allow_user_external_services` keep theirs, as on any non-admin write.
+  `app_identity`, `allow_user_external_services` and `analytics_secured` keep theirs, as on any non-admin write; a copy
+  or a move to a new resource starts without them.
 - An application's `interceptors` can be kept as they are on a write, even one the config no longer defines, but only a
   DIAL admin adds, removes or reorders them. A copy or a move that replaces an application in the shared space keeps
   its interceptors; one that creates an application brings interceptors only from an application already there.
@@ -240,12 +245,18 @@ a DIAL admin:
   needs `read` on every one of them, and none of them may be a folder.
 - Attaching a whole folder to a request shares everything below it with the application, so it needs read in every
   unit the folder spans: the unit owning it and each unit below it. Attaching `public/Acme/` needs read at Acme and at
-  each of its child units; `public/` itself needs it at every unit.
+  each of its child units; `public/` itself needs it at every unit. Its part under no unit needs the read rules of the
+  folder and of every folder below it; rules inside a unit still count for nothing. A rule counts by its folder path
+  whether or not anything is stored there, so a rule left on an empty folder, or set by a rules-only publication before
+  any content, still keeps the folders above it from being handed on. Passing a folder on with `read`
+  through `per-request-permissions/grant`, and a folder an approved application declares as a resource dependency,
+  need the same.
 - Requesting a publication into a unit needs `read` there on the types it adds; outside every unit the read rules
   decide, as before.
 
 An endpoint or credential change takes effect at once, so callers' keys, and tokens where forwarding is on, go to
-the server the role holder chose. Applications only read through roles; they never write or approve through them.
+the server the role holder chose. Applications only read through roles; they never write or approve through them, though
+an approved [resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key writes what it grants.
 API keys act through their roles as people do.
 
 ## Approvers

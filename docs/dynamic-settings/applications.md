@@ -39,6 +39,7 @@ An object containing parameters for each [application](#applications).
 * `inputAttachmentTypes`: A list of allowed [MIME types](https://developer.mozilla.org/en-US/docs/Web/HTTP/Basics_of_HTTP/MIME_types/Common_types) for the input attachments.
 * `maxInputAttachments`: Maximum number of input attachments. If `inputAttachmentTypes` is not set, this value is zero. Otherwise, if not specified, the default is unlimited.
 * `forwardAuthToken`: A boolean parameter to determine whether the Auth Token should be forwarded from the caller's session to the upstream API call. This enables multi-tenant scenarios or pass-through authentication for downstream services. If this flag is set to `true`, the Http header with authorization token is forwarded to the chat completion endpoint of the application.
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the analytics log rows of the calls to the application, of every call it makes with its per-request key, and of the callers above it in the same trace are written without request and response bodies. On a custom application only a DIAL admin sets it: the config file, an admin apply, or an admin `PUT` to `public`; a user's write keeps the stored value, and a new application, a copy, or a move by anyone but a DIAL admin starts without it. Refer to [Secured deployments](analytics.md#secured-deployments).
 * `userRoles`: A specific `claim` value provided by a specific IDP in JWT or an [API key role](./keys.md). If not defined, the application is available to all users. Refer to [IDP Configuration](https://docs.dialx.ai/tutorials/devops/auth-and-access-control/configure-idps/overview) to view examples.
 * `descriptionKeywords`: A list of keywords describing the application, e.g. `code-gen`, `text2image`.
 * `maxRetryAttempts`: The number of times DIAL Core will [retry](https://docs.dialx.ai/platform/core/load-balancer#fallbacks) a connection in case of upstream errors.
@@ -317,11 +318,18 @@ Services declared in a config file are never registered by DIAL Core: an `OAUTH`
 
 A list of DIAL resources outside the application — files, prompts, conversations, skills, projects, other applications and toolsets, or folders of them — that the application may read or write on behalf of the user who calls it. In API requests and responses the field is named `resource_dependencies`.
 
-An entry is a request, not a grant: it gives the application no access of its own. On every call DIAL Core checks each entry against the calling user's own access — their own bucket, resources shared with them, and public resources they can read (read-only; a public folder that spans organization units only when they can read every one of them) — and against an administrator's approval of the list. An entry passes only when the user holds every right it declares; the entries that pass are added to the [per request API key](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/3.per-request-keys.md) the application receives for that call. An entry the user cannot access, or a list no administrator has approved, adds nothing. When the application calls another application, that application's own `resourceDependencies` are checked for the same user.
+An entry is a request, not a grant: it gives the application no access of its own. On every call DIAL Core checks each entry against what covers it — an administrator's approval of the list, or the calling user's own [consent](#the-users-consent) — and against the calling user's own access:
 
-An administrator approves the list as a whole through the [Admin Consent API](./admin_consent_api.md). The approval covers each entry's `target.url` and `access`, in order: an added, removed or reordered entry, or changed rights, require a new approval. Users may add or change resource dependencies of an application only when the static setting `applications.allowUserAuthoredDependencies` is enabled; with it disabled, a user's write may leave the list out (the stored list is kept) or send it unchanged, and a copy of an application keeps its list. An administrator approves a user's application when it is published, on the publication's review copy; an unpublished application in a user's bucket cannot be approved, even by an administrator who can read it, so its dependencies never resolve. The setting gates writes only: an application saved earlier keeps resolving while its admin consent stands; withdraw the consent to stop it.
+* the user's own bucket, resources shared with them with the share's rights, and public resources the folder rules let them read, a public folder only when the rules of every folder below it let them read too;
+* organization-unit content through their roles in the unit, writes included, and the publication review copies they may read;
+* an administrator's rights as read only, and only when `access.admin.rules` is configured and not empty; global-reader rights do not count;
+* a public folder that spans organization units only with the rights the user's roles give in every unit it spans (an administrator's rights add read), as a grant on the folder reaches them all.
 
-The user consent document of an application that declares resource dependencies (`GET /v1/consent/{id}`) lists its entries in `resources` and is never accepted automatically, also without `features.consentRequired`; a changed list asks the user again. The entries are shown to the user; calls do not check the user consent against them.
+An entry passes only when the user holds every right it declares; the entries that pass are added to the [per request API key](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/3.per-request-keys.md) the application receives for that call. An entry the user cannot access, or one that neither an administrator's approval nor the user's consent covers, adds nothing. When the application calls another application, that application's own `resourceDependencies` are checked for the same user.
+
+An administrator approves the list as a whole through the [Admin Consent API](./admin_consent_api.md). The approval covers each entry's `target.url` and `access`, in order: an added, removed or reordered entry, or changed rights, require a new approval. Users may add or change resource dependencies of their applications, under the same shape rules; a user's write that leaves the list out keeps the stored list, a user's change of the list withdraws its approval, and a copy of an application keeps its list. A user's list grants nothing until an administrator approves it or the calling user consents to it. An administrator approves a user's application when it is published, on the publication's review copy; an unpublished application in a user's bucket cannot be approved, even by an administrator who can read it. The former static setting `applications.allowUserAuthoredDependencies` is ignored, with a warning at startup.
+
+The user consent document of an application (`GET /v1/consent/{id}`) lists its entries in `resources` and carries `resourceConsentStatus`: `adminConsented`, and one entry per declared entry, and for a consented star, with `url`, `access` (declared), `consented` (the caller's) and `covered` (what the application gets). The document is returned also when it is accepted; its acceptance follows `features.consentRequired` alone, and a changed list does not ask the deployment consent again.
 
 Resource dependencies are added on chat completion, completion and embedding calls (`/openai/deployments/<deployment name>/...` and `/openai/v1/chat/completions`), Responses API calls (`/openai/v1/responses`, `/openai/responses`), Anthropic Messages calls (`/anthropic/v1/messages`, including `/anthropic/v1/messages/count_tokens`) and MCP calls (`/v1/deployments/<deployment name>/mcp`, for a JSON request body that is an object); application routes, feature endpoints, `/v1/deployments/<deployment name>/mcp/resources` and toolsets do not receive them, and a `required` entry does not fail them. An MCP application receives them only with `mcp.forwardPerRequestKey` set to `true`; otherwise a `required` entry fails the call.
 
@@ -329,11 +337,12 @@ Each entry is an object with the following fields:
 
 * `kind`: Always `dial.resourceLink`.
 * `link_id`: The entry identifier, unique within the application.
-* `target.url`: The resource or folder: `<type>/{current-user}/<path>` for one in the bucket of whoever calls the application, or `<type>/<bucket>/<path>` for a fixed location. `<type>` is one of `applications`, `conversations`, `files`, `projects`, `prompts`, `skills`, `toolsets`. A URL ending with `/` is a folder and covers everything inside it. A URL with leading or trailing whitespace is rejected.
+* `target.url`: The resource or folder: `<type>/{current-user}/<path>` for one in the bucket of whoever calls the application, `<type>/<bucket>/<path>` for a fixed location, or `*`, [the star](#the-star). `<type>` is one of `applications`, `conversations`, `files`, `projects`, `prompts`, `skills`, `toolsets`. A URL ending with `/` is a folder and covers everything inside it. A URL with leading or trailing whitespace is rejected.
 * `access`: A non-empty list of `read` and `write`. `write` is not allowed on `applications` and `toolsets`: with it the application could change where the user's applications and toolsets send later calls and stored credentials.
 * `required`: If `true`, a call fails with `403` when the entry cannot be granted. Default is `false`: the call goes on without the entry.
+* `delegate`: If `true`, the entry is a [delegated link](#delegated-links), not a request. Default is `false`.
 
-An application may declare up to 100 entries. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
+An application may declare up to 100 entries, delegated links included. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
 
 **Example**
 
@@ -353,6 +362,53 @@ An application may declare up to 100 entries. A list that breaks these rules is 
     }
 }
 ```
+
+##### The star
+
+An entry whose `target.url` is `*` stands for everything the calling user can reach, with the user's rights at the moment of each access, limited to the entry's `access`:
+
+```json
+{"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}
+```
+
+* The user's reach is the one listed above: their own bucket, shares with the share's rights, public resources under the folder rules, organization-unit content through their roles, the review copies they may read, and an administrator's rights as read only. Global-reader rights do not count.
+* On `applications` and `toolsets` the star gives no more than read, so an application cannot change where other users' applications and toolsets send their calls. It never gives the right to share.
+* A list holds at most one star, and the star is never a delegated link.
+* The star is carried in the per request API key as `initiatorAccess` and decided on every request made with the key: a revocation, a narrowed consent and a withdrawn approval reach the next request, also in a running call. Administrative actions stay with the user's own token: a per request API key never approves, publishes or manages anything, whatever its star.
+* A user may consent to the star of any application, whether or not its list declares it, so existing applications reach the user's projects without a change of their stored data.
+
+##### The user's consent
+
+A user consents to an application's entries with `POST /v1/consent/{id}` and `{"resourceConsent": {"entries": [{"url": "*", "access": ["read", "write"]}]}}`, with their own token; a per request API key and a project API key cannot. `*` is accepted for any application; any other `url` must be one the application declares, and the rights stay within the declared ones. A decision sets the rights of each URL it names. The body may carry the deployment `consent` too; both are checked before either is written. `{id}` may be an alias: the consent goes to its target, while the user may call through that alias.
+
+An entry is covered by the administrator's approval of the list with the declared rights; for what that does not cover, by the user's consent with the rights both declared and consented. A consent covers only while the user may call the application along the path of the call — directly, or through the alias they called; a delegated link never counts — and only for the application at the same creation time: a deleted and re-created application, a moved or a copied one, is asked again.
+
+`GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`; the id is that name URL-encoded as a path segment, and an id with no record answers 200 and removes nothing. Neither touches the deployment consent.
+
+Things to know before granting the star or consenting to it:
+
+* A consent survives edits of the application, including its endpoint: an editor of a shared application can change what it does with its users' consent. Sharing an application for writing shares that trust.
+* An application with the star reads and writes the user's data, other applications' `appdata` and code-app sources in the user's `files` included, and reads what an administrator reads. An administrator should not run an untrusted application.
+* The user's own stored credentials of a toolset are attached when the application calls that toolset.
+* A key with the star can pass what it reaches on to the keys it sends further, through per-request grants or attachments; those last until that call ends and do not follow a revocation.
+* Re-creating an application, losing the right to call it and an administrator's edit of the approved list reach a key already issued only from the next call; a running background job keeps the star until it ends. An explicit entry stays granted on a live key after a revocation.
+
+##### Delegated links
+
+A delegated link lets the application call a deployment that its callers may not call themselves, such as a hidden model. Unlike the other entries, it is a right the application gives its callers by the administrator's authority:
+
+```json
+{"kind": "dial.resourceLink", "link_id": "hidden", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read"]}
+```
+
+* Only an application of the config file or of the `platform` bucket may hold a link. A write of any other application with one answers `400`, an administrator's included.
+* A link targets one deployment by its url: `<models|applications|routers|aliases>/platform/<name>`, or `aliases/public/<name>` for a stored alias. It has `access: ["read"]` and no `required`. A write that breaks these rules answers `400`; in a config file such a link grants nothing.
+* When the application calls DIAL Core back with the per-request key it received, a link grants the deployment the request names: a call, a feature request, a request for a stored response the deployment created, and its views (`/v1/deployments/<name>`, its limits and usage, and its single-item endpoints such as `/openai/models/<name>`). It does not cover listings, the MCP endpoint, MCP resources or the routes of a linked application.
+* A link to a router grants a call of the router; the router grants its own candidates by its own links. A link to an alias grants what the alias grants. A link to an alias of type toolset grants nothing.
+* The key acts for the application: anything the application hands it to can use the links while the key lives.
+* A link needs no admin consent and is not part of one.
+* **Upgrade**: a DIAL Core version without links cannot load an application that declares one. Declare links after every node runs this version, and remove them before a downgrade.
+* A config route with the application's name switches its links off, and DIAL Core logs a warning for it.
 
 #### applications.<application_name>.routes
 

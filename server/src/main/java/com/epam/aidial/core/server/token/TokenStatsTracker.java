@@ -8,6 +8,7 @@ import com.epam.aidial.core.storage.blobstore.BlobStorageUtil;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.vertx.core.Future;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -56,17 +57,39 @@ public class TokenStatsTracker {
         if (isUntraced(context.getTraceId(), context.getSpanId())) {
             return Future.succeededFuture();
         }
-        return taskExecutor.submit(() -> {
-            update(context.getTraceId(), true, traceContext -> {
-                traceContext.addSpan(context);
-                // only the root: its poller deletes the record when the job ends. A job started by a child
-                // reports into the record only while the root runs, and the root's endSpan deletes it
-                if (context.isBackgroundJob() && context.isOriginalRequest()) {
-                    traceContext.background = true;
-                }
-                return true;
-            });
+        return taskExecutor.submit(() -> update(context.getTraceId(), true, traceContext -> {
+            boolean callerSecuredBelow = traceContext.addSpan(context);
+            // only the root: its poller deletes the record when the job ends. A job started by a child
+            // reports into the record only while the root runs, and the root's endSpan deletes it
+            if (context.isBackgroundJob() && context.isOriginalRequest()) {
+                traceContext.background = true;
+            }
+            return callerSecuredBelow;
+        })).map(callerSecuredBelow -> {
+            if (callerSecuredBelow) {
+                context.markCallerSecuredBelow();
+            }
             return null;
+        });
+    }
+
+    /**
+     * Reads into the context whether a secured pass started at or below its span, for a row Core writes without reading
+     * its usage: an error row or an MCP row. Skipped when the read cannot change the row: the pass is secured or marked
+     * already, its key is {@code secured}, or it minted no per-request key, so that no pass of the trace is below it.
+     * Never fails: a failed read leaves the row as it was.
+     */
+    public Future<Void> readSecuredBelow(ProxyContext context) {
+        if (context.isSecuredApiKey() || context.isAnalyticsSecured() || context.isSecuredBelow() || context.getProxyApiKeyData() == null) {
+            return Future.succeededFuture();
+        }
+        return getUsageStats(context).transform(result -> {
+            if (result.failed()) {
+                log.warn("Failed to read whether a secured pass is below span {}", context.getSpanId(), result.cause());
+            } else {
+                context.addSecuredBelow(result.result().securedBelow());
+            }
+            return Future.succeededFuture();
         });
     }
 
@@ -171,7 +194,7 @@ public class TokenStatsTracker {
                 }
                 List<AggregatedCost> aggregatedCosts = traceContext.updateStats(spanId, deploymentName, tokenUsage);
                 UsageStats usageStats = traceContext.getUsageStats(spanId);
-                return new UsageStats(usageStats.total(), usageStats.usagePerModel(), aggregatedCosts);
+                return new UsageStats(usageStats.total(), usageStats.usagePerModel(), aggregatedCosts, usageStats.securedBelow());
             });
             if (result == null) {
                 if (rootMayHaveEnded) {
@@ -193,21 +216,51 @@ public class TokenStatsTracker {
         // the root span is a background Responses job: the record gets the background TTL
         boolean background;
 
-        void addSpan(ProxyContext context) {
+        /**
+         * Adds the context's span, and marks it and its ancestors when the pass is secured.
+         *
+         * @return whether the caller's span was already marked: a secured pass started below the caller before this one
+         */
+        boolean addSpan(ProxyContext context) {
             String spanId = context.getSpanId();
             String parentSpanId = context.getParentSpanId();
             // a router names no span: it is never charged limits, so what its calls cost goes to no aggregated-cost record
             String deploymentName = context.getDeployment() == null || context.getDeployment() instanceof Router
                     ? null : context.getDeployment().getName();
-            TokenStats existing = spans.get(spanId);
-            if (existing != null) {
+            TokenStats tokenStats = spans.get(spanId);
+            if (tokenStats != null) {
                 // the pass is re-entered with a router's next candidate: what the failed candidate's children
                 // rolled up stays, and later reports credit the new candidate
-                existing.deploymentName = deploymentName;
-                return;
+                tokenStats.deploymentName = deploymentName;
+            } else {
+                tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
+                spans.put(spanId, tokenStats);
             }
-            TokenStats tokenStats = new TokenStats(new TokenUsage(), parentSpanId, deploymentName);
-            spans.put(spanId, tokenStats);
+            TokenStats parent = parentSpanId == null ? null : spans.get(parentSpanId);
+            boolean callerSecuredBelow = parent != null && parent.securedBelow;
+            if (context.isAnalyticsSecured() || callerSecuredBelow) {
+                markSecuredBelow(spanId, tokenStats);
+            }
+            return callerSecuredBelow;
+        }
+
+        /**
+         * Marks a secured pass's span and every ancestor span: the rows of the passes above it, read after this, are
+         * written without bodies.
+         */
+        private void markSecuredBelow(String spanId, TokenStats tokenStats) {
+            tokenStats.securedBelow = true;
+            Set<String> visitedSpanIds = new HashSet<>();
+            visitedSpanIds.add(spanId);
+            String parentSpanId = tokenStats.parentSpanId;
+            while (parentSpanId != null && visitedSpanIds.add(parentSpanId)) {
+                TokenStats parent = spans.get(parentSpanId);
+                if (parent == null) {
+                    break;
+                }
+                parent.securedBelow = true;
+                parentSpanId = parent.parentSpanId;
+            }
         }
 
         UsageStats getUsageStats(String spanId) {
@@ -215,7 +268,7 @@ public class TokenStatsTracker {
             if (tokenStats == null) {
                 return UsageStats.EMPTY;
             }
-            return new UsageStats(tokenStats.tokenUsage, toUsagePerModelList(tokenStats.usagePerModel), List.of());
+            return new UsageStats(tokenStats.tokenUsage, toUsagePerModelList(tokenStats.usagePerModel), List.of(), tokenStats.securedBelow);
         }
 
         /**
@@ -300,6 +353,9 @@ public class TokenStatsTracker {
         String parentSpanId;
         String deploymentName;
         List<ModelTokenUsage> usagePerModel = new ArrayList<>();
+        // a secured pass runs at or below this span, see TraceContext.markSecuredBelow; left out when false
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        boolean securedBelow;
 
         public TokenStats() {
         }
@@ -325,9 +381,14 @@ public class TokenStatsTracker {
      *                       repeated reports from the same deployment name are not merged.
      * @param aggregatedCosts aggregated-cost increment for every ancestor visited by this report,
      *                         empty for a pure read (nothing new is "known" outside an update).
+     * @param securedBelow a secured pass started at or below the span: its row is written without bodies.
      */
-    public record UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts) {
+    public record UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts, boolean securedBelow) {
         public static final UsageStats EMPTY = new UsageStats(null, List.of(), List.of());
+
+        public UsageStats(TokenUsage total, List<UsagePerModel> usagePerModel, List<AggregatedCost> aggregatedCosts) {
+            this(total, usagePerModel, aggregatedCosts, false);
+        }
     }
 
     /**

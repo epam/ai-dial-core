@@ -76,15 +76,39 @@ and `executionPath` to the incoming path plus that deployment.
 
 ### Requirement: Interceptor state in the key
 When Core forwards to an interceptor, the key it mints SHALL carry the deployment's interceptor list as
-`interceptors`, the position of the called interceptor as `interceptorIndex` and the deployment the client called as
-`initialDeployment`, so the interceptor's call to `POST /openai/deployments/interceptor/...` reaches the next
-interceptor and, after the last, the initial deployment.
+`interceptors`, the position of the called interceptor as `interceptorIndex`, the deployment the client called as
+`initialDeployment` and the interface Core calls the interceptor on as `initialDeploymentApi`, so the interceptor's
+call to `POST /openai/deployments/interceptor/...` reaches the next interceptor and, after the last, the initial
+deployment.
 
 #### Scenario: Next interceptor
 - **WHEN** deployment `m` has interceptors `["i1", "i2"]` and `i1` sends
   `POST /openai/deployments/interceptor/chat/completions` with the key it received (`interceptorIndex: 0`)
 - **THEN** Core forwards to `i2` with a key carrying `interceptorIndex: 1`, `interceptors: ["i1", "i2"]` and
   `initialDeployment: "m"`
+
+### Requirement: Interceptor call back on the Anthropic Messages route
+On `POST /anthropic/v1/messages`, a call made with an interceptor's key SHALL go on along the key's chain when its
+`initialDeploymentApi` is `anthropicMessages` and the body `model` names its `initialDeployment`: to the key's next
+interceptor, and after the last to that deployment. A call whose body `model` names another deployment SHALL be a call
+to that deployment.
+
+#### Scenario: Next interceptor on the Anthropic Messages route
+- **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
+  with a URL, and `i1` sends `POST /anthropic/v1/messages` with the key it received (`interceptorIndex: 0`) and body `model: m`
+- **THEN** Core forwards to `i2` with a key carrying `interceptorIndex: 1`, `interceptors: ["i1", "i2"]` and
+  `initialDeployment: "m"`
+
+#### Scenario: Interceptor calling another deployment on the Anthropic Messages route
+- **WHEN** deployment `m` has interceptors `["i1"]`, `i1` declares `interfaces.anthropicMessages`, and `i1` sends
+  `POST /anthropic/v1/messages` with the key it received and body `model: guard`
+- **THEN** Core forwards the request to `guard`'s origin, and `m`'s origin receives nothing from that call
+
+#### Scenario: Router candidate after a global interceptor
+- **WHEN** the config declares `globalInterceptors: ["g"]`, router `r` chooses `m`, `m` has `interceptors: ["i2"]`,
+  `g` and `i2` declare pass-through `interfaces.anthropicMessages` with a URL, each interceptor calls Core back with
+  the body it received, and a client sends `POST /anthropic/v1/messages` with body `model: r`
+- **THEN** the request reaches `g`, then `i2`, then `m`'s origin, each once
 
 ### Requirement: Attached resources and per-request shares in the key
 Core SHALL record in the key the files, folders, deployments, prompts, skills and resource credentials the request
@@ -102,13 +126,31 @@ entries for the called deployment and for `initialDeployment`.
 
 ### Requirement: Dependency grants in the key
 For a called application that declares `resource_dependencies`, Core SHALL add to `perRequestSharedResources` each
-granted dependency with its declared rights (see resource-dependencies), adding them to an entry already there for the
-same target.
+granted explicit entry with its covered rights (see resource-dependencies), adding them to an entry already there for
+the same target. For any called application, declaring or not, a covered star SHALL be carried as `initiatorAccess`,
+`{"access": [...], "coveredBy": "user"|"admin"}`, written only when set, and never in `perRequestSharedResources`.
 
 #### Scenario: Granted dependency in the key
 - **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
 - **THEN** the key the application receives can write under `prompts/<user bucket>/dep-smoke/` and nowhere else in the
   user's bucket
+
+#### Scenario: Star in the key
+- **WHEN** a user calls an application that declares the star, which the user consented to with `read`
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}` and no
+  `perRequestSharedResources` entry for the star
+
+#### Scenario: Star approved by an administrator
+- **WHEN** a user who did not consent calls an application whose list with the star an administrator approved
+- **THEN** the stored key data has `initiatorAccess` with `"coveredBy": "admin"`
+
+#### Scenario: Star of an application without a list in the key
+- **WHEN** a user who consented to the star of an application without `resource_dependencies` with `read` calls it
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}`
+
+#### Scenario: Key without a covered star
+- **WHEN** a user who gave no consent calls an application without `resource_dependencies`
+- **THEN** the stored key data has no `initiatorAccess`
 
 ### Requirement: Authentication by a per-request key
 Core SHALL accept a per-request key in `API-KEY` alone or with any `Authorization` header, taking the identity from
@@ -427,7 +469,8 @@ target's origin and an analytics row for the target, each kept and written as fo
 ### Requirement: Accepting consent refuses per-request keys
 Core SHALL answer `POST /v1/consent/{id}` from a per-request-key caller with `403` and body `User consent is not allowed
 for per-request keys`, before reading the body, and SHALL store nothing. A caller with a user's JWT or a project API
-key SHALL be served as before.
+key SHALL be served as before for a deployment consent; a resource decision from a project API key SHALL be answered
+`403` (resource-dependencies "Who may give a resource consent").
 
 #### Scenario: Application accepts consent with its key
 - **WHEN** an application called by user `u1` sends `POST /v1/consent/secured-app` with a valid consent body and the
@@ -438,6 +481,10 @@ key SHALL be served as before.
 #### Scenario: User accepts consent
 - **WHEN** user `u1` sends the same `POST /v1/consent/secured-app` with the user's JWT
 - **THEN** Core answers `200` and the call by `u1` to `secured-app` passes the consent check
+
+#### Scenario: Project key accepts a deployment consent
+- **WHEN** `proxyKey1` sends `POST /v1/consent/secured-app` with a valid consent body
+- **THEN** Core answers `200`
 
 ### Requirement: Error rows for answers Core gives itself
 With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for every error answer it gives itself on
@@ -649,3 +696,60 @@ until a candidate it chose is resolved (router-deployment "Decision failures").
 #### Scenario: Router decision fails
 - **WHEN** a router's decision cannot be fetched
 - **THEN** the client gets `502` and no row is written
+
+### Requirement: Root deployment in the key
+Every key Core mints SHALL carry `rootDeployment`. On a root request it SHALL be the deployment or route the client
+called: the router after a router's decision, and never an interceptor Core forwards to. On a child request it SHALL be
+the incoming key's value. A key without a root SHALL leave the field out.
+
+#### Scenario: Root key
+- **WHEN** a client calls `POST /openai/deployments/app/chat/completions`
+- **THEN** the key Core sends to `app`'s origin has `rootDeployment: "app"`
+
+#### Scenario: Root key after a decision
+- **WHEN** a user calls router `r1` and its decision chooses `gpt-4`
+- **THEN** the key Core sends to `gpt-4` has `rootDeployment: "r1"`
+
+#### Scenario: Child key
+- **WHEN** `app` calls `POST /openai/deployments/gpt-4/chat/completions` with a key whose `rootDeployment` is `app`
+- **THEN** the key Core sends to `gpt-4`'s origin has `rootDeployment: "app"`
+
+#### Scenario: Interceptor key
+- **WHEN** the config declares `globalInterceptors: ["i1"]` and a client calls model `m`
+- **THEN** the key Core sends to `i1` has `rootDeployment: "m"`
+
+### Requirement: Key of another chain on the Anthropic Messages route
+When an interceptor key's `initialDeploymentApi` is not `anthropicMessages`, Core SHALL treat the call as a call to
+the deployment its body `model` names: it SHALL start that deployment's Anthropic chain at the first interceptor, or
+call the deployment when the list is empty. The key SHALL still supply the caller's permissions and accounting
+identity.
+
+#### Scenario: Chat key with remaining interceptors and no Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-a` calls
+  `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** Core calls `m`'s Anthropic origin, and neither chat interceptor receives an Anthropic request
+
+#### Scenario: Chat key with remaining interceptors and a different Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and `["messages-a", "messages-b"]` for Anthropic, and `chat-a`
+  calls `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** the call runs `messages-a`, then `messages-b`, then `m`'s Anthropic origin, each once
+
+#### Scenario: Last chat interceptor key starts the Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and `["messages-a", "messages-b"]` for Anthropic, and `chat-b`
+  calls `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** the call starts at `messages-a`, then runs `messages-b`, then `m`'s Anthropic origin, each once
+
+#### Scenario: Last chat interceptor key with no Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-b` calls
+  `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** Core calls `m`'s Anthropic origin once and starts no interceptor chain
+
+### Requirement: Decoded chain target on the Anthropic Messages route
+Core SHALL store the target deployment of an Anthropic interceptor chain in decoded form, so the chain of an
+application whose URL has escaped characters goes on along the chain like any other.
+
+#### Scenario: Escaped application target continues the chain
+- **WHEN** application `applications/public/guarded app`, stored under an escaped URL, has Anthropic interceptors
+  `["i1", "i2"]`, and the client calls it directly or a router selects it
+- **THEN** both interceptors receive `X-DIAL-DEPLOYMENT-ID: applications/public/guarded app`, their keys store that
+  decoded `initialDeployment`, and forwarding callbacks reach `i1`, `i2` and the application once each

@@ -13,6 +13,7 @@ import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.AdminConsentService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -57,6 +58,8 @@ public class ResolveResourceDependenciesFnTest {
     private static final String USER_BUCKET = "encrypted-user-bucket";
 
     @Mock
+    private UserResourceConsentService userResourceConsentService;
+    @Mock
     private Proxy proxy;
 
     @Mock
@@ -91,6 +94,7 @@ public class ResolveResourceDependenciesFnTest {
         lenient().when(context.getProxy()).thenReturn(proxy);
         lenient().when(proxy.getAccessService()).thenReturn(accessService);
         lenient().when(proxy.getAdminConsentService()).thenReturn(consentService);
+        lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
         lenient().when(proxy.getEncryptionService()).thenReturn(encryptionService);
         lenient().when(encryptionService.encrypt(anyString())).thenReturn(USER_BUCKET);
     }
@@ -121,6 +125,27 @@ public class ResolveResourceDependenciesFnTest {
 
         assertFalse(fn.apply(request));
         verify(consentService, never()).isAdminConsented(anyString(), any());
+    }
+
+    @Test
+    void apply_doesNotResolveDelegatedLink() {
+        when(context.getDeployment()).thenReturn(application);
+        ResourceDependency link = new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l1")
+                .setTarget(new ResourceDependency.Target().setUrl("models/platform/hidden-model"))
+                .setAccess(Set.of(ResourceAccessType.READ)).setDelegate(true);
+        application.setResourceDependencies(List.of(link));
+
+        assertFalse(fn.apply(request));
+        verify(consentService, never()).isAdminConsented(anyString(), any());
+
+        // next to a request, the approval is checked against the request alone
+        ResourceDependency optional = dependency("skills/{current-user}/", false);
+        application.setResourceDependencies(List.of(optional, link));
+        when(consentService.isAdminConsented(anyString(), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+        verify(consentService).isAdminConsented("app", List.of(optional));
+        assertTrue(proxyApiKeyData.getPerRequestSharedResources().isEmpty());
     }
 
     @Test
