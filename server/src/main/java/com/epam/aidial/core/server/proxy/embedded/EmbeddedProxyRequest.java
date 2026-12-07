@@ -7,10 +7,11 @@ import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.plugin.PluginContexts;
+import com.epam.aidial.core.server.plugin.ScopedPlugins;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.vertx.ContextUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.AsyncResult;
 import io.vertx.core.Future;
@@ -29,13 +30,13 @@ import javax.annotation.Nullable;
 /**
  * A {@link ProxyRequest} answered by a plugin running in Core. Its futures complete on the request's Vert.x context,
  * as the HTTP client's do, so {@link #send(Buffer)} is called on the request's event loop and calls the plugin there,
- * on the plugin's call context ({@link PluginContexts#callContext}): the same event loop, the plugin's class loader, a
+ * on the plugin's call context ({@link ScopedPlugins#callContext}): the same event loop, the plugin's class loader, a
  * copy of the request's locals. Core's handling of the answer and its body goes back to the request's context. Not
  * thread-safe: both contexts share the request's event loop.
  *
  * <p>The {@code Plugin} contract has the plugin complete its future and emit its body on its call context. A plugin
  * that breaks it and uses another thread still reaches Core on the request's event loop: Core moves the answer, its
- * body events ({@link PluginContexts#on}) and the plugin's host calls ({@link VertxHostDelegate#call}) there. Events a
+ * body events ({@link ContextUtil#emitOn}) and the plugin's host calls ({@link VertxHostDelegate#call}) there. Events a
  * plugin emits from mixed threads may then reach Core out of order.
  */
 public final class EmbeddedProxyRequest implements ProxyRequest {
@@ -156,7 +157,7 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
             return promise.future();
         }
         // the plugin's own context on this event loop, with the request's locals; the request's for a Core plugin
-        ContextInternal pluginContext = PluginContexts.callContext(target, context);
+        ContextInternal pluginContext = ScopedPlugins.callContext(target, context);
         if (router != null) {
             host = VertxHostDelegate.forRouter(proxyContext.getProxy(), proxyContext, pluginContext, context, router.callKey());
         } else if (aliasHop) {
@@ -172,8 +173,8 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
         try {
             Request request = new Request(method, absoluteUri.substring(baseUrl.length()), headers, body, tree, caller());
             // Core goes on on the request's context, whichever context the plugin completed its future on
-            PluginContexts.call(pluginContext, () -> target.handle(request, host))
-                    .onComplete(PluginContexts.on(context, result -> onAnswer(result, promise)));
+            ContextUtil.dispatch(pluginContext, () -> target.handle(request, host))
+                    .onComplete(ContextUtil.emitOn(context, result -> onAnswer(result, promise)));
         } catch (RuntimeException | LinkageError e) {
             // plugin code threw: a jar missing a class throws NoClassDefFoundError on first use
             fail(promise, e);

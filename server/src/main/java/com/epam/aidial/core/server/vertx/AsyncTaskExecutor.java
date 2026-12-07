@@ -16,12 +16,10 @@ import java.util.List;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.annotation.Nullable;
 
 import static java.util.concurrent.Executors.newThreadPerTaskExecutor;
 
@@ -57,12 +55,18 @@ public class AsyncTaskExecutor {
      */
     private final boolean useVirtualThreads;
 
-    @Nullable
-    private volatile WorkerPool workerPool;
+    private final WorkerPool workerPool;
 
     public AsyncTaskExecutor(Vertx vertx, JsonObject settings) {
         this.vertx = vertx;
         useVirtualThreads = settings.getBoolean("useVirtualThreads", Boolean.TRUE);
+        workerPool = useVirtualThreads
+                ? new WorkerPool(new MeasuredExecutor(VIRTUAL_THREAD_PER_TASK_EXECUTOR), null)
+                : measured(((VertxInternal) vertx).getWorkerPool());
+    }
+
+    private static WorkerPool measured(WorkerPool vertxPool) {
+        return new WorkerPool(new MeasuredExecutor(vertxPool.executor()), vertxPool.metrics());
     }
 
     /**
@@ -72,24 +76,7 @@ public class AsyncTaskExecutor {
      * pool keeps its own Vert.x metrics too. The pool is never closed: it lives as long as Core.
      */
     public WorkerPool workerPool() {
-        WorkerPool pool = workerPool;
-        if (pool == null) {
-            synchronized (this) {
-                pool = workerPool;
-                if (pool == null) {
-                    pool = useVirtualThreads
-                            ? new WorkerPool(new MeasuredExecutor(VIRTUAL_THREAD_PER_TASK_EXECUTOR), null)
-                            : vertxWorkerPool();
-                    workerPool = pool;
-                }
-            }
-        }
-        return pool;
-    }
-
-    private WorkerPool vertxWorkerPool() {
-        WorkerPool vertxPool = ((VertxInternal) vertx).getWorkerPool();
-        return new WorkerPool(new MeasuredExecutor(vertxPool.executor()), vertxPool.metrics());
+        return workerPool;
     }
 
     /**
@@ -99,7 +86,7 @@ public class AsyncTaskExecutor {
      * @return the result of the blocking cal
      */
     public <T> Future<T> submit(Callable<T> blockingCall) {
-        MeasuredTask<T> task = new MeasuredTask<>(blockingCall);
+        MeasuredCallable<T> task = new MeasuredCallable<>(blockingCall);
         Future<T> result;
         try {
             result = execute(task);
@@ -114,7 +101,7 @@ public class AsyncTaskExecutor {
         return result;
     }
 
-    private <T> Future<T> execute(MeasuredTask<T> measuredCall) {
+    private <T> Future<T> execute(Callable<T> measuredCall) {
         if (!useVirtualThreads) {
             return vertx.executeBlocking(measuredCall, false);
         }
@@ -148,18 +135,9 @@ public class AsyncTaskExecutor {
 
         @Override
         public void execute(Runnable command) {
-            MeasuredTask<Object> task = new MeasuredTask<>(Executors.callable(command));
+            MeasuredRunnable task = new MeasuredRunnable(command);
             try {
-                delegate.execute(() -> {
-                    try {
-                        task.call();
-                    } catch (RuntimeException | Error e) {
-                        throw e;
-                    } catch (Exception e) {
-                        // Executors.callable throws only what the runnable throws
-                        throw new IllegalStateException(e);
-                    }
-                });
+                delegate.execute(task);
             } catch (Throwable e) {
                 task.dequeue();
                 throw e;
@@ -191,33 +169,71 @@ public class AsyncTaskExecutor {
         }
     }
 
-    // measured on the task's thread: a future listener runs on the event loop, which would add its own delay
-    private static final class MeasuredTask<T> implements Callable<T> {
+    /**
+     * A task counted as queued from its creation until it starts or is dequeued. Measured on the task's thread: a future
+     * listener runs on the event loop, which would add its own delay.
+     */
+    private abstract static sealed class MeasuredTask permits MeasuredCallable, MeasuredRunnable {
 
-        private final Callable<T> call;
         private final long submitted = System.nanoTime();
         private final AtomicBoolean dequeued = new AtomicBoolean();
 
-        MeasuredTask(Callable<T> call) {
-            this.call = call;
+        MeasuredTask() {
             QUEUED_TASKS.incrementAndGet();
+        }
+
+        final void dequeue() {
+            if (dequeued.compareAndSet(false, true)) {
+                QUEUED_TASKS.decrementAndGet();
+            }
+        }
+
+        final long start() {
+            dequeue();
+            long start = System.nanoTime();
+            START_DELAY_TIMER.record(start - submitted, TimeUnit.NANOSECONDS);
+            return start;
+        }
+
+        static void finish(long start) {
+            DURATION_TIMER.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    private static final class MeasuredCallable<T> extends MeasuredTask implements Callable<T> {
+
+        private final Callable<T> body;
+
+        MeasuredCallable(Callable<T> body) {
+            this.body = body;
         }
 
         @Override
         public T call() throws Exception {
-            dequeue();
-            long start = System.nanoTime();
-            START_DELAY_TIMER.record(start - submitted, TimeUnit.NANOSECONDS);
+            long start = start();
             try {
-                return call.call();
+                return body.call();
             } finally {
-                DURATION_TIMER.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+                finish(start);
             }
         }
+    }
 
-        void dequeue() {
-            if (dequeued.compareAndSet(false, true)) {
-                QUEUED_TASKS.decrementAndGet();
+    private static final class MeasuredRunnable extends MeasuredTask implements Runnable {
+
+        private final Runnable body;
+
+        MeasuredRunnable(Runnable body) {
+            this.body = body;
+        }
+
+        @Override
+        public void run() {
+            long start = start();
+            try {
+                body.run();
+            } finally {
+                finish(start);
             }
         }
     }

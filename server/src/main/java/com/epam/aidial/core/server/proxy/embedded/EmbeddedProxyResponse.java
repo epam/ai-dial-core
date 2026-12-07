@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
 import com.epam.aidial.core.plugin.Response;
-import com.epam.aidial.core.server.plugin.PluginContexts;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.vertx.ContextUtil;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
@@ -126,6 +126,6 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     /** On the request's context: inline on its event loop, otherwise a task there. */
     private <E> Handler<E> onRequestContext(Handler<E> handler) {
-        return PluginContexts.on(requestContext, handler);
+        return ContextUtil.emitOn(requestContext, handler);
     }
 }

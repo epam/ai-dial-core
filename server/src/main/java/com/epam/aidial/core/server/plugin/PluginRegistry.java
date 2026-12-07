@@ -35,10 +35,12 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Function;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -99,7 +101,7 @@ public final class PluginRegistry {
     private static Map<String, Entry> describeAll(List<PluginProvider> providers) {
         Map<String, Entry> entries = new HashMap<>();
         for (PluginProvider provider : providers) {
-            add(describe(provider, null, null, null), entries);
+            add(describe(provider, provider.getClass().getName(), null, null), entries);
         }
         return entries;
     }
@@ -109,24 +111,15 @@ public final class PluginRegistry {
      * {@code include} names and {@code exclude} does not, each plugin directory through a class loader of its own. A
      * missing directory adds none.
      *
-     * @param settings the static settings {@code plugins}: {@code dir}, {@code include} and {@code exclude}
+     * @param settings   the static settings {@code plugins}: {@code dir}, {@code include} and {@code exclude}
+     * @param workerPool where a plugin's {@code executeBlocking} runs: Core's ({@code AsyncTaskExecutor.workerPool()})
      * @throws IllegalStateException when a pattern is malformed, a jar lies outside a plugin directory, a jar cannot be
      *                               opened, two jars of one plugin directory register the same provider class, a
      *                               provider cannot be created, a loaded plugin directory registers no provider, two
      *                               providers declare the same id, a provider declares a settings schema Core refuses,
      *                               or reading what a provider declares throws
      */
-    public static PluginRegistry load(JsonObject settings) {
-        return load(settings, null);
-    }
-
-    /**
-     * As {@link #load(JsonObject)}, with the worker pool of the plugins' contexts.
-     *
-     * @param workerPool where a plugin's {@code executeBlocking} runs: Core's ({@code AsyncTaskExecutor.workerPool()});
-     *                   null for Vert.x's worker pool
-     */
-    public static PluginRegistry load(JsonObject settings, @Nullable WorkerPool workerPool) {
+    public static PluginRegistry load(JsonObject settings, WorkerPool workerPool) {
         Path dir = Path.of(settings.getString("dir", "plugins"));
         List<String> include = patterns(settings, "include", "*");
         if (include.isEmpty()) {
@@ -136,8 +129,7 @@ public final class PluginRegistry {
         List<String> exclude = patterns(settings, "exclude", "");
         ClassLoader core = PluginRegistry.class.getClassLoader();
         Map<String, Entry> entries = new HashMap<>();
-        Map<String, ClassLoader> loaderByDirectory = new HashMap<>();
-        addProviders(core, null, Map.of(), entries);
+        addProviders(core, null, null, Map.of(), entries);
         for (Path pluginDir : listPluginDirs(dir)) {
             String group = pluginDir.getParent().getFileName().toString();
             String plugin = pluginDir.getFileName().toString();
@@ -153,12 +145,9 @@ public final class PluginRegistry {
             // Sees the JDK, its own jars and SharedPackages from Core's loader; never closed since providers live as
             // long as Core. Each registered class is created or fails the load, so ids is never empty here
             ClassLoader loader = new PluginClassLoader(jars.urls().toArray(URL[]::new), core);
-            loaderByDirectory.put(directory, loader);
-            List<String> ids = addProviders(loader, directory, jars.versions(), entries);
+            List<String> ids = addProviders(loader, new PluginDirectoryRuntime(loader, workerPool), directory, jars.versions(), entries);
             log.info("Loaded plugin directory {}: ids {}", directory, ids);
         }
-        // Wrapped last, so the checks above name the providers' own classes
-        entries.replaceAll((id, entry) -> entry.directory() == null ? entry : entry.scoped(loaderByDirectory.get(entry.directory()), workerPool));
         return new PluginRegistry(entries);
     }
 
@@ -186,24 +175,26 @@ public final class PluginRegistry {
     }
 
     /**
-     * Creates the providers {@code loader} finds and describes them, with {@code loader} as the thread context class
-     * loader while their code runs. A plugin directory's loader finds only the providers its own jars register.
+     * Creates the providers {@code loader} finds, with {@code loader} as the thread context class loader, and describes
+     * them. A plugin directory's loader finds only the providers its own jars register, and each is wrapped before Core
+     * first calls it, so every call into its code runs in its scope.
      *
+     * @param runtime  the plugin directory's runtime; null for Core's classpath
      * @param versions the {@code Implementation-Version} of the jar that registers each provider class, by class name
      */
-    private static List<String> addProviders(ClassLoader loader, @Nullable String directory,
+    private static List<String> addProviders(ClassLoader loader, @Nullable PluginDirectoryRuntime runtime, @Nullable String directory,
                                              Map<String, String> versions, Map<String, Entry> entries) {
         List<String> ids = new ArrayList<>();
         try {
-            List<PluginProvider> found;
-            try (PluginClassLoaderScope ignored = PluginClassLoaderScope.enter(loader)) {
-                found = ServiceLoader.load(PluginProvider.class, loader).stream().map(ServiceLoader.Provider::get).toList();
-            }
+            List<PluginProvider> found = CallScope.ofClassLoader(loader)
+                    .call(() -> ServiceLoader.load(PluginProvider.class, loader).stream().map(ServiceLoader.Provider::get).toList());
             for (PluginProvider provider : found) {
-                Entry entry = describe(provider, loader, directory, versions.get(provider.getClass().getName()));
+                String type = provider.getClass().getName();
+                PluginProvider scoped = runtime == null ? provider : new ScopedPlugins.ScopedProvider(provider, runtime);
+                Entry entry = describe(scoped, type, directory, versions.get(type));
                 add(entry, entries);
                 ids.add(entry.id());
-                log.info("Loaded plugin provider {} for id '{}'", provider.getClass().getName(), entry.id());
+                log.info("Loaded plugin provider {} for id '{}'", type, entry.id());
             }
         } catch (ServiceConfigurationError e) {
             throw new IllegalStateException("Cannot load the plugin providers of " + origin(directory) + ": " + e.getMessage(), e);
@@ -215,24 +206,25 @@ public final class PluginRegistry {
         Entry previous = entries.putIfAbsent(entry.id(), entry);
         if (previous != null) {
             throw new IllegalStateException("Plugin providers %s of %s and %s of %s both declare id '%s'".formatted(
-                    previous.provider().getClass().getName(), origin(previous.directory()),
-                    entry.provider().getClass().getName(), origin(entry.directory()), entry.id()));
+                    previous.type(), origin(previous.directory()), entry.type(), origin(entry.directory()), entry.id()));
         }
     }
 
     /**
      * Reads what the provider declares, once: every call into plugin code at start is here, and Core keeps copies, so a
-     * provider that changes what it returned later changes nothing. Only those calls run under {@code loader}; Core
-     * compiles the schema under its own, since the schema library finds the draft-07 meta-schema through it.
+     * provider that changes what it returned later changes nothing. A plugin directory's provider comes wrapped, so only
+     * those calls run under its loader: Core compiles the schema under its own, since the schema library finds the
+     * draft-07 meta-schema through it.
+     *
+     * @param type the provider's own class name, which a wrapped provider hides
      */
-    private static Entry describe(PluginProvider provider, @Nullable ClassLoader loader, @Nullable String directory, @Nullable String version) {
-        String name = provider.getClass().getName();
+    private static Entry describe(PluginProvider provider, String type, @Nullable String directory, @Nullable String version) {
         String id = null;
         ObjectNode schema;
         String description;
         EnumSet<PluginTarget> targets = EnumSet.noneOf(PluginTarget.class);
         boolean nullTarget = false;
-        try (PluginClassLoaderScope ignored = loader == null ? null : PluginClassLoaderScope.enter(loader)) {
+        try {
             id = provider.id();
             ObjectNode declared = provider.settingsSchema();
             schema = declared == null ? null : declared.deepCopy();
@@ -249,18 +241,18 @@ public final class PluginRegistry {
         } catch (RuntimeException | LinkageError e) {
             // plugin code: a jar missing a class throws NoClassDefFoundError on first use
             throw new IllegalStateException("Plugin provider %s%s of %s fails to declare itself: %s"
-                    .formatted(name, id == null ? "" : " (id '" + id + "')", origin(directory), e), e);
+                    .formatted(type, id == null ? "" : " (id '" + id + "')", origin(directory), e), e);
         }
         if (id == null || id.isBlank()) {
-            throw new IllegalStateException("Plugin provider %s of %s declares no id".formatted(name, origin(directory)));
+            throw new IllegalStateException("Plugin provider %s of %s declares no id".formatted(type, origin(directory)));
         }
-        String provided = "Plugin provider %s of %s, id '%s',".formatted(name, origin(directory), id);
+        String provided = "Plugin provider %s of %s, id '%s',".formatted(type, origin(directory), id);
         if (targets.isEmpty() || nullTarget) {
             throw new IllegalStateException("%s declares %s: declare the places a plugin url may name its entries, or keep the default, all of them"
                     .formatted(provided, nullTarget ? "a null in its targets" : "no targets"));
         }
         JsonSchema compiled = schema == null ? null : compile(schema, provided);
-        return new Entry(id, provider, directory, version, description == null || description.isBlank() ? null : description, targets, schema, compiled);
+        return new Entry(id, type, provider, directory, version, description == null || description.isBlank() ? null : description, targets, schema, compiled);
     }
 
     /**
@@ -401,27 +393,11 @@ public final class PluginRegistry {
         // its new version would win without a word
         Map<String, Path> registeredBy = new HashMap<>();
         Map<String, String> versions = new HashMap<>();
-        Map<String, Integer> sharedCountsByPackage = new TreeMap<>();
-        List<String> sharedJars = new ArrayList<>();
-        int sharedJarCount = 0;
+        IgnoredSharedClassesReport ignoredShared = new IgnoredSharedClassesReport();
         for (Path jar : listSorted(pluginDir).stream().filter(PluginRegistry::isJar).toList()) {
             // URLClassLoader skips a jar it cannot open without a word: open each one here so a broken jar stops the start
             try (JarFile file = new JarFile(jar.toFile())) {
-                boolean hasSharedClasses = false;
-                var jarEntries = file.entries();
-                while (jarEntries.hasMoreElements()) {
-                    String sharedPackage = resolveSharedPackage(jarEntries.nextElement().getName());
-                    if (sharedPackage != null) {
-                        hasSharedClasses = true;
-                        sharedCountsByPackage.merge(sharedPackage, 1, Integer::sum);
-                    }
-                }
-                if (hasSharedClasses) {
-                    sharedJarCount++;
-                    if (sharedJars.size() < 10) {
-                        sharedJars.add(jar.getFileName().toString());
-                    }
-                }
+                ignoredShared.scan(file, jar.getFileName().toString());
                 // The version of what the operator deployed: the jar that registers a provider
                 Manifest manifest = file.getManifest();
                 String version = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.IMPLEMENTATION_VERSION);
@@ -440,10 +416,7 @@ public final class PluginRegistry {
                 throw new IllegalStateException("Cannot open plugin jar " + jar.toAbsolutePath() + ": " + e.getMessage(), e);
             }
         }
-        if (sharedJarCount > 0) {
-            log.warn("Plugin directory {}/{} bundles ignored Shared classes: {} jars, first jars {}, package entry counts {}",
-                    pluginDir.getParent().getFileName(), pluginDir.getFileName(), sharedJarCount, sharedJars, sharedCountsByPackage);
-        }
+        ignoredShared.warn(pluginDir);
         return new PluginJars(jars, registeredBy.keySet(), versions);
     }
 
@@ -493,21 +466,46 @@ public final class PluginRegistry {
     }
 
     /**
-     * A loaded provider and copies of what it declared at start. {@code directory} and {@code version} are null for a
-     * provider on Core's classpath.
+     * The copies of shared classes a plugin directory's jars bundle, which its loader ignores: one bounded warning.
      */
-    private record Entry(String id, PluginProvider provider, @Nullable String directory, @Nullable String version,
+    private static final class IgnoredSharedClassesReport {
+
+        private static final int MAX_JARS_NAMED = 10;
+
+        private final Map<String, Long> entriesByPackage = new TreeMap<>();
+        private final List<String> jarsNamed = new ArrayList<>();
+        private int jars;
+
+        void scan(JarFile file, String fileName) {
+            Map<String, Long> found = file.stream()
+                    .map(entry -> resolveSharedPackage(entry.getName()))
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
+            if (found.isEmpty()) {
+                return;
+            }
+            found.forEach((sharedPackage, count) -> entriesByPackage.merge(sharedPackage, count, Long::sum));
+            if (jars++ < MAX_JARS_NAMED) {
+                jarsNamed.add(fileName);
+            }
+        }
+
+        void warn(Path pluginDir) {
+            if (jars > 0) {
+                log.warn("Plugin directory {}/{} bundles ignored Shared classes: {} jars, first jars {}, package entry counts {}",
+                        pluginDir.getParent().getFileName(), pluginDir.getFileName(), jars, jarsNamed, entriesByPackage);
+            }
+        }
+    }
+
+    /**
+     * A loaded provider and copies of what it declared at start. {@code type} is the provider's own class name, as
+     * {@code provider} may be its wrapper. {@code directory} and {@code version} are null for a provider on Core's
+     * classpath.
+     */
+    private record Entry(String id, String type, PluginProvider provider, @Nullable String directory, @Nullable String version,
                          @Nullable String description, Set<PluginTarget> targets, @Nullable ObjectNode settingsSchema,
                          @Nullable JsonSchema compiledSchema) {
-
-        /**
-         * This entry with its provider wrapped, so every later call into the provider's code runs under its plugin
-         * directory's loader.
-         */
-        Entry scoped(ClassLoader loader, @Nullable WorkerPool workerPool) {
-            return new Entry(id, new ScopedPlugins.ScopedProvider(provider, loader, workerPool), directory, version, description, targets, settingsSchema,
-                    compiledSchema);
-        }
 
         PluginProviderItem item() {
             // In the enum's order; Locale.ROOT, since a Turkish default locale would write applıcatıon
