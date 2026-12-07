@@ -161,10 +161,9 @@ Plugin code runs on DIAL Core's event loops, which serve every request of DIAL C
 * Do not wait on a future on an event loop (`join`, `get`). DIAL Core serves a `HostDelegate.call` on the event loop of the plugin's request, so waiting there for its answer never returns. Compose futures instead.
 * Pass `false` as `ordered`. The default, `true`, runs the blocking tasks of every request on an event loop one at a time.
 * `vertx.executeBlocking` runs a plugin's blocking tasks as DIAL Core runs its own: a virtual thread per task, with no pool to run out of, or Vert.x's worker pool of `vertx.workerPoolSize` threads when the `asyncTaskExecutor.useVirtualThreads` setting is `false`. They count in the same metrics as DIAL Core's: `dial_async_tasks_queued`, `dial_async_task_start_delay` and `dial_async_task_duration` (see [tracing](../tracing.md)). A pool the plugin creates itself, such as `vertx.createSharedWorkerExecutor(name, size)`, is bounded and not measured: prefer `executeBlocking`.
-* DIAL Core does not limit how many blocking tasks a plugin runs at once; the plugin bounds its own work. Give every blocking call a timeout, limit the concurrent calls to each external service, and let requests that need the same result at once share one fetch of it. Without these, a slow service holds more threads and more requests the longer it is slow.
 * A `ThreadLocal` value lasts one blocking task: with virtual threads, the default, each task runs on a new thread. Keep what tasks reuse, such as clients and caches, on the plugin's objects.
-* One plugin serves the requests of every event loop at once: make its state safe for concurrent use.
-* Create clients and other costly objects once, in `create`, and reuse them across requests. Bound every cache by size, and size it to the keys in use at once: a cache smaller than that misses on most requests.
+* One plugin serves the requests of all event loops: make its state safe for concurrent use.
+* Create clients and other costly objects once, in `create`, and reuse them across requests.
 
 #### Threads and the context class loader
 
@@ -192,7 +191,7 @@ Rules:
 * Do asynchronous work through Vert.x, from plugin code, and blocking work as [above](#the-event-loop-and-blocking-work). Pass an executor of the plugin's own to `CompletableFuture.*Async`, and avoid parallel streams.
 * Where a library runs plugin code on a thread from the **no** rows, set the plugin's loader around it and restore the previous one afterwards, or hand the library a loader explicitly (`ServiceLoader.load(type, loader)`, `ObjectMapper.findAndRegisterModules()` replaced by `registerModules(ObjectMapper.findModules(loader))`).
 * A library that sets the context class loader itself owns what follows; set it back if the library does not.
-* Stop in `close` every thread, pool and timer the plugin started. Its contexts are never closed: a timer left running keeps firing after a settings change has replaced the plugin, beside the timers of its replacement.
+* In `close`, stop every thread, pool and timer the plugin started. DIAL Core does not do it for you: the plugin's contexts live as long as DIAL Core and are never closed. For example, when a settings change replaces the plugin, a timer the old plugin left running keeps firing, with the old settings, next to the new plugin's timer.
 
 #### Ways out of the plugin's classes
 
