@@ -120,18 +120,6 @@ draft PR with `proposal.md` and the spec deltas before applying, so the approach
 The workflows in `.claude/workflows/` (`sdd-baseline` for specs of existing behaviour, `sdd-propose`, `sdd-apply`, and
 `sdd-audit` after a series of changes) run this with subagents.
 
-## Reviewing a PR
-
-Run `/review-pr <number> [effort]` (`.claude/commands/review-pr.md`). The optional effort (`low` to `max`) overrides the tier's review depth, but not the spec gate or the self-merge rule. It runs the AI review locally and posts only the findings the reviewer confirms.
-
-- **Tier**, by counted lines (records such as `tasks.md`/`review.md` and generated files excluded) and paths:
-  - **Low:** under 300 lines and no risky path.
-  - **High:** over 3000 lines, or a risky path (`security/`, `credentials/`, `limiter/`, `upstream/`, `Proxy.java`, `storage/`, `aidial-core-plugin-api/`).
-  - **Medium:** everything else.
-- **Spec gate:** a change that is not small (`openspec/config.yaml` "Size") is reviewed in two stages. First a draft PR with `proposal.md` and the spec deltas, approved for approach. Then the code PR, reviewed against that delta and the `design.md` Decisions.
-- **Core checks** on Medium and High: no blocking on the event loop, cross-cutting completeness, per-request cost, and that the code agrees with the spec.
-- **Owner PRs:** the other code owner approves. Self-merge is allowed only on Low tier, after `/review-pr`.
-
 ## Checks (Git Bash, from the repo root)
 
 Use a JDK 25 as `JAVA_HOME`: the toolchain targets Java 25, and Gradle runs on the same JDK.
