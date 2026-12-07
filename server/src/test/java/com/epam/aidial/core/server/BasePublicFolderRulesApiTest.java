@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.AutoSharedData;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -120,6 +122,24 @@ abstract class BasePublicFolderRulesApiTest extends ResourceBaseTest {
                 {"displayName": "App", "applicationTypeSchemaId": "https://mydial.somewhere.com/custom_application_schemas/specific_application_type",
                  "applicationProperties": {"property1": "p1", "property2": "p2", "property3": ["%s"]}}
                 """.formatted(file), "authorization", "user");
+    }
+
+    @Test
+    void testFolderTheKeyHoldsIsHandedOnAsAttached() {
+        // it was checked when it was attached, so the rules below are not read again
+        dial.getProxy().getRuleService().storeRules("public/pf/hidden/", rolesRule("legal"));
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> TestWebServer.createResponse(200, ANSWER, "Content-Type", "application/json"));
+            assertEquals(200, chatWithAttachment("files/public/pf/", "admin").status());
+        }
+        ApiKeyData holding = createAppKey("admin", Map.of());
+        holding.getAttachedFolders().put("files/public/pf/", new AutoSharedData(ResourceAccessType.READ_ONLY));
+        apiKeyStore.assignPerRequestApiKey(holding);
+        ApiKeyData notHolding = createAppKey("admin", Map.of());
+        apiKeyStore.assignPerRequestApiKey(notHolding);
+
+        assertEquals(200, grant(holding.getPerRequestKey(), "files/public/pf/").status());
+        assertEquals(403, grant(notHolding.getPerRequestKey(), "files/public/pf/").status());
     }
 
     private Response grant(String key, String url) {
