@@ -553,6 +553,55 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testKeptStarStopsWhenApplicationIsRecreated() {
+        String app = putApp("star-app", STAR_RW);
+        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        String file = "/v1/files/" + userBucket + "/a.txt";
+        verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "user"), 200);
+
+        AtomicReference<List<Integer>> statuses = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4860)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                String key = request.getHeader("Api-Key");
+                int before = send(HttpMethod.GET, file, null, "", "api-key", key).status();
+                verify(send(HttpMethod.DELETE, "/v1/" + app, null, "", "authorization", "user"), 200);
+                putApp("star-app", STAR_RW);
+                statuses.set(List.of(before, send(HttpMethod.GET, file, null, "", "api-key", key).status()));
+                return TestWebServer.createResponse(200, "{\"id\":\"c\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+
+        assertEquals(List.of(200, 403), statuses.get(), "the re-created application needs a new consent");
+    }
+
+    @Test
+    void testKeptStarStopsWhenApplicationIsDeleted() {
+        String app = putApp("star-app", STAR_RW);
+        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        String file = "/v1/files/" + userBucket + "/a.txt";
+        verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "user"), 200);
+
+        AtomicReference<List<Integer>> statuses = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4860)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                String key = request.getHeader("Api-Key");
+                int before = send(HttpMethod.GET, file, null, "", "api-key", key).status();
+                verify(send(HttpMethod.DELETE, "/v1/" + app, null, "", "authorization", "user"), 200);
+                statuses.set(List.of(before, send(HttpMethod.GET, file, null, "", "api-key", key).status()));
+                return TestWebServer.createResponse(200, "{\"id\":\"c\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+
+        assertEquals(List.of(200, 403), statuses.get(), "a deleted application keeps no star");
+    }
+
+    @Test
     void testAdministratorEditsTheApprovedList() {
         String app = "applications/public/star-admin-app";
         String body = """

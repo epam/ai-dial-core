@@ -63,10 +63,11 @@ At mint Core decides the cover in the user's own context: the admin approval of 
 creation time, the user's right to call the application. A covered star becomes `initiatorAccess` with its rights and
 the record that covered it (`coveredBy: user | admin`). On each access the key's own grants do not decide, a rule in
 `AccessService` re-reads only that record, once per request made with the key, through the `UserResourceConsentService`
-the proxy holds (its own constructor does not change), intersects its rights with the key's, and evaluates the initiator's rights at that moment. A revocation, a narrowed consent and a withdrawn approval
-reach the next request. The price: re-creating the application, losing the right to call it and an administrator's edit
-of the approved list (the record stays, stale) reach a key already issued only from the next call, and a running
-background job keeps the star until it ends.
+the proxy holds (its own constructor does not change), intersects its rights with the key's, and evaluates the initiator's rights at that moment. A user's record counts there only while it holds the application's current creation time,
+read without an access check. A revocation, a narrowed consent, a withdrawn approval and a deleted or re-created
+application reach the next request. The price: losing the right to call the application and an administrator's edit of
+the approved list (the record stays, stale) reach a key already issued only from the next call, and a running background
+job keeps the star until then.
 
 **Rejected: re-decide the whole cover on every access** - two consent reads, a read and a parse of the application and
 the call-right check per access; the call right for a stored application is itself an access check that would re-enter
@@ -247,9 +248,10 @@ Accepted; each item names the decision it follows from.
   application calls that toolset with its key; no API returns them.
 - **Pass-on** (D3, D4). A star key can grant what it reaches to the keys it sends on, through the per-request
   permission API or attachments; those grants last until that call ends and do not follow a revocation.
-- **Changes reaching the next call** (D3, D4). Re-creating the application, losing the right to call it and an
-  administrator's edit of the approved list reach a key already issued only from the next call; a running background
-  job keeps the star until it ends; an explicit entry stays granted on a live key after a revocation.
+- **Changes reaching the next call** (D3, D4). Losing the right to call the application and an administrator's edit of
+  the approved list reach a key already issued only from the next call; a running background job keeps the star until
+  it ends; an explicit entry stays granted on a live key after a revocation or a re-creation of the application.
+  Re-checking the call right on access would re-enter the star rule; it is a follow-up.
 - **Removing a declared star** (Cover of an entry). After an author narrowed the declared star, removing it from the
   list gives back the rights the user consented to.
 - **Same creation time** (D6). An application restored from a backup with its old creation time is covered by the

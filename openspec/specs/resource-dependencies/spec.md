@@ -818,8 +818,13 @@ be answered `400` `Invalid resource dependencies: ` with the violation.
 ### Requirement: What the star grants
 For a per-request key that carries a covered star, Core SHALL allow an access when the initiator's rights ("The
 initiator's rights under the star") allow it at that moment and the key's star rights include it, limited to what the
-record that covered the star still covers, read once per request made with the key. On `applications` and `toolsets`
-the star SHALL give no more than `READ`, and it SHALL never give `SHARE`.
+covering record, read once per request made with the key, still covers; a user's record SHALL count only while it holds
+the application's creation time. On `applications` and `toolsets` the star SHALL give at most `READ`, never `SHARE`.
+
+#### Scenario: Re-created application during a run
+- **WHEN** the user consented to the star of `applications/<own bucket>/x`, an application holds a key of a call to x,
+  and x is deleted, or deleted and created again
+- **THEN** that key's next request gets `403` reading `files/<user bucket>/a.txt`
 
 #### Scenario: Read-only star
 - **WHEN** the user consented to the star of `applications/<own bucket>/star-app` with `read` only, and calls it
@@ -1083,10 +1088,10 @@ consented, and the star with the rights consented, within the declared ones when
 - **THEN** the entry is covered again without a new decision
 
 ### Requirement: When the cover is decided
-Core SHALL decide the cover when it issues the key. Re-creating the application, losing the right to call it, and an
-administrator's edit of the approved list SHALL reach a key already issued only from the next call, and an explicit
-entry SHALL stay granted on such a key after a revocation; the star follows its record on every request ("What the
-star grants"). Overwriting an application keeps its creation time and SHALL count as an edit.
+Core SHALL decide the cover when it issues the key. Losing the right to call the application and an administrator's
+edit of the approved list SHALL reach a key already issued only from the next call, and an explicit entry SHALL stay
+granted on such a key after a revocation or a re-creation of the application; the star follows its record and the
+application's creation time on every request ("What the star grants"). Overwriting an application keeps its creation time and SHALL count as an edit.
 
 #### Scenario: Explicit entry after a revocation
 - **WHEN** the user consented to `files/{current-user}/reports/`, an application holds a key granted under it, and the

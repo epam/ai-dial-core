@@ -423,6 +423,10 @@ public class AccessService {
         return rights;
     }
 
+    /**
+     * A user-covered star holds only while the user's record is for the application's current creation time, so a
+     * star baked into a key stops working once the application is deleted or re-created.
+     */
     private static Set<ResourceAccessType> readStarRights(ProxyContext context, InitiatorAccess star) {
         String application = context.getApiKeyData().getSourceDeployment();
         if (application == null) {
@@ -433,7 +437,9 @@ public class AccessService {
             ResourceDescriptor record = AdminConsentService.findAdminConsentDescriptor(application);
             covered = record != null && context.getProxy().getResourceService().hasResource(record) ? star.access() : Set.of();
         } else {
-            UserResourceConsent consent = context.getProxy().getUserResourceConsentService().readForInitiator(context, application);
+            Application app = context.getProxy().getDeploymentService().findApplication(context, application);
+            UserResourceConsent consent = app == null ? null
+                    : context.getProxy().getUserResourceConsentService().findCurrentConsent(context, app);
             covered = UserResourceConsentService.consentedRights(consent, ResourceDependencyValidator.STAR);
         }
         return Set.copyOf(Sets.intersection(covered, star.access()));
