@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
@@ -12,6 +13,7 @@ import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
@@ -86,8 +88,24 @@ public class ProxyContext {
     private final String sourceDeployment;
     private final String decodedSourceDeployment;
 
+    @Setter(AccessLevel.NONE)
     private Deployment deployment;
+    // the pass has served a analyticsSecured deployment: the interceptor or router candidate it switches to stays secured
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean servedAnalyticsSecured;
+    // a usage read before the row found this pass's span marked by a secured pass at or below it; never cleared, so a
+    // later read that finds no record (a router's next candidate, a lost trace record) keeps it
+    @Setter(AccessLevel.NONE)
+    private boolean securedBelow;
+    // the caller's span was marked by a secured pass below it when this pass started its span: the caller has seen the
+    // secured answer and may pass it on, so this pass is secured too
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private boolean callerSecuredBelow;
     private String userId;
+    // the JSON-RPC method and the tools/call tool name an MCP pass read from its request; null otherwise
+    private McpCall mcpCall;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
     private String claimCostObject;
@@ -96,6 +114,12 @@ public class ProxyContext {
     // the cost object the root request's headers named where the identity provider has no costObjectPath: the
     // indicated budget's, else X-DIAL-COST-OBJECT; null when they name none or the default
     private String headerCostObject;
+    /**
+     * The id of the API key that started the chain: the root key's own on a root call, the one the per-request key
+     * carries on a later call; null for a JWT chain and for a key without an id.
+     */
+    @Setter(AccessLevel.NONE)
+    private String keyId;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -131,7 +155,10 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
-    // read from the log layout, which AsyncTaskExecutor may run on a virtual thread sharing this Vert.x context
+    // set once the job record of a streamed background request is being saved: from then on its poller writes the terminal row
+    private boolean backgroundJobRecorded;
+    // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread
+    // sharing this Vert.x context
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
     // the merged chat completions body, or the terminal Responses frame - whichever surface streamed
     private String assembledStreamingResponse;
@@ -143,6 +170,23 @@ public class ProxyContext {
      * current span, the alias pass's, which an origin plugin's call does not.
      */
     private boolean aliasTargetPass;
+    /**
+     * The alias whose target pass this request is, named by the per-request key and found when the deployment is looked
+     * up to be called ({@code DeploymentService.findCallableDeployment}); the rate limits of the target come from the
+     * roles it admits.
+     */
+    private Alias callingAlias;
+    /**
+     * The url of the deployment a delegated link grants this pass ({@code DeploymentGrants.urlOf}): the candidate a
+     * router in decision mode has a link to, or the deployment a holder's request names. Null when nothing is granted.
+     */
+    private String linkGrant;
+    /**
+     * The caller's roles that count for the limits of a granted deployment that admits none of them by its own rule:
+     * those the deployment the client called first admits. Null when that rule leaves the caller a role, or the
+     * deployment is not granted.
+     */
+    private List<String> entryLimitRoles;
     // the tree the chain serialised into requestBody, kept for the plugin of an embedded interface until it is called
     private ObjectNode requestTree;
     // the hosts of the in-process calls this pass's plugin makes, one per attempt
@@ -182,12 +226,14 @@ public class ProxyContext {
             initExtractedClaims(apiKeyData.getExtractedClaims(), apiKeyData.getOriginalKey());
             this.budgetIndication = apiKeyData.getBudgetIndication();
             this.headerCostObject = apiKeyData.getHeaderCostObject();
+            this.keyId = apiKeyData.getKeyId();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
+            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;
@@ -316,6 +362,56 @@ public class ProxyContext {
 
     public boolean isSecuredApiKey() {
         return key != null && key.isSecured();
+    }
+
+    /**
+     * The user's address from the identity provider's {@code userEmailPath}, or null for API key authentication.
+     */
+    public String getUserEmail() {
+        return extractedClaims == null ? null : extractedClaims.userEmail();
+    }
+
+    /**
+     * Sets the deployment the pass serves. Once the pass has served a deployment with {@code analyticsSecured}, it stays
+     * secured when it switches to an interceptor or a router's candidate.
+     */
+    public void setDeployment(Deployment deployment) {
+        this.deployment = deployment;
+        markAnalyticsSecured(deployment);
+    }
+
+    /**
+     * Makes the pass secured when {@code deployment} has {@code analyticsSecured}, before the pass serves it: an MCP pass
+     * starts its span, which must carry the mark, before it sets its deployment, and a pass that fails between finding
+     * its deployment and setting it writes an error row that must not keep the bodies.
+     */
+    public void markAnalyticsSecured(@Nullable Deployment deployment) {
+        if (deployment != null && deployment.isAnalyticsSecured()) {
+            servedAnalyticsSecured = true;
+        }
+    }
+
+    /**
+     * Records what a usage read found: whether a secured pass started at or below this pass's span.
+     */
+    public void addSecuredBelow(boolean securedBelow) {
+        this.securedBelow |= securedBelow;
+    }
+
+    /**
+     * Records what starting the span found: a secured pass started below this pass's caller before this pass.
+     */
+    public void markCallerSecuredBelow() {
+        callerSecuredBelow = true;
+    }
+
+    /**
+     * Whether this is a secured pass: it served a deployment with {@code analyticsSecured} in the config in force when
+     * it ran, its incoming per-request key was minted at or below such a pass, or a secured pass started below its
+     * caller before it.
+     */
+    public boolean isAnalyticsSecured() {
+        return servedAnalyticsSecured || callerSecuredBelow || apiKeyData.isAnalyticsSecured();
     }
 
     /**

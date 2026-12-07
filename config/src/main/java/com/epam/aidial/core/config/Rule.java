@@ -1,4 +1,4 @@
-package com.epam.aidial.core.server.data;
+package com.epam.aidial.core.config;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.Data;

@@ -4,7 +4,9 @@ import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
 import com.epam.aidial.core.config.Pricing;
+import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
 import com.epam.aidial.core.openapi.annotations.ApiSchemaType;
 import com.epam.aidial.core.openapi.annotations.ApiSubType;
@@ -112,6 +114,29 @@ class DtoSchemaGeneratorTest {
     }
 
     @Test
+    void translatorRefSchemaIsOneOfStringAndTranslator() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(TranslatorRef.class);
+
+        Map<String, ObjectNode> schemas = generator.getSchemas();
+        ObjectNode schema = schemas.get("TranslatorRef");
+        assertNotNull(schema, "TranslatorRef schema should be generated");
+        assertFalse(schema.has("type"), "A name is not an object");
+        assertFalse(schema.has("properties"), "Should not expose reflected fields");
+
+        ArrayNode oneOf = (ArrayNode) schema.get("oneOf");
+        assertEquals(2, oneOf.size());
+        assertEquals("string", oneOf.get(0).get("type").asText());
+        assertEquals("#/components/schemas/Translator", oneOf.get(1).get("$ref").asText());
+
+        // Core refuses an inline translator without out, so the schema has to as well; baseUrl stays optional in the
+        // schema because Core also reads it as base_url
+        List<String> required = new ArrayList<>();
+        schemas.get("Translator").get("required").forEach(name -> required.add(name.asText()));
+        assertEquals(List.of("out"), required);
+    }
+
+    @Test
     void fieldAnnotatedJsonValueEnumUsesItsSerializedValuesNotConstantNames() {
         // Operator's @JsonValue sits on its backing field (a Lombok @Getter enum), not a method — unlike
         // a hand-written @JsonValue method, which jsonschema-module-jackson already handles on its own
@@ -155,6 +180,51 @@ class DtoSchemaGeneratorTest {
             }
             assertEquals(4, rates, "prompt, completion, cacheRead and cacheWrite should all be unions");
         }
+    }
+
+    @Test
+    void pricingRateBranchesAreFlatStringOrPricingRateTree() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(Pricing.class);
+
+        ObjectNode pricingRate = generator.getSchemas().get(generator.resolveTypeName(PricingRate.class));
+        assertNotNull(pricingRate, "PricingRate schema should be generated");
+        for (String branch : List.of("ifTrue", "ifFalse")) {
+            ArrayNode oneOf = (ArrayNode) pricingRate.get("properties").get(branch).get("oneOf");
+            assertNotNull(oneOf, "PricingRate." + branch + " should be a oneOf");
+            assertEquals(2, oneOf.size());
+            assertEquals("string", oneOf.get(0).get("type").asText());
+            assertEquals("#/components/schemas/PricingRate", oneOf.get(1).get("$ref").asText());
+        }
+    }
+
+    @Test
+    void fieldLevelNullableMarksInlinePrimitivesAndCollections() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(com.epam.aidial.core.storage.data.MetadataBase.class);
+
+        JsonNode folder = generator.getSchemas().get("ResourceFolderMetadata").get("properties");
+        assertTrue(folder.get("name").get("nullable").asBoolean(), "name is null for the bucket root");
+        assertTrue(folder.get("parentPath").get("nullable").asBoolean(), "parentPath is null at the bucket root");
+        assertEquals("array", folder.get("items").get("type").asText());
+        assertTrue(folder.get("items").get("nullable").asBoolean(), "items is null for nested folders");
+        assertFalse(folder.get("bucket").has("nullable"));
+    }
+
+    @Test
+    void fieldLevelNullableIsIgnoredOnReferences() {
+        DtoSchemaGenerator generator = new DtoSchemaGenerator();
+        generator.processType(SampleNullableReference.class);
+
+        JsonNode link = generator.getSchemas().get(generator.resolveTypeName(SampleNullableReference.class))
+                .get("properties").get("link");
+        assertTrue(link.has("$ref"));
+        assertFalse(link.has("nullable"), "OpenAPI 3.0 ignores siblings of $ref");
+    }
+
+    static class SampleNullableReference {
+        @ApiSchema(nullable = true)
+        public com.epam.aidial.core.server.data.ResourceLink link;
     }
 
     @Test

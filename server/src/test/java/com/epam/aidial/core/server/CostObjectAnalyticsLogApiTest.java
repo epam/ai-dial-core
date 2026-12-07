@@ -29,6 +29,10 @@ class CostObjectAnalyticsLogApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testApiKeyCallerHasTheKeyProject() {
+        // the binding of proxyKey1 names spend, its project too
+        verify(send(HttpMethod.PUT, "/v1/policies/platform/proxy-key-1", null, """
+                { "priority": 10, "kind": "budget", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "day": 10 } }
+                """, "authorization", "admin"), 200);
         try (TestWebServer server = upstream()) {
             verify(postMessages("api-key", "proxyKey1"), 200);
 

@@ -13,8 +13,10 @@ import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.RouterDecisionClient;
@@ -212,23 +214,24 @@ public class RouterDecisionFlow {
     }
 
     /**
-     * The alias the client called when this pass is its target pass, lent the router by it: the last name of the
-     * incoming path that is not an interceptor in front of the router, the alias pass's own. Null otherwise.
+     * The alias the client called when this pass is its target pass, granted the router by it: the alias its key names,
+     * which the interceptors in front of the router carry on with the grant. Null otherwise.
      */
     @Nullable
     private String aliasCalled(Router router) {
-        ApiKeyData key = context.getApiKeyData();
-        List<String> path = key.getExecutionPath();
-        if (!DeploymentService.isLent(context, router) || path == null) {
-            return null;
-        }
-        List<String> interceptors = key.getInterceptors() == null ? List.of() : key.getInterceptors();
-        for (String name : path.reversed()) {
-            if (!interceptors.contains(name)) {
-                return name;
-            }
-        }
-        return null;
+        String aliasName = context.getApiKeyData().getAliasName();
+        // the key's entry alone: a router a holder reaches through its link has no alias in front of it
+        return aliasName != null && DeploymentService.isGrantedByKey(context, router) ? aliasName : null;
+    }
+
+    /**
+     * Grants the pass the decision's current candidate when the router has a delegated link to it, and nothing
+     * otherwise: the grant moves with the candidate walk. Run before each candidate is resolved.
+     */
+    public void grantCurrentCandidate() {
+        RouterDecision decision = context.getDecision();
+        context.setLinkGrant(DeploymentGrants.linkGrant(context.getConfig(), decision.getRouter().getResourceDependencies(),
+                decision.current()));
     }
 
     /**
@@ -316,7 +319,7 @@ public class RouterDecisionFlow {
      * candidate is called from another pass, which this one cannot fall back from.
      */
     @SneakyThrows
-    void handOffToInterceptors(RequestObject request, String candidate) {
+    public void handOffToInterceptors(RequestObject request, String candidate) {
         RouterDecision decision = context.getDecision();
         decision.setResolving(false);
         decision.close();
@@ -349,10 +352,12 @@ public class RouterDecisionFlow {
         } else {
             return error;
         }
-        if (!context.getResponse().closed()) {
+        if (!context.getResponse().closed() && (decision.hasNext() || canRedecide(decision))) {
             // as after a failed call; for an in-process call, the client's tree as it was before the first candidate,
             // not the call's tree the refused candidate may have changed. Its budget check is not the next candidate's,
-            // which may be no model at all
+            // which may be no model at all. With no candidate left the pass answers the error, and its row keeps the
+            // refused candidate's check, so a spending-limit refusal is logged as one
+            BudgetCheck refused = context.getBudgetCheck();
             resetCandidateOutcome();
             if (decision.hasNext()) {
                 log.warn("Candidate {} of router {} skipped: {}", decision.current(), decision.getRouterName(), error.getMessage());
@@ -360,12 +365,14 @@ public class RouterDecisionFlow {
                 decision.getReenter().run();
                 return null;
             }
-            if (canRedecide(decision)) {
-                log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
-                decision.fail(status, reason, false);
-                redecide(() -> answer.accept(error));
-                return null;
-            }
+            log.warn("Candidate {} of router {} skipped, deciding again: {}", decision.current(), decision.getRouterName(), error.getMessage());
+            decision.fail(status, reason, false);
+            redecide(() -> {
+                // no new verdict: the refusal is answered after all
+                context.setBudgetCheck(refused);
+                answer.accept(error);
+            });
+            return null;
         }
         return error instanceof ResourceNotFoundException
                 ? new HttpException(HttpStatus.BAD_GATEWAY, "Router %s chose an unknown deployment".formatted(decision.getRouterName()))
@@ -480,6 +487,7 @@ public class RouterDecisionFlow {
                     return TokenStatsTracker.UsageStats.EMPTY;
                 })
                 .map(usage -> {
+                    context.addSecuredBelow(usage.securedBelow());
                     AnalyticsLogContext serving = AnalyticsLogContext.from(context, null);
                     proxy.getLogStore().save(AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), decision.getHop(), usage));
                     return null;

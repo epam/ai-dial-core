@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.credentials.data.configuration.EncryptionSettings;
 import com.epam.aidial.core.credentials.data.configuration.KmsSettings;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
@@ -45,6 +46,7 @@ import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
 import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.RequestLogRecordProcessor;
 import com.epam.aidial.core.server.mcp.McpAuthorizationChallengeProvider;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.plugin.PluginManager;
@@ -254,8 +256,6 @@ public class AiDial {
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
 
-            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")));
-
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
                 accessTokenValidator = new AccessTokenValidator(settings("identityProviders"), vertx, taskExecutor, client, clientOptions, claimsLogLevel, blockingCallTracer);
@@ -312,7 +312,7 @@ public class AiDial {
             ExternalServiceService externalServiceService = new ExternalServiceService(resourceService,
                     resourceAuthSettingsEncryptionService, resourceCredentialsService, secretFieldProcessor, resourceAuthSettingsService);
 
-            // Before the config stores: they validate every plugins entry against the provider of its type
+            // Before the config stores: they validate every plugins entry against the provider its pluginId names
             PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"));
             String onInvalidEntity = settings("config").getString("onInvalidEntity", MergedConfigStore.MODE_ABORT);
             boolean softValidation = settings("config").getJsonObject("write", new JsonObject())
@@ -325,6 +325,7 @@ public class AiDial {
                     vertx, settings("config"), null, pluginRegistry,
                     List.of(cfg -> mergedConfigStore.requestRebuild()));
             mergedConfigStore.init(fileConfigStore);
+            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")), mergedConfigStore::get);
             ApplicationOperatorService operatorService = new ApplicationOperatorService(client, settings("applications"));
 
             // Hoisted ahead of ApplicationSchemaService construction: SKILL resource existence
@@ -672,8 +673,8 @@ public class AiDial {
     /**
      * The store analytics rows are written to. Integration tests override it to read the rows.
      */
-    protected LogStore createLogStore(AnalyticsSettings settings) {
-        return new GfLogStore(settings);
+    protected LogStore createLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        return new GfLogStore(settings, config);
     }
 
     private static String version() {
@@ -825,6 +826,7 @@ public class AiDial {
         OpenTelemetry openTelemetry = AutoConfiguredOpenTelemetrySdk.builder()
                 .addTracerProviderCustomizer((tracerProvider, configProperties) ->
                         tracerProvider.addSpanProcessor(new PathNormalizerSpanProcessor()))
+                .addLoggerProviderCustomizer(RequestLogRecordProcessor::addTo)
                 .build()
                 .getOpenTelemetrySdk();
 

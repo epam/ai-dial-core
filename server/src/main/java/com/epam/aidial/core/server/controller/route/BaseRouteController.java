@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -73,6 +74,7 @@ abstract class BaseRouteController implements Controller {
             if (!result) {
                 // the route has no required permissions
                 context.respond(HttpStatus.FORBIDDEN, "Forbidden route");
+                proxy.getLogStore().saveErrorResponse(context);
                 return Future.succeededFuture();
             }
             Route.Response response = route.getResponse();
@@ -83,9 +85,6 @@ abstract class BaseRouteController implements Controller {
                 }
                 context.setTraceOperation("Send request to %s route".formatted(route.getName()));
                 context.setUpstreamRoute(upstreamRoute);
-            } else {
-                context.getResponse().setStatusCode(response.getStatus());
-                context.setResponseBody(Buffer.buffer(response.getBody()));
             }
             return proxy.getRateLimiter().limit(context, context.getRoute())
                     .compose(rateLimitResult -> {
@@ -112,7 +111,9 @@ abstract class BaseRouteController implements Controller {
     }
 
     private Future<?> handleRateLimitSuccess() {
-        if (context.getResponseBody() == null) {
+        // a static response is put on the context only now, so that an error row before it carries no body
+        Route.Response response = context.getRoute().getResponse();
+        if (response == null) {
             return proxy.getTokenStatsTracker().startSpan(context)
                     .compose(ignore -> {
                         if (isWebSocketUpgrade(context.getRequest())) {
@@ -124,6 +125,8 @@ abstract class BaseRouteController implements Controller {
                         }
                     });
         } else {
+            context.getResponse().setStatusCode(response.getStatus());
+            context.setResponseBody(Buffer.buffer(response.getBody()));
             context.setResponseBodyTimestamp(System.currentTimeMillis());
             context.getResponse().send(context.getResponseBody());
             proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
@@ -234,6 +237,9 @@ abstract class BaseRouteController implements Controller {
     private void handleError(Throwable error) {
         if (error instanceof HttpException httpException) {
             respond(httpException);
+        } else if (error instanceof PermissionDeniedException) {
+            // the caller may not call the application whose route this is
+            respond(HttpStatus.FORBIDDEN, error.getMessage());
         } else {
             String errorMsg = "Error occurred on processing route request: %s".formatted(context.getRequest().path());
             respond(HttpStatus.INTERNAL_SERVER_ERROR, errorMsg);
@@ -274,16 +280,19 @@ abstract class BaseRouteController implements Controller {
     void respond(HttpStatus status, String result) {
         finalizeRequest();
         context.respond(status, result);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void respond(HttpException exception) {
         finalizeRequest();
         context.respond(exception);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void respond(HttpStatus status) {
         finalizeRequest();
         context.respond(status);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void finalizeRequest() {

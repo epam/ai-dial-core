@@ -152,9 +152,15 @@ public class DeploymentPostController extends BaseChatCompletionController {
     }
 
     private Future<?> handleDeployment(String deploymentId) {
+        if (context.getDecision() != null) {
+            // the path of embeddings re-enters here per candidate
+            decisions.grantCurrentCandidate();
+        }
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
             BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
+            // secured from here on: an error row written before setDeployment must not keep the bodies either
+            context.markAnalyticsSecured(dep);
             proxy.getConsentService().verifyUserConsent(context, dep, requestedInterface());
             return dep;
         }))
@@ -162,7 +168,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     Features features = dep.resolveFeatures(requestedInterface());
                     boolean isPerRequestKey = context.getApiKeyData().getPerRequestKey() != null;
                     if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                            && !DeploymentService.isLent(context, dep)) {
+                            && !DeploymentService.isGranted(context, dep)) {
                         throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", deploymentId, context.getApiKeyData().getSourceDeployment()));
                     }
 
@@ -177,7 +183,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
                     context.setTraceOperation("Send request to %s deployment".formatted(dep.getName()));
                     context.setDeployment(dep);
-                    List<String> interceptors = resolveInterceptors(dep);
+                    List<String> interceptors = resolveInterceptors(dep, InterfaceType.OPENAI_CHAT_COMPLETIONS);
                     context.setInterceptors(interceptors);
                     return dep;
                 })
@@ -267,6 +273,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
         setupProxyApiKeyData(new ApiKeyData());
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            context.getProxyApiKeyData().setAnalyticsSecured(context.isAnalyticsSecured());
             readRequestBody()
                     .onSuccess(body -> proxy.getTaskExecutor().submit(() -> {
                         handleRequestBody(body);

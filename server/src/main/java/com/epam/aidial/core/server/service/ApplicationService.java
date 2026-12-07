@@ -314,14 +314,17 @@ public class ApplicationService {
         }
     }
 
-    // app_identity and allow_user_external_services are admin-managed: a field the mode does not honor is
-    // inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
+    // app_identity, allow_user_external_services and analyticsSecured are admin-managed: a field the mode does not honor
+    // is inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
     private static void prepareAdminManagedFields(Application application, Application existing, AdminManagedFieldsWriteMode mode) {
         if (!mode.honorAppIdentity()) {
             application.setAppIdentity(existing != null ? existing.getAppIdentity() : null);
         }
         if (!mode.honorAllowUserExternalServices()) {
             application.setAllowUserExternalServices(existing != null && existing.isAllowUserExternalServices());
+        }
+        if (!mode.honorAnalyticsSecured()) {
+            application.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
         }
     }
 
@@ -526,15 +529,17 @@ public class ApplicationService {
     }
 
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite, Consumer<Application> consumer) {
-        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, consumer);
+        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, AdminManagedFieldsWriteMode.INHERIT_ONLY, consumer);
     }
 
     /**
      * The copy never keeps the destination's approval; with {@link ApprovalPolicy#CARRY} (a move, publication approval)
-     * the source's approval comes along.
+     * the source's approval comes along. {@code adminManagedFieldsWriteMode} names the source's admin-managed fields the
+     * copy keeps: none but on a move by a DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE}).
      */
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite,
-                                ApprovalPolicy approvalPolicy, Consumer<Application> consumer) {
+                                ApprovalPolicy approvalPolicy, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                                Consumer<Application> consumer) {
         verifyApplication(source);
         verifyApplication(destination);
 
@@ -587,8 +592,8 @@ public class ApplicationService {
 
             // Same governance rule as putApplication: the source's admin-managed fields never travel through a
             // copy/move (a user could self-grant them by copying a public app), while an overwrite keeps whatever
-            // an admin granted to the destination itself.
-            prepareAdminManagedFields(application, existing, AdminManagedFieldsWriteMode.INHERIT_ONLY);
+            // an admin granted to the destination itself. An admin's move keeps the source's analyticsSecured.
+            prepareAdminManagedFields(application, existing, adminManagedFieldsWriteMode);
 
             verifySchemaRichApp(application, existing);
             validateCatalogProperties(application);
@@ -669,7 +674,8 @@ public class ApplicationService {
     }
 
     private static boolean declaresDependencies(Application application) {
-        return application != null && application.getResourceDependencies() != null && !application.getResourceDependencies().isEmpty();
+        // a delegated link needs no approval: an application with links only declares nothing an approval binds
+        return application != null && !ResourceDependencyValidator.requestsOf(application).isEmpty();
     }
 
     private void copyResourceFiles(List<ResourceDescriptor> sourceFiles, List<ResourceDescriptor> destFiles) {

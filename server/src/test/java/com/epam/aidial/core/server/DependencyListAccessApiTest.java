@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.DependencyListApiSupport.Logs;
 import com.epam.aidial.core.server.config.MergedConfigStore;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;

@@ -45,7 +45,7 @@ be dropped with a warning and not recorded as an invalid entity.
   skipped entity for it
 
 #### Scenario: Slash-keyed plugin dropped
-- **WHEN** a config file declares plugins `bad/plugin` and `valid-plugin`, both of a loaded type
+- **WHEN** a config file declares plugins `bad/plugin` and `valid-plugin`, both of a loaded plugin id
 - **THEN** `GET /v1/admin/config/file/plugins` lists `valid-plugin` and not `bad/plugin`, and
   `GET /v1/admin/health/config` lists no skipped entity for it
 
@@ -140,14 +140,20 @@ those types SHALL keep its file key (the key secret, the route name) and a blob 
 
 ### Requirement: Settings overlay
 When the blob `settings/platform/global` exists and parses, Core SHALL take `globalInterceptors`,
-`retriableErrorCodes`, `rateLimitSchedule` and `spendingLimits` from it, a missing field reading as empty
-(`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`),
-instead of from the file. Deleting the blob SHALL restore the file values.
+`retriableErrorCodes`, `rateLimitSchedule`, `spendingLimits` and `analytics` from it, a missing field reading as empty
+(`rateLimitSchedule` defaulting to timezone `UTC`, `spendingLimits` to mode `off` and default cost object `ORG`,
+`analytics` to `securedSubject: []`, as does `"analytics": null`), instead of from the file. Deleting the blob SHALL
+restore the file values.
 
 #### Scenario: Empty settings blob
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{}`
 - **THEN** `GET /v1/settings/platform/global` answers `globalInterceptors: []`, `retriableErrorCodes: []`,
-  `rateLimitSchedule.timezone: "UTC"` and `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`
+  `rateLimitSchedule.timezone: "UTC"`, `spendingLimits` with `mode: "off"` and `defaultCostObject: "ORG"`, and
+  `analytics.securedSubject: []`
+
+#### Scenario: Null analytics
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": null}`
+- **THEN** Core answers `200` and `GET /v1/settings/platform/global` answers `analytics.securedSubject: []`
 
 #### Scenario: Delete reverts to the file
 - **WHEN** an admin sends `DELETE /v1/settings/platform/global` after a `PUT`
@@ -167,6 +173,11 @@ instead of from the file. Deleting the blob SHALL restore the file values.
 #### Scenario: Delete restores the file's spending limits
 - **WHEN** the file sets `spendingLimits.mode` to `shadow`, the settings blob sets `enforce`, and the blob is deleted
 - **THEN** the effective mode is `shadow`
+
+#### Scenario: Secured subject from the blob
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"source": "user_name", "function": "EQUAL", "targets": ["test-user"]}]}}`
+- **THEN** `GET /v1/settings/platform/global` answers `analytics.securedSubject` with that one rule
 
 ### Requirement: Write visible on return
 Core SHALL apply a successful Configuration API write or delete to the merged config before answering, so the
@@ -513,9 +524,9 @@ cannot be decrypted, which answers `400`.
 ### Requirement: Settings singleton URL
 `/v1/settings/platform/global` SHALL be the only settings entity: another name SHALL answer `404` on `GET`, `PUT` and
 `DELETE`, and `POST` SHALL answer `405`.
-`GET` SHALL answer `404` while no settings blob exists, else `200` with the four fields, `name: "global"` and
-`status: "valid"`. A `PUT` SHALL drop unknown fields and answer `400` on an invalid `rateLimitSchedule` or
-`spendingLimits`, writing nothing.
+`GET` SHALL answer `404` while no settings blob exists, else `200` with the five fields, `name: "global"` and
+`status: "valid"`. A `PUT` SHALL drop unknown fields and answer `400` on an invalid `rateLimitSchedule`,
+`spendingLimits` or `analytics` (see "Secured subject validation"), writing nothing.
 
 #### Scenario: Unknown field dropped
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"globalInterceptors": ["q"], "extraField": "ignored"}`
@@ -527,6 +538,25 @@ cannot be decrypted, which answers `400`.
 
 #### Scenario: Invalid default cost object
 - **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"spendingLimits": {"defaultCostObject": "a/b"}}`
+- **THEN** Core answers `400`
+
+### Requirement: Secured subject validation
+A settings `PUT` SHALL treat `analytics.securedSubject` as invalid when it is `null`, or when a rule has no `source` or
+`function`, has empty targets for a function other than `TRUE` and `FALSE`, or has a `REGEX` target that doesn't
+compile. An empty list SHALL be valid.
+
+#### Scenario: Secured subject rule with an invalid pattern
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"source": "user_name", "function": "REGEX", "targets": ["("]}]}}`
+- **THEN** Core answers `400`
+
+#### Scenario: Secured subject rule without a source
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with
+  `{"analytics": {"securedSubject": [{"function": "EQUAL", "targets": ["test-user"]}]}}`
+- **THEN** Core answers `400`
+
+#### Scenario: Null secured subject
+- **WHEN** an admin sends `PUT /v1/settings/platform/global` with `{"analytics": {"securedSubject": null}}`
 - **THEN** Core answers `400`
 
 ### Requirement: Metadata listing
@@ -557,11 +587,11 @@ authorized `GET`. `HEAD` and `PATCH` are not routed to the metadata API and fall
 - **WHEN** an admin sends `GET /v1/metadata/settings/platform/`
 - **THEN** Core answers `405` with `Allow: GET`
 
-### Requirement: Admin-managed application fields
-For `app_identity` and `allow_user_external_services`, a config-API `PUT` to `applications/platform/...` and an
-admin apply SHALL take the body value, absent meaning cleared; an admin Resource-API `PUT` to `public` SHALL take the
-fields present in the body and keep the stored value of an absent one. Every other application write SHALL keep the
-stored values on update and drop them on create.
+### Requirement: Admin-managed application and toolset fields
+For an application's `app_identity`, `allow_user_external_services` and `analyticsSecured`, and a toolset's
+`analyticsSecured`, a config-API `PUT` to `platform` and an admin apply SHALL take the body value (absent clears it);
+an admin `PUT` to `public` SHALL take the fields present and keep the absent ones. A move by a DIAL admin SHALL keep the
+source's `analyticsSecured`. Every other write SHALL keep the stored values on update and drop them on create.
 
 #### Scenario: Omitted fields survive an admin edit
 - **WHEN** an admin applied app `applications/public/gov-edit-app` with `app_identity` and
@@ -571,6 +601,35 @@ stored values on update and drop them on create.
 #### Scenario: User-bucket write drops them
 - **WHEN** a user creates an application in their own bucket with `app_identity` and `allow_user_external_services`
 - **THEN** a GET of it contains neither field
+
+#### Scenario: User sets analyticsSecured on their own application
+- **WHEN** a user creates application `applications/<own bucket>/my-app` with `analyticsSecured: true`, and a caller
+  that is not secured calls it
+- **THEN** a GET of it has no `analytics_secured` (the field is left out when `false`), and its analytics row has its
+  `request.body`
+
+#### Scenario: User sets analyticsSecured on their own toolset
+- **WHEN** a user creates toolset `toolsets/<own bucket>/my-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has no `analytics_secured`
+
+#### Scenario: Admin sets analyticsSecured on a public toolset
+- **WHEN** an admin sends `PUT /v1/toolsets/public/conf-tools` with `analyticsSecured: true`
+- **THEN** a GET of it has `analytics_secured: true`
+
+#### Scenario: User edit keeps an admin's flag
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app`, and a user allowed to write it
+  sends `PUT /v1/applications/public/conf-app` with `analyticsSecured: false`
+- **THEN** a GET of it has `analytics_secured: true`
+
+#### Scenario: Admin move keeps analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on `applications/public/conf-app` and moves it to
+  `applications/public/conf-app-v2` with `POST /v1/ops/resource/move`
+- **THEN** a GET of `applications/public/conf-app-v2` has `analytics_secured: true`
+
+#### Scenario: Non-admin move drops analyticsSecured
+- **WHEN** an admin set `analyticsSecured: true` on toolset `toolsets/public/conf-tools`, and a user allowed to write
+  it moves it within the shared space
+- **THEN** a GET of the moved toolset has no `analytics_secured`
 
 ### Requirement: External services on write
 A Resource-API application `PUT` that omits `external_services` SHALL keep the stored services. When the body has the
@@ -626,7 +685,7 @@ one segment matching the entity-name pattern (policies may add one folder). `Set
 
 ### Requirement: Batch dependency order
 Core SHALL process a batch in kind order `Settings`, `Schema`/`CatalogSchema`, `Plugin`, `Translator`,
-`Interceptor`, `Router`, `Role`, `Key`, `Route`, `Model`, `ToolSet`, `Application`, `Package`, `Policy`,
+`Interceptor`, `Router`, `Role`, `Route`, `Model`, `ToolSet`, `Application`, `Package`, `Policy`, `Key`,
 `PolicyAssignment`
 (input order within a kind), report results in that order, and resolve each entry's references against the merged
 config plus the batch's earlier accepted entries.
@@ -650,6 +709,11 @@ config plus the batch's earlier accepted entries.
 #### Scenario: Policy before its package in the input
 - **WHEN** a batch lists a `Policy` with `object` `"@engineering"` before the `Package` `packages/platform/engineering`
 - **THEN** both entries are accepted and the results list the `Package` entry first
+
+#### Scenario: Key before the policy it is bound to in the input
+- **WHEN** a batch lists a `Key` with `"budget": {"policy": "IMF/apps", "costObject": "IMF"}` before the `Policy`
+  `policies/platform/IMF/apps`
+- **THEN** both entries are `APPLIED`, and the results list the `Policy` entry first
 
 ### Requirement: Validate endpoint
 `/v1/admin/validate` SHALL write nothing and answer `{"valid": <n>, "failed": <n>, "results": [{"entityId", "status",
@@ -746,14 +810,20 @@ instead of `migrated`, `skipped` or `failed`.
   `404`
 
 ### Requirement: Key migration naming
-Core SHALL migrate a file key to blob name `<project lowercased>-<first 12 hex of sha256(secret)>`, or the hash alone
-when the project does not match the entity-name pattern, skip it when a blob key already holds that secret, fail it
-when another secret holds that name, and never report the secret: key results carry no `key`.
+Core SHALL migrate a file key to blob name `<name>` when the key has `"id": "keys/platform/<name>"`, else to
+`<project lowercased>-<first 12 hex of sha256(secret)>`, or the hash alone when the project does not match the
+entity-name pattern, skip it when a blob key already holds that secret, fail it when another secret holds that name,
+and never report the secret: key results carry no `key`.
 
 #### Scenario: Migrated key authenticates
 - **WHEN** an admin migrates `{"types": ["keys"]}` with file key `proxyKey1` of project `EPM-RTC-GPT`
 - **THEN** the result is `migrated` with `resourceUrl: "keys/platform/epm-rtc-gpt-<hash>"` and no `key` field, the
   blob GET answers `project: "EPM-RTC-GPT"`, and `Api-key: proxyKey1` still authenticates
+
+#### Scenario: Migrated key keeps its id
+- **WHEN** an admin migrates `{"types": ["keys"]}` with file key `proxyKey1` that has `"id": "keys/platform/imf-app"`
+- **THEN** the result is `migrated` with `resourceUrl: "keys/platform/imf-app"`, and the blob key has the file key's
+  `budget`
 
 ### Requirement: Schema migration naming
 Core SHALL migrate a file schema (`schemas` or `catalog_schemas`) to the blob name taken from the last path segment of
@@ -892,3 +962,64 @@ Toolset repair SHALL succeed for an eligible toolset, one that is OAuth and dyna
   its owner calls `/v1/ops/toolset/<bucket>/<path>/repair`
 - **THEN** Core answers `200`, the toolset carries the new `client_id`, a `GET` carries a `client_secret_hint`, and its
   credentials are cleared as on any repair
+
+### Requirement: Canonical key id
+Every project key SHALL have at most one id, `keys/platform/<name>`, with `<name>` following the entity name rules.
+A blob key's id SHALL be its path, and a key `PUT` whose body sets another `id` SHALL answer `400`. A file-config
+key's id SHALL be its optional `id` field. A file load SHALL fail when an `id` has another shape or two file keys
+share one. Key reads SHALL NOT return `id`.
+
+#### Scenario: Blob key body with another id
+- **WHEN** an admin sends `PUT /v1/keys/platform/imf-app` with a valid key and `"id": "keys/platform/other"`
+- **THEN** Core answers `400` and writes nothing
+
+#### Scenario: File key with an id
+- **WHEN** a config file declares key `proxyKey1` with `"id": "keys/platform/imf-app"`, project `IMF` and role
+  `basic`
+- **THEN** the load succeeds and `Api-key: proxyKey1` authenticates as before
+
+#### Scenario: Malformed id
+- **WHEN** a config file declares a key with `"id": "imf-app"` or `"id": "keys/platform/a/b"`
+- **THEN** the load fails with an error naming the id, and at startup Core does not start
+
+#### Scenario: Two file keys with one id
+- **WHEN** a config file declares keys `k1` and `k2`, both with `"id": "keys/platform/imf-app"`
+- **THEN** the load fails with an error naming `keys/platform/imf-app`
+
+#### Scenario: File key without an id
+- **WHEN** a config file declares a key without `id`
+- **THEN** the load succeeds and the key authenticates as before
+
+### Requirement: Key id taken by a file key
+A key `PUT /v1/keys/platform/<name>` SHALL answer `409` and write nothing when a file-config key has the id
+`keys/platform/<name>`; the file migration of that same key is not refused. When a rebuild finds a blob key and a
+file key with the same id, the blob key SHALL keep the id, the file key SHALL have none, and Core SHALL log a warning
+naming the id.
+
+#### Scenario: PUT over a file key's id
+- **WHEN** a file key has `"id": "keys/platform/imf-app"` and an admin sends `PUT /v1/keys/platform/imf-app` with a
+  valid key
+- **THEN** Core answers `409` and `GET /v1/keys/platform/imf-app` answers `404`
+
+#### Scenario: File edited onto a blob key's id
+- **WHEN** blob key `keys/platform/imf-app` exists and a config file is edited to give a key `"id": "keys/platform/imf-app"`
+- **THEN** after the next reload the blob key keeps the id and its binding, the file key is unbound, and a warning
+  names `keys/platform/imf-app`
+
+### Requirement: Assignment display name
+Core SHALL accept an optional string `displayName` on a policy assignment in per-assignment PUT and admin manifests,
+retain a supplied string on reads, and leave the assignment unnamed on omission or null. An empty or whitespace-only
+string SHALL remain valid. The name SHALL NOT change the assignment path or its grants. A non-string value SHALL
+get 400.
+
+#### Scenario: Assignment name survives a write and reload
+- **WHEN** an admin PUTs a valid assignment with `displayName: "Alice's budget"` and reloads the configuration
+- **THEN** GET of the assignment returns that name and the same path
+
+#### Scenario: Assignment name in a manifest
+- **WHEN** an admin validates and applies a `PolicyAssignment` manifest with a `displayName`
+- **THEN** validation and apply succeed and GET returns the name
+
+#### Scenario: Not a string
+- **WHEN** an admin PUTs an assignment with `displayName: 5`
+- **THEN** Core answers 400 and writes nothing

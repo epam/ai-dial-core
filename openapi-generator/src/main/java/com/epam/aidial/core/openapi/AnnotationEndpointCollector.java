@@ -6,6 +6,7 @@ import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.server.controller.AdminApplyController;
 import com.epam.aidial.core.server.controller.AdminHealthConfigController;
+import com.epam.aidial.core.server.controller.AdminPluginProvidersController;
 import com.epam.aidial.core.server.controller.AdminSystemExportController;
 import com.epam.aidial.core.server.controller.AdminSystemImportController;
 import com.epam.aidial.core.server.controller.AdminValidateController;
@@ -56,6 +57,8 @@ import com.epam.aidial.core.server.controller.ToolSetController;
 import com.epam.aidial.core.server.controller.ToolSetMcpProxyController;
 import com.epam.aidial.core.server.controller.ToolSetRepairController;
 import com.epam.aidial.core.server.controller.ToolSetToolsController;
+import com.epam.aidial.core.server.controller.UniversalFileController;
+import com.epam.aidial.core.server.controller.UniversalFileMetadataController;
 import com.epam.aidial.core.server.controller.UploadFileController;
 import com.epam.aidial.core.server.controller.UserInfoController;
 import com.epam.aidial.core.server.controller.UserOrgUnitsController;
@@ -78,6 +81,7 @@ public final class AnnotationEndpointCollector {
             AdminSystemExportController.class,
             AdminSystemImportController.class,
             AdminHealthConfigController.class,
+            AdminPluginProvidersController.class,
             AdminValidateController.class,
             DependencyListController.class,
             AnthropicModelController.class,
@@ -130,6 +134,8 @@ public final class AnnotationEndpointCollector {
             ToolSetMcpProxyController.class,
             ToolSetRepairController.class,
             ToolSetToolsController.class,
+            UniversalFileController.class,
+            UniversalFileMetadataController.class,
             UploadFileController.class,
             UserInfoController.class,
             UserOrgUnitsController.class
