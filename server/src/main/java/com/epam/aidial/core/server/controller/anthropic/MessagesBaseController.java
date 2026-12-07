@@ -60,7 +60,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     /**
-     * The chain of {@code count_tokens}; {@link MessagesController} declares its own.
+     * The chain of the {@code count_tokens} pass that calls the deployment; {@link MessagesController} declares its own.
      */
     protected List<BaseRequestFunction<RequestObject>> buildEnhancementFunctions() {
         return List.of(new CollectRequestStandardAttachmentsFn(proxy, context),
@@ -85,21 +85,13 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     /**
-     * Whether the route runs the deployment's interceptors that serve {@code anthropicMessages}; {@link MessagesController}
-     * does, {@code count_tokens} does not.
-     */
-    protected boolean isIntercepted() {
-        return false;
-    }
-
-    /**
      * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
-     * leads to goes on along the chain only when the key's chain runs on this route. Otherwise it calls the deployment
-     * with this route's interceptors, as a path does on {@code /openai/deployments/{id}/...}.
+     * leads to goes on along the chain when the key's chain is an Anthropic one, made on either path. Otherwise it calls
+     * the deployment with its Anthropic interceptors, as a path does on {@code /openai/deployments/{id}/...}.
      */
     private Future<Void> dispatch(MessagesApiRequest request) {
         ApiKeyData apiKeyData = context.getApiKeyData();
-        boolean fromInterceptor = isIntercepted() && apiKeyData.isInterceptor();
+        boolean fromInterceptor = apiKeyData.isInterceptor();
         if (fromInterceptor) {
             context.setInitialDeployment(apiKeyData.getInitialDeployment());
         }
@@ -107,12 +99,13 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
                 .compose(ignore -> {
                     if (fromInterceptor && isChainContinuation(apiKeyData)) {
+                        // the key's list, also after the last interceptor: the origin row finds its parent in it
+                        context.setInterceptors(apiKeyData.getInterceptors());
                         int nextIndex = apiKeyData.getInterceptorIndex() + 1;
                         if (nextIndex < apiKeyData.getInterceptors().size()) {
-                            context.setInterceptors(apiKeyData.getInterceptors());
                             return handleInterceptor(nextIndex);
                         }
-                    } else if (isIntercepted() && !context.getInterceptors().isEmpty()) {
+                    } else if (!context.getInterceptors().isEmpty()) {
                         context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
                     }
@@ -144,7 +137,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
-                    if (isIntercepted() && context.hasNextInterceptor()) {
+                    if (context.hasNextInterceptor()) {
                         decisions.handOffToInterceptors(request, candidate);
                         context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
@@ -226,9 +219,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
-        if (isIntercepted()) {
-            context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
-        }
+        context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
 
         return null;
     }

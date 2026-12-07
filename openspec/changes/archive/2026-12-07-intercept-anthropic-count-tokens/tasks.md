@@ -1,0 +1,44 @@
+# Tasks
+
+## 1. Interceptors on `count_tokens`
+
+- [x] 1.1 In `MessagesInterceptorApiTest`, extend `mapInterceptor` to serve `/<name>/anthropic/v1/messages/count_tokens` as well. It calls Core back on the path it received, and marks a relayed count in a way a count body allows (it has no `stop_reason`), for example by adding a `via_<name>` field. Write the tests before the code, one per scenario:
+  - `countTokensIsIntercepted` replaces `countTokensIsNotIntercepted` ("Token counting is intercepted"). It also asserts that `assertUsed` stays `0` for the model and that the row's `execution_path` is `["i1", "claude-guarded"]`.
+  - `countTokensSkipsTheChatOnlyInterceptor` ("Token counting skips an interceptor without an Anthropic interface").
+  - `countTokensUsesTheInterceptorsOverridePath` ("Interceptor's override path for token counting") and `countTokensAppliesTheInterceptorsDefaults` ("Interceptor's defaults on token counting"), each with a new interceptor in `messages-interceptors.json`.
+  - `countTokensGoesOnAlongTheChain` ("Token counting goes on along the chain").
+  - `countTokensRunsTheRouterCandidatesInterceptors` ("Router candidate on token counting"), modelled on `routerCandidateRunsOnlyTheInterceptorsTheRouterDidNotRun`.
+  - `messagesKeyGoesOnAlongTheChainOnCountTokens` ("Key made on messages goes on along the chain on token counting").
+  - `chatKeyOnCountTokensStartsTheMessagesChain` ("Chat key on token counting starts the Anthropic chain").
+
+  Verify each fails against `development` for the reason its scenario states.
+- [x] 1.2 In `InterceptorPluginApiTest`, `testTokenCountingHandedToThePlugin` replaces `testTokenCountingNotInterceptedByThePlugin` ("Token counting handed to the interceptor's plugin"). Add `testTokenCountingCallGoesOn` ("Token counting call goes on"). Verify both fail against `development`.
+- [x] 1.3 The scenarios carried unchanged into the re-added requirements keep their tests; update the spec-name comments above them:
+  - "Interceptors on Anthropic messages and token counting":
+    - `interceptorReceivesTheAnthropicRequest`
+    - `chatOnlyInterceptorIsSkipped`
+    - `chainSkipsTheChatOnlyInterceptor`
+    - `interceptorDoesNotReceiveTheClientsBearerToken`
+    - `interceptorWithForwardAuthTokenReceivesTheClientsBearerToken`
+  - "Interceptor plugin on every route that runs interceptors":
+    - `testEmbeddingsHandedToTheInterceptorsPlugin`
+    - `testUnifiedChatEndpointHandedToTheInterceptorsPlugin`
+    - `testResponsesCreateHandedToTheInterceptorsPlugin`
+    - `testResponsesItemOperationHandedToTheInterceptorsPlugin`
+    - `testMessagesHandedToTheInterceptorsPlugin`
+
+  Verify that grep finds no comment in either test class still naming a removed requirement.
+- [x] 1.4 Remove `MessagesBaseController.isIntercepted` and the `MessagesController` override, so that `dispatch`, `serveCandidate` and `setupDeployment` take the interceptor branches on both routes (design.md Code map). Refresh the Javadoc listed in the Code map: `MessagesCountTokensController`, `MessagesBaseController.buildEnhancementFunctions`, `MessagesBaseController.dispatch` and the `MessagesInterceptorController` class. Verify the tests from 1.1 and 1.2 pass.
+- [x] 1.5 Measure the per-request cost. `countTokensGoesOnAlongTheChain` asserts that `i1`, `i2` and the mock origin each receive the count once (`n + 1` passes for `n` interceptors, design.md Effect per request). The existing `MessagesApiTest` count tests still see one origin request with no interceptor.
+- [x] 1.6 Update `docs/dynamic-settings/interceptors.md`:
+  - In "Interceptors on the Anthropic Messages API": both paths run the chain, the interceptor receives the ingress path, calls back on the path it received, and a key goes on along the chain on either path. An interceptor with nothing to check on a count sends it on unchanged, and its `anthropicMessages.defaults` apply to count bodies too.
+  - In the interceptor `overridePaths` keys under `anthropicMessages`, add `postAnthropicMessagesCountTokens`.
+  - In the plugin section's list of call-back paths, add `/anthropic/v1/messages/count_tokens`.
+
+  Verify that nothing in the file still says `count_tokens` runs no interceptors.
+- [x] 1.7 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "com.epam.aidial.core.server.MessagesInterceptorApiTest" --tests "com.epam.aidial.core.server.InterceptorPluginApiTest" --tests "com.epam.aidial.core.server.MessagesApiTest" --tests "com.epam.aidial.core.server.AliasApiTest"`, then `npx -y @fission-ai/openspec@1.14.3 validate intercept-anthropic-count-tokens --strict`. All pass.
+- [x] 1.8 Review fixes. `dispatch` sets the key's interceptor list on every chain continuation, so a router candidate's origin row keeps `parent_deployment` on both paths: `routerCandidateRunsOnlyTheInterceptorsTheRouterDidNotRun` and `countTokensRunsTheRouterCandidatesInterceptors` assert it through the shared `assertRouterCandidateRunsOnlyItsOwnInterceptors`, and failed before the fix. The modified "Deployment closed to per-request keys" lists `count_tokens`: `countTokensRefusedForDeploymentClosedToPerRequestKeys` ("Token counting behind an interceptor refused"). `chatOnlyInterceptorIsSkipped` and `countTokensSkipsTheChatOnlyInterceptor` share `assertChatOnlyInterceptorIsSkipped`. Each spec-named test in `MessagesInterceptorApiTest` has its own requirement comment. `claude-two-guards` leaves `messages-interceptors.json` for `claude-chain`. One `readKey` in `ResourceBaseTest` replaces the five private copies. Then run checkstyle, the 1.7 test classes plus `AliasPublicApiTest`, `DelegatedLinkApiTest` and `RouterDecisionApiTest`, and the validate. All pass.
+
+## Workflow follow-up
+
+- Write `review.md`, archive the change with `npx -y @fission-ai/openspec@1.14.3 archive intercept-anthropic-count-tokens -y`, then run `validate --specs --strict`.
