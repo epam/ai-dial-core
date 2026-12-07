@@ -120,6 +120,10 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
             }
         }
         assertTrue(expected.isEmpty(), () -> "Expected skipped entries for blobs " + expected + ": " + body);
+
+        Response get = adminGet("/v1/roles/platform/" + emptyRole);
+        verify(get, 200);
+        assertEquals("invalid", ProxyUtil.MAPPER.readTree(get.body()).get("status").asText());
     }
 
     @Test

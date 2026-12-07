@@ -39,7 +39,6 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
-import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Counter;
@@ -69,6 +68,7 @@ import java.util.function.Function;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
+import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.readBlobBody;
 
 /**
  * {@link ConfigStore} implementation that builds the runtime {@link Config} as the
@@ -406,7 +406,7 @@ public final class MergedConfigStore implements ConfigStore {
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
                 return;
             }
-            JsonNode node = BLOB_MAPPER.readTree(body);
+            JsonNode node = readBlobBody(body);
             // Blob fetch + readTree above stay OUTSIDE the lock (IO). Everything that reads or
             // mutates shared in-memory state — the GLOBAL_SETTINGS dispatch, entity deserialization,
             // the prior-secret snapshot, and the ApiKeyStore/Config mutations — runs under a single
@@ -1591,7 +1591,7 @@ public final class MergedConfigStore implements ConfigStore {
         String canonicalId = canonicalId(ResourceTypes.GLOBAL_SETTINGS, ResourceDescriptor.PLATFORM_BUCKET, "global");
         JsonNode payload;
         try {
-            payload = BLOB_MAPPER.readTree(body);
+            payload = readBlobBody(body);
         } catch (Exception parseError) {
             log.warn("Failed to parse settings singleton blob as JSON", parseError);
             recordInvalid(pendingInvalid, ResourceTypes.GLOBAL_SETTINGS, canonicalId, "global",
@@ -1767,14 +1767,6 @@ public final class MergedConfigStore implements ConfigStore {
             case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE -> true;
             default -> false;
         };
-    }
-
-    private static JsonNode readBlobBody(String body) throws JsonProcessingException {
-        JsonNode node = BLOB_MAPPER.readTree(body);
-        if (node.isMissingNode() || node.isNull()) {
-            throw new JsonParseException(null, "The blob holds no JSON content");
-        }
-        return node;
     }
 
     /**

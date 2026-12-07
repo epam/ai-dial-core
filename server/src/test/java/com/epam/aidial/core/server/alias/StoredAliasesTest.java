@@ -170,6 +170,8 @@ class StoredAliasesTest {
         StoredAliases.Stored notJson = StoredAliases.parse("{", true);
         assertNull(notJson.alias());
         assertNull(notJson.body());
+
+        assertNull(StoredAliases.parse("", true).alias());
     }
 
     @SneakyThrows
