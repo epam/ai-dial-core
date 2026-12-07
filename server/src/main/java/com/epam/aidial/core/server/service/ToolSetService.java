@@ -262,8 +262,6 @@ public class ToolSetService {
         ToolSet toolSet = result.getValue();
         if (author == null) {
             author = result.getKey().getAuthor();
-        } else {
-            toolSet.setAuthor(author);
         }
 
         EtagHeader etag = overwrite ? EtagHeader.ANY : EtagHeader.NEW_ONLY;

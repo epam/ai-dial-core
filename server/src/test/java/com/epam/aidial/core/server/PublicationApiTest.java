@@ -136,21 +136,23 @@ class PublicationApiTest extends ResourceBaseTest {
                  "auth_settings": {"authentication_type": "NONE"}}
                 """), 200);
 
-        // with a display author: the published application shows it as author and owner
+        // with a display author: the published application keeps the author of its source; displayAuthor is the audit author
         publishAndApprove("""
                 {"name": "app", "targetFolder": "public/folder1/", "displayAuthor": "dream-team",
                  "resources": [{"action": "ADD", "sourceUrl": "applications/%s/author-app",
                                 "targetUrl": "applications/public/folder1/author-app"}],
                  "rules": [{"source": "roles", "function": "TRUE"}]}
                 """.formatted(bucket));
-        assertEquals("dream-team", authorOf(send(HttpMethod.GET, "/v1/applications/public/folder1/author-app", null, "",
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, "/v1/applications/public/folder1/author-app", null, "",
                 "authorization", "admin")));
-        assertEquals("dream-team", ownerOf(send(HttpMethod.GET, "/openai/applications/applications/public/folder1/author-app",
+        assertEquals("original-dev", ownerOf(send(HttpMethod.GET, "/openai/applications/applications/public/folder1/author-app",
                 null, "", "authorization", "admin")));
+        assertEquals("dream-team", authorOf(send(HttpMethod.GET, "/v1/metadata/applications/public/folder1/author-app", null, "",
+                "authorization", "admin")));
 
-        // without one: the published toolset keeps the author of the source
+        // the published toolset keeps the author of its source too
         publishAndApprove("""
-                {"name": "toolset", "targetFolder": "public/folder2/",
+                {"name": "toolset", "targetFolder": "public/folder2/", "displayAuthor": "dream-team",
                  "resources": [{"action": "ADD", "sourceUrl": "toolsets/%s/author-toolset",
                                 "targetUrl": "toolsets/public/folder2/author-toolset", "publishCredentials": false}],
                  "rules": [{"source": "roles", "function": "TRUE"}]}

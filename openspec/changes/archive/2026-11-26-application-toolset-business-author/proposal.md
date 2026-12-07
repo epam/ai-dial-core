@@ -20,8 +20,8 @@ saved with; user and `public` ones are the exception.
 - `GET /openai/applications`, `GET /openai/toolsets`, their `/{id}` reads and `GET /v1/deployments` report the same
   value as `owner`.
 - Apply and file migration record the calling admin as the audit author of what they write; today they record none.
-- Publication approval stores the publication's `displayAuthor` as the `author` of the published application or toolset,
-  so a published copy keeps showing what it shows today.
+- A published application or toolset keeps the `author` of its source; the publication's `displayAuthor` is only the
+  audit author of the copy, so the original author is not lost when someone else publishes it.
 - Toolset repair keeps passing the audit author, not the body one, when it rewrites a toolset.
 
 ## Capabilities
@@ -33,7 +33,7 @@ None.
 - `deployment-interfaces-config`: adds the requirement for the `author` of an application or toolset (create, update,
   read, listings, empty string, entities saved before the change).
 - `config-store`: adds the requirement that apply and file migration record the caller as the audit author.
-- `resource-access-control`: "Approving a publication" also sets `author` of a published application or toolset.
+- `resource-access-control`: adds the requirement that a published application or toolset keeps the `author` of its source.
 
 ## Impact
 

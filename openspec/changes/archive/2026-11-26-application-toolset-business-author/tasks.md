@@ -53,11 +53,12 @@
 
 - [x] 3.1 Write the tests first, in `PublicationApiTest` (the application and toolset publication tests there): a user
   application saved with `"author": "original-dev"`, approved with `displayAuthor` `dream-team`, then `GET` of the public
-  application has `author` `dream-team` and `GET /openai/applications` has `owner` `dream-team`; a toolset approved without
-  `displayAuthor` has `author` `original-dev`. Verify: the new tests fail on `development`.
-- [x] 3.2 `ApplicationService.copyApplication` and `ToolSetService.copyToolSet`: when the `author` argument is not
-  `null`, set it as the copy's body `author`, before it defaults to the source's audit author; otherwise the copy keeps
-  the source's body `author`, and the read fallback covers a source without one. Verify: the tests from 3.1 pass,
+  application has `author` `original-dev`, `GET /openai/applications` has `owner` `original-dev` and
+  `GET /v1/metadata/` has `author` `dream-team`; a toolset approved with `displayAuthor` has `author` `original-dev`.
+  Verify: the new tests fail on the code that sets `displayAuthor` as the body `author`.
+- [x] 3.2 `ApplicationService.copyApplication` and `ToolSetService.copyToolSet`: the `author` argument is only the
+  audit author passed to `computeResource` (the source's audit author when `null`); the copy keeps the source's body
+  `author`, and the read fallback covers a source without one. Verify: the tests from 3.1 pass,
   and a move or copy through `ResourceOperationService` still carries the source's `author`.
 - [x] 3.3 Run `./gradlew checkstyleMain checkstyleTest` and
   `./gradlew :server:test --tests "com.epam.aidial.core.server.PublicationApiTest" --tests "com.epam.aidial.core.server.ResourceOperationApiTest"`.

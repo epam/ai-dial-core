@@ -548,8 +548,6 @@ public class ApplicationService {
         externalServiceService.decryptSecrets(source, application);
         if (author == null) {
             author = result.getKey().getAuthor();
-        } else {
-            application.setAuthor(author);
         }
         Application.Function function = application.getFunction();
 

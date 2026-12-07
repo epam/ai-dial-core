@@ -511,18 +511,19 @@ On approve Core SHALL set `"status":"APPROVED"`, drop it from `publications/publ
 - **THEN** the review copy answers `404`, a JWT with role `user` gets `200` on the target, and `proxyKey1` gets `403`
 
 ### Requirement: Author of a published application or toolset
-When a publication has `displayAuthor`, the published application or toolset SHALL have it as its `author`, as `GET` and
-`owner` of its listing entry report it. Without `displayAuthor` the copy SHALL keep the `author` of its source.
+A published application or toolset SHALL keep the `author` of its source, as `GET` and `owner` of its listing entry
+report it, whether or not the publication has `displayAuthor`. `displayAuthor` SHALL be only the audit `author` of the
+published copy, in `GET /v1/metadata/`.
 
-#### Scenario: Published application shows the display author
+#### Scenario: Published application keeps its author
 - **WHEN** a user saved an application with `"author": "original-dev"`, and an admin approves its publication with
   `"displayAuthor": "dream-team"`
-- **THEN** `GET /v1/applications/public/<name>` has `author` `dream-team` and its entry in `GET /openai/applications`
-  has `owner` `dream-team`
+- **THEN** `GET /v1/applications/public/<name>` has `author` `original-dev`, its entry in `GET /openai/applications`
+  has `owner` `original-dev`, and `GET /v1/metadata/applications/public/<name>` has `author` `dream-team`
 
-#### Scenario: Published toolset without a display author
-- **WHEN** a user saved a toolset with `"author": "original-dev"`, and an admin approves its publication without
-  `displayAuthor`
+#### Scenario: Published toolset keeps its author
+- **WHEN** a user saved a toolset with `"author": "original-dev"`, and an admin approves its publication with
+  `"displayAuthor": "dream-team"`
 - **THEN** `GET /v1/toolsets/public/<name>` has `author` `original-dev`
 
 ### Requirement: Rejecting a publication

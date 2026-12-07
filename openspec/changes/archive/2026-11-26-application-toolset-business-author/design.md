@@ -43,15 +43,16 @@ one of them loses its `owner` in the listings. The test is for `null`, not for b
 **Rejected: no fallback** - every existing user application and toolset loses its owner at once.
 **Rejected: a backfill of every body** - it rewrites blobs of every bucket to save one `if` on a read.
 
-### D5. Publication approval sets the copy's `author` to `displayAuthor` when there is one
-Today the published copy shows `displayAuthor` because the audit author of the copy is `displayAuthor`. With reads
-returning the body, the copy must carry it in the body too, in `copyApplication` and `copyToolSet`, taken before the
-audit author is defaulted to the source's. Without a `displayAuthor` the copy keeps the `author` its source stores in the
-body; a source with none keeps none, and the copy's audit author is the source's too, so a read shows the same name as
-for the source. A move or a copy by a user passes no author, so it behaves the same way.
+### D5. Publication approval keeps the source's `author`; `displayAuthor` is only the audit author
+`copyApplication` and `copyToolSet` never write their `author` argument into the body: it is only the audit author of
+the copy. The copy keeps the `author` its source reports (the body, the audit author when the body has none), so a
+published copy of an application someone else wrote still names that person. On approval the audit author of the copy
+is still `displayAuthor`. A move or a copy by a user passes no author, so it behaves the same way.
 
-**Rejected: leaving the copy's body as it is** - the public listing would switch from `displayAuthor` to the source's
-author on the day this ships.
+**Rejected: the copy's body `author` set to `displayAuthor`** - a publisher who copied another developer's application
+would replace the original author with their own name, and the approver could replace what the user chose. It would
+also keep the public listing as it was before, which is not worth losing the author. A team name typed in the publish
+dialog no longer shows as the owner of an application or toolset; conversations, prompts and files are unchanged.
 
 ### D6. Apply and migration take the caller's name as a parameter
 `ConfigApplyService.applyEntries` gets the name from `AdminApplyController` and `ConfigFileMigrateController`, which
@@ -70,8 +71,7 @@ entities applied before this change, but it changes the storage layer for every 
 | `author: ""` | audit author is shown | `""` is shown | Author on read |
 | Platform application or toolset saved without `author` | no `author` | the caller's name | Author on create |
 | Apply or file migration, audit author | none | the admin's display name | Apply and migration record the caller |
-| Published application or toolset | `displayAuthor` through the audit author | `displayAuthor` through the body | Approving a publication |
-| Published copy without `displayAuthor` | audit author of the source | `author` of the source's body, audit author of the source when it has none | Approving a publication |
+| Published application or toolset | `displayAuthor` through the audit author | `author` of the source's body, audit author of the source when it has none; `displayAuthor` stays the audit author | Author of a published application or toolset |
 
 ## Effect per request
 
@@ -114,7 +114,7 @@ ignores the body `author`, so values stored in the meantime do no harm.
   `ResourceController.putResource`, `ConfigResourceController.handleAppOrToolSetPut`. Reuse the stored body those
   callbacks already parse.
 - Copies: `ApplicationService.copyApplication`, `ToolSetService.copyToolSet`, called from
-  `PublicationService.copyReviewToTargetResources` (review copy: no author; approval: `displayAuthor`) and
+  `PublicationService.copyReviewToTargetResources` (review copy: no author; approval: `displayAuthor` as the audit author only) and
   `ResourceOperationService` (move and copy: no author). `PublicationService.updatePublication` re-puts a review
   application with `putApplication` and no author.
 - Apply: `ConfigApplyService.applyEntries`, `applySingle` and each `apply*` method;
