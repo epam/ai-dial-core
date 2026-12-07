@@ -65,7 +65,7 @@ public class PlatformBlobReachedByUrlWalkTest extends MergedConfigStoreTestSuppo
 
     private DependencyWalker walkerOver(MergedConfigStore store) {
         return new DependencyWalker(() -> store.getState(), resourceService, schemaService, catalogSchemaService, encryptionService,
-                complexResourceService);
+                complexResourceService, DependencyListSettings.DEFAULT_MAX_RESOURCES);
     }
 
     private static List<String> urlsOf(DependencyListResponse response) {

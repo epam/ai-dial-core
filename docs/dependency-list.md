@@ -22,8 +22,9 @@ use it, and what the answer holds depends on who asks (see [Who sees what](#who-
 `resources` is the only field and must hold from 1 to 100 items. Each item is `{"url": "<resource URL>"}`, and the URL names an Application, not a folder.
 The same Application named twice is listed once. Any other field, including a `type` (the URL already holds it), a URL that does not parse or
 a URL of another resource type is a `400`. A body larger than 409600 bytes is a `413`, whatever it holds: it is refused before it is parsed, and
-before it is read when the request declares its length. The limit is not configurable. A request whose walk reaches more than 1000 resources, the selected Applications and the resources that do not
-exist included, is a `400`: it is refused before the 1001st is read, and no partial list is answered.
+before it is read when the request declares its length. A body without a declared length is counted as it arrives: Core keeps no more than the limit of it, answers `413` as soon as it is passed and closes the connection. The limit of the body is not configurable. A request whose roots reach more distinct resources than `dependencyList.maxResources` allows (1000 by default), the roots included and whether or not a resource
+exists or the caller may read it, is a `400`: it is refused as soon as a resource that was read names the one that passes the limit, before any target of that
+resource is read, checked or authorized, and no partial list is answered.
 
 ## Answer
 
@@ -123,7 +124,7 @@ A reference that is not followed is one record in the server log with the key of
 and a reason (`missing`, `unsupported`, `external`, `unresolved-short-name` or `origin-unknown`). A resource that does not exist and that several
 references name is logged once, under the first of them. A schema that cannot be used (`schema-unavailable`) and a value that does not match its
 schema (`instance-invalid`) are logged as a record that the references of the resource may be incomplete, with the reason and the pointer. The log
-never holds the value. A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
+never holds the value, and a control character in a property name is written in the pointer as `{U+000A}` and the like, so a record is one line. A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
 record is at DEBUG instead, as is the record about a body that cannot be read, because the user wrote it and the operator is not the one to fix it.
 
 ## Statuses
@@ -131,7 +132,7 @@ record is at DEBUG instead, as is the record about a body that cannot be read, b
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more than 1000 resources is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default) is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
 | `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application or names one in `platform/` |
 | `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |

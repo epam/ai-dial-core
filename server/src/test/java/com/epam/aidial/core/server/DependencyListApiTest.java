@@ -5,7 +5,6 @@ import com.epam.aidial.core.server.DependencyListApiSupport.Logs;
 import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
-import com.epam.aidial.core.server.service.dependency.DependencyWalker;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -190,6 +189,21 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testChunkedBodyOverTheLimitIsRefusedAsItArrivesAndTheConnectionIsClosed() throws Exception {
+        // far over the limit, so that a server that waited for the end of the body would hold all of it
+        String oversized = "x".repeat(3 * 1024 * 1024);
+
+        Response refused = listChunked("admin", oversized);
+
+        assertEquals(413, refused.status(), refused.body());
+        assertTrue(refused.body().contains(String.valueOf(DependencyRequestParser.MAX_BODY_BYTES)), refused.body());
+        assertTrue(refused.headers().entrySet().stream()
+                        .anyMatch(header -> header.getKey().equalsIgnoreCase("connection") && header.getValue().equalsIgnoreCase("close")),
+                "the connection is closed after the answer: " + refused.headers());
+        assertEquals(400, list("admin", "").status(), "the server answers the next request");
+    }
+
+    @Test
     void testBodyOfExactlyTheLimitIsAnswered() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
         String request = DependencyListApiSupport.rootsRequest("applications/platform/root");
@@ -331,30 +345,9 @@ public class DependencyListApiTest extends ResourceBaseTest {
         assertFalse(log.contains("runner-host-marker") || log.contains("127.0.0.1:1"), "the log holds no endpoint of the Runner");
     }
 
-    private static String applicationWithDependencies(int count) {
-        List<String> urls = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            urls.add("\"applications/platform/d" + i + "\"");
-        }
-        return "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[" + String.join(",", urls) + "]}";
-    }
-
     @Test
-    void testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefused() throws Exception {
-        int most = DependencyWalker.MAX_RESOURCES;
-        for (int i = 0; i < most; i++) {
-            store("platform/applications/d" + i, "{\"endpoint\":\"http://d" + i + ".invalid\"}");
-        }
-        store("platform/applications/atLimit", applicationWithDependencies(most - 1));
-        store("platform/applications/overLimit", applicationWithDependencies(most));
-
-        Response atLimit = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/atLimit"));
-        Response overLimit = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/overLimit"));
-
-        verify(atLimit, 200);
-        assertEquals(most - 1, ProxyUtil.MAPPER.readTree(atLimit.body()).get("resources").get(0).get("dependencies").size());
-        assertEquals(400, overLimit.status(), "the root and 1000 dependencies are one resource more than the limit");
-        assertTrue(overLimit.body().contains(String.valueOf(most)), overLimit.body());
+    void testWalkIsLimitedToOneThousandResourcesUnlessTheSettingSaysOtherwise() {
+        assertEquals(1000, dial.getProxy().getDependencyListSettings().maxResources());
     }
 
     @Test

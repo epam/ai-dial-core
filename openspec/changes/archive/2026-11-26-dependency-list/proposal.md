@@ -40,7 +40,7 @@ The shape of the request and the answer, with an example, is in `design.md` (D1)
 - A response that lists references (edges), warnings, a per-element reason or a count. The answer is each root with its flat list of dependencies.
 - Roots other than Applications. The root check is one flag per type in `DependencyTypePolicy`, so a later type of root needs no new operation.
 - A deadline of a walk, reading a level in parallel and a cap on the size of an answer. A request is limited by the number of its roots (100), the size of its
-  body (409600 bytes) and the resources that its walk reaches (1000, D12 of the design).
+  body (409600 bytes) and the resources that its walk reaches (1000 by default, the setting `dependencyList.maxResources`, D12 of the design). A body without a declared length is counted as it arrives (D13).
 - Copy and share on the same walk. Those flows keep their own collectors.
 - Reverse lookup ("who uses this resource") and folder expansion.
 - Scanning the content of schemas, Prompts, Files and Skills for references.

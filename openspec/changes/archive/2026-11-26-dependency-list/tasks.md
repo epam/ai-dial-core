@@ -54,7 +54,9 @@ The endpoint serves every authenticated caller. This group builds it and tests i
 
 - [x] 6.1 Limit a walk to 1000 resources (D12). Scenarios "Walk of exactly the limit", "Walk over the limit" and "Resource that does not exist":
   `DependencyWalkerTest.testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefusedBeforeItIsRead`, `testResourcesThatDoNotExistCountTowardsTheLimit` and
-  `DependencyListApiTest.testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefused`.
+  `DependencyListLimitApiTest.testWalkOfExactlyTheConfiguredLimitIsAnsweredAndOneMoreIsRefused` (the setting is 3).
+- [x] 6.1a The limit is the static setting `dependencyList.maxResources`, 1000 by default, at least 1, the same for every type of entity: `DependencyListSettings.from`, held by `Proxy`, the built-in `aidial.settings.json`, the table of README.
+  Scenarios "Limit left at its default" and "Limit below 1": `DependencyListSettingsTest` and `DependencyListApiTest.testWalkIsLimitedToOneThousandResourcesUnlessTheSettingSaysOtherwise`.
 - [x] 6.2 `400` for text after the JSON and for a root of an administrator outside `public/` and `platform/` (the message names the location), `413` for a `Content-Length`
   beyond 32 bits: `DependencyRequestParserTest.testContentAfterTheJsonIsRejectedWithoutEchoingIt`, `DependencyListApiTest.testContentAfterTheJsonIsBadRequestAndEchoesNothing`,
   `testRootInUserBucketIsRefusedForExplicitAdmin`, `DependencyListControllerSelectionTest.testBodyThatDeclaresLengthBeyondTheRangeOfIntIsRefusedWithoutReadingIt`.
@@ -65,6 +67,10 @@ The endpoint serves every authenticated caller. This group builds it and tests i
 - [x] 6.4 HTTP tests of the scenarios that had a unit test only: `DependencyListApiTest.testFormerPathIsGone`, `testCallerThatHoldsPerRequestKeyIsForbiddenAndNothingAboutTheRootsIsDisclosed`,
   `testBodyThatIsEmptyOrOnlyWhitespaceIsBadRequest`, `testSchemaWhoseRunnerDoesNotAnswerIsListedAndDoesNotFailTheRequest`, `testRootThatDoesNotExistIsNotFoundAndTheMessageIsPlainText`.
 - [x] 6.5 Docs and OpenAPI: `docs/dependency-list.md`, `docs/error_codes.md`, `docs/open_api_core.yaml` by `./gradlew replaceSpec`, with the three fields of the root entry removed by hand because the merge keeps the old properties.
+- [x] 6.7 Count the body as it arrives (D13), scenario "Body over the limit with no declared length": `DependencyListControllerSelectionTest.testBodyThatTurnsOutLargerThanTheLimitIsRefusedBeforeItIsParsed` (checks `Connection: close`), `testBodyThatPassesTheLimitInSeveralChunksIsRefusedAndTheRestIsNotKept`, `testBodyOfExactlyTheLimitInSeveralChunksIsReadAndParsed`,
+  `DependencyListApiTest.testChunkedBodyOverTheLimitIsRefusedAsItArrivesAndTheConnectionIsClosed`.
+- [x] 6.8 The limit counts the resources that are named, not only the ones that are read, so that a resource with a very long list of references is refused before its targets are authorized: `DependencyWalkerTest.testResourceThatNamesMoreResourcesThanTheLimitIsRefusedBeforeItsTargetsAreReadOrAuthorized`, scenario "Resource that names more resources than the limit".
+- [x] 6.9 A control character in a property name is written in a pointer with its code, so that a record of the log stays one line: `MarkerRecorderTest.toPointerWritesControlCharactersWithTheirCodeSoThatItNeverSplitsLogRecord`, scenario "Property name with a line break".
 - [ ] 6.6 (deferred: needs a Runner that answers slowly) the 5 second timeout of a Runner is not asserted.
 
 ## Workflow follow-up

@@ -47,28 +47,28 @@ import javax.annotation.Nullable;
 @Slf4j
 public final class DependencyWalker {
 
-    /** The most resources that one request may make the walk read or check, the selected Applications and the ones that do not exist included. */
-    public static final int MAX_RESOURCES = 1000;
-
     private final Supplier<ConfigState> snapshotSource;
     private final ResourceService resourceService;
     private final ApplicationSchemaService applicationSchemaService;
     private final CatalogSchemaService catalogSchemaService;
     private final EncryptionService encryptionService;
     private final ComplexResourceService complexResourceService;
+    private final int maxResources;
 
     /**
      * @param snapshotSource what a walk resolves every name against, read once per walk
+     * @param maxResources   the most distinct resources that the roots may reach, the roots included and whether or not a resource exists or may be read
      */
     public DependencyWalker(Supplier<ConfigState> snapshotSource, ResourceService resourceService,
                             ApplicationSchemaService applicationSchemaService, CatalogSchemaService catalogSchemaService,
-                            EncryptionService encryptionService, ComplexResourceService complexResourceService) {
+                            EncryptionService encryptionService, ComplexResourceService complexResourceService, int maxResources) {
         this.snapshotSource = snapshotSource;
         this.resourceService = resourceService;
         this.applicationSchemaService = applicationSchemaService;
         this.catalogSchemaService = catalogSchemaService;
         this.encryptionService = encryptionService;
         this.complexResourceService = complexResourceService;
+        this.maxResources = maxResources;
     }
 
     private boolean isStored(ResourceDescriptor descriptor) {
@@ -122,7 +122,6 @@ public final class DependencyWalker {
         private final Set<ResourceDescriptor> seen = new HashSet<>();
         /** The first reference that led to each target, for the log of a target that does not exist. */
         private final Map<ResourceDescriptor, Referrer> referrers = new HashMap<>();
-        private int examined;
 
         private Exploration(DeploymentEdgeDiscovery discovery, ConfigState configuration, DependencyAccessPolicy policy) {
             this.discovery = discovery;
@@ -132,14 +131,12 @@ public final class DependencyWalker {
 
         private DependencyListResponse run(List<ResourceDescriptor> roots) {
             seen.addAll(roots);
+            checkLimit();
             List<ResourceDescriptor> level = roots;
             boolean isRootLevel = true;
             while (!level.isEmpty()) {
                 Set<ResourceDescriptor> fresh = new LinkedHashSet<>();
                 for (ResourceDescriptor descriptor : level) {
-                    if (++examined > MAX_RESOURCES) {
-                        throw new HttpException(HttpStatus.BAD_REQUEST, "The selected Applications reach more than " + MAX_RESOURCES + " resources");
-                    }
                     List<ResourceDescriptor> targets = examine(descriptor, isRootLevel);
                     if (targets == null) {
                         continue;
@@ -150,12 +147,20 @@ public final class DependencyWalker {
                             fresh.add(target);
                         }
                     }
+                    checkLimit();
                 }
                 Set<ResourceDescriptor> listed = fresh.isEmpty() ? Set.of() : policy.selectListable(fresh, configuration);
                 level = fresh.stream().filter(listed::contains).toList();
                 isRootLevel = false;
             }
             return buildAnswer(roots);
+        }
+
+        /** Refuses a walk that has met more distinct resources than the limit, before any resource that it names is read, checked or authorized. */
+        private void checkLimit() {
+            if (seen.size() > maxResources) {
+                throw new HttpException(HttpStatus.BAD_REQUEST, "The request reaches more than " + maxResources + " resources");
+            }
         }
 
         /**

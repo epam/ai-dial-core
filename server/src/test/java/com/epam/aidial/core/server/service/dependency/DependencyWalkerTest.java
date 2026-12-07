@@ -219,7 +219,13 @@ public class DependencyWalkerTest {
                                     Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities) {
         PlatformBlobPaths platformBlobPaths = PlatformBlobPathsTestSupport.createScanning(resourceService);
         return new DependencyWalker(() -> new ConfigState(configSource.get(), fileConfigSource.get(), invalidEntities, platformBlobPaths),
-                resourceService, schemaService, catalogSchemaService, encryptionService, complexResourceService);
+                resourceService, schemaService, catalogSchemaService, encryptionService, complexResourceService, DependencyListSettings.DEFAULT_MAX_RESOURCES);
+    }
+
+    private DependencyWalker walkerWithLimit(int maxResources) {
+        PlatformBlobPaths platformBlobPaths = PlatformBlobPathsTestSupport.createScanning(resourceService);
+        return new DependencyWalker(() -> new ConfigState(new Config(), null, Map.of(), platformBlobPaths), resourceService, schemaService,
+                catalogSchemaService, encryptionService, complexResourceService, maxResources);
     }
 
     private DependencyListResponse walk(String... roots) {
@@ -473,7 +479,7 @@ public class DependencyWalkerTest {
 
     @Test
     void testWalkThatReachesTheMostResourcesIsAnsweredAndOneMoreIsRefusedBeforeItIsRead() {
-        int most = DependencyWalker.MAX_RESOURCES;
+        int most = 5;
         for (int i = 0; i < most; i++) {
             if (i + 1 < most) {
                 app("n" + i, "n" + (i + 1));
@@ -481,8 +487,9 @@ public class DependencyWalkerTest {
                 app("n" + i);
             }
         }
+        DependencyWalker limited = walkerWithLimit(most);
 
-        DependencyRootEntry entry = walk("n0").resources().get(0);
+        DependencyRootEntry entry = walk(limited, ADMIN, "n0").resources().get(0);
 
         assertEquals(most - 1, entry.dependencies().size(), "the root and what it reaches are the most resources");
 
@@ -490,7 +497,7 @@ public class DependencyWalkerTest {
         app("n" + (most - 1), "n" + most);
         app("n" + most);
 
-        HttpException refused = assertThrows(HttpException.class, () -> walk("n0"));
+        HttpException refused = assertThrows(HttpException.class, () -> walk(limited, ADMIN, "n0"));
 
         assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
         assertTrue(refused.getMessage().contains(String.valueOf(most)), refused.getMessage());
@@ -499,15 +506,34 @@ public class DependencyWalkerTest {
 
     @Test
     void testResourcesThatDoNotExistCountTowardsTheLimit() {
-        String[] missing = new String[DependencyWalker.MAX_RESOURCES];
-        for (int i = 0; i < missing.length; i++) {
+        int limit = 5;
+        String[] missing = new String[limit];
+        for (int i = 0; i < limit; i++) {
             missing[i] = "gone" + i;
         }
         app("a", missing);
 
-        HttpException refused = assertThrows(HttpException.class, () -> walk("a"));
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithLimit(limit), ADMIN, "a"));
 
-        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "the root and 1000 resources that do not exist are 1001 resources");
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "the root and 5 resources that do not exist are 6 resources");
+    }
+
+    @Test
+    void testResourceThatNamesMoreResourcesThanTheLimitIsRefusedBeforeItsTargetsAreReadOrAuthorized() {
+        String[] named = new String[10];
+        for (int i = 0; i < named.length; i++) {
+            named[i] = "d" + i;
+            app(named[i]);
+        }
+        app("a", named);
+        int[] policyCalls = new int[1];
+        DependencyAccessPolicy counting = new WrappedPolicy(allowed -> allowed, () -> policyCalls[0]++);
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithLimit(5), counting, "a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals(1, reads.size(), "only the root is read, none of the ten that it names");
+        assertEquals(0, policyCalls[0], "the access policy is not asked about the ten");
     }
 
     @Test

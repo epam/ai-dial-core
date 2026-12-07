@@ -16,9 +16,12 @@ import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import io.vertx.core.Future;
+import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.HttpServerResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +34,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,6 +58,8 @@ public class DependencyListControllerSelectionTest {
     private ProxyContext context;
     @Mock
     private HttpServerRequest httpRequest;
+    @Mock
+    private HttpServerResponse httpResponse;
     @Mock
     private ConfigAuthorizationService authorizationService;
     @Mock
@@ -82,6 +88,41 @@ public class DependencyListControllerSelectionTest {
         controllerLog.addAppender(logged);
     }
 
+    /** What the controller sees of a request that sends its body in one chunk and ends. */
+    private void deliverBody(Buffer body) {
+        deliverChunks(body);
+    }
+
+    /** What the controller sees of a request that sends its body in several chunks and ends. */
+    private void deliverChunks(Buffer... chunks) {
+        AtomicReference<Handler<Buffer>> data = new AtomicReference<>();
+        lenient().when(httpRequest.response()).thenReturn(httpResponse);
+        lenient().when(httpRequest.handler(any())).thenAnswer(invocation -> {
+            data.set(invocation.getArgument(0));
+            return httpRequest;
+        });
+        lenient().when(httpRequest.endHandler(any())).thenAnswer(invocation -> {
+            for (Buffer chunk : chunks) {
+                data.get().handle(chunk);
+            }
+            Handler<Void> end = invocation.getArgument(0);
+            end.handle(null);
+            return httpRequest;
+        });
+        lenient().when(httpRequest.exceptionHandler(any())).thenReturn(httpRequest);
+    }
+
+    /** What the controller sees of a request whose reading fails. */
+    private void deliverFailure(Throwable error) {
+        lenient().when(httpRequest.handler(any())).thenReturn(httpRequest);
+        lenient().when(httpRequest.endHandler(any())).thenReturn(httpRequest);
+        lenient().when(httpRequest.exceptionHandler(any())).thenAnswer(invocation -> {
+            Handler<Throwable> failure = invocation.getArgument(0);
+            failure.handle(error);
+            return httpRequest;
+        });
+    }
+
     @AfterEach
     void detachLog() {
         controllerLog.detachAppender(logged);
@@ -89,7 +130,7 @@ public class DependencyListControllerSelectionTest {
 
     @Test
     public void testFailureThatIsNotAnHttpExceptionIsLoggedByItsClassOnlyAndAnsweredWithTheFallback() {
-        when(httpRequest.body()).thenReturn(Future.succeededFuture(Buffer.buffer("{\"resources\":[{\"url\":\"applications/platform/x\"}]}")));
+        deliverBody(Buffer.buffer("{\"resources\":[{\"url\":\"applications/platform/x\"}]}"));
         when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyListResponse>>any()))
                 .thenReturn(Future.failedFuture(new IllegalStateException("SECRET-MARKER")));
 
@@ -112,7 +153,7 @@ public class DependencyListControllerSelectionTest {
         controller.handle();
 
         verify(context).respond(eq(HttpStatus.REQUEST_ENTITY_TOO_LARGE), anyString());
-        verify(httpRequest, never()).body();
+        verify(httpRequest, never()).handler(any());
         verifyNoInteractions(walker);
     }
 
@@ -123,13 +164,13 @@ public class DependencyListControllerSelectionTest {
         controller.handle();
 
         verify(context).respond(eq(HttpStatus.REQUEST_ENTITY_TOO_LARGE), anyString());
-        verify(httpRequest, never()).body();
+        verify(httpRequest, never()).handler(any());
         verifyNoInteractions(walker);
     }
 
     @Test
     public void testBodyThatTurnsOutLargerThanTheLimitIsRefusedBeforeItIsParsed() {
-        when(httpRequest.body()).thenReturn(Future.succeededFuture(Buffer.buffer(new byte[DependencyRequestParser.MAX_BODY_BYTES + 1])));
+        deliverBody(Buffer.buffer(new byte[DependencyRequestParser.MAX_BODY_BYTES + 1]));
 
         controller.handle();
 
@@ -137,12 +178,41 @@ public class DependencyListControllerSelectionTest {
         verify(context).respond(error.capture(), eq("Failed to build the dependency list"));
         HttpException exception = assertInstanceOf(HttpException.class, error.getValue());
         assertEquals(HttpStatus.REQUEST_ENTITY_TOO_LARGE, exception.getStatus());
+        verify(httpResponse).putHeader(HttpHeaders.CONNECTION, HttpHeaders.CLOSE);
         verifyNoInteractions(walker);
     }
 
     @Test
+    public void testBodyThatPassesTheLimitInSeveralChunksIsRefusedAndTheRestIsNotKept() {
+        Buffer half = Buffer.buffer(new byte[DependencyRequestParser.MAX_BODY_BYTES / 2 + 1]);
+        deliverChunks(half, half, Buffer.buffer("the rest of a body of any size"));
+
+        controller.handle();
+
+        ArgumentCaptor<Throwable> error = ArgumentCaptor.forClass(Throwable.class);
+        verify(context).respond(error.capture(), eq("Failed to build the dependency list"));
+        assertEquals(HttpStatus.REQUEST_ENTITY_TOO_LARGE, assertInstanceOf(HttpException.class, error.getValue()).getStatus());
+        verify(httpResponse).putHeader(HttpHeaders.CONNECTION, HttpHeaders.CLOSE);
+        verifyNoInteractions(walker);
+    }
+
+    @Test
+    public void testBodyOfExactlyTheLimitInSeveralChunksIsReadAndParsed() {
+        String selection = "{\"resources\":[{\"url\":\"applications/platform/x\"}]}";
+        String body = selection + " ".repeat(DependencyRequestParser.MAX_BODY_BYTES - selection.length());
+        deliverChunks(Buffer.buffer(body.substring(0, 1000)), Buffer.buffer(body.substring(1000)));
+        when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyListResponse>>any()))
+                .thenReturn(Future.failedFuture(new IllegalStateException("the walk is not the matter of this test")));
+
+        controller.handle();
+
+        verify(taskExecutor).submit(ArgumentMatchers.<Callable<DependencyListResponse>>any());
+        verify(httpResponse, never()).putHeader(HttpHeaders.CONNECTION, HttpHeaders.CLOSE);
+    }
+
+    @Test
     public void testBodyThatCannotBeReadIsBadRequestWithoutTheCause() {
-        when(httpRequest.body()).thenReturn(Future.failedFuture(new RuntimeException("secret detail")));
+        deliverFailure(new RuntimeException("secret detail"));
 
         controller.handle();
 
@@ -157,7 +227,7 @@ public class DependencyListControllerSelectionTest {
 
     @Test
     public void testBodyThatIsNotValidIsAnsweredAndNotLeftWithoutResponse() {
-        when(httpRequest.body()).thenReturn(Future.succeededFuture(Buffer.buffer("not json")));
+        deliverBody(Buffer.buffer("not json"));
 
         controller.handle();
 

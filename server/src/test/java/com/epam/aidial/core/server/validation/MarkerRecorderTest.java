@@ -51,4 +51,11 @@ class MarkerRecorderTest {
         assertEquals("", MarkerRecorder.toPointer(path()));
         assertEquals("/a~1b/c~0d/e f/0", MarkerRecorder.toPointer(path("a/b", "c~d", "e f", 0)));
     }
+
+    @Test
+    void toPointerWritesControlCharactersWithTheirCodeSoThatItNeverSplitsLogRecord() {
+        String lineSeparator = "c" + (char) 0x2028 + "d";
+
+        assertEquals("/x{U+000A}WARN forged/a{U+000D}b/c{U+2028}d", MarkerRecorder.toPointer(path("x\nWARN forged", "a\rb", lineSeparator)));
+    }
 }

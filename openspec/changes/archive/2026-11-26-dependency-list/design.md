@@ -112,14 +112,31 @@ A short name is placed by whether a platform blob of its type holds it, and a sc
 
 **Cost accepted:** a blob written around the store, with no event, is seen at the next full rebuild and not at the next write of another type. Before, the next publication of any kind rescanned. This is the freshness of the merged configuration itself, which does not see such a blob either.
 
-### D12. A walk is limited to 1000 resources and refused with 400
-The roots (100) and the body (409600 bytes) bound the request, not the graph that its walk reaches, so one call could make Core read any number of resources. The walk counts the resources that it examines, the roots and the ones that do not exist included, and ends with a `400` before the 1001st is read. The three limits of a request are therefore the roots, the body and the resources of a walk. In the API test (embedded Redis, blobs on the local disk, not production) 1000 resources took 10-16 s cold and about 1 s warm.
+### D12. A walk is limited to 1000 resources by default, a setting, and refused with 400
+The roots (100) and the body (409600 bytes) bound the request, not the graph that its walk reaches, so one call could make Core read any number of resources. The walk counts the distinct resources that it meets: the roots and every target that a resource names, whether or not the target exists or the caller may read it. It ends with a `400` as soon as a resource that it has read names the one that passes the limit, before any target of that resource is read, checked or passed to the access policy, so a resource with a very long list of references costs no more than reading it. The three limits of a request are therefore the roots, the body and the resources of a walk. Only the last is a setting, `dependencyList.maxResources` (at least 1, 1000 by default): the cost of a read differs between stores, so an operator can lower it, while the roots and the body follow from the shape of the request, like the 100 declared dependencies of an Application. In the API test (embedded Redis, blobs on the local disk, not production) 1000 resources took 10-16 s cold and about 1 s warm.
 
 **Rejected: a deadline of the walk** - the same request would get another status under another load, and a partial list is not an answer.
 
 **Rejected: a cap on the size of the answer** - the answer is at most the roots times the resources of a walk, which the other limits already bound; the cost of a walk is in its reads.
 
+**Rejected: a constant** - one number does not suit every store (the API test took 10-16 s per 1000 resources cold), and a test would need 1000 resources to reach it.
+
+**Rejected: a key under `applications`** - the list is to serve toolsets, models and other entities after Applications, so the setting names the list and not one type, and `ApplicationService` does not hold the setting of another feature.
+
+**Rejected: a dynamic setting in `aidial.config.json`** - it is a guard of the server, not a behaviour that an administrator changes at run time, and it would reach the `Config` model, the settings API, apply and validate.
+
 **Rejected: `413`** - the body is small; the request is refused for what it reaches, as a request with too many roots is.
+
+### D13. A body without a declared length is counted as it arrives
+The project checks a body in two places: `Proxy.handle` compares the declared `Content-Length` with `resources.maxSize` (64 MiB), and a controller reads the whole body with `request.body()` and checks its length afterwards, as `ResourceController.putResource` does. A body sent in chunks has no declared length, so it was buffered whole before any check, and the 409600 bytes bounded what was parsed, not what was held. `DependencyListController` reads the body with a count instead: it keeps at most the limit, answers `413` with `Connection: close` as soon as the limit is passed, and drops the rest. In an experiment a 20 MB chunked body was answered `413` in about 0.3 s in each of three runs, and the next request was served.
+
+**Rejected: the pattern of the project (a declared length, then a check after the read)** - it leaves a body in chunks unbounded in memory.
+
+**Rejected: the same count in every controller** - 27 controllers read the body with `request.body()`, which cannot be combined with another handler on the request, so it is a change of the whole project.
+
+**Rejected: `411` when the length is missing** - it breaks clients that stream a body and changes the status that the spec gives.
+
+**Rejected: a limit at the ingress only** - the right place for a general limit, but Core cannot rely on how it is deployed.
 
 ## Differences from today
 
@@ -176,4 +193,5 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 - `controller/ResourceController.java:getApplicationData`: a caller with READ already sees `interceptors` and `dependencies` of a stored Application.
 - `service/ApplicationService.java:getApplication`: how an Application in a user bucket is read by URL. It reads the stored body with `ResourceService.getResourceWithMetadata` and converts it to `Application`, so the walker's plain `ResourceService.getResource` and `DependencyWalker.bindStored` read the same body for it; the decryption of route secrets is not needed because no secret is used. The URL carries the encrypted bucket, which `ResourceDescriptorFactory.fromAnyUrl` decrypts and `ResourceDescriptor.getUrl` encrypts again.
 - `security/AccessService.java:lookupInitiatorPermissions` (own bucket, shared, public folder rules) and `config/RoleBasedEntity.java:hasAccess`: what `UserAccessPolicy` asks. A deployment in `platform/` keeps its URL for the initiator too (D7), so only an entity of the file configuration has none.
-- `service/dependency/DependencyWalker.java`: `MAX_RESOURCES` and the counter of `Exploration.run` (D12); `DependencyRequestBody` and `DependencyRootEntry` are the shapes of the request and of an entry in OpenAPI.
+- `service/dependency/DependencyWalker.java`: the `maxResources` of the constructor and the counter of `Exploration.run` (D12); `service/dependency/DependencyListSettings` reads the setting `dependencyList.maxResources`, `Proxy` holds it and `AiDial` builds it; `DependencyRequestBody` and `DependencyRootEntry` are the shapes of the request and of an entry in OpenAPI.
+- `DependencyListController.readBody`: the count of a body as it arrives (D13).

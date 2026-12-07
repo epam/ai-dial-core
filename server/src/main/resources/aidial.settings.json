@@ -108,6 +108,9 @@
     "includeCustomApps": true,
     "allowUserAuthoredDependencies": true
   },
+  "dependencyList": {
+    "maxResources": 1000
+  },
   "access": {
     "admin": {
       "rules": [

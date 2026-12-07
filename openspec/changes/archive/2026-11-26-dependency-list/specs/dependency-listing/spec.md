@@ -68,7 +68,7 @@ Core SHALL answer `413` to a request whose body is larger than 409600 bytes (100
 
 #### Scenario: Body over the limit with no declared length
 - **WHEN** a body sent in chunks turns out larger than the limit
-- **THEN** the response is `413` and the body is not parsed, so a body that would be a `400` for another reason is a `413`
+- **THEN** the response is `413` with `Connection: close` as soon as the limit is passed, no more than the limit of the body is kept in memory, and the body is not parsed, so a body that would be a `400` for another reason is a `413`
 
 #### Scenario: Body of exactly the limit
 - **WHEN** the body is exactly 409600 bytes and otherwise valid
@@ -371,6 +371,10 @@ A reference that is missing, unsupported, external, an unresolved short name, of
 - **WHEN** a value of `application_properties` does not match its schema
 - **THEN** the answer is `200` and the log holds one WARN record that the references of the resource may be incomplete, with the reason `instance-invalid` and the pointer, and not the value
 
+#### Scenario: Property name with a line break
+- **WHEN** a marked property of an Application is named `x`, a line break and `WARN forged`
+- **THEN** the log holds one record for it, and its pointer writes the line break as `{U+000A}`
+
 ### Requirement: A finding about a user's own resource is not written for the operator
 When the resource that holds a reference that is not followed is in a user bucket, its log record SHALL be at DEBUG, because the user wrote the reference and the operator is not the one to fix it. A resource of `public/`, `platform/` or the file configuration SHALL keep the level of the previous requirement, whoever reached it.
 
@@ -502,17 +506,29 @@ Core SHALL NOT take a bucket lock for the walk, so a write of an administered re
 - **WHEN** the file configuration has been reloaded and the rebuild that follows it has not finished, and a walk starts
 - **THEN** the walk pairs the merged configuration with the file configuration that it was merged from, not with the reloaded one
 
-### Requirement: A walk that reaches more than 1000 resources is refused with 400
-Core SHALL count the distinct resources that a request makes it read or check, the selected Applications included and whether or not a resource exists, and SHALL answer `400` before it reads the 1001st. The message SHALL name the limit and SHALL hold no submitted value, and no partial list SHALL be answered.
+### Requirement: A walk that reaches more resources than the limit is refused with 400
+Core SHALL count the distinct resources that the roots reach, the roots included and whether or not a resource exists or may be read, and SHALL answer `400` as soon as a resource it has read names one more than the limit, before any target of that resource is read, checked or authorized. The limit is `dependencyList.maxResources`, 1000 by default, and Core SHALL not start when it is below 1. The message SHALL name the limit and hold no submitted value, and no partial list SHALL be answered.
 
 #### Scenario: Walk of exactly the limit
-- **WHEN** the selected Application and what it reaches are 1000 resources
-- **THEN** the response is `200` and lists the 999 dependencies
+- **WHEN** the limit is 3 and the roots and what they reach are 3 resources
+- **THEN** the response is `200` and lists the 2 dependencies
 
 #### Scenario: Walk over the limit
-- **WHEN** the selected Application and what it reaches are 1001 resources
-- **THEN** the response is `400`, the 1001st resource is not read, and the message names the limit of 1000
+- **WHEN** the limit is 3 and the roots and what they reach are 4 resources
+- **THEN** the response is `400`, the 4th resource is not read, and the message names the limit of 3
 
 #### Scenario: Resource that does not exist
-- **WHEN** the walk meets more than 1000 resources of which some do not exist
+- **WHEN** the walk meets more resources than the limit and some of them do not exist
 - **THEN** the missing ones count too, and the response is `400`
+
+#### Scenario: Resource that names more resources than the limit
+- **WHEN** the limit is 5 and a root names 10 resources
+- **THEN** the response is `400` and none of the 10 is read, checked or authorized
+
+#### Scenario: Limit left at its default
+- **WHEN** `dependencyList.maxResources` is not set
+- **THEN** the limit is 1000
+
+#### Scenario: Limit below 1
+- **WHEN** `dependencyList.maxResources` is 0 or negative
+- **THEN** Core does not start, because every request would be refused
