@@ -333,11 +333,11 @@ Entries for one URL add up.
 - **THEN** the application reads under `files/<user bucket>/reports/` with its key
 
 ### Requirement: The initiator's reach
-The initiator (the requesting user, or an API key's project) SHALL reach their own bucket, shares with the share's
-rights, public resources under the folder rules, org-unit content through their unit roles with writes, and the review
-copies they may read. Admin rights SHALL count as `READ` only, when `access.admin.rules` is not empty. Global-reader
-rights and the calling key's grants, `appdata` and own definition SHALL NOT count. Folder targets follow "Folder
-targets that span org units".
+The initiator (the user, or an API key's project) SHALL reach their own bucket, shares with their rights, public
+resources under the folder rules, org-unit content through their unit roles with writes, and review copies they read.
+Admin rights SHALL count as `READ` only, when `access.admin.rules` is not empty. Global-reader rights, the calling key's
+grants, `appdata` and own definition SHALL NOT count. Folder targets follow "Folder targets that span org units" and
+"Handing on a public folder".
 
 #### Scenario: Public target as far as the user reaches
 - **WHEN** an approved application declares `files/public/dep-open/` and `files/public/dep-restricted/` (`read`) and the
@@ -386,6 +386,11 @@ targets that span org units".
 - **WHEN** org units are on, the unit `Acme` gives `editor` to the user, and an approved application declares
   `files/public/Acme/` with `write`
 - **THEN** the application writes `files/public/Acme/b.txt` with its key
+
+#### Scenario: Public folder target over a folder the rules hide
+- **WHEN** an approved application declares `files/public/dep-parent/` (`read`) and `public/dep-parent/hidden/` has
+  rules only admins match
+- **THEN** the folder is not granted, and the application gets `403` on `files/public/dep-parent/hidden/some.txt`
 
 ### Requirement: Entries that are not granted
 An entry that is not covered, or whose target the initiator cannot reach with every covered right, SHALL NOT be added.

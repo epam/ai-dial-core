@@ -1139,13 +1139,32 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
-        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingInsideUnit() {
+        // a public folder attached to the key a moment ago, in a unit the caller has no role in
         ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("prk");
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
+
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getAttachedFolders().put(folder.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+
+        assertTrue(accessService.hasReadAccessToEverythingUnder(folder, context));
+    }
+
+    @Test
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingUnderNoUnit() {
+        // a public folder attached to the key a moment ago, under no unit as with org units off, where the rules don't
+        // let the caller in
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(orgUnitGrants.outsideUnits(Set.of(folder))).thenReturn(Set.of(folder));
         AccessService accessService = accessService(mock(ApplicationSchemaService.class));
 
         assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));

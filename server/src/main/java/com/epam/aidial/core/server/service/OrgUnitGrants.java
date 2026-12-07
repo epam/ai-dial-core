@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.data.orgunit.OrgUnit;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import lombok.RequiredArgsConstructor;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -45,6 +46,21 @@ public class OrgUnitGrants {
             }
         }
         return outside;
+    }
+
+    /**
+     * Whether any of the folder keys, such as {@code public/a/b/}, is owned by no unit, which the read rules decide; all
+     * of them are while org units are off. Reads the unit tree once, and not at all for no keys.
+     */
+    public boolean anyOutsideUnits(Collection<String> folderKeys) {
+        if (folderKeys.isEmpty()) {
+            return false;
+        }
+        if (!isEnabled()) {
+            return true;
+        }
+        Map<String, OrgUnit> units = orgUnits.getUnitList().units();
+        return folderKeys.stream().anyMatch(key -> OrgUnitService.ownerOf(units, key).equals(OrgUnitService.SHARED_SPACE_KEY));
     }
 
     /**

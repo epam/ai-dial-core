@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -674,6 +675,29 @@ public class ResourceBaseTest {
      */
     protected JsonObject additionalSettingsOverrides() {
         return new JsonObject();
+    }
+
+    /**
+     * A rule that holds for a caller with any of the roles.
+     */
+    protected static List<Rule> rolesRule(String... roles) {
+        Rule rule = new Rule();
+        rule.setSource("roles");
+        rule.setFunction(Rule.Function.EQUAL);
+        rule.setTargets(List.of(roles));
+        return List.of(rule);
+    }
+
+    /**
+     * Sends a chat completion to {@code gpt-3-turbo} with one text attachment.
+     */
+    protected Response chatWithAttachment(String url, String authorization) {
+        String body = new JsonObject().put("messages", new JsonArray().add(new JsonObject()
+                .put("role", "user").put("content", "hi")
+                .put("custom_content", new JsonObject().put("attachments", new JsonArray()
+                        .add(new JsonObject().put("type", "text/plain").put("url", url)))))).encode();
+        return send(HttpMethod.POST, "/openai/deployments/gpt-3-turbo/chat/completions", null, body,
+                "authorization", authorization, "content-type", "application/json");
     }
 
     /**

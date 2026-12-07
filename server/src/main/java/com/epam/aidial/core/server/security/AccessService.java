@@ -177,11 +177,15 @@ public class AccessService {
     }
 
     /**
-     * Whether the caller may pass a folder on: one that spans units needs read in each of them, as it hands over
-     * everything below it.
+     * Whether the caller may pass a folder on: passing read on a public folder, or a folder that spans units, needs read
+     * on everything below it.
      */
-    public boolean mayPassOnFolder(ResourceDescriptor folder, ProxyContext context) {
-        return !orgUnitGrants.spansUnit(folder) || hasReadAccessToEverythingUnder(folder, context);
+    public boolean mayPassOnFolder(ResourceDescriptor folder, ProxyContext context, Set<ResourceAccessType> passed) {
+        boolean handsOnContent = folder.isPublic() && passed.contains(ResourceAccessType.READ);
+        if (handsOnContent || orgUnitGrants.spansUnit(folder)) {
+            return hasReadAccessToEverythingUnder(folder, context);
+        }
+        return true;
     }
 
     /**
@@ -194,10 +198,11 @@ public class AccessService {
     /**
      * Read on a folder and everything below it, as attaching a folder hands it all to an application. A folder the
      * caller already received attached was checked when it was attached; otherwise a public folder needs its part under
-     * no unit read through the rules and its part in units read through roles at each of them.
+     * no unit read through the rules, those of every folder below it included, and its part in units read through roles
+     * at each of them.
      */
     public boolean hasReadAccessToEverythingUnder(ResourceDescriptor folder, ProxyContext context) {
-        if (!orgUnitGrants.isEnabled() || !folder.isPublic() || hasAdminAccess(context) || hasGlobalReaderAccess(context)) {
+        if (!folder.isPublic() || hasAdminAccess(context) || hasGlobalReaderAccess(context)) {
             return hasReadAccessBesidesUnitRoles(folder, context);
         }
 
@@ -206,8 +211,19 @@ public class AccessService {
             return true;
         }
         boolean folderReadable = orgUnitGrants.outsideUnits(resources).isEmpty() || !getPublicAccess(resources, context).isEmpty();
-        return (folderReadable && orgUnitGrants.readsEveryUnitUnder(context, folder))
+        return (folderReadable && readsEveryPartBelow(folder, context))
                 || readable(getKeyAccessOnMaster(resources, context), folder);
+    }
+
+    private boolean readsEveryPartBelow(ResourceDescriptor folder, ProxyContext context) {
+        return !hasFolderHiddenByRulesBelow(folder, context) && orgUnitGrants.readsEveryUnitUnder(context, folder);
+    }
+
+    /**
+     * Whether the rules hide from the caller a folder below the public folder that no unit owns.
+     */
+    private boolean hasFolderHiddenByRulesBelow(ResourceDescriptor folder, ProxyContext context) {
+        return folder.isPublic() && orgUnitGrants.anyOutsideUnits(ruleService.listForbiddenFolderKeysBelow(context, folder));
     }
 
     private static boolean readable(Map<ResourceDescriptor, Set<ResourceAccessType>> access, ResourceDescriptor resource) {
@@ -367,7 +383,8 @@ public class AccessService {
     /**
      * Permissions the request initiator holds on {@code resources} on their own standing. A folder that spans org units
      * keeps only the rights the initiator's roles give in every one of them, as a grant on it reaches them all; admin
-     * rights add read. Not {@link #mayPassOnFolder}: it also counts the calling key's grants, which an initiator's reach
+     * rights add read. A folder whose rules hide a folder below it from the initiator counts not at all. Not
+     * {@link #mayPassOnFolder}: it also counts the calling key's grants, which an initiator's reach
      * must not.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> lookupInitiatorPermissions(
@@ -382,9 +399,13 @@ public class AccessService {
         if (access.isEmpty() || !resource.isFolder()) {
             return access;
         }
+        boolean admin = isInitiatorAdmin(context);
+        if (!admin && hasFolderHiddenByRulesBelow(resource, context)) {
+            return Set.of();
+        }
         // every right for a folder that spans no unit
         Set<ResourceAccessType> spanned = new HashSet<>(orgUnitGrants.accessInEveryUnitUnder(context, resource));
-        if (isInitiatorAdmin(context)) {
+        if (admin) {
             spanned.add(ResourceAccessType.READ);
         }
         return Set.copyOf(Sets.intersection(access, spanned));
