@@ -383,6 +383,10 @@ public enum RouteTemplate {
             "^/v1/consent/(?<id>.+?)$",
             "/v1/consent/{id}"
     ),
+    USER_CONSENTS(
+            "^/v1/consent$",
+            "/v1/consent"
+    ),
     USER_INFO(
             "^/v1/user/info$",
             "/v1/user/info"
