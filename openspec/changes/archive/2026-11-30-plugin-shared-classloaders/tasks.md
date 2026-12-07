@@ -31,14 +31,21 @@
   `ScopedPluginsTest` (each call under the plugin loader and restored, nested and on exception, restored before the
   future completes, nulls kept, and `id()`, `description()`, `targets()` and `settingsSchema()` forwarded rather than
   left to the interface's defaults).
-- [x] 2.3 `PluginContexts`: plugin code on Vert.x contexts whose class loader is the plugin's (design D3), a copy of
+- [x] 2.2 `PluginContexts`: plugin code on Vert.x contexts whose class loader is the plugin's (design D3), a copy of
   the request's locals in each call context, Core's side back on the request's context; the host wrappers removed.
   Tests: `ScopedPluginsTest` (base context for `create` and its timers, call context on the request's loop with a
   copy of its locals, Core's calls into the answer on the call context), `PluginContextApiTest` (a directory plugin's
   code, timers, `executeBlocking`, host answers and body under its loader with the request's locals, end to end).
-- [x] 2.2 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
-  "com.epam.aidial.core.server.plugin.*"`; verify both succeed.
-- [x] 2.3 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged.
+- [x] 2.3 `AsyncTaskExecutor.workerPool()`: plugin contexts get Core's executor as their worker pool, each task
+  measured as a submitted one (design D6). Tests: "Virtual thread by default" `PluginContextApiTest`; "Counted as
+  Core's tasks" `AsyncTaskExecutorTest.workerPoolRunsContextBlockingTasksAsMeasuredTasks`; "Failed task"
+  `AsyncTaskExecutorTest.workerPoolFailedTaskFailsItsFuture`. Scenarios of "Plugin code runs under its loader" and
+  "Plugin calls hold the request's data": `PluginContextApiTest`, and "Core's handlers on the answer"
+  `EmbeddedProxyResponseTest.testCoreHandlersRunOnTheRequestContextWhicheverContextThePluginEmitsOn`.
+- [x] 2.4 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
+  "com.epam.aidial.core.server.plugin.*" --tests "com.epam.aidial.core.server.vertx.AsyncTaskExecutorTest"`; verify both
+  succeed.
+- [x] 2.5 `./gradlew :server:test --tests "com.epam.aidial.core.server.Embedded*"` passes unchanged.
 
 ## 3. Kotlin workaround and docs
 
@@ -48,5 +55,7 @@
   jars directly in the directory only, JDK modules not visible, private Kotlin, directory-private services, TCCL rules
   (Jackson by-name lookups in callbacks included) and native-library limits.
 - [x] 3.3 `CLAUDE.md`: the plugin API module row names `SharedPackages`.
-- [x] 3.4 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
+- [x] 3.4 `docs/dynamic-settings/plugins.md` (the event loop and blocking work), `docs/tracing.md` (plugin tasks in
+  the `dial_async_*` metrics) and `README.md` (`asyncTaskExecutor.useVirtualThreads`).
+- [x] 3.5 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests
   "com.epam.aidial.core.server.plugin.*"`; verify both succeed.

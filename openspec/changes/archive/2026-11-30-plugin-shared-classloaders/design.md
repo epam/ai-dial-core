@@ -146,6 +146,23 @@ to fix. Plugins bundle `kotlin-stdlib` and `kotlin-reflect` together.
 
 **Rejected: a switch back to parent-first loading** - it keeps the accidental contract and hides missing packaging.
 
+### D6. A plugin's blocking tasks run on Core's async task executor
+
+Plugins are Core's own components, and one may sit on a request's critical path. Its contexts are created with Core's
+worker pool (`AsyncTaskExecutor.workerPool()`), so `executeBlocking` on them runs as Core's blocking tasks do: a
+virtual thread per task when `asyncTaskExecutor.useVirtualThreads` is `true`, Vert.x's worker pool when it is `false`.
+Each task is measured as a task submitted to the executor: `dial_async_tasks_queued`, `dial_async_task_start_delay`
+and `dial_async_task_duration`. The pool wraps the executor and adds no meter of its own; Vert.x dispatches the task
+on the plugin's context, so the plugin's loader and the request's data still apply. A plugin bounds its own work:
+timeouts, a limit per external service.
+
+**Rejected: Vert.x's shared worker pool, as before** - `vertx.workerPoolSize` platform threads cap every plugin's
+blocking work, Core's own runs elsewhere, and only Vert.x's pool metrics see it.
+**Rejected: a worker pool per plugin directory** - a limit that a plugin on the critical path does not need, and one
+more setting to size.
+**Rejected: a plugin tag on the meters** - more than Core's own tasks get; a task is told apart by its trace.
+**Rejected: `VertxInternal.wrapWorkerPool`** - it registers an unnamed Vert.x pool metric next to Core's.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -153,7 +170,10 @@ to fix. Plugins bundle `kotlin-stdlib` and `kotlin-reflect` together.
 | Core's private classes | Visible to plugins, Core's copy wins | Invisible; the plugin's copy is used | plugin-registry: Plugin directories loaded apart |
 | Shared packages | Core's copy wins, a missing one loads from the plugin | Core's copy always, never the plugin's | same |
 | Plugin service lookup | Directory's and Core's descriptors | Directory's only | same |
-| TCCL in plugin code | Core's | The plugin's loader, set by Vert.x on every dispatch on the plugin's own contexts, the plugin's own async work included | design D3 |
+| TCCL in plugin code | Core's | The plugin's loader, set by Vert.x on every dispatch on the plugin's own contexts, the plugin's own async work included | plugin-registry: Plugin code runs under its loader |
+| Request data in plugin code | The request's context | A copy of it on the plugin's call context; none in `create` | plugin-registry: Plugin calls hold the request's data |
+| A plugin's `executeBlocking` threads | Vert.x's shared worker pool, `vertx.workerPoolSize` platform threads | Core's async task executor: a virtual thread per task by default | plugin-registry: Plugin blocking tasks run as Core's |
+| Metrics of a plugin's blocking tasks | Vert.x's worker pool metrics only | `dial_async_*`, as Core's tasks; no plugin tag | same |
 | Bundled shared classes | Silently shadowed | Ignored, one warning per directory | design D4 |
 | `kotlin-reflect` in Core | Added beside `kotlin-stdlib` | Not added | design D5 |
 | Manifest `Class-Path` jars | Loaded, e.g. `<plugin>/lib/*.jar` | Ignored; only jars directly in the directory | design D1 |
@@ -167,6 +187,7 @@ to fix. Plugins bundle `kotlin-stdlib` and `kotlin-reflect` together.
 | Core passes, body copies and parses | Existing embedded-plugin flow | Unchanged | `Embedded*ApiTest` unchanged |
 | Redis / blob round trips | Existing | Unchanged | No storage call in loader or decorator code |
 | Plugin contexts | None | One duplicated context per attempt holding a copy of the request's local data (a few entries); a context switch (two thread fields) per call into plugin code and per Core callback from it; one wrapper object per plugin, response and body; one base context per plugin directory per event loop, created once | `ScopedPluginsTest`, `PluginContextApiTest`; no timing measured |
+| A plugin's blocking task | A task on Vert.x's worker pool | A virtual thread, one measured-task wrapper, a queued-gauge update and two timer samples, as a Core task | `AsyncTaskExecutorTest`; no timing measured |
 | Class resolution | Parent first | Prefix check per class load, at class-loading time only | `PluginClassLoaderTest` |
 
 Startup also reads the entry names of every jar in an enabled plugin directory once.
@@ -184,8 +205,13 @@ Startup also reads the entry names of every jar in an enabled plugin directory o
 - **Request locals are copied into the call context, not shared.** What Core puts in the request's context after the
   call starts does not reach the plugin, and what the plugin puts in its own stays there, as for a host call's child
   pass today.
-- **The plugin contexts use Vert.x internals** (`VertxInternal.createEventLoopContext`, `ContextInternal`
-  dispatch), as the embedded proxy classes already do; a Vert.x upgrade needs `PluginContextApiTest` to pass.
+- **The plugin contexts use Vert.x internals** (`VertxInternal.createEventLoopContext` with a `WorkerPool`,
+  `VertxInternal.getWorkerPool`, `ContextInternal` dispatch), as the embedded proxy classes already do; a Vert.x
+  upgrade needs `PluginContextApiTest` and `AsyncTaskExecutorTest` to pass.
+- **Nothing caps a plugin's blocking tasks** (D6). A slow external service holds more virtual threads the longer it
+  is slow; the plugin bounds its own calls.
+- **A plugin's blocking tasks are not told apart in the metrics**, and an `ordered` batch counts as one task: Vert.x
+  submits one runner per batch.
 - **A shared tree is wider than the part that crosses the API.** `io.netty.` takes every Netty module, including ones
   Core does not ship (MQTT, STOMP, io_uring transport) and `io.netty.internal.tcnative`; `io.opentelemetry.api.`
   takes the alpha `io.opentelemetry.api.incubator`. A plugin cannot bring its own copy of these. Narrowing the list
@@ -225,9 +251,15 @@ On `development`:
 - `plugin-samples/src/main/java/com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.java`: a provider in a
   subpackage of the plugin API; `server/build.gradle` hands its jar to the server tests.
 - `build.gradle`: the `kotlin-stdlib` component metadata rule.
+- `server/src/main/java/com/epam/aidial/core/server/vertx/AsyncTaskExecutor.java:workerPool`, `MeasuredExecutor`:
+  Core's executor as a Vert.x `WorkerPool`, each task measured as a submitted one (D6); `AiDial.java` hands it to
+  `PluginRegistry.load`.
 - New, with no counterpart on `development`: `SharedPackages` (plugin API), `PluginClassLoader`,
   `SharedClassLoader`, `PluginClassLoaderScope`, `PluginContexts` and `ScopedPlugins` (server `plugin` package).
 - Tests: `PluginRegistryTest` (`testSamplePluginJarIsLoaded`, `testCorePrivateClassesAreHiddenFromPluginDirectories`),
   `PluginClassLoaderTest`, `PluginClassLoaderScopeTest`, `ScopedPluginsTest`,
-  `KotlinRuntimeTest`, `PluginContextApiTest` (a directory plugin serving a request end to end); `config/JarEchoPluginProvider.java:writeJar` writes real class bytes into fixture jars.
-- Docs: `docs/dynamic-settings/plugins.md` (class loading section), `CLAUDE.md` (plugin API module row).
+  `KotlinRuntimeTest`, `PluginContextApiTest` (a directory plugin serving a request end to end),
+  `AsyncTaskExecutorTest` (`workerPoolRunsContextBlockingTasksAsMeasuredTasks`, `workerPoolFailedTaskFailsItsFuture`),
+  `EmbeddedProxyResponseTest`; `config/JarEchoPluginProvider.java:writeJar` writes real class bytes into fixture jars.
+- Docs: `docs/dynamic-settings/plugins.md` (class loading section, the event loop and blocking work), `docs/tracing.md`
+  (async task metrics), `README.md` (`asyncTaskExecutor.useVirtualThreads`), `CLAUDE.md` (plugin API module row).

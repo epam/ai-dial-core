@@ -16,6 +16,8 @@ family split across the two loaders can fail at first use. The provider plugin's
 - Core runs plugin code on Vert.x contexts of the plugin's own, whose class loader is the plugin's loader, so the
   plugin's code and the asynchronous work it schedules on Vert.x run under its loader. A request's call holds a copy
   of the request's context data, so the plugin's logs and traces stay attributed to the request.
+- A plugin's `executeBlocking` tasks run on Core's async task executor, as Core's own blocking tasks do: a virtual
+  thread per task by default instead of Vert.x's bounded worker pool, counted in the same `dial_async_*` metrics.
 - A plugin jar's copies of shared classes are ignored, with one bounded startup warning per directory. A shared class
   that Core lacks never falls back to the plugin's copy.
 - Remove #2383's rule that adds `kotlin-reflect` beside Core's `kotlin-stdlib`: plugins bundle their own Kotlin.
@@ -23,8 +25,8 @@ family split across the two loaders can fail at first use. The provider plugin's
   and telemetry setup stay as they are.
 
 Out of scope: registering Core's OpenTelemetry SDK as `GlobalOpenTelemetry` for plugins; a separate Shared runtime or
-launcher; a compatibility mode; native-library isolation; plugin hot reload; carrying the plugin's loader into
-asynchronous work.
+launcher; a compatibility mode; native-library isolation; plugin hot reload; a limit or a metric tag for one
+plugin's blocking tasks.
 
 ## Capabilities
 
@@ -35,7 +37,8 @@ None.
 ### Modified Capabilities
 
 - `plugin-registry`: "Plugin directories loaded apart" changes from "sees Core's classes, Core's copy wins" to "sees
-  the JDK, the shared packages and its own jars".
+  the JDK, the shared packages and its own jars". Added: "Plugin code runs under its loader", "Plugin calls hold the
+  request's data" and "Plugin blocking tasks run as Core's".
 
 ## Impact
 

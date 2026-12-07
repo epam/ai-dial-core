@@ -52,7 +52,7 @@ final class PluginClassLoader extends URLClassLoader {
             return super.findClass(name);
         }
 
-        // a Class-Path jar came first: a root jar further  may still hold the class
+        // a Class-Path jar came first: a root jar further may still hold the class
         URL listed = findInDirectoryJars(path);
         if (listed == null) {
             throw new ClassNotFoundException(name);

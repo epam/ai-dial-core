@@ -21,9 +21,13 @@
   request's locals (`PluginContexts`): Vert.x sets the plugin's loader on every dispatch there, so the plugin's timers,
   `executeBlocking` tasks, client callbacks and host answers run under it too. Core's side of the answer goes back to
   the request's context. Checked end to end by `PluginContextApiTest`.
+- The plugin contexts get Core's async task executor as their worker pool, so a plugin's `executeBlocking` tasks run
+  as Core's do: a virtual thread per task by default, counted in the `dial_async_*` metrics, with no limit of their
+  own.
 - The `kotlin-reflect` metadata rule is gone from `build.gradle`. A plugin bundles its own Kotlin.
 - Docs:
-  - the class loading section of `docs/dynamic-settings/plugins.md`;
+  - the class loading section and the event loop and blocking work rules of `docs/dynamic-settings/plugins.md`;
+  - the async task metrics of `docs/tracing.md` and the `asyncTaskExecutor.useVirtualThreads` row of `README.md`;
   - the `aidial-core-plugin-api` row of `CLAUDE.md`.
 
 ## Verification
@@ -32,7 +36,7 @@
 - `./gradlew checkstyleMain checkstyleTest`: pass.
 - Targeted tests, all passing in one run:
   - `:server:test` with `com.epam.aidial.core.server.plugin.*`, `com.epam.aidial.core.server.config.*`, `*Plugin*`
-    and `Embedded*`;
+    and `Embedded*`, and `com.epam.aidial.core.server.vertx.AsyncTaskExecutorTest`;
   - `:plugin-samples:test`.
 - Full `./gradlew test` after the merge of `development`:
   - server: 4779 tests, one failure in `AdminSystemImportApiTest.testModeIsCaseInsensitive`, which is unrelated to
