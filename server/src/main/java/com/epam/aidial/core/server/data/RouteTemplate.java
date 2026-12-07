@@ -132,6 +132,15 @@ public enum RouteTemplate {
             "/v1/metadata/aliases/{bucket}/{path}"
     ),
 
+    UNIVERSAL_RESOURCE_FILE(
+            "^/v1/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files/(?<filePath>.*)$",
+            "/v1/{group}/{bucket}/{path}/files/{filePath}"
+    ),
+    UNIVERSAL_RESOURCE_FILE_METADATA(
+            "^/v1/metadata/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files(?:/(?<filePath>.*))?$",
+            "/v1/metadata/{group}/{bucket}/{path}/files/{filePath}"
+    ),
+
     // V2 whole-resource (folder-as-resource) routes.
     // The {path} is the resource name and may span multiple segments (e.g. /v2/skills/{bucket}/group/name or /v2/projects/...).
     // The pattern forbids empty segments and a trailing slash (a resource is addressed by name, not as a
@@ -170,13 +179,13 @@ public enum RouteTemplate {
     ),
 
     CONFIG_RESOURCE(
-            "^/v1/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments)"
+            "^/v1/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments|packages)"
                     + "/(?<bucket>[a-zA-Z0-9_-]+)/(?<path>.*)$",
             "/v1/{resourceType}/{bucket}/{path}"
     ),
 
     CONFIG_RESOURCE_METADATA(
-            "^/v1/metadata/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments)"
+            "^/v1/metadata/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments|packages)"
                     + "/(?<bucket>[a-zA-Z0-9_-]+)/(?<path>.*)$",
             "/v1/metadata/{resourceType}/{bucket}/{path}"
     ),
@@ -184,6 +193,11 @@ public enum RouteTemplate {
     CONFIG_HEALTH(
             "^/v1/admin/health/config$",
             "/v1/admin/health/config"
+    ),
+
+    ADMIN_PLUGIN_PROVIDERS(
+            "^/v1/admin/plugin-providers$",
+            "/v1/admin/plugin-providers"
     ),
 
     ADMIN_FILE_CONFIG(
@@ -369,6 +383,10 @@ public enum RouteTemplate {
             "^/v1/consent/(?<id>.+?)$",
             "/v1/consent/{id}"
     ),
+    USER_CONSENTS(
+            "^/v1/consent$",
+            "/v1/consent"
+    ),
     USER_INFO(
             "^/v1/user/info$",
             "/v1/user/info"
@@ -384,6 +402,10 @@ public enum RouteTemplate {
     USER_USAGE(
             "^/v1/user/usage$",
             "/v1/user/usage"
+    ),
+    USER_BUDGETS(
+            "^/v1/user/budgets$",
+            "/v1/user/budgets"
     ),
     USER_DEFAULT_BUDGET(
             "^/v1/user/budgets/default$",

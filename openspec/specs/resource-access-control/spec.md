@@ -68,10 +68,10 @@ For a per-request key, Core SHALL grant `READ`, `WRITE` and `SHARE` on resources
 - **THEN** Core answers `403` with body `You don't have an access to: files/<b1>/appdata/EPM-RTC-RAIL/file.txt`
 
 ### Requirement: Access check before existence
-On the file, resource (`/v1/{files,conversations,prompts,applications,toolsets}/...`, `/v1/metadata/...`) and
-`/v2/{skills,projects}/...` routes Core SHALL require `READ` for `GET` and `WRITE` for `PUT`/`DELETE`, and SHALL answer a
-caller lacking it `403` with body `You don't have an access to: <url>` whether or not the resource exists; `404` SHALL
-only reach callers who hold the permission.
+On the file, resource (`/v1/{files,conversations,prompts,applications,toolsets}/...`, `/v1/metadata/...`), new
+`/v1/{skills,projects}/.../files/...` and existing `/v2/{skills,projects}/...` routes Core SHALL require READ for GET
+and WRITE for PUT/DELETE. A caller lacking it SHALL receive 403 with body `You don't have an access to: <url>` whether
+or not the resource exists; 404 SHALL only reach permitted callers.
 
 #### Scenario: Missing resource in a foreign bucket
 - **WHEN** `proxyKey2` sends `GET /v1/conversations/<b1>/folder/missing`
@@ -80,6 +80,11 @@ only reach callers who hold the permission.
 #### Scenario: Missing resource the caller may read
 - **WHEN** an admin sends `GET /v1/files/public/no-such-file.txt`
 - **THEN** Core answers `404`
+
+#### Scenario: Complex file denial does not reveal existence
+- **WHEN** a caller without root access reads or changes a file in an existing or absent complex resource using the new v1 routes
+- **THEN** Core answers 403 naming the logical resource root before revealing existence
+- **Test:** `UniversalFileApiTest.testAccessBeforeExistence`
 
 ### Requirement: Public bucket readable under folder rules
 Core SHALL grant `READ` only on a `public` resource when, for its folder and every ancestor folder that has rules
@@ -149,11 +154,17 @@ grant on user buckets.
 ### Requirement: Global reader access
 Core SHALL grant `READ` on every resource, public or private, to a caller that does not use a per-request key and
 matches `access.globalReader.rules` (default `[{"function":"CONTAIN","source":"roles","targets":["global-reader"]}]`).
-An empty or absent list SHALL grant nobody.
+An empty or absent list SHALL grant nobody. A per-request key SHALL get no global-reader grant, also with a covered
+star.
 
 #### Scenario: Global reader reads a user bucket
 - **WHEN** a JWT with role `global-reader` sends `GET /v1/conversations/<b1>/folder/conversation`
 - **THEN** Core answers `200`, and a `PUT` to the same URL is answered `403`
+
+#### Scenario: Star key of a global reader
+- **WHEN** a user with role `global-reader` consented to the star of an application with `read`, and the application
+  sends `GET /v1/conversations/<b1>/folder/conversation` with its key
+- **THEN** Core answers `403`, and the application reads `files/<user bucket>/a.txt` with the same key
 
 ### Requirement: Code application creation roles
 Core SHALL answer `403` with body `User doesn't have sufficient permissions to create code app` to a `PUT` of an
@@ -168,11 +179,18 @@ empty list denies everyone). Without the setting, or for a per-request key, Core
 ### Requirement: Permissions in metadata
 When a metadata request or `POST /v1/ops/publication/resource/list` carries the query `permissions=true`, Core SHALL
 set `permissions` on each returned item (and on nested folder items) to the caller's permissions on it.
+For new v1 complex file metadata, the file and every folder/item in a listing SHALL carry the caller's permissions
+on the owning resource root instead of independent per-file grants.
 
 #### Scenario: Recipient sees READ
 - **WHEN** `proxyKey2` accepted a READ share of `conversations/<b1>/folder/conversation` and sends
   `GET /v1/metadata/conversations/<b1>/folder/conversation?permissions=true`
 - **THEN** Core answers `200` with `"permissions":["READ"]`
+
+#### Scenario: Complex listing carries root permissions
+- **WHEN** a recipient holds READ on a skill/project root and requests file or recursive folder metadata with permissions=true
+- **THEN** every returned node carries READ from the root; without permissions=true the optional field remains omitted
+- **Test:** `UniversalFileApiTest.testRootPermissionsInMetadata`
 
 ### Requirement: Grants carried by a per-request key
 Core SHALL grant a per-request-key caller the permissions recorded in its key for the resources the request attached
@@ -201,7 +219,9 @@ Core SHALL answer `POST /v1/ops/resource/per-request-permissions/{grant|revoke|l
 ### Requirement: Grant per-request permissions
 On `grant` with body `{"receiver": <deployment url>, "resourcePermissions": [{"url", "permissions"}]}` Core SHALL
 require the caller to hold every listed permission on every URL (else `403` `Access to resource is forbidden: <url>`),
-then add them under `perRequestReceivers[<receiver>]` of its key and answer `200` with no body.
+then add them under `perRequestReceivers[<receiver>]` of its key and answer `200` with no body. Core SHALL answer a URL
+in the platform bucket (`<type>/platform/...`) with the same `403`, whatever the caller holds: only Core grants rights
+on a config deployment.
 
 #### Scenario: Grant on an unreachable file
 - **WHEN** application `app1` grants `READ` on `files/<user bucket>/myfiles/file.txt`, which it cannot read, to
@@ -211,6 +231,11 @@ then add them under `perRequestReceivers[<receiver>]` of its key and answer `200
 #### Scenario: Missing receiver
 - **WHEN** the body has `resourcePermissions` but no `receiver`
 - **THEN** Core answers `400` with body `Receiver is missed`
+
+#### Scenario: Grant on a config deployment
+- **WHEN** an application whose key holds `READ` on `models/platform/chat-gpt-35-turbo` grants it to
+  `applications/public/app2`
+- **THEN** Core answers `403` with body `Access to resource is forbidden: models/platform/chat-gpt-35-turbo`
 
 ### Requirement: Revoke and list per-request permissions
 On `revoke` Core SHALL remove the listed permissions from `perRequestReceivers[<receiver>]`, dropping URLs left empty,
@@ -374,9 +399,10 @@ dropping invitations left with no resources.
 - **THEN** `GET /v1/invitations` answers `{"invitations":[]}`
 
 ### Requirement: Move permissions and surviving access
-On `POST /v1/ops/resource/move` Core SHALL require `READ`, `WRITE` and `SHARE` on `sourceUrl` and `WRITE` on
-`destinationUrl` (else `403`). After a move within one private bucket, shares and invitations SHALL follow the resource
-to the destination; after a move to another bucket, shares and invitations of the source SHALL be revoked.
+Except for operations involving complex file URLs, on POST `/v1/ops/resource/move` Core SHALL require READ, WRITE and
+SHARE on sourceUrl and WRITE on destinationUrl (else 403). After a move within one private bucket, shares and invitations
+SHALL follow the resource to the destination; after a move to another bucket, shares and invitations of the source
+SHALL be revoked. Complex file operations SHALL follow the added single-file permission and sharing rules below.
 
 #### Scenario: Share follows a move
 - **WHEN** `proxyKey2` holds READ on `conversations/<b1>/folder/conversation` and `proxyKey1` moves it to
@@ -388,9 +414,10 @@ to the destination; after a move to another bucket, shares and invitations of th
 - **THEN** Core answers `403` and the source is unchanged
 
 ### Requirement: Copy permissions
-On `POST /v1/ops/resource/copy` Core SHALL require `READ` on `sourceUrl` (plus `WRITE` for applications and toolsets)
-and `WRITE` on `destinationUrl` (else `403`), and SHALL NOT copy shares to the destination. For move and copy,
-differing types, equal URLs, folders or a missing source SHALL be answered `400`.
+On POST `/v1/ops/resource/copy` Core SHALL require READ on sourceUrl (plus WRITE for applications and toolsets) and
+WRITE on destinationUrl (else 403), and SHALL NOT copy shares to the destination. For move and copy, differing types,
+equal URLs, folders or a missing source SHALL be answered 400, except that operations involving a complex file URL
+SHALL allow the file-group combinations defined by file-content. Other operations SHALL retain the same-type restriction.
 
 #### Scenario: Recipient copies a shared conversation
 - **WHEN** `proxyKey2` holds READ on `conversations/<b1>/c` and copies it to `conversations/<b2>/c`
@@ -434,7 +461,9 @@ authored by another bucket SHALL be answered `400`.
 
 ### Requirement: Review bucket access
 Core SHALL grant the publication author `READ` only on its review copies (bucket `<author bucket>publications/<id>/`)
-and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`.
+and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`, except a per-request key with `READ` that an
+entry granted in it covers or that its covered star reaches (resource-dependencies "The initiator's rights under the
+star").
 
 #### Scenario: Author reads the review copy
 - **WHEN** `proxyKey1` sends `GET` on its publication's `reviewUrl`
@@ -443,6 +472,11 @@ and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`.
 #### Scenario: Other user
 - **WHEN** a JWT with role `user` sends `GET` on that `reviewUrl`
 - **THEN** Core answers `403`
+
+#### Scenario: Administrator's star key reads a review copy
+- **WHEN** an admin consented to the star of an application with `read` and `write`, and the application sends `GET`
+  and `PUT` on a pending publication's `reviewUrl` with its key
+- **THEN** the `GET` is answered `200` and the `PUT` `403`
 
 ### Requirement: Read, list and delete publications
 Core SHALL allow `POST /v1/ops/publication/{get|delete}` with `{"url":"publications/<bucket>/<id>"}` and `list` with
@@ -518,3 +552,158 @@ the source resources of the caller's `APPROVED` publications whose type is liste
 - **WHEN** `proxyKey1`'s publication of `conversations/<b1>/my/folder/conversation` was approved and it lists
   `{"resourceTypes":["CONVERSATION"]}`
 - **THEN** the answer holds an item with `"url":"conversations/<b1>/my/folder/conversation"`
+
+### Requirement: Complex files inherit resource-root access
+For the new v1 routes and copy/move operations, Core SHALL evaluate access to complex files on their owning root.
+An existing root or covering-folder share, publication or per-request grant SHALL apply without adding per-file sharing.
+READ SHALL permit reading every file; WRITE SHALL permit file mutations subject to the resource's validation.
+
+#### Scenario: Shared and published roots cover files
+- **WHEN** a caller can read a shared or published skill/project root
+- **THEN** the caller can read its new v1 file content and metadata; a READ-only recipient cannot PUT or DELETE its files
+- **Test:** `UniversalFileApiTest.testSharedAndPublishedRootAccess`
+
+#### Scenario: Per-request root grant covers files
+- **WHEN** an application key has READ on a complex root or its covering folder
+- **THEN** it can read the new file route but cannot write without root WRITE
+- **Test:** `UniversalFileApiTest.testPerRequestRootAccess`
+
+### Requirement: Key grants on a path inside a skill or project
+Wherever Core checks access to a URL inside a skill or project, the URL SHALL hold the permissions on its root and
+those the access rules give the URL itself, as a file in a files bucket does: an attachment or `perRequestSharedResources`
+entry on that file or a folder above it. A grant on a path SHALL NOT cover other paths, the root or the `/v2` routes,
+which check the root, and SHALL be matched by URL at request time.
+
+#### Scenario: Grant inside a resource
+- **WHEN** a key holds READ on `<root>/files/refs/a.txt`, READ on `<root>/files/refs/`, or READ and WRITE on that folder
+- **THEN** the file grant reads that file and its metadata only; the folder grants read, or also write, every file below
+  `refs/` and list it, and get `403` elsewhere
+- **Test:** `UniversalFileApiTest.testGrantInsideResource`
+
+#### Scenario: Grant follows the file URL
+- **WHEN** the file under a grant is rewritten and then deleted
+- **THEN** the key reads the new content, then gets `404`; a grant on an internal path gets `404`
+- **Test:** `UniversalFileApiTest.testFileGrantFollowsTheFileUrl`
+
+### Requirement: Passing on a path inside a skill or project
+Attaching a file or folder inside a skill or project, or granting one with `per-request-permissions/grant`, SHALL need
+the caller to hold the permissions on that path as the v1 file routes check them, else `403`. Core SHALL record the
+canonical path alone, never the root, and a grant on the root SHALL keep its meaning.
+
+#### Scenario: Own file attached to a model call
+- **WHEN** the owner attaches `<root>/files/refs/a.txt` to a model call
+- **THEN** the call succeeds and the model's key reads that file, and gets `403` for `refs/b.txt` and the listing
+- **Test:** `UniversalFileApiTest.testOwnFileAttachedToModel`
+
+#### Scenario: Shared file attached to a model call
+- **WHEN** a user the root is shared with attaches `<root>/files/refs/a.txt` to a model call
+- **THEN** the call succeeds and the model's key reads the file, and the rest of the resource through the user's share;
+  attaching a file of a resource the user cannot read fails the call with `403`
+- **Test:** `UniversalFileApiTest.testSharedFileAttachedToModel`
+
+#### Scenario: Per-request grant inside a resource
+- **WHEN** an application with READ on the root grants `<root>/files/refs/%61.txt`, `refs/` and the root, and an
+  application with READ and WRITE on `refs/` grants `refs/a.txt`
+- **THEN** Core stores the canonical URLs with the permissions granted; WRITE beyond the caller's permissions, a path
+  outside its grant or a key without access gets `403`
+- **Test:** `UniversalFileApiTest.testGrantPerRequestInsideResource`
+
+### Requirement: New complex file APIs hide internal paths
+After root authorization, the new complex file routes and file-operation targets SHALL return 404 for decoded path
+segments `.dial-resource`, `.dial-folder` or `v` anywhere in the addressed complex path. Encoded names SHALL not bypass
+this guard. Path decoding SHALL not let encoded separators, traversal or backslash aliases reach internal storage.
+The existing v2 path-validation behavior SHALL remain unchanged.
+
+#### Scenario: Internal paths and encoded variants
+- **WHEN** an authorized caller uses any new content, metadata or ops path naming reserved segments at root or nested depth, including encoded variants
+- **THEN** Core answers 404 for hidden segments and rejects invalid separator/traversal aliases without accessing internal storage
+- **Test:** `UniversalFileApiTest.testHiddenPaths`; `ResourceOperationApiTest.testComplexFileHiddenPaths`
+
+### Requirement: Extended single-file operations use root permissions
+For operations involving a complex file, copy SHALL require source READ and destination WRITE; move SHALL require
+source READ and WRITE and destination WRITE, without requiring SHARE. Complex sides SHALL be checked at their roots;
+plain sides SHALL be checked at their file URLs. Permission checks SHALL precede resource/file existence reads.
+Plain-file-only and whole-resource operations SHALL retain their existing permissions.
+
+#### Scenario: READ and WRITE are enough for a complex file move
+- **WHEN** a caller holds READ and WRITE but not SHARE on the complex source root and WRITE on the destination root
+- **THEN** a valid file move succeeds, while a whole-resource move remains subject to its existing SHARE requirement
+- **Test:** `ResourceOperationApiTest.testComplexFileMovePermissions`
+
+#### Scenario: Denied destination is not inspected
+- **WHEN** a caller lacks WRITE on the destination root of a complex file copy/move, whether the destination exists or not
+- **THEN** Core answers 403 and changes neither source nor destination
+- **Test:** `ResourceOperationApiTest.testComplexFileOperationAccessBeforeExistence`
+
+### Requirement: File operations do not relocate complex root shares
+Copying or moving one complex file SHALL NOT move or copy its owning root's shares, invitations or publications.
+Destination access SHALL come from the destination root. When a plain file is moved into a complex resource, its
+source shares and invitations SHALL be revoked after source deletion, not translated into per-file complex grants.
+Failed source deletion SHALL retain source shares with the surviving source.
+
+#### Scenario: Complex root shares remain at their roots
+- **WHEN** a caller copies or moves a file between two shared complex resources
+- **THEN** each root's recipients and invitations stay unchanged; destination readers gain the file only through destination-root access
+- **Test:** `ResourceOperationApiTest.testComplexFileRootSharesStayPut`
+
+#### Scenario: Plain source shares are not converted
+- **WHEN** a caller successfully moves a shared plain file into a complex resource
+- **THEN** source shares/invitations are removed and no per-file complex share is created
+- **Test:** `ResourceOperationApiTest.testPlainFileMoveIntoComplexShareCleanup`
+
+### Requirement: Extended file moves preserve org-unit ownership
+A file move within the public shared space SHALL retain the existing prohibition on changing the owning org unit.
+For a complex file, ownership SHALL be evaluated on its root. A prohibited move SHALL answer 409 before any mutation;
+a copy SHALL remain possible when source and destination permissions permit it.
+
+#### Scenario: Public file move across unit owners
+- **WHEN** a caller moves a complex file within public space into, out of or between org units
+- **THEN** Core answers 409 and keeps both sides unchanged; an authorized copy of the same file can succeed
+- **Test:** `OrgUnitSkillApiTest.testComplexFileMoveAcrossUnitOwners`
+
+### Requirement: Handing on a public folder
+Handing on a public folder SHALL need the caller to pass the read rules of the folder and of every folder below it
+that no org unit owns, a rule counting by its folder path: attaching it to a request or a response, granting `READ` on
+it, a schema-rich application's file property, a resource dependency. Otherwise Core SHALL answer `403`, or leave the
+folder out of a response's grants. Admins, global readers, a folder the key holds and write-only grants SHALL be
+unaffected.
+
+#### Scenario: Attachment over a folder the rules hide
+- **WHEN** `public/pf/hidden/` has rules only admins match and a user attaches `files/public/pf/` to a chat completion,
+  with org units off or on
+- **THEN** Core answers `403`; attaching `files/public/pf/open/` succeeds, and so does an admin's attachment of
+  `files/public/pf/`
+
+#### Scenario: Grant over a folder the rules hide
+- **WHEN** an application's key, issued for that user, grants `READ` on `files/public/pf/` to another application
+- **THEN** Core answers `403` with body `Access to resource is forbidden: files/public/pf/`; a grant on
+  `files/public/pf/open/` succeeds
+
+#### Scenario: Folder in a deployment's response
+- **WHEN** an application's key, issued for that user, calls a model whose response attaches `files/public/pf/`
+- **THEN** the call succeeds, and the key gets `403` on `files/public/pf/hidden/h.txt`
+
+#### Scenario: Folder in a schema-rich application's file property
+- **WHEN** the user saves an application whose schema-declared file property is `files/public/pf/`
+- **THEN** Core answers `403` with body `No read access to file: files/public/pf/`; with `files/public/pf/open/` the
+  application is saved
+
+#### Scenario: Rule with nothing behind it
+- **WHEN** `public/pf2/team/` keeps its admins-only rule after its last file is deleted, and the user attaches
+  `files/public/pf2/`
+- **THEN** Core answers `403`, while the user still reads `files/public/pf2/open/o.txt`
+
+#### Scenario: Rule left inside a unit
+- **WHEN** org units are on, a rule nobody matches remains on `public/Acme/Risk/` inside unit `Acme/Risk`, and a user
+  who holds roles in every unit attaches `files/public/`
+- **THEN** the call succeeds
+
+### Requirement: Admin rights of a key with a covered star
+A per-request key with a covered star SHALL get `READ` only, within the star's rights, where the admin access reaches,
+when its initiator matches a non-empty `access.admin.rules`; it is never admin for administrative actions
+(resource-dependencies "The initiator's rights under the star", "Administrative actions stay with the user").
+
+#### Scenario: Administrator's star key reads public content the rules hide
+- **WHEN** an admin consented to the star of an application with `read` and `write`, and the folder rules let only role
+  `team-x` read `prompts/public/star-admin/`
+- **THEN** the application reads `prompts/public/star-admin/p` with its key and gets `403` writing it

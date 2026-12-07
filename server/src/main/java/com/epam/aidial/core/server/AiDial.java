@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.credentials.data.configuration.EncryptionSettings;
 import com.epam.aidial.core.credentials.data.configuration.KmsSettings;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
@@ -45,6 +46,7 @@ import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
 import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.RequestLogRecordProcessor;
 import com.epam.aidial.core.server.mcp.McpAuthorizationChallengeProvider;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.plugin.PluginManager;
@@ -90,6 +92,7 @@ import com.epam.aidial.core.server.service.ToolSetRepairService;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
 import com.epam.aidial.core.server.service.UserExternalServiceService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.VertxTimerService;
 import com.epam.aidial.core.server.service.WellKnownResourceMetadataService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
@@ -253,8 +256,6 @@ public class AiDial {
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
 
-            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")));
-
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
                 accessTokenValidator = new AccessTokenValidator(settings("identityProviders"), vertx, taskExecutor, client, clientOptions, claimsLogLevel, blockingCallTracer);
@@ -311,7 +312,7 @@ public class AiDial {
             ExternalServiceService externalServiceService = new ExternalServiceService(resourceService,
                     resourceAuthSettingsEncryptionService, resourceCredentialsService, secretFieldProcessor, resourceAuthSettingsService);
 
-            // Before the config stores: they validate every plugins entry against the provider of its type
+            // Before the config stores: they validate every plugins entry against the provider its pluginId names
             PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"));
             String onInvalidEntity = settings("config").getString("onInvalidEntity", MergedConfigStore.MODE_ABORT);
             boolean softValidation = settings("config").getJsonObject("write", new JsonObject())
@@ -324,6 +325,7 @@ public class AiDial {
                     vertx, settings("config"), null, pluginRegistry,
                     List.of(cfg -> mergedConfigStore.requestRebuild()));
             mergedConfigStore.init(fileConfigStore);
+            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")), mergedConfigStore::get);
             ApplicationOperatorService operatorService = new ApplicationOperatorService(client, settings("applications"));
 
             // Hoisted ahead of ApplicationSchemaService construction: SKILL resource existence
@@ -406,8 +408,9 @@ public class AiDial {
             DeploymentService deploymentService = new DeploymentService(encryptionService, applicationService, accessService,
                     toolSetService, resourceService, applicationSchemaService, aliasService);
 
-            ConsentService consentService = new ConsentService(deploymentService, resourceService);
             AdminConsentService adminConsentService = new AdminConsentService(deploymentService, resourceService, clock);
+            UserResourceConsentService userResourceConsentService = new UserResourceConsentService(resourceService, deploymentService);
+            ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService);
             applicationService.setAdminConsentService(adminConsentService);
 
             HealthCheckController healthCheckController = new HealthCheckController(redis, taskExecutor);
@@ -471,7 +474,8 @@ public class AiDial {
                     storage, encryptionService, apiKeyStore, tokenStatsTracker, resourceService, invitationService,
                     shareService, publicationService, accessService, lockService, resourceOperationService, ruleService,
                     notificationService, applicationService, externalServiceService, userExternalServiceService, codeInterpreterService, heartbeatService, upstreamCacheService,
-                    consentService, adminConsentService, deploymentService, healthCheckController, wellKnownResourceMetadataService, resourceMetadataController,
+                    consentService, adminConsentService, userResourceConsentService, deploymentService, healthCheckController,
+                    wellKnownResourceMetadataService, resourceMetadataController,
                     toolSetService, securedResourceService, mcpHttpClientBuilder, toolSetRepairService, applicationSchemaService,
                     catalogSchemaService, authorizationHeaderProvider,
                     resourceAuthSettingsService, resourceCredentialsService,
@@ -671,8 +675,8 @@ public class AiDial {
     /**
      * The store analytics rows are written to. Integration tests override it to read the rows.
      */
-    protected LogStore createLogStore(AnalyticsSettings settings) {
-        return new GfLogStore(settings);
+    protected LogStore createLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        return new GfLogStore(settings, config);
     }
 
     private static String version() {
@@ -824,6 +828,7 @@ public class AiDial {
         OpenTelemetry openTelemetry = AutoConfiguredOpenTelemetrySdk.builder()
                 .addTracerProviderCustomizer((tracerProvider, configProperties) ->
                         tracerProvider.addSpanProcessor(new PathNormalizerSpanProcessor()))
+                .addLoggerProviderCustomizer(RequestLogRecordProcessor::addTo)
                 .build()
                 .getOpenTelemetrySdk();
 

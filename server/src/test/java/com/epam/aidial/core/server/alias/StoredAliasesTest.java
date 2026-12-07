@@ -130,6 +130,27 @@ class StoredAliasesTest {
     }
 
     @Test
+    void keepsAnalyticsSecuredInEitherSpelling() {
+        Alias camel = StoredAliases.fromRequest(json("{\"analyticsSecured\": true, \"target\": {\"path\": \"models/gpt-4\"}}"), NAME);
+        assertTrue(camel.isAnalyticsSecured());
+
+        Alias snake = StoredAliases.fromRequest(json("{\"analytics_secured\": true, \"target\": {\"path\": \"toolsets/search\"}}"), NAME);
+        assertTrue(snake.isAnalyticsSecured());
+    }
+
+    @Test
+    void blobHasAnalyticsSecuredAfterDefaultHeadersOnlyWhenTrue() {
+        Alias secured = StoredAliases.fromRequest(json("""
+                {"displayName": "A", "analyticsSecured": true, "defaultHeaders": {"X-Team": "b"}, "target": {"path": "models/gpt-4"}}
+                """), NAME);
+        assertEquals("{\"target\":{\"path\":\"models/gpt-4\"},\"defaultHeaders\":{\"X-Team\":\"b\"},\"analyticsSecured\":true,\"displayName\":\"A\"}",
+                StoredAliases.toJson(secured).toString());
+
+        Alias plain = StoredAliases.fromRequest(json("{\"analyticsSecured\": false, \"target\": {\"path\": \"models/gpt-4\"}}"), NAME);
+        assertFalse(StoredAliases.toJson(plain).has("analyticsSecured"));
+    }
+
+    @Test
     void urlSafeNamesAreTheOnesTheEncodingLeavesAlone() {
         assertTrue(StoredAliases.isUrlSafeName("pub-v1.2_x"));
         assertFalse(StoredAliases.isUrlSafeName("pub@v1:2"));

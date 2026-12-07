@@ -19,13 +19,11 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -363,6 +361,23 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         assertTrue(app.getResponseBody().toString().contains("[DONE]"));
     }
 
+    // analytics-log "Secured deployments", scenario "Secured application served by an origin plugin"
+
+    @Test
+    void testCallFromSecuredApplicationServedByOriginPlugin() {
+        plugin("p1", "{}");
+        String body = interfaces("p1");
+        verify(adminPut("/v1/applications/platform/app", "{\"analyticsSecured\": true, " + body.substring(body.indexOf('{') + 1)), 200);
+        servedModel(LIMITED_MODEL);
+
+        verify(chat("/openai/deployments/app/chat/completions", STREAM_BODY,
+                "X-Test-Call", "/openai/deployments/" + LIMITED_MODEL + "/chat/completions"), 200);
+
+        List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
+        assertTrue(analyticsStore.isSecured(rowOf(rows, "app")));
+        assertTrue(analyticsStore.isSecured(rowOf(rows, LIMITED_MODEL)));
+    }
+
     // deployment-origin "Client gone before the plugin answers"
 
     @Test
@@ -426,7 +441,7 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
 
         TestOriginPluginProvider.Host kept = TestOriginPluginProvider.HOSTS.get(TestOriginPluginProvider.HOSTS.size() - 1);
         // the item operation ends a moment after its answer: its calls get 401 from then on
-        awaitCondition(() -> callThrough(kept, "/openai/deployments/missing/chat/completions") == 401);
+        awaitCondition(() -> callThrough(kept) == 401);
     }
 
     // deployment-origin "Translator plugin request"
@@ -546,7 +561,7 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         assertTrue(item.uri().startsWith("/openai/v1/responses/"), item.uri());
     }
 
-    // deployment-interfaces-config "No embedded interceptors"
+    // deployment-origin "Interceptor plugin request", scenario "Interceptor naming a translator with a plugin"
 
     @Test
     void testInterceptorNamingTranslatorWithPlugin() {
@@ -565,8 +580,12 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
 
         Response response = chat("/openai/deployments/m-int2/chat/completions", CHAT_BODY);
 
-        assertEquals(502, response.status(), response.body());
-        assertTrue(TestOriginPluginProvider.REQUESTS.isEmpty());
+        verify(response, 200);
+        assertTrue(response.body().contains("\"content\":\"ok\""), response.body());
+        List<Request> requests = TestOriginPluginProvider.REQUESTS;
+        assertEquals(1, requests.size());
+        assertEquals(HttpMethod.POST, requests.get(0).method());
+        assertEquals("/openai/deployments/i-tr/chat/completions", requests.get(0).uri());
     }
 
     // deployment-origin "Caller in the plugin request"
@@ -684,7 +703,6 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         TestOriginPluginProvider.reset();
     }
 
-    private static final String CRLF = "\r\n";
     private static final HttpClient CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     // the shared test config gives role default token limits on this model
     private static final String LIMITED_MODEL = "chat-gpt-35-turbo";
@@ -750,47 +768,12 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
     }
 
     private void plugin(String name, String settings) {
-        verify(adminPut("/v1/plugins/platform/" + name, "{\"type\": \"" + TestOriginPluginProvider.TYPE + "\", \"settings\": " + settings + "}"), 200);
+        verify(adminPut("/v1/plugins/platform/" + name, "{\"pluginId\": \"" + TestOriginPluginProvider.ID + "\", \"settings\": " + settings + "}"), 200);
     }
 
     private static AnalyticsLogContext rowOf(List<AnalyticsLogContext> rows, String deployment) {
         return rows.stream().filter(row -> deployment.equals(row.getDeploymentName())).findFirst()
                 .orElseThrow(() -> new AssertionError("no row for " + deployment + " in " + rows.stream().map(AnalyticsLogContext::getDeploymentName).toList()));
-    }
-
-    @SneakyThrows
-    private static int callThrough(TestOriginPluginProvider.Host kept, String uri) {
-        CompletableFuture<com.epam.aidial.core.plugin.Response> answer = new CompletableFuture<>();
-        kept.context().runOnContext(ignored -> kept.host()
-                .call(new Call(uri, MultiMap.caseInsensitiveMultiMap(), ProxyUtil.MAPPER.createObjectNode().put("model", "m2")))
-                .onComplete(result -> {
-                    if (result.succeeded()) {
-                        result.result().cancel();
-                        answer.complete(result.result());
-                    } else {
-                        answer.completeExceptionally(result.cause());
-                    }
-                }));
-        return answer.get(5, TimeUnit.SECONDS).statusCode();
-    }
-
-    /**
-     * A request sent over a socket of its own, so that closing the socket is a client going away at once.
-     */
-    @SneakyThrows
-    private Socket openRequest(String path, String body, String... headers) {
-        Socket socket = new Socket("localhost", serverPort);
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        StringBuilder head = new StringBuilder("POST " + path + " HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "api-key: proxyKey1" + CRLF
-                + "content-type: application/json" + CRLF + "content-length: " + bytes.length + CRLF);
-        for (int i = 0; i < headers.length; i += 2) {
-            head.append(headers[i]).append(": ").append(headers[i + 1]).append(CRLF);
-        }
-        OutputStream out = socket.getOutputStream();
-        out.write(head.append(CRLF).toString().getBytes(StandardCharsets.UTF_8));
-        out.write(bytes);
-        out.flush();
-        return socket;
     }
 
     /**

@@ -1,9 +1,12 @@
 package com.epam.aidial.core.server.security;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
@@ -40,6 +43,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.withSettings;
 
 @ExtendWith(MockitoExtension.class)
 public class AccessServiceTest {
@@ -905,6 +909,48 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testLookupPermissions_AliasTargetPassReadsTheResourceTarget() {
+        // the grant is on the path-encoded url, which must match the descriptor's url
+        ResourceDescriptor target = new ResourceDescriptor(ResourceTypes.APPLICATION, "my app", List.of(), "bucket", "Users/other-user/", false);
+        ResourceDescriptor sibling = new ResourceDescriptor(ResourceTypes.APPLICATION, "other", List.of(), "bucket", "Users/other-user/", false);
+        targetPass("res-alias", "applications/bucket/my%20app");
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.lookupPermissions(Set.of(target, sibling), context);
+
+        assertEquals(ResourceAccessType.READ_ONLY, result.get(target));
+        assertTrue(result.get(sibling).isEmpty(), "the grant covers the target only");
+    }
+
+    /**
+     * Makes {@link #context} the target pass of an alias call: its key is the one the alias pass {@code aliasName}
+     * mints for a target at {@code targetUrl}.
+     */
+    private void targetPass(String aliasName, String targetUrl) {
+        Deployment pass = mock(Deployment.class, withSettings().extraInterfaces(AliasPass.class));
+        when(pass.getName()).thenReturn(aliasName);
+        when(((AliasPass) pass).getTargetDependencies()).thenReturn(List.of(new ResourceDependency()
+                .setTarget(new ResourceDependency.Target().setUrl(targetUrl)).setAccess(ResourceAccessType.READ_ONLY)));
+        Alias alias = new Alias();
+        alias.setName(aliasName);
+        when(((AliasPass) pass).getAlias()).thenReturn(alias);
+        ApiKeyData caller = new ApiKeyData();
+        caller.setPerRequestKey("prk");
+        caller.setExecutionPath(List.of("caller"));
+        caller.setHttpHeaders(Map.of("X-CONVERSATION-ID", "conversation"));
+        ProxyContext aliasContext = mock(ProxyContext.class);
+        when(aliasContext.getApiKeyData()).thenReturn(caller);
+        when(aliasContext.getDeployment()).thenReturn(pass);
+        ApiKeyData targetKey = new ApiKeyData();
+        ApiKeyData.initFromContext(targetKey, aliasContext);
+        targetKey.setPerRequestKey("target-prk");
+
+        lenient().when(context.getApiKeyData()).thenReturn(targetKey);
+        lenient().when(context.getSourceDeployment()).thenReturn(aliasName);
+        when(context.getUserId()).thenReturn("user-sub");
+    }
+
+    @Test
     public void testLookupPermissions_UnaffectedByTheNewRuleList() {
         // the general chain still grants own-bucket access via buildUserBucket
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user-sub/", false);
@@ -921,15 +967,14 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testLookupInitiatorPermissions_AdminStandingDoesNotCount() {
-        // deliberate narrowing: an admin gets ALL on a public resource in the general chain, only public READ here
+    public void testLookupInitiatorPermissions_AdminRightsCountAsReadOnly() {
+        // an admin gets ALL on a public resource in the general chain, only READ here, also where the rules hide it
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of("policies"), "public", "public/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getUserId()).thenReturn("admin-sub");
         lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
-        lenient().when(ruleService.getAllowedPublicResources(eq(context), any())).thenReturn(Set.of(resource));
         AccessService accessService = accessService(applicationSchemaService);
 
         assertEquals(ResourceAccessType.ALL, accessService.lookupPermissions(Set.of(resource), context).get(resource));
@@ -938,15 +983,96 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testLookupInitiatorPermissions_ReviewStandingDoesNotCount() {
-        // deliberate narrowing: a reviewer may READ a publication under review in the general chain, not here
+    public void testLookupInitiatorPermissions_AdminRightsCountAtAnyHop() {
+        // the admin rights come from the initiator's claims in the key, which the isOriginalRequest gate would refuse
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of("policies"), "public", "public/", false);
+        chainedHop();
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource));
+        assertTrue(accessService.lookupPermissions(Set.of(resource), context).get(resource).isEmpty(),
+                "the general chain of a per-request key holds no admin rights");
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_EmptyAdminRulesGrantNothing() {
+        // an empty rule list matches everyone in hasAdminAccess; for the reach it makes no one an admin
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of("policies"), "public", "public/", false);
+        chainedHop();
+        AccessService accessService = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class), new JsonObject("{\"admin\": {\"rules\": []}}"));
+
+        assertTrue(accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource).isEmpty());
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_AdminReadsFolderSpanningUnits() {
+        // admin READ covers a folder that spans units the admin holds no role in
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of(), "public", "public/", true);
+        chainedHop();
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        lenient().when(orgUnitGrants.accessInEveryUnitUnder(context, folder)).thenReturn(Set.of());
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(folder), context).get(folder));
+
+        when(context.getUserRoles()).thenReturn(List.of("user"));
+        when(ruleService.getAllowedPublicResources(eq(context), any())).thenReturn(Set.of(folder));
+        assertTrue(accessService.lookupInitiatorPermissions(Set.of(folder), context).get(folder).isEmpty(),
+                "a non-admin still needs read in every unit the folder spans");
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_FolderSpanningUnitsKeepsTheRightsOfEveryUnit() {
+        // write in the unit owning the folder, read only in a unit below it: a write grant on the folder would reach that
+        // unit too, so only read is kept; an admin's own rights add read, never write
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        chainedHop();
+        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        when(orgUnitGrants.initiatorAccess(eq(context), any())).thenReturn(Map.of(folder, ResourceAccessType.ALL));
+        when(orgUnitGrants.accessInEveryUnitUnder(context, folder)).thenReturn(ResourceAccessType.READ_ONLY);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(folder), context).get(folder));
+
+        when(orgUnitGrants.accessInEveryUnitUnder(context, folder)).thenReturn(Set.of());
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(folder), context).get(folder));
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_UnitRolesCountWithWrites() {
+        // an application's own unit access is read only; the initiator's reach keeps the role's writes
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "b.txt", List.of("Acme"), "public", "public/", false);
+        chainedHop();
+        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        when(orgUnitGrants.initiatorAccess(eq(context), any())).thenReturn(Map.of(resource, ResourceAccessType.ALL));
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertEquals(ResourceAccessType.ALL, accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource));
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_ReadsOwnReviewCopies() {
+        // the initiator's own publication under review counts, as in the general chain
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "draft.json", List.of(), "bucket", "Users/user-sub/publications/pub1/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);
         chainedHop();
         AccessService accessService = accessService(applicationSchemaService);
 
         assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupPermissions(Set.of(resource), context).get(resource));
-        assertTrue(accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource).isEmpty());
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource));
+    }
+
+    @Test
+    public void testLookupInitiatorPermissions_ReadsReviewCopiesTheUnitRolesReview() {
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "draft.json", List.of(), "bucket", "Users/alice/publications/pub1/", false);
+        chainedHop();
+        when(orgUnitApprovals.initiatorMayReadReviewCopy(context, resource)).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertEquals(ResourceAccessType.READ_ONLY, accessService.lookupInitiatorPermissions(Set.of(resource), context).get(resource));
     }
 
     @Test
@@ -1013,13 +1139,32 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
-        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingInsideUnit() {
+        // a public folder attached to the key a moment ago, in a unit the caller has no role in
         ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("prk");
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
+
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getAttachedFolders().put(folder.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+
+        assertTrue(accessService.hasReadAccessToEverythingUnder(folder, context));
+    }
+
+    @Test
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingUnderNoUnit() {
+        // a public folder attached to the key a moment ago, under no unit as with org units off, where the rules don't
+        // let the caller in
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(orgUnitGrants.outsideUnits(Set.of(folder))).thenReturn(Set.of(folder));
         AccessService accessService = accessService(mock(ApplicationSchemaService.class));
 
         assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));

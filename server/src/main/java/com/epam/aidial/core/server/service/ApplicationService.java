@@ -5,7 +5,6 @@ import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceAuthSettings;
-import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.metaschemas.CopyAppBucketOptions;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigPostProcessor;
@@ -93,7 +92,6 @@ public class ApplicationService {
     private final int checkSize;
     @Getter
     private final boolean includeCustomApps;
-    private final boolean allowUserAuthoredDependencies;
 
     private final ApplicationSchemaService applicationSchemaService;
     private final CatalogSchemaService catalogSchemaService;
@@ -133,7 +131,10 @@ public class ApplicationService {
         this.checkDelay = settings.getLong("checkDelay", 300000L);
         this.checkSize = settings.getInteger("checkSize", 64);
         this.includeCustomApps = settings.getBoolean("includeCustomApps", false);
-        this.allowUserAuthoredDependencies = settings.getBoolean("allowUserAuthoredDependencies", false);
+        if (settings.containsKey("allowUserAuthoredDependencies")) {
+            log.warn("applications.allowUserAuthoredDependencies is removed and ignored: a user's list grants nothing without "
+                    + "an administrator's approval or the user's own consent");
+        }
 
         if (controller.isActive()) {
             long checkPeriod = settings.getLong("checkPeriod", 300000L);
@@ -275,7 +276,7 @@ public class ApplicationService {
             }
             boolean declared = declaresDependencies(existing);
             prepareAdminManagedFields(application, existing, adminManagedFieldsWriteMode);
-            inheritOrGuardDependencies(application, existing, userAuthored, dependenciesSubmitted);
+            inheritDependencies(application, existing, userAuthored, dependenciesSubmitted);
             boolean declares = declaresDependencies(application);
             verifySchemaRichApp(application, existing);
             prepareApplicationFunction(resource, application, existing);
@@ -321,14 +322,17 @@ public class ApplicationService {
         }
     }
 
-    // app_identity and allow_user_external_services are admin-managed: a field the mode does not honor is
-    // inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
+    // app_identity, allow_user_external_services and analyticsSecured are admin-managed: a field the mode does not honor
+    // is inherited from the stored value on update (so a read-modify-write can't wipe it) and stripped on create.
     private static void prepareAdminManagedFields(Application application, Application existing, AdminManagedFieldsWriteMode mode) {
         if (!mode.honorAppIdentity()) {
             application.setAppIdentity(existing != null ? existing.getAppIdentity() : null);
         }
         if (!mode.honorAllowUserExternalServices()) {
             application.setAllowUserExternalServices(existing != null && existing.isAllowUserExternalServices());
+        }
+        if (!mode.honorAnalyticsSecured()) {
+            application.setAnalyticsSecured(existing != null && existing.isAnalyticsSecured());
         }
     }
 
@@ -356,19 +360,10 @@ public class ApplicationService {
         return node;
     }
 
-    // resource_dependencies is admin-managed when the flag is off: a non-admin omitting the section inherits the stored
-    // list (so a read-modify-write can't silently wipe an approved declaration), and a non-admin changing it is rejected.
-    private void inheritOrGuardDependencies(Application application, Application existing,
-                                             boolean userAuthored, boolean dependenciesSubmitted) {
-        if (!userAuthored) {
-            return;
-        }
-        List<ResourceDependency> stored = existing != null ? existing.getResourceDependencies() : null;
-        if (!dependenciesSubmitted) {
-            application.setResourceDependencies(stored);
-        } else if (!allowUserAuthoredDependencies && !sameDeclaration(application.getResourceDependencies(), stored)) {
-            throw new HttpException(HttpStatus.FORBIDDEN,
-                    "User-authored applications may not change resource dependencies (applications.allowUserAuthoredDependencies is disabled)");
+    private static void inheritDependencies(Application application, Application existing,
+                                            boolean userAuthored, boolean dependenciesSubmitted) {
+        if (userAuthored && !dependenciesSubmitted) {
+            application.setResourceDependencies(existing != null ? existing.getResourceDependencies() : null);
         }
     }
 
@@ -533,15 +528,17 @@ public class ApplicationService {
     }
 
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite, Consumer<Application> consumer) {
-        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, consumer);
+        copyApplication(source, destination, author, overwrite, ApprovalPolicy.DROP, AdminManagedFieldsWriteMode.INHERIT_ONLY, consumer);
     }
 
     /**
      * The copy never keeps the destination's approval; with {@link ApprovalPolicy#CARRY} (a move, publication approval)
-     * the source's approval comes along.
+     * the source's approval comes along. {@code adminManagedFieldsWriteMode} names the source's admin-managed fields the
+     * copy keeps: none but on a move by a DIAL admin ({@link AdminManagedFieldsWriteMode#ADMIN_MOVE}).
      */
     public void copyApplication(ResourceDescriptor source, ResourceDescriptor destination, String author, boolean overwrite,
-                                ApprovalPolicy approvalPolicy, Consumer<Application> consumer) {
+                                ApprovalPolicy approvalPolicy, AdminManagedFieldsWriteMode adminManagedFieldsWriteMode,
+                                Consumer<Application> consumer) {
         verifyApplication(source);
         verifyApplication(destination);
 
@@ -596,8 +593,8 @@ public class ApplicationService {
 
             // Same governance rule as putApplication: the source's admin-managed fields never travel through a
             // copy/move (a user could self-grant them by copying a public app), while an overwrite keeps whatever
-            // an admin granted to the destination itself.
-            prepareAdminManagedFields(application, existing, AdminManagedFieldsWriteMode.INHERIT_ONLY);
+            // an admin granted to the destination itself. An admin's move keeps the source's analyticsSecured.
+            prepareAdminManagedFields(application, existing, adminManagedFieldsWriteMode);
 
             verifySchemaRichApp(application, existing);
             validateCatalogProperties(application);
@@ -670,15 +667,9 @@ public class ApplicationService {
         }
     }
 
-    // an empty list declares nothing, like an absent one
-    private static boolean sameDeclaration(List<ResourceDependency> submitted, List<ResourceDependency> stored) {
-        boolean submittedEmpty = submitted == null || submitted.isEmpty();
-        boolean storedEmpty = stored == null || stored.isEmpty();
-        return submittedEmpty || storedEmpty ? submittedEmpty == storedEmpty : submitted.equals(stored);
-    }
-
     private static boolean declaresDependencies(Application application) {
-        return application != null && application.getResourceDependencies() != null && !application.getResourceDependencies().isEmpty();
+        // a delegated link needs no approval: an application with links only declares nothing an approval binds
+        return application != null && !ResourceDependencyValidator.requestsOf(application).isEmpty();
     }
 
     private void copyResourceFiles(List<ResourceDescriptor> sourceFiles, List<ResourceDescriptor> destFiles) {

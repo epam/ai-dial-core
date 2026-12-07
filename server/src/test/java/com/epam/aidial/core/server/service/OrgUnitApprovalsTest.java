@@ -3,10 +3,10 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.OrgUnitPermission;
 import com.epam.aidial.core.config.OrgUnitRole;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.Publication;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
@@ -172,6 +172,25 @@ class OrgUnitApprovalsTest {
         assertFalse(approvals.mayReadReviewCopy(bob, review("Users/alice/publications/7/x/", "a.txt")));
         assertFalse(approvals.mayReadReviewCopy(bob, review("Users/alice/", "a.txt")));
         assertFalse(approvals.mayReadReviewCopy(person("nobody@acme.com"), review("Users/alice/publications/7/", "a.txt")));
+    }
+
+    @Test
+    void testApplicationReadsReviewCopiesOnlyAsItsUsersReach() {
+        OrgUnitApprovals approvals = approvals(true);
+        ProxyContext app = person("bob@acme.com");
+        app.getApiKeyData().setPerRequestKey("prk");
+        Publication pending = publication("public/Acme/", "files/public/Acme/a.txt");
+        Publication approved = publication("public/Acme/", "files/public/Acme/b.txt").setUrl("publications/enc-Users_alice_/8")
+                .setStatus(Publication.Status.APPROVED);
+        when(resources.getResource(argThat(descriptor -> descriptor != null && descriptor.getType() == ResourceTypes.PUBLICATION)))
+                .thenReturn(ProxyUtil.convertToString(Map.of(pending.getUrl(), pending, approved.getUrl(), approved)));
+
+        assertFalse(approvals.mayReadReviewCopy(app, review("Users/alice/publications/7/", "a.txt")), "a key never reviews");
+        assertTrue(approvals.initiatorMayReadReviewCopy(app, review("Users/alice/publications/7/", "a.txt")));
+        assertFalse(approvals.initiatorMayReadReviewCopy(app, review("Users/alice/publications/8/", "b.txt")), "approved");
+        ProxyContext outsider = person("nobody@acme.com");
+        outsider.getApiKeyData().setPerRequestKey("prk");
+        assertFalse(approvals.initiatorMayReadReviewCopy(outsider, review("Users/alice/publications/7/", "a.txt")));
     }
 
     @Test

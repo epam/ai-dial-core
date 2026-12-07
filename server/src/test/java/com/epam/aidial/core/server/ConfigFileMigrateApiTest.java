@@ -99,7 +99,7 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
         Response get = send(HttpMethod.GET, "/v1/plugins/platform/file-plugin", null, "", "authorization", "admin");
         verify(get, 200);
         JsonNode plugin = ProxyUtil.MAPPER.readTree(get.body());
-        assertEquals("test-echo", plugin.get("type").asText());
+        assertEquals("test-echo", plugin.get("pluginId").asText());
         assertEquals("hi", plugin.get("settings").get("greeting").asText());
     }
 
@@ -479,6 +479,28 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
+    @DialConfigLocation("dial-config/config-file-migrate-key-id.json")
+    void testMigratedKeyKeepsItsIdAndBinding() {
+        verify(send(HttpMethod.PUT, "/v1/policies/platform/IMF/apps", null, """
+                { "priority": 10, "kind": "budget", "quantity": "cost", "object": "*", "per": ["subject"], "cost": { "month": 10 } }
+                """, "authorization", "admin"), 200);
+
+        Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"keys\"]}",
+                "authorization", "admin");
+
+        verify(response, 200);
+        JsonNode results = ProxyUtil.MAPPER.readTree(response.body()).get("results");
+        assertTrue(idsWithStatus(results, "migrated").contains("keys/platform/imf-app"), () -> "Body: " + response.body());
+        // in shadow a migrated key keeps the binding it had, none for an unbound one
+        assertEquals(2, idsWithStatus(results, "migrated").size(), () -> "Body: " + response.body());
+        JsonNode blob = ProxyUtil.MAPPER.readTree(send(HttpMethod.GET, "/v1/keys/platform/imf-app", null, "",
+                "authorization", "admin").body());
+        assertEquals("IMF/apps", blob.get("budget").get("policy").asText());
+        verify(send(HttpMethod.GET, "/openai/models", null, null, "api-key", "imf-file-secret"), 200);
+    }
+
+    @Test
+    @SneakyThrows
     @DialConfigLocation("dial-config/config-file-migrate.json")
     void testMigrateSettings() {
         String body = """
@@ -633,6 +655,9 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
                   "roles": ["admin"]
                 }
                 """;
+        // a key written through the API needs a budget in shadow; the collision does not depend on the mode
+        verify(send(HttpMethod.PUT, "/v1/settings/platform/global", null, "{\"spendingLimits\": {\"mode\": \"off\"}}",
+                "authorization", "admin"), 200);
         verify(send(HttpMethod.PUT, "/v1/keys/platform/" + collisionName, null,
                 collidingBody, "authorization", "admin", "If-None-Match", "*"), 200);
 

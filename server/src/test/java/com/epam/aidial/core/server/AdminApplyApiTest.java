@@ -266,7 +266,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                     {
                       "kind": "Plugin",
                       "name": "plugins/platform/apply-order-plugin",
-                      "spec": {"type": "test-echo", "settings": {"greeting": "hi"}}
+                      "spec": {"pluginId": "test-echo", "settings": {"greeting": "hi"}}
                     }
                   ]
                 }
@@ -277,6 +277,23 @@ public class AdminApplyApiTest extends ResourceBaseTest {
         assertEquals("plugins/platform/apply-order-plugin", results.get(0).get("entityId").asText(), response::body);
         assertEquals("translators/platform/apply-order-translator", results.get(1).get("entityId").asText(), response::body);
         verify(send(HttpMethod.GET, "/v1/plugins/platform/apply-order-plugin", null, "", "authorization", "admin"), 200);
+    }
+
+    @Test
+    @SneakyThrows
+    void testApplyPluginManifestWithTheAlias() {
+        String body = """
+                {"manifests": [
+                  {"kind": "Plugin", "name": "plugins/platform/apply-alias-plugin",
+                   "spec": {"type": "test-echo", "settings": {"greeting": "hi"}}}
+                ]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 200);
+        assertEquals("APPLIED", ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0).get("status").asText(), response::body);
+        Response get = send(HttpMethod.GET, "/v1/plugins/platform/apply-alias-plugin", null, "", "authorization", "admin");
+        verify(get, 200);
+        assertEquals("test-echo", ProxyUtil.MAPPER.readTree(get.body()).get("pluginId").asText(), get::body);
     }
 
     @Test
@@ -513,6 +530,39 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                   ]
                 }
                 """.formatted(precheck, prefix, prefix);
+    }
+
+    @Test
+    @SneakyThrows
+    void applicationManifestWithBrokenLinkFails() {
+        String body = """
+                {"precheck": true, "manifests": [{"kind": "Application", "name": "applications/platform/apply-broken-link",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true,
+                     "access": ["read", "write"]}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 422);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), response::body);
+        assertTrue(result.get("error").asText().startsWith("Invalid resource dependencies"), response::body);
+    }
+
+    @Test
+    @SneakyThrows
+    void routerManifestWithAnEntryThatIsNotDelegatedLinkFails() {
+        String body = """
+                {"precheck": false, "manifests": [{"kind": "Router", "name": "routers/platform/r-request",
+                  "spec": {"baseUrl": "http://router", "mode": "decision", "interfaces": {"openaiChatCompletions": {}},
+                    "resourceDependencies": [{"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "files/public/f/"},
+                      "access": ["read"]}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 200);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), response::body);
+        assertTrue(result.get("error").asText().contains("Invalid resource dependencies"), response::body);
+        verify(send(HttpMethod.GET, "/v1/routers/platform/r-request", null, "", "authorization", "admin"), 404);
     }
 
     @Test
@@ -1651,7 +1701,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                       "kind": "Settings",
                       "name": "settings/platform/global",
                       "spec": {"globalInterceptors": ["interceptor1"], "retriableErrorCodes": [],
-                               "spendingLimits": {"mode": "enforce"}}
+                               "spendingLimits": {"mode": "shadow"}}
                     }
                   ]
                 }
@@ -1672,7 +1722,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
         assertNotNull(globalInterceptors);
         assertEquals(1, globalInterceptors.size());
         assertEquals("interceptor1", globalInterceptors.get(0).asText());
-        assertEquals("enforce", settings.get("spendingLimits").get("mode").asText());
+        assertEquals("shadow", settings.get("spendingLimits").get("mode").asText());
     }
 
     @Test
@@ -1750,7 +1800,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                     {
                       "precheck": false,
                       "manifests": [
-                        {"kind": "Plugin", "name": "plugins/platform/apply-soft-plugin", "spec": {"type": "missing"}}
+                        {"kind": "Plugin", "name": "plugins/platform/apply-soft-plugin", "spec": {"pluginId": "missing"}}
                       ]
                     }
                     """;

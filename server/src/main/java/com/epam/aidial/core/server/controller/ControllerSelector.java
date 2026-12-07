@@ -168,6 +168,14 @@ public class ControllerSelector {
             String path = context.getRequest().path();
             return () -> controller.handle(resourcePath(path));
         });
+        get(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, false);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
+        get(RouteTemplate.UNIVERSAL_RESOURCE_FILE_METADATA, (proxy, context, pathMatcher) -> {
+            UniversalFileMetadataController controller = new UniversalFileMetadataController(proxy, context);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
         // Metadata routes: the file-listing route is more specific and must precede the children route.
         get(RouteTemplate.COMPLEX_RESOURCE_FILE_METADATA, (proxy, context, pathMatcher) -> {
             String filePath = pathMatcher.group("filePath");
@@ -206,6 +214,8 @@ public class ControllerSelector {
                     context, authService, (MergedConfigStore) proxy.getConfigStore());
             return controller::handle;
         });
+        get(RouteTemplate.ADMIN_PLUGIN_PROVIDERS, (proxy, context, pathMatcher) -> new AdminPluginProvidersController(
+                context, new AdminRoleAuthorizationService(proxy.getAccessService()), (MergedConfigStore) proxy.getConfigStore()));
         ControllerRoute.Initializer fileConfigInitializer = (proxy, context, pathMatcher) -> {
             ConfigAuthorizationService authService = new AdminRoleAuthorizationService(proxy.getAccessService());
             MergedConfigStore mergedConfigStore = (MergedConfigStore) proxy.getConfigStore();
@@ -266,6 +276,10 @@ public class ControllerSelector {
             LimitController controller = new LimitController(proxy, context);
             return controller::getUserUsage;
         });
+        get(RouteTemplate.USER_BUDGETS, (proxy, context, pathMatcher) -> {
+            LimitController controller = new LimitController(proxy, context);
+            return controller::getUserBudgets;
+        });
         get(RouteTemplate.USER_DEFAULT_BUDGET, (proxy, context, pathMatcher) -> {
             DefaultBudgetController controller = new DefaultBudgetController(proxy, context);
             return controller::getDefault;
@@ -291,6 +305,10 @@ public class ControllerSelector {
             String deploymentId = UrlUtil.decodePath(pathMatcher.group(1));
             ConsentController controller = new ConsentController(context, proxy);
             return () -> controller.requestConsent(deploymentId);
+        });
+        get(RouteTemplate.USER_CONSENTS, (proxy, context, pathMatcher) -> {
+            ConsentController controller = new ConsentController(context, proxy);
+            return controller::listResourceConsents;
         });
         get(RouteTemplate.APP_SCHEMAS, (proxy, context, pathMatcher) -> {
             ApplicationTypeSchemaController controller = new ApplicationTypeSchemaController(context);
@@ -627,6 +645,12 @@ public class ControllerSelector {
             };
         });
         // DELETE routes
+        delete(RouteTemplate.USER_CONSENT, (proxy, context, pathMatcher) -> {
+            // the record name as listed, URL-encoded as a path segment
+            String recordName = pathMatcher.group(1);
+            ConsentController controller = new ConsentController(context, proxy);
+            return () -> controller.revokeResourceConsent(recordName);
+        });
         delete(RouteTemplate.ADMIN_CONSENT, (proxy, context, pathMatcher) -> {
             String deploymentId = UrlUtil.decodePath(pathMatcher.group(1));
             ConsentController controller = new ConsentController(context, proxy);
@@ -693,6 +717,14 @@ public class ControllerSelector {
             ComplexResourceController controller = new ComplexResourceController(proxy, context, true);
             String path = context.getRequest().path();
             return () -> controller.handle(resourcePathV2(path));
+        });
+        put(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, true);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
+        });
+        delete(RouteTemplate.UNIVERSAL_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
+            UniversalFileController controller = new UniversalFileController(proxy, context, true);
+            return () -> controller.handle(complexFileUrl(pathMatcher));
         });
         put(RouteTemplate.COMPLEX_RESOURCE_FILE, (proxy, context, pathMatcher) -> {
             ComplexResourceController controller = new ComplexResourceController(proxy, context, true,
@@ -820,6 +852,10 @@ public class ControllerSelector {
     // single-file or metadata route match, so access control is evaluated against the whole resource.
     private static String complexResourceUrl(Matcher matcher) {
         return matcher.group("group") + "/" + matcher.group("bucket") + "/" + matcher.group("path");
+    }
+
+    private static String complexFileUrl(Matcher matcher) {
+        return complexResourceUrl(matcher) + "/files/" + Objects.requireNonNullElse(matcher.group("filePath"), "");
     }
 
     // Builds the grouping-folder url (trailing slash so fromAnyUrl marks it a folder) for folder ops, and

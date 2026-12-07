@@ -23,8 +23,16 @@ public class HealthCheckController {
     private final AsyncTaskExecutor taskExecutor;
 
     public void handle(HttpServerRequest request) {
+        // pingAll() reports an unreachable node by returning false, not by throwing
         taskExecutor.submit(() -> getRedisNodes().pingAll())
-                .onSuccess(ignore -> respond(request, HttpStatus.OK)).onFailure(error -> {
+                .onSuccess(alive -> {
+                    if (Boolean.TRUE.equals(alive)) {
+                        respond(request, HttpStatus.OK);
+                    } else {
+                        log.error("liveliness check probe is failed: Redis node(s) did not respond to PING");
+                        respond(request, HttpStatus.INTERNAL_SERVER_ERROR);
+                    }
+                }).onFailure(error -> {
                     log.error("liveliness check probe is failed", error);
                     respond(request, HttpStatus.INTERNAL_SERVER_ERROR);
                 });

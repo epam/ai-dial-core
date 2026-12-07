@@ -106,7 +106,20 @@ allprojects {
         testRuntimeOnly platform("org.junit:junit-bom:${junit_version}")
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
+        components {
+            withModule('org.jetbrains.kotlin:kotlin-stdlib') { stdlib ->
+                stdlib.allVariants {
+                    withDependencies {
+                        add("org.jetbrains.kotlin:kotlin-reflect:${stdlib.id.version}")
+                    }
+                }
+            }
+        }
+
         constraints {
+            implementation("org.conscrypt:conscrypt-openjdk-uber:${conscrypt_version}") {
+                because 'CVE-2026-132784 in Conscrypt pulled by Google Cloud IAM Credentials and KMS'
+            }
             // Checkstyle (up to 14.x) pulls doxia-core 1.12.0, which brings vulnerable commons-lang3 3.8.1 and plexus-utils 3.3.0
             checkstyle("org.apache.commons:commons-lang3:${apache_commons_version}")
             checkstyle("org.codehaus.plexus:plexus-utils:${plexus_utils_version}")

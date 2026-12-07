@@ -20,6 +20,7 @@ import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyKind;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
@@ -117,6 +118,7 @@ public final class MergedConfigStore implements ConfigStore {
             ResourceTypes.ROUTE,
             ResourceTypes.APPLICATION,
             ResourceTypes.TOOL_SET,
+            ResourceTypes.PACKAGE,
             ResourceTypes.POLICY,
             ResourceTypes.POLICY_ASSIGNMENT,
             ResourceTypes.ALIAS);
@@ -520,6 +522,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> BLOB_MAPPER.treeToValue(node, ToolSet.class);
             case POLICY -> BLOB_MAPPER.treeToValue(node, Policy.class);
             case POLICY_ASSIGNMENT -> BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
+            case PACKAGE -> BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
             case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> node.toString();
             default -> throw new IllegalArgumentException("Unsupported replica type: " + type);
         };
@@ -590,7 +593,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Whether the {@code globalInterceptors} / {@code retriableErrorCodes} / {@code rateLimitSchedule} /
-     * {@code spendingLimits} fields in the current {@link Config} were sourced from the API-managed settings singleton blob
+     * {@code spendingLimits} / {@code analytics} fields in the current {@link Config} were sourced from the API-managed settings singleton blob
      * ({@code platform/settings/global}) rather than from the file-defined defaults.
      * Drives the blob-only {@code 404} path on {@code GET /v1/settings/platform/global}
      * (slice U.1): when {@code false}, the per-entity endpoint returns {@code 404} and
@@ -793,6 +796,7 @@ public final class MergedConfigStore implements ConfigStore {
                 }
             }
             refreshCostObjectIndex(next, touched);
+            requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, touched);
 
             this.config = next;
             this.invalidEntities = freeze(nextInvalid);
@@ -854,6 +858,7 @@ public final class MergedConfigStore implements ConfigStore {
                 // rebuild, which sees both records and applies onInvalidEntity.
                 case POLICY_ASSIGNMENT -> ConfigPostProcessor.validateSingleAssignment(next, mapKey, null);
                 case ALIAS -> ConfigPostProcessor.validateSingleAlias(next, mapKey, onSkip);
+                case PACKAGE -> ConfigPostProcessor.validateSinglePackage(next, mapKey, onSkip);
                 default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
             }
         } catch (RuntimeException error) {
@@ -871,7 +876,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Settings singleton overlay write (slice 4S.4). Applies {@code globalInterceptors} +
-     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} fields from the supplied
+     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} + {@code analytics} fields from the supplied
      * {@link GlobalSettings}, flips {@code settingsFromApi} to {@code true}.
      */
     public Config applySettingsWrite(GlobalSettings settings) {
@@ -886,6 +891,7 @@ public final class MergedConfigStore implements ConfigStore {
                     ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             next.setSpendingLimits(settings.getSpendingLimits() == null
                     ? new SpendingLimits() : settings.getSpendingLimits());
+            next.setAnalytics(settings.getAnalytics());
             this.config = next;
             this.settingsFromApi = true;
             return next;
@@ -896,7 +902,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Settings singleton overlay delete (slice 4S.4). Restores {@code globalInterceptors} +
-     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} from the
+     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} + {@code analytics} from the
      * file-derived {@link Config} and flips {@code settingsFromApi} to {@code false}.
      */
     public Config applySettingsDelete() {
@@ -908,6 +914,7 @@ public final class MergedConfigStore implements ConfigStore {
             next.setRetriableErrorCodes(base.getRetriableErrorCodes());
             next.setRateLimitSchedule(base.getRateLimitSchedule());
             next.setSpendingLimits(base.getSpendingLimits());
+            next.setAnalytics(base.getAnalytics());
             this.config = next;
             this.settingsFromApi = false;
             return next;
@@ -932,6 +939,7 @@ public final class MergedConfigStore implements ConfigStore {
         EntityChange change = new EntityChange(type, mapKey, decryptedEntity);
         applyChangeInPlace(next, nextInvalid, change, onSkip);
         refreshCostObjectIndex(next, EnumSet.of(type));
+        requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
         this.config = next;
         this.invalidEntities = freeze(nextInvalid);
@@ -952,6 +960,7 @@ public final class MergedConfigStore implements ConfigStore {
         EntityChange change = new EntityChange(type, mapKey, null);
         applyChangeInPlace(next, nextInvalid, change, onSkip);
         refreshCostObjectIndex(next, EnumSet.of(type));
+        requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
         this.config = next;
         this.invalidEntities = freeze(nextInvalid);
@@ -959,13 +968,102 @@ public final class MergedConfigStore implements ConfigStore {
     }
 
     /**
-     * Rebuilds the index of {@code next} when a policy or an assignment changed. Cost is linear in the
-     * number of records, like the clone of their map that the change already paid.
+     * Rebuilds the index of {@code next} when a policy, an assignment, a package or a key, whose binding derives an
+     * instance, changed. Cost is linear in the number of records, like the clone of their map that the change already
+     * paid.
      */
     private static void refreshCostObjectIndex(Config next, Set<ResourceTypes> touched) {
-        if (touched.contains(ResourceTypes.POLICY) || touched.contains(ResourceTypes.POLICY_ASSIGNMENT)) {
-            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments()));
+        if (touched.contains(ResourceTypes.POLICY) || touched.contains(ResourceTypes.POLICY_ASSIGNMENT)
+                || touched.contains(ResourceTypes.PACKAGE) || touched.contains(ResourceTypes.PROJECT_KEY)) {
+            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments(), next.getPackages(),
+                    next.getKeys().values()));
         }
+    }
+
+    /**
+     * A package change can make a policy valid that an earlier rebuild dropped, or leave a policy naming a package
+     * that no longer exists; only a full rebuild reads such policies back and applies {@code config.onInvalidEntity}.
+     */
+    private void requestRebuildIfPoliciesDependOnPackages(Config next, Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid,
+                                                          Set<ResourceTypes> touched) {
+        if (!touched.contains(ResourceTypes.PACKAGE)) {
+            return;
+        }
+        Map<String, InvalidEntityRecord> invalidPolicies = nextInvalid.get(ResourceTypes.POLICY);
+        if ((invalidPolicies != null && !invalidPolicies.isEmpty()) || ConfigPostProcessor.hasPolicyNamingMissingPackage(next)) {
+            requestRebuild();
+        }
+    }
+
+    /**
+     * A blob key keeps its id over a file key that declares the same one: the file key loses it, in the merged keys and
+     * in the partition fed to {@link ApiKeyStore}, so that its calls never reach the blob key's budget. The file
+     * store's own {@link Key} instances are shared, so they are copied rather than changed.
+     *
+     * @return the file keys by secret, with the clashing ones replaced
+     */
+    private static Map<String, Key> releaseFileKeyIdsHeldByBlobKeys(Map<String, Key> mergedKeys, Map<String, Key> fileKeysBySecret,
+                                                                    Set<String> blobKeyIds) {
+        Map<String, Key> released = null;
+        for (Map.Entry<String, Key> entry : fileKeysBySecret.entrySet()) {
+            Key fileKey = entry.getValue();
+            if (fileKey == null || fileKey.getId() == null || !blobKeyIds.contains(fileKey.getId())) {
+                continue;
+            }
+            log.warn("File key of project {} declares id {}, which a key managed by the API holds; the file key gets no id",
+                    fileKey.getProject(), fileKey.getId());
+            Key withoutId = copyWithoutId(fileKey);
+            if (released == null) {
+                released = new HashMap<>(fileKeysBySecret);
+            }
+            released.put(entry.getKey(), withoutId);
+            // the merged map keeps a file key under its secret, as the file does
+            mergedKeys.computeIfPresent(entry.getKey(), (secret, merged) -> merged == fileKey ? withoutId : merged);
+        }
+        return released == null ? fileKeysBySecret : released;
+    }
+
+    private static Key copyWithoutId(Key key) {
+        Key copy = new Key();
+        copy.setKey(key.getKey());
+        copy.setProject(key.getProject());
+        copy.setRole(key.getRole());
+        copy.setRoles(key.getRoles());
+        copy.setSecured(key.isSecured());
+        copy.setAllowedIpAddressRanges(key.getAllowedIpAddressRanges());
+        return copy;
+    }
+
+    /**
+     * Why the settings cannot be taken: they turn {@code enforce} on while a key is bound to no budget.
+     *
+     * @return null when they can
+     */
+    public String findEnforceBlocker(GlobalSettings settings) {
+        if (settings.getSpendingLimits() == null || settings.getSpendingLimits().getMode() != SpendingLimitMode.ENFORCE) {
+            return null;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(get().getKeys());
+        return unbound.isEmpty() ? null : "Spending limits mode enforce needs a budget on every key; bound to none: " + unbound;
+    }
+
+    /**
+     * In {@code enforce} every key must be bound, so a config with an unbound key is refused before it is taken; in
+     * {@code shadow} the unbound keys are listed.
+     */
+    static void checkUnboundKeys(Config merged) {
+        SpendingLimitMode mode = merged.getSpendingLimits().getMode();
+        if (mode == SpendingLimitMode.OFF) {
+            return;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(merged.getKeys());
+        if (unbound.isEmpty()) {
+            return;
+        }
+        if (mode == SpendingLimitMode.ENFORCE) {
+            throw new IllegalStateException("Spending limits mode is enforce, but these keys are bound to no budget: " + unbound);
+        }
+        log.warn("Spending limits mode is shadow, and these keys are bound to no budget: {}", unbound);
     }
 
     static boolean isPersonalBudgetMissing(Config config) {
@@ -1075,10 +1173,12 @@ public final class MergedConfigStore implements ConfigStore {
         next.setGlobalInterceptors(base.getGlobalInterceptors());
         next.setRateLimitSchedule(base.getRateLimitSchedule());
         next.setSpendingLimits(base.getSpendingLimits());
+        next.setAnalytics(base.getAnalytics());
         next.setTranslators(base.getTranslators());
         next.setPlugins(base.getPlugins());
         next.setPolicies(base.getPolicies());
         next.setPolicyAssignments(base.getPolicyAssignments());
+        next.setPackages(base.getPackages());
         next.setCostObjectIndex(base.getCostObjectIndex());
         next.setOrgUnitRoles(base.getOrgUnitRoles());
         return next;
@@ -1128,6 +1228,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.setToolsets(new LinkedHashMap<>(config.getToolsets()));
             case POLICY -> config.setPolicies(new HashMap<>(config.getPolicies()));
             case POLICY_ASSIGNMENT -> config.setPolicyAssignments(new HashMap<>(config.getPolicyAssignments()));
+            case PACKAGE -> config.setPackages(new HashMap<>(config.getPackages()));
             case ALIAS -> config.setAliases(new LinkedHashMap<>(config.getAliases()));
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1149,6 +1250,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().get(mapKey);
             case POLICY -> config.getPolicies().get(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().get(mapKey);
+            case PACKAGE -> config.getPackages().get(mapKey);
             case ALIAS -> config.getAliases().get(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         };
@@ -1162,7 +1264,12 @@ public final class MergedConfigStore implements ConfigStore {
             case TRANSLATOR -> config.getTranslators().put(mapKey, (Translator) entity);
             case PLUGIN -> config.getPlugins().put(mapKey, (Plugin) entity);
             case ROLE -> config.getRoles().put(mapKey, (Role) entity);
-            case PROJECT_KEY -> config.getKeys().put(mapKey, (Key) entity);
+            case PROJECT_KEY -> {
+                // a blob key's id is its canonical id, whatever its body says
+                Key key = (Key) entity;
+                key.setId(mapKey);
+                config.getKeys().put(mapKey, key);
+            }
             case ROUTE -> config.getRoutes().put(mapKey, (Route) entity);
             case APP_TYPE_SCHEMA -> config.getApplicationTypeSchemas().put(mapKey, schemaBody(entity));
             case CATALOG_SCHEMA  -> config.getCatalogSchemas().put(mapKey, schemaBody(entity));
@@ -1170,6 +1277,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().put(mapKey, (ToolSet) entity);
             case POLICY -> config.getPolicies().put(mapKey, (Policy) entity);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().put(mapKey, (PolicyAssignment) entity);
+            case PACKAGE -> config.getPackages().put(mapKey, (PolicyPackage) entity);
             case ALIAS -> config.getAliases().put(mapKey, (Alias) entity);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1191,6 +1299,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().remove(mapKey);
             case POLICY -> config.getPolicies().remove(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().remove(mapKey);
+            case PACKAGE -> config.getPackages().remove(mapKey);
             case ALIAS -> config.getAliases().remove(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1289,11 +1398,13 @@ public final class MergedConfigStore implements ConfigStore {
         Map<String, Plugin> plugins = new LinkedHashMap<>(base.getPlugins());
         Map<String, Policy> policies = new HashMap<>();
         Map<String, PolicyAssignment> policyAssignments = new HashMap<>();
+        Map<String, PolicyPackage> packages = new HashMap<>();
         merged.setRetriableErrorCodes(base.getRetriableErrorCodes());
         merged.setGlobalInterceptors(base.getGlobalInterceptors());
         merged.setRateLimitSchedule(base.getRateLimitSchedule());
         merged.setOrgUnitRoles(base.getOrgUnitRoles());
         merged.setSpendingLimits(base.getSpendingLimits());
+        merged.setAnalytics(base.getAnalytics());
         // Wire the (still-being-populated) local maps onto merged now rather than after the blob
         // scan below — same references either way, but it lets addBlobEntity/removeAddedEntity
         // dispatch off a single Config parameter instead of a positional map per type (they used
@@ -1313,6 +1424,7 @@ public final class MergedConfigStore implements ConfigStore {
         merged.setAliases(aliases);
         merged.setPolicies(policies);
         merged.setPolicyAssignments(policyAssignments);
+        merged.setPackages(packages);
 
         Map<String, JsonNode> blobBodies = new HashMap<>();
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> pendingInvalid = new EnumMap<>(ResourceTypes.class);
@@ -1432,17 +1544,20 @@ public final class MergedConfigStore implements ConfigStore {
         // File partition = base file keys (keyed by secret); API partition = PROJECT_KEY blob entries
         // collected above (keyed by canonical id). The merged Config.getKeys() folds both for config
         // consumers, but the ApiKeyStore feed stays explicitly source-classified (FINDING #7).
+        // the settings come first, so the mode is known before the keys reach ApiKeyStore; the semantic pass reads none of them
+        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         ConfigPostProcessor.processPlugins(merged, pluginRegistry, onSkip);
-        ConfigPostProcessor.processSemantic(merged, apiKeyStore, base.getKeys(), apiKeysByCanonicalId, onSkip);
+        Map<String, Key> fileKeysBySecret = releaseFileKeyIdsHeldByBlobKeys(keys, base.getKeys(), apiKeysByCanonicalId.keySet());
+        checkUnboundKeys(merged);
+        ConfigPostProcessor.processSemantic(merged, apiKeyStore, fileKeysBySecret, apiKeysByCanonicalId, onSkip);
         ConfigPostProcessor.processPolicies(merged, onSkip);
-        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments));
+        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments, packages, keys.values()));
 
         // ConfigPostProcessor sets entity.name = mapKey. For models/interceptors/roles/
         // applications/toolsets the map key is the short name ("gpt-4"); for schemas it is
         // the $id — in both cases file- and blob-sourced entries share the same map key.
         // Keys and routes are unaffected — their map key stays the canonical id, as before.
 
-        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> finalInvalid =
                 pendingInvalid.isEmpty() ? Map.of() : Collections.unmodifiableMap(pendingInvalid);
         warnIfPersonalBudgetMissing(merged);
@@ -1456,7 +1571,7 @@ public final class MergedConfigStore implements ConfigStore {
      * Singleton overlay (design 02 §4): when the API-managed settings blob exists at
      * {@code platform/settings/global}, its fields replace the file-derived
      * {@code globalInterceptors} / {@code retriableErrorCodes} / {@code rateLimitSchedule} /
-     * {@code spendingLimits} on the merged {@link Config}.
+     * {@code spendingLimits} / {@code analytics} on the merged {@link Config}.
      * GlobalSettings is intentionally NOT in {@link #MANAGED_TYPES} — it is a singleton overlay,
      * not a union-by-key like other types. Returns {@code true} iff the blob is present and
      * parses; on parse failure records an {@link InvalidEntityRecord} under {@code GLOBAL_SETTINGS}
@@ -1494,6 +1609,7 @@ public final class MergedConfigStore implements ConfigStore {
                     settings.getRateLimitSchedule() == null ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             merged.setSpendingLimits(
                     settings.getSpendingLimits() == null ? new SpendingLimits() : settings.getSpendingLimits());
+            merged.setAnalytics(settings.getAnalytics());
             return true;
         } catch (Exception parseError) {
             log.warn("Failed to bind settings singleton blob to GlobalSettings", parseError);
@@ -1647,7 +1763,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     public static boolean isShortNameKeyed(ResourceTypes type) {
         return switch (type) {
-            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS -> true;
+            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE -> true;
             default -> false;
         };
     }
@@ -1698,6 +1814,7 @@ public final class MergedConfigStore implements ConfigStore {
             }
             case PROJECT_KEY -> {
                 Key entity = BLOB_MAPPER.treeToValue(node, Key.class);
+                entity.setId(mapKey);
                 Object previous = config.getKeys().put(mapKey, entity);
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);
@@ -1739,6 +1856,12 @@ public final class MergedConfigStore implements ConfigStore {
             case POLICY_ASSIGNMENT -> {
                 PolicyAssignment entity = BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
                 Object previous = config.getPolicyAssignments().put(mapKey, entity);
+                warnIfReplaced(type, mapKey, previous);
+                return new BlobPutResult(entity, previous);
+            }
+            case PACKAGE -> {
+                PolicyPackage entity = BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
+                Object previous = config.getPackages().put(mapKey, entity);
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);
             }
@@ -1789,6 +1912,7 @@ public final class MergedConfigStore implements ConfigStore {
             case ROUTER -> restore(config.getRouters(), mapKey, (Router) previous);
             case POLICY -> restore(config.getPolicies(), mapKey, (Policy) previous);
             case POLICY_ASSIGNMENT -> restore(config.getPolicyAssignments(), mapKey, (PolicyAssignment) previous);
+            case PACKAGE -> restore(config.getPackages(), mapKey, (PolicyPackage) previous);
             case ALIAS -> restore(config.getAliases(), mapKey, (Alias) previous);
             default -> { /* no-op */ }
         }

@@ -11,6 +11,7 @@ import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.config.ConfigPostProcessor;
 import com.epam.aidial.core.server.config.EntityChange;
 import com.epam.aidial.core.server.config.KeyValidator;
@@ -25,6 +26,7 @@ import com.epam.aidial.core.server.data.config.manifest.AdminInterceptorManifest
 import com.epam.aidial.core.server.data.config.manifest.AdminKeyManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminModelManifest;
+import com.epam.aidial.core.server.data.config.manifest.AdminPackageManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPluginManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyAssignmentManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyManifest;
@@ -47,6 +49,7 @@ import com.epam.aidial.core.server.service.policy.PolicyService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.util.UpstreamExtraDataMerger;
 import com.epam.aidial.core.server.validation.ValidationUtil;
+import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
@@ -112,6 +115,15 @@ public class ConfigApplyService {
      * name: the audit author of what the batch creates and the default {@code author} of an application or toolset.
      */
     public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, String author) {
+        return applyEntries(entries, scratch, true, author);
+    }
+
+    /**
+     * @param isBudgetRequiredByMode whether a key needs a budget while spending limits are on; a file migration moves
+     *                               a key as it is, so it passes {@code false}
+     */
+    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, boolean isBudgetRequiredByMode,
+                                           String author) {
         List<EntityResult> results = new ArrayList<>();
         // Collect partial-update changes per applied entity; flush as one applyBatch
         // after the apply loop so the merged Config swap happens once, after all blobs are written.
@@ -123,7 +135,7 @@ public class ConfigApplyService {
             ConfigManifestSupport.ParsedManifest parsed = null;
             try {
                 parsed = ConfigManifestSupport.parseManifest(entry);
-                result = applySingle(parsed, scratch, pendingChanges, author);
+                result = applySingle(parsed, scratch, pendingChanges, isBudgetRequiredByMode, author);
             } catch (Exception ex) {
                 result = new EntityResult(entry.name(), AdminApplyStatus.FAILED, ex.getMessage());
             }
@@ -158,7 +170,7 @@ public class ConfigApplyService {
     }
 
     private EntityResult applySingle(ConfigManifestSupport.ParsedManifest parsed, Config scratch, List<EntityChange> pending,
-                                     String author) {
+                                     boolean isBudgetRequiredByMode, String author) {
         String id = parsed.manifest().name();
         return switch (parsed.manifest()) {
             case AdminSettingsManifest settings -> applySettings(settings.spec(), id, parsed.name(), author);
@@ -177,11 +189,23 @@ public class ConfigApplyService {
                     applyManagedEntity(role.spec(), id, parsed.name(), ResourceTypes.ROLE, scratch, pending, author);
             case AdminRouteManifest route ->
                     applyManagedEntity(route.spec(), id, parsed.name(), ResourceTypes.ROUTE, scratch, pending, author);
-            case AdminKeyManifest key -> applyKey(key.spec(), id, parsed.name(), scratch, pending, author);
-            case AdminModelManifest model -> applyModel(model.spec(), id, parsed.name(), scratch, pending, author);
-            case AdminToolSetManifest toolSet -> applyToolSet(toolSet.spec(), id, parsed.name(), scratch, pending, author);
+            case AdminKeyManifest key ->
+                    applyKey(key.spec(), id, parsed.name(), scratch, pending, isBudgetRequiredByMode, author);
+            case AdminModelManifest model ->
+                    applyModel(model.spec(), id, parsed.name(), scratch, pending, author);
+            case AdminToolSetManifest toolSet ->
+                    applyToolSet(toolSet.spec(), id, parsed.name(), scratch, pending, author);
             case AdminApplicationManifest application ->
                     applyApplication(application.spec(), id, parsed.name(), scratch, pending, author);
+            case AdminPackageManifest policyPackage -> {
+                String error = PolicyAssignmentValidator.validatePackageName(parsed.name().name());
+                if (error == null) {
+                    error = PolicyAssignmentValidator.validatePackage(policyPackage.spec());
+                }
+                yield error != null
+                        ? new EntityResult(id, AdminApplyStatus.FAILED, error)
+                        : applyManagedEntity(policyPackage.spec(), id, parsed.name(), ResourceTypes.PACKAGE, scratch, pending);
+            }
             case AdminPolicyManifest policy -> {
                 policyService.putPolicy(parsed.name().name(), policy.spec(), EtagHeader.ANY, author);
                 pending.add(new EntityChange(ResourceTypes.POLICY,
@@ -203,6 +227,10 @@ public class ConfigApplyService {
             return new EntityResult(id, AdminApplyStatus.FAILED, "Settings name must be 'global'");
         }
         ValidationUtil.validate(settings);
+        String enforceBlocker = mergedConfigStore.findEnforceBlocker(settings);
+        if (enforceBlocker != null) {
+            return new EntityResult(id, AdminApplyStatus.FAILED, enforceBlocker);
+        }
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
                 ResourceTypes.GLOBAL_SETTINGS, parsed.bucket(), parsed.location(), parsed.name());
         String blobBody = ConfigEntityCodec.serializeForBlob(settings);
@@ -293,8 +321,8 @@ public class ConfigApplyService {
     private EntityResult applyPlugin(Plugin plugin, String id, ParsedName parsed, List<EntityChange> pending, String author) {
         List<ValidationWarning> warnings = new ArrayList<>();
         ConfigPostProcessor.validatePlugin(id, plugin, mergedConfigStore.getPluginRegistry(), true, warnings);
-        // Without a provider the unknown type is the only warning: a dangling reference, soft-tolerable as a model's
-        boolean softFailure = mergedConfigStore.getPluginRegistry().get(plugin.getType()) == null;
+        // Without a provider the unknown id is the only warning: a dangling reference, soft-tolerable as a model's
+        boolean softFailure = mergedConfigStore.getPluginRegistry().get(plugin.getPluginId()) == null;
         if (!warnings.isEmpty() && !(softFailure && softValidation)) {
             return new EntityResult(id, AdminApplyStatus.FAILED, ConfigManifestSupport.joinWarnings(warnings));
         }
@@ -305,7 +333,8 @@ public class ConfigApplyService {
         return new EntityResult(id, softFailure ? AdminApplyStatus.APPLIED_INVALID : AdminApplyStatus.APPLIED, null);
     }
 
-    private EntityResult applyKey(Key key, String id, ParsedName parsed, Config scratch, List<EntityChange> pending, String author) {
+    private EntityResult applyKey(Key key, String id, ParsedName parsed, Config scratch, List<EntityChange> pending,
+                                  boolean isBudgetRequiredByMode, String author) {
         String validationError = KeyValidator.validateRequiredFields(key);
         if (validationError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, validationError);
@@ -318,7 +347,26 @@ public class ConfigApplyService {
         // mutateScratch) so a rotation can revoke the old auth bearer below.
         Key prior = scratch.getKeys().get(canonicalId);
         String oldSecret = prior == null ? null : prior.getKey();
-        validationError = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+        validationError = KeyValidator.validateBodyId(canonicalId, key);
+        if (validationError == null) {
+            validationError = KeyValidator.validateIdNotHeldByFileKey(scratch, canonicalId, key);
+        }
+        if (validationError == null) {
+            validationError = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+        }
+        if (validationError == null) {
+            validationError = KeyValidator.validateBudgetShape(key.getBudget());
+        }
+        if (validationError == null && isBudgetRequiredByMode) {
+            validationError = KeyValidator.validateBudgetRequired(key, scratch.getSpendingLimits().getMode());
+        }
+        if (validationError == null && key.getBudget() != null) {
+            try {
+                policyService.checkBinding(canonicalId, key.getBudget());
+            } catch (HttpException e) {
+                validationError = e.getMessage();
+            }
+        }
         if (validationError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, validationError);
         }
@@ -365,7 +413,8 @@ public class ConfigApplyService {
 
     private EntityResult applyApplication(Application application, String id, ParsedName parsed,
                                           Config scratch, List<EntityChange> pending, String author) {
-        String dependencyError = ResourceDependencyValidator.findShapeError(application);
+        String dependencyError = ResourceDependencyValidator.findShapeError(application,
+                ResourceDescriptor.PLATFORM_BUCKET.equals(parsed.bucket()));
         if (dependencyError != null) {
             return new EntityResult(id, AdminApplyStatus.FAILED, dependencyError);
         }
@@ -406,7 +455,7 @@ public class ConfigApplyService {
                 return new EntityResult(id, AdminApplyStatus.FAILED, dupError);
             }
         }
-        toolSetService.putToolSet(descriptor, EtagHeader.ANY, author, toolSet, true);
+        toolSetService.putToolSet(descriptor, EtagHeader.ANY, author, toolSet, true, AdminManagedFieldsWriteMode.AUTHORITATIVE);
         if (platform) {
             ToolSet decrypted = toolSetService.getToolSetWithDecryptedAuthSettings(descriptor).getValue();
             pending.add(new EntityChange(ResourceTypes.TOOL_SET, MergedConfigStore.resolveMapKeyFor(descriptor), decrypted));

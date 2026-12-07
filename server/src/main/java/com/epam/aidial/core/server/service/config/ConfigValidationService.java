@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.server.config.ConfigPostProcessor;
 import com.epam.aidial.core.server.config.KeyValidator;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -14,6 +15,7 @@ import com.epam.aidial.core.server.data.config.manifest.AdminInterceptorManifest
 import com.epam.aidial.core.server.data.config.manifest.AdminKeyManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminModelManifest;
+import com.epam.aidial.core.server.data.config.manifest.AdminPackageManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPluginManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyAssignmentManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyManifest;
@@ -69,6 +71,14 @@ public class ConfigValidationService {
         return new PolicyAssignmentPrecheck(resourceService);
     }
 
+    /**
+     * {@link #validateOnly(AdminManifest, Config)} for a file migration, which moves a key as it is: the key does not
+     * need a budget whatever the mode.
+     */
+    public ValidationResult validateMigrationOnly(AdminManifest entry, Config scratch) {
+        return validateOnly(entry, scratch, newPolicyPrecheck(), false);
+    }
+
     public ValidationResult validateOnly(AdminManifest entry, Config scratch) {
         return validateOnly(entry, scratch, newPolicyPrecheck());
     }
@@ -77,6 +87,11 @@ public class ConfigValidationService {
      * @param policyPrecheck shared by the entries of one batch, so that a policy record sees the valid ones before it
      */
     public ValidationResult validateOnly(AdminManifest entry, Config scratch, PolicyAssignmentPrecheck policyPrecheck) {
+        return validateOnly(entry, scratch, policyPrecheck, true);
+    }
+
+    private ValidationResult validateOnly(AdminManifest entry, Config scratch, PolicyAssignmentPrecheck policyPrecheck,
+                                          boolean isBudgetRequiredByMode) {
         String id = entry.name();
         ConfigManifestSupport.ParsedManifest parsed;
         try {
@@ -163,7 +178,26 @@ public class ConfigValidationService {
                                 ResourceTypes.PROJECT_KEY, parsed.name().bucket(), parsed.name().name());
                         Key prior = scratch.getKeys().get(canonicalId);
                         String oldSecret = prior == null ? null : prior.getKey();
-                        error = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+                        error = KeyValidator.validateBodyId(canonicalId, key);
+                        if (error == null) {
+                            error = KeyValidator.validateIdNotHeldByFileKey(scratch, canonicalId, key);
+                        }
+                        if (error == null) {
+                            error = KeyValidator.validateSecretNotTaken(scratch, canonicalId, key, oldSecret);
+                        }
+                        if (error == null) {
+                            error = KeyValidator.validateBudgetShape(key.getBudget());
+                        }
+                        if (error == null && isBudgetRequiredByMode) {
+                            error = KeyValidator.validateBudgetRequired(key, scratch.getSpendingLimits().getMode());
+                        }
+                        if (error == null && key.getBudget() != null) {
+                            try {
+                                policyPrecheck.checkBinding(canonicalId, key.getBudget());
+                            } catch (HttpException e) {
+                                error = e.getMessage();
+                            }
+                        }
                     }
                     if (error != null) {
                         return new ValidationResult(id, ValidationStatus.FAILED, error);
@@ -179,7 +213,8 @@ public class ConfigValidationService {
                     if (pluginError != null) {
                         return new ValidationResult(id, ValidationStatus.FAILED, pluginError);
                     }
-                    String dependencyError = ResourceDependencyValidator.findShapeError(applicationManifest.spec());
+                    String dependencyError = ResourceDependencyValidator.findShapeError(applicationManifest.spec(),
+                            ResourceDescriptor.PLATFORM_BUCKET.equals(parsed.name().bucket()));
                     if (dependencyError != null) {
                         return new ValidationResult(id, ValidationStatus.FAILED, dependencyError);
                     }
@@ -199,6 +234,16 @@ public class ConfigValidationService {
                             return new ValidationResult(id, ValidationStatus.FAILED, dupError);
                         }
                     }
+                }
+                case AdminPackageManifest packageManifest -> {
+                    String error = PolicyAssignmentValidator.validatePackageName(parsed.name().name());
+                    if (error == null) {
+                        error = PolicyAssignmentValidator.validatePackage(packageManifest.spec());
+                    }
+                    if (error != null) {
+                        return new ValidationResult(id, ValidationStatus.FAILED, error);
+                    }
+                    policyPrecheck.stagePackage(parsed.name().name(), packageManifest.spec());
                 }
                 case AdminPolicyManifest policyManifest -> {
                     policyPrecheck.checkPolicy(parsed.name().name(), policyManifest.spec());

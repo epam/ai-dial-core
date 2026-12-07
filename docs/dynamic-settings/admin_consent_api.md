@@ -1,6 +1,6 @@
 # **Admin Consent API**
 
-This document describes the API through which a DIAL administrator approves an application's [resource dependencies](./applications.md#applicationsapplication_nameresourcedependencies). Until an administrator approves the declared list, the application receives none of it. Once the list is approved, every user who calls the application gets the entries they can access themselves.
+This document describes the API through which a DIAL administrator approves an application's [resource dependencies](./applications.md#applicationsapplication_nameresourcedependencies). Until an administrator approves the declared list, the application receives only what each user consented to themselves ([the user's consent](./applications.md#the-users-consent)). Once the list is approved, every user who calls the application gets the entries they can access themselves. The list is approved as a whole; a user's consent, a star included, does not touch the approval.
 
 ---
 
@@ -88,6 +88,8 @@ Approved, but the list has changed since — the application receives nothing un
 
 Approves the application's `resource_dependencies` for every user. The request body lists the resources the administrator reviewed, one entry per declared dependency, in declaration order: `url` is the entry's `target.url`, `access` its `access`. DIAL Core stores the approval only when this list equals the application's current list; if the list changed after the administrator read it, the call fails with `409` and nothing is stored, so an approval always covers exactly what the administrator saw. Read the application's current list right before approving it — from `GET /v1/applications/{bucket}/{path}` or, for an application from a config file, from `GET /v1/admin/config/file/applications/{name}`.
 
+[Delegated links](./applications.md#delegated-links) (`delegate: true`) are not part of an approval: list only the other entries. An application that declares delegated links only is answered `400`, as one that declares nothing, and its links work without an approval. Adding or removing a link needs no new approval; an administrator's write that leaves only links withdraws the approval.
+
 Approving again replaces the previous approval.
 
 #### **Request Body**
@@ -140,6 +142,7 @@ Withdraws the approval. Calls started after the withdrawal no longer receive the
 * A non-admin write keeps the approval only when the only fields that changed are display fields — `display_name`, `display_version`, `icon_url`, `description`, `intro`, `description_keywords` — or `reference`; any other change — including `endpoint`, routing interfaces, `function`, the list itself — deletes the approval. A non-admin write of the application's external services (`PUT` or `DELETE /v1/applications/{deployment_id}/external-services/{id}`) deletes it too. The application is compared as it will be stored: fields `GET` adds or computes (`author`, `created_at`, `updated_at`, an external service's auth statuses), what the write keeps from the stored application (a function application's deployment state, omitted `external_services`, omitted secrets) and an external service's secret are not changes, so a read-modify-write that changes only a display field keeps it. A non-admin write that omits `resource_dependencies` inherits the stored list. An administrator's edit to other fields keeps it.
 * Moving an application, publishing it included, takes its approval to the new deployment id. A copy is another application and starts unapproved, also when it overwrites an approved application and when it fails after writing the application. A publication updated to another source application starts its review copy unapproved, even under the same target.
 * An application whose deployment id is too long for an approval record (the record path is the id plus about 20 characters, within the storage path limit) cannot be approved, so its dependencies never resolve; it can still be deleted.
+* A withdrawn approval reaches a key that carries a star the approval covered from its next request; an administrator's edit of the list reaches it only from the next call.
 * An application removed from a config file keeps its approval. While the application is absent, the approval cannot be withdrawn (`404`); an application added back under the same name with the same list is approved again.
 
 ---
@@ -151,6 +154,7 @@ DIAL Core logs resource dependency events to the dedicated logger `DIAL_RESOURCE
 | **Event**                          | **When**                                                                                  | **Fields**                                                                                                  |
 |------------------------------------|-------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|
 | `resource_dependency_consent`      | An administrator grants or withdraws an approval, successfully or not.                    | `action` (`GRANT`, `WITHDRAW`), `outcome`, `actor`, `admin_user_id`, `application_id`, `targets`, `access_types`, `trace_id`, `reason` on failure |
+| `resource_dependency_user_consent` | A user records or revokes a consent to an application's entries.                          | `action` (`DECIDE`, `REVOKE`), `outcome`, `actor`, `user_id`, `application_id`, `targets`, `access_types`, `trace_id`, `reason` on failure |
 | `resource_dependency_grant`        | A call's resource dependencies were added to its per request API key.                     | `outcome`, `actor`, `user_id`, `application_id`, `source_deployment`, `targets`, `access_types`, `trace_id` |
 | `resource_dependency_denial`       | Some entries of a call were not granted: not approved, not accessible to the user, or no per request API key to add them to. | same as `resource_dependency_grant`                                                                         |
 | `resource_dependency_runtime_fail` | A `required` entry could not be granted and the call was rejected.                        | `outcome`, `actor`, `user_id`, `application_id`, `source_deployment`, `targets`, `trace_id`, `reason`        |

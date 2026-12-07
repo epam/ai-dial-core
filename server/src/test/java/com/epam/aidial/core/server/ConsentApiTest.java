@@ -89,7 +89,8 @@ public class ConsentApiTest extends ResourceBaseTest {
     @Test
     public void testRequestConsent_WhenNoDeploymentsHaveConsentRequired() {
         var resp = send(HttpMethod.GET, "/v1/consent/app", null, null, "api-key", "proxyKey1");
-        verify(resp, 200, "{\"accepted\":true}");
+        verify(resp, 200, """
+                {"consent":{"deployments":{"app":{"consentRequired":false}}},"accepted":true,"resourceConsentStatus":{"adminConsented":false,"entries":[]}}""");
     }
 
     @Test

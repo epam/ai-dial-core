@@ -1,0 +1,97 @@
+package com.epam.aidial.core.server.service;
+
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.server.data.consent.Consent;
+import com.epam.aidial.core.server.data.consent.UserResourceConsent;
+import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.service.ResourceService;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class UserResourceConsentServiceTest {
+
+    private static final String LOCATION = "Users/user/";
+    private static final Set<ResourceAccessType> READ = Set.of(ResourceAccessType.READ);
+
+    private final ResourceService resources = mock(ResourceService.class);
+    private final UserResourceConsentService service = new UserResourceConsentService(resources, mock(DeploymentService.class));
+    private final AtomicReference<String> stored = new AtomicReference<>();
+
+    @SuppressWarnings("unchecked")
+    private void storeIn() {
+        when(resources.computeResource(any(ResourceDescriptor.class), any(Function.class))).thenAnswer(invocation -> {
+            Function<String, String> fn = invocation.getArgument(1);
+            stored.set(fn.apply(stored.get()));
+            return null;
+        });
+    }
+
+    @Test
+    void decisionOfAnotherCreationTimeReplacesTheRecord() {
+        storeIn();
+        service.decide(LOCATION, "applications/b/app", 1L, List.of(entry("*", READ)));
+        service.decide(LOCATION, "applications/b/app", 2L, List.of(entry("files/{current-user}/r/", READ)));
+
+        UserResourceConsent record = ProxyUtil.convertToObject(stored.get(), UserResourceConsent.class);
+        assertEquals(2L, record.getCreatedAt());
+        assertEquals(List.of("files/{current-user}/r/"), record.getEntries().stream().map(Consent.ResourceEntry::getUrl).toList());
+    }
+
+    @Test
+    void revokeRemovesOneEntryAndTheRecordWithTheLast() {
+        storeIn();
+        service.decide(LOCATION, "applications/b/app", null, List.of(entry("*", READ), entry("files/{current-user}/r/", READ)));
+
+        assertEquals(1, service.revoke(LOCATION, "applications/b/app", "*").size());
+        assertEquals(1, service.revoke(LOCATION, "applications/b/app", "files/{current-user}/r/").size());
+        assertNull(stored.get(), "the last entry removes the record");
+    }
+
+    @Test
+    void revokeOfFolderOrNothingRemovesNothing() {
+        assertEquals(List.of(), service.revoke(LOCATION, "applications/b/", null));
+        verify(resources, never()).computeResource(any(ResourceDescriptor.class), any(Function.class));
+    }
+
+    @Test
+    void damagedRecordReadsWithoutItsBrokenEntries() {
+        when(resources.getResource(any(ResourceDescriptor.class))).thenReturn("{\"createdAt\": 1, \"entries\": null}",
+                "{\"entries\": [{\"url\": \"*\", \"access\": null}, {\"url\": \"files/{current-user}/r/\", \"access\": [\"READ\"]}]}",
+                "not json");
+
+        assertEquals(List.of(), service.read(LOCATION, "applications/b/app").getEntries());
+        UserResourceConsent partial = service.read(LOCATION, "applications/b/app");
+        assertEquals(List.of("files/{current-user}/r/"), partial.getEntries().stream().map(Consent.ResourceEntry::getUrl).toList());
+        assertNull(service.read(LOCATION, "applications/b/app"));
+    }
+
+    @Test
+    void recordNamesRoundTrip() {
+        assertEquals("my%20app", AdminConsentService.recordPath("my app"));
+        assertEquals("my app", AdminConsentService.applicationNameOf("my%20app"));
+        assertEquals("applications/b/my%20app", AdminConsentService.recordPath("applications/b/my%20app"));
+        assertEquals("applications/b/my%20app", AdminConsentService.applicationNameOf("applications/b/my%20app"));
+        assertTrue(UserResourceConsentService.findDescriptor(LOCATION, "my app").getUrl().endsWith("/my%20app"));
+    }
+
+    private static Consent.ResourceEntry entry(String url, Set<ResourceAccessType> access) {
+        Consent.ResourceEntry entry = new Consent.ResourceEntry();
+        entry.setUrl(url);
+        entry.setAccess(access);
+        return entry;
+    }
+}

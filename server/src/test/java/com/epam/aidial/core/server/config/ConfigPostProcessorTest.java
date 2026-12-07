@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.config;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Condition;
 import com.epam.aidial.core.config.Config;
@@ -13,6 +16,8 @@ import com.epam.aidial.core.config.OrgUnitRole;
 import com.epam.aidial.core.config.Plugin;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.PricingRate;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
@@ -28,11 +33,13 @@ import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.ArrayList;
@@ -41,8 +48,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.config.InterfaceType.ANTHROPIC_MESSAGES;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_CHAT_COMPLETIONS;
@@ -778,7 +787,7 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
-    void testPluginOfAnUnknownTypeIsKeptInAbortMode() {
+    void testPluginOfAnUnknownIdIsKeptInAbortMode() {
         Config config = configWithPlugin("p1", new Plugin("missing", null));
 
         ConfigPostProcessor.processPlugins(config, PLUGINS, null);
@@ -787,7 +796,7 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
-    void testPluginOfAnUnknownTypeIsDroppedInSkipMode() {
+    void testPluginOfAnUnknownIdIsDroppedInSkipMode() {
         Config config = configWithPlugin("p1", new Plugin("missing", null));
         AtomicReference<InvalidEntityException> skipped = new AtomicReference<>();
 
@@ -795,12 +804,12 @@ public class ConfigPostProcessorTest {
 
         assertFalse(config.getPlugins().containsKey("p1"));
         assertEquals("p1", skipped.get().getMapKey());
-        assertEquals("type", skipped.get().getWarnings().get(0).getField());
+        assertEquals("pluginId", skipped.get().getWarnings().get(0).getField());
     }
 
     @Test
     void testPluginWithRejectedSettingsFailsInAbortMode() {
-        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.TYPE, null));
+        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.ID, null));
 
         InvalidEntityException error = assertThrows(InvalidEntityException.class,
                 () -> ConfigPostProcessor.processPlugins(config, PLUGINS, null));
@@ -810,7 +819,7 @@ public class ConfigPostProcessorTest {
 
     @Test
     void testPluginWithRejectedSettingsIsDroppedInSkipMode() {
-        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.TYPE, null));
+        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.ID, null));
         AtomicReference<InvalidEntityException> skipped = new AtomicReference<>();
 
         ConfigPostProcessor.processPlugins(config, PLUGINS, (type, error) -> skipped.set(error));
@@ -822,7 +831,7 @@ public class ConfigPostProcessorTest {
     @Test
     void testValidPluginIsKeptInSkipMode() {
         ObjectNode settings = JsonNodeFactory.instance.objectNode().put("greeting", "hi");
-        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.TYPE, settings));
+        Config config = configWithPlugin("p1", new Plugin(TestEchoPluginProvider.ID, settings));
 
         ConfigPostProcessor.processPlugins(config, PLUGINS, (type, error) -> {
             throw new AssertionError("unexpected skip: " + error.getMessage());
@@ -833,8 +842,8 @@ public class ConfigPostProcessorTest {
 
     @Test
     void testStructuralDropsSlashKeyedPlugin() {
-        Config config = configWithPlugin("bad/plugin", new Plugin(TestEchoPluginProvider.TYPE, null));
-        config.getPlugins().put("valid-plugin", new Plugin(TestEchoPluginProvider.TYPE, null));
+        Config config = configWithPlugin("bad/plugin", new Plugin(TestEchoPluginProvider.ID, null));
+        config.getPlugins().put("valid-plugin", new Plugin(TestEchoPluginProvider.ID, null));
 
         ConfigPostProcessor.processStructural(config);
 
@@ -865,11 +874,69 @@ public class ConfigPostProcessorTest {
         assertEquals("settings", warnings.get(0).getField());
     }
 
+    @Test
+    void testSchemaWarningFieldsNameArrayItemsAndNestedProperties() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode schema = (ObjectNode) mapper.readTree("{\"type\": \"object\", \"properties\": {"
+                + "\"items\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"required\": [\"name\"]}},"
+                + "\"a\": {\"type\": \"object\", \"required\": [\"b\"]}}}");
+        PluginRegistry registry = registryOf(schema, settings -> List.of());
+        List<ValidationWarning> warnings = new ArrayList<>();
+
+        ConfigPostProcessor.validatePlugin("p1", new Plugin("custom", (ObjectNode) mapper.readTree("{\"items\": [{}], \"a\": {}}")),
+                registry, true, warnings);
+
+        assertEquals(Set.of("settings.items[0].name", "settings.a.b"),
+                Set.copyOf(warnings.stream().map(ValidationWarning::getField).toList()), warnings::toString);
+    }
+
+    @Test
+    void testSchemaWarningMessageKeepsKeyWithColon() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ObjectNode schema = (ObjectNode) mapper.readTree("{\"type\": \"object\", \"additionalProperties\": "
+                + "{\"type\": \"object\", \"properties\": {\"timeout\": {\"type\": \"integer\"}}}}");
+        PluginRegistry registry = registryOf(schema, settings -> List.of());
+        List<ValidationWarning> warnings = new ArrayList<>();
+
+        ConfigPostProcessor.validatePlugin("p1", new Plugin("custom", (ObjectNode) mapper.readTree("{\"https://x\": {\"timeout\": \"a\"}}")),
+                registry, true, warnings);
+
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertEquals("Plugin 'p1': string found, integer expected", warnings.get(0).getMessage());
+    }
+
+    @Test
+    void testFailingSchemaCheckIsOneWarningOnSettings() throws Exception {
+        AtomicBoolean validated = new AtomicBoolean();
+        // Refers to itself without reading the settings: it passes the load and overflows on every check
+        ObjectNode schema = (ObjectNode) new ObjectMapper().readTree("{\"allOf\": [{\"$ref\": \"#\"}]}");
+        PluginRegistry registry = registryOf(schema, settings -> {
+            validated.set(true);
+            return List.of();
+        });
+        List<ValidationWarning> warnings = new ArrayList<>();
+
+        ConfigPostProcessor.validatePlugin("p1", new Plugin("custom", null), registry, true, warnings);
+
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertEquals("settings", warnings.get(0).getField());
+        assertFalse(validated.get());
+    }
+
     private static PluginRegistry registryOf(Function<ObjectNode, List<PluginProvider.Problem>> validate) {
-        return new PluginRegistry(Map.of("custom", new PluginProvider() {
+        return registryOf(null, validate);
+    }
+
+    private static PluginRegistry registryOf(@Nullable ObjectNode schema, Function<ObjectNode, List<PluginProvider.Problem>> validate) {
+        return new PluginRegistry(List.of(new PluginProvider() {
             @Override
-            public String type() {
+            public String id() {
                 return "custom";
+            }
+
+            @Override
+            public ObjectNode settingsSchema() {
+                return schema;
             }
 
             @Override
@@ -1151,6 +1218,116 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void routerEntryThatIsNotDelegatedLinkRejected() {
+        List<List<ResourceDependency>> sections = new ArrayList<>();
+        sections.add(List.of(link("models/platform/m").setDelegate(false)));
+        sections.add(List.of(link("models/platform/m").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+        sections.add(List.of(link("models/platform/m").setRequired(true)));
+        sections.add(List.of(link("models/platform/m").setLinkId(null)));
+        sections.add(List.of(link("models/platform/m").setLinkId("same"), link("models/platform/n").setLinkId("same")));
+        sections.add(List.of(link("models/platform/m").setKind("other")));
+        List<ResourceDependency> withNull = new ArrayList<>();
+        withNull.add(null);
+        sections.add(withNull);
+        for (List<ResourceDependency> section : sections) {
+            assertRouterRejected(section);
+        }
+    }
+
+    @Test
+    void routerLinkToTargetRouterMayNotLinkRejected() {
+        for (String url : List.of("toolsets/platform/search", "applications/public/app", "aliases/platform/", "files/public/f")) {
+            assertRouterRejected(List.of(link(url)));
+        }
+    }
+
+    @Test
+    void routerLinkToAnUnknownTargetAccepted() {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(List.of(link("models/platform/no-such-model")));
+        config.getRouters().put("r1", router);
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getRouters().containsKey("r1"));
+    }
+
+    @Test
+    void proxyRouterWithLinksLoads() {
+        Config config = newMutableConfig();
+        Router router = router("http://router", "openaiChatCompletions", new DeploymentInterface());
+        router.setResourceDependencies(List.of(link("models/platform/hidden-model")));
+        config.getRouters().put("r1", router);
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getRouters().containsKey("r1"));
+    }
+
+    @Test
+    void routerLinkToRouterAccepted() {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(List.of(link("routers/platform/r2"), link("aliases/public/a-v1"), link("aliases/platform/a")));
+        config.getRouters().put("r1", router);
+        config.getRouters().put("r2", decisionRouter("http://router", null));
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertEquals(Set.of("r1", "r2"), config.getRouters().keySet());
+    }
+
+    private static void assertRouterRejected(List<ResourceDependency> section) {
+        Config config = newMutableConfig();
+        Router router = decisionRouter("http://router", null);
+        router.setResourceDependencies(section);
+        config.getRouters().put("r1", router);
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null), section::toString);
+        assertTrue(error.getMessage().contains("Invalid resource dependencies"), error.getMessage());
+    }
+
+    private static ResourceDependency link(String url) {
+        return new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l-" + url)
+                .setTarget(new ResourceDependency.Target().setUrl(url)).setAccess(Set.of(ResourceAccessType.READ)).setDelegate(true);
+    }
+
+    @Test
+    void routeWithTheNameOfHolderIsWarnedAbout() {
+        Config config = newMutableConfig();
+        Application holder = new Application();
+        holder.setEndpoint("http://app");
+        holder.setResourceDependencies(List.of(link("models/platform/m")));
+        config.getApplications().put("shared", holder);
+        Application plain = new Application();
+        plain.setEndpoint("http://app");
+        config.getApplications().put("plain", plain);
+        Router proxyRouter = router("http://router", "openaiChatCompletions", new DeploymentInterface());
+        proxyRouter.setResourceDependencies(List.of(link("models/platform/m")));
+        config.getRouters().put("shared-router", proxyRouter);
+        for (String name : List.of("shared", "plain", "shared-router")) {
+            Route route = new Route();
+            route.setResponse(new Route.Response());
+            config.getRoutes().put(name, route);
+        }
+        Logger logger = (Logger) LoggerFactory.getLogger(ConfigPostProcessor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        List<String> warnings = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(message -> message.contains("delegated links")).toList();
+        assertEquals(List.of("shared", "shared-router"), warnings.stream().map(message -> message.split(" ")[1]).sorted().toList(), warnings::toString);
+    }
+
+    @Test
     void testModelInterfaceMessageUnchanged() {
         Config config = newMutableConfig();
         Model model = new Model();
@@ -1345,32 +1522,47 @@ public class ConfigPostProcessorTest {
         assertWarning(modelWarnings(new DeploymentInterface()), "declares no base_url and the model declares no baseUrl");
     }
 
+    // deployment-interfaces-config "Plugin url on an interceptor"
     @Test
-    void testEmbeddedInterceptorRejected() {
-        Interceptor interceptor = new Interceptor();
-        interceptor.setName("interceptor");
-        interceptor.setInterfaces(Map.of("openaiChatCompletions", embedded("p1")));
-
-        List<ValidationWarning> warnings = new ArrayList<>();
-        ConfigPostProcessor.validateInterfaces(interceptor, warnings);
-
-        assertWarning(warnings, "A plugin is not supported for an interceptor");
+    void testEmbeddedInterceptorAccepted() {
+        assertEquals(List.of(), interceptorWarnings(null, embedded("p1")));
     }
 
-    // deployment-interfaces-config "Interceptor with an inline translator plugin"
     @Test
-    void testInterceptorWithInlineTranslatorPluginRejected() {
+    void testInterceptorWithInlineTranslatorPluginAccepted() {
         DeploymentInterface declared = new DeploymentInterface();
         declared.setMode(InterfaceMode.TRANSLATOR);
         declared.setTranslator(TranslatorRef.inline(new Translator(null, OPENAI_RESPONSES, "dial-plugin://p1")));
+
+        assertEquals(List.of(), interceptorWarnings(null, declared));
+    }
+
+    @Test
+    void testInterceptorWithBlankPluginNameRejected() {
+        assertWarning(interceptorWarnings("dial-plugin:///v1", new DeploymentInterface()), "A plugin name cannot be blank");
+        assertWarning(interceptorWarnings(null, embedded("")), "A plugin name cannot be blank");
+    }
+
+    // deployment-interfaces-config "Config file with a plugin interceptor"
+    @Test
+    void testConfigFileWithPluginInterceptorLoads() throws Exception {
+        Config config = ProxyUtil.MAPPER.readValue("""
+                {"interceptors": {"pi": {"interfaces": {"anthropicMessages": {"base_url": "dial-plugin://p1"}}}}}
+                """, Config.class);
+
+        ConfigPostProcessor.process(config, null, PluginRegistry.EMPTY);
+
+        assertTrue(config.getInterceptors().containsKey("pi"));
+    }
+
+    private static List<ValidationWarning> interceptorWarnings(String baseUrl, DeploymentInterface declared) {
         Interceptor interceptor = new Interceptor();
         interceptor.setName("interceptor");
+        interceptor.setBaseUrl(baseUrl);
         interceptor.setInterfaces(Map.of("openaiChatCompletions", declared));
-
         List<ValidationWarning> warnings = new ArrayList<>();
         ConfigPostProcessor.validateInterfaces(interceptor, warnings);
-
-        assertWarning(warnings, "A plugin is not supported for an interceptor");
+        return warnings;
     }
 
     @Test

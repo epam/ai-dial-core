@@ -1,8 +1,11 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
+import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -38,6 +41,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
@@ -46,7 +50,7 @@ public class GfLogStore implements LogStore {
 
     private static final Log LOGGER = LogFactory.getLog("aidial.log");
     // Max allowed size is 4 mb for request/response body
-    private static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
+    static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
     // Max allowed size for a single collected request header value
     private static final int MAX_HEADER_VALUE_LENGTH = 4 * 1024;
     // Max allowed size for a single collected claim value, matching the header limit
@@ -69,6 +73,8 @@ public class GfLogStore implements LogStore {
 
     private final ExecutorService executor;
     private final AnalyticsSettings settings;
+    // the config in force, read for analytics.securedSubject when a row is saved
+    private final Supplier<Config> config;
     // bytes of bodies held by the rows that wait in the executor queue
     private final AtomicLong pendingBodyBytes = new AtomicLong();
     // true from the first row whose bodies are left out until a row is queued with them while under half the limit, so
@@ -79,13 +85,25 @@ public class GfLogStore implements LogStore {
     // the limit on pendingBodyBytes; 0 or below means no limit
     private final long maxPendingBodyBytes;
 
-    public GfLogStore(AnalyticsSettings settings) {
-        this(settings, Runtime.getRuntime().maxMemory());
+    public GfLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        this(settings, config, Runtime.getRuntime().maxMemory());
+    }
+
+    // with a config that secures nobody
+    @VisibleForTesting
+    GfLogStore(AnalyticsSettings settings) {
+        this(settings, Config::new, Runtime.getRuntime().maxMemory());
     }
 
     @VisibleForTesting
     GfLogStore(AnalyticsSettings settings, long maxHeapBytes) {
+        this(settings, Config::new, maxHeapBytes);
+    }
+
+    @VisibleForTesting
+    GfLogStore(AnalyticsSettings settings, Supplier<Config> config, long maxHeapBytes) {
         this.settings = settings;
+        this.config = config;
         double percent = settings.maxPendingBodyHeapPercent();
         // a double product: maxMemory() is Long.MAX_VALUE when the JVM has no heap limit, and a long would overflow
         maxPendingBodyBytes = percent > 0 ? (long) (maxHeapBytes * percent / 100) : -1;
@@ -101,6 +119,11 @@ public class GfLogStore implements LogStore {
         bodiesSkipped = Counter.builder("dial_analytics_log_bodies_skipped_total")
                 .description("Analytics log rows written without bodies because the waiting bodies reached the limit")
                 .register(Metrics.globalRegistry);
+    }
+
+    @Override
+    public boolean isErrorRowsEnabled() {
+        return settings.collectFailedRequests();
     }
 
     @Override
@@ -121,13 +144,29 @@ public class GfLogStore implements LogStore {
     }
 
     /**
-     * Decides which row to queue. A secured key's row never writes its bodies, and while the bodies already waiting
-     * reach the limit no row does, so those rows are queued without them. The bodies of the others are counted.
+     * Whether the row is written without bodies: its caller's original key is {@code secured}, its pass is secured or
+     * above a secured one (deployments with {@code analyticsSecured}), or the caller matches
+     * {@code analytics.securedSubject} of the config in force when the row is saved, so a settings change applies from
+     * the next saved row, a background job's included. An empty subject matches nobody.
+     */
+    public boolean isSecured(AnalyticsLogContext logContext) {
+        if (logContext.isSecuredApiKey() || logContext.isSecuredDeployment()) {
+            return true;
+        }
+        List<Rule> subject = config.get().getAnalytics().getSecuredSubject();
+        return subject != null && !subject.isEmpty()
+                && RuleMatcher.match(logContext.getUserRoles(), logContext.getUserEmail(), logContext.getUserClaims(), subject);
+    }
+
+    /**
+     * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
+     * reach the limit no row does, so those rows are queued without them. A secured MCP row has its {@code mcp} field read
+     * from its answer first (see {@link ToolTrace#readTrace}). The bodies kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
-        if (logContext.isSecuredApiKey()) {
-            return logContext.withoutBodies();
+        if (isSecured(logContext)) {
+            return ToolTrace.isTraced(logContext) ? ToolTrace.readTrace(logContext) : logContext.withoutBodies();
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -182,7 +221,8 @@ public class GfLogStore implements LogStore {
 
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
-        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isBodiesOmitted();
+        boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted();
+        ToolTrace.Mcp mcp = ToolTrace.mcp(logContext);
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -295,6 +335,12 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
         }
 
+        if (logContext.getRootDeployment() != null) {
+            append(entry, ",\"root_deployment\":\"", false);
+            append(entry, logContext.getRootDeployment(), true);
+            append(entry, "\"", false);
+        }
+
         List<String> executionPath = logContext.getExecutionPath();
         if (executionPath != null) {
             append(entry, ",\"execution_path\":", false);
@@ -311,6 +357,8 @@ public class GfLogStore implements LogStore {
             append(entry, logContext.getRouteType(), true);
             append(entry, "\"", false);
         }
+
+        appendMcp(entry, mcp);
 
         append(entry, ",\"operation_duration_ms\":", false);
         append(entry, Long.toString(logContext.getOperationDurationMs()), true);
@@ -357,6 +405,11 @@ public class GfLogStore implements LogStore {
         if (logContext.getUpstreamEndpoint() != null) {
             append(entry, "\",\"upstream_uri\":\"", false);
             append(entry, logContext.getUpstreamEndpoint(), true);
+        }
+
+        if (logContext.getUpstreamId() != null) {
+            append(entry, "\",\"upstream_id\":\"", false);
+            append(entry, logContext.getUpstreamId(), true);
         }
 
         if (withBodies) {
@@ -567,7 +620,7 @@ public class GfLogStore implements LogStore {
      * Cuts a value known to be longer than {@code length}, never between the halves of a surrogate pair: a lone
      * surrogate has no UTF-8 encoding and would reach the log as a replacement character at best.
      */
-    private static String truncate(String value, int length) {
+    static String truncate(String value, int length) {
         int end = Character.isHighSurrogate(value.charAt(length - 1)) ? length - 1 : length;
         return value.substring(0, end);
     }
@@ -608,6 +661,24 @@ public class GfLogStore implements LogStore {
 
     private static boolean exceedLimit(Buffer body) {
         return body.length() > MAX_BODY_SIZE_BYTES;
+    }
+
+    /**
+     * Appends the {@code mcp} object of an MCP row.
+     */
+    private static void appendMcp(LogEntry entry, @Nullable ToolTrace.Mcp mcp) {
+        if (mcp != null) {
+            append(entry, ",\"mcp\":{\"method\":\"", false);
+            append(entry, mcp.method(), true);
+            append(entry, "\"", false);
+            appendField(entry, ",\"tool\":\"", mcp.tool());
+            appendField(entry, OUTCOME_KEY, mcp.outcome());
+            if (mcp.errorCode() != null) {
+                append(entry, ",\"error_code\":", false);
+                append(entry, Long.toString(mcp.errorCode()), false);
+            }
+            append(entry, "}", false);
+        }
     }
 
     /**

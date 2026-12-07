@@ -76,15 +76,39 @@ and `executionPath` to the incoming path plus that deployment.
 
 ### Requirement: Interceptor state in the key
 When Core forwards to an interceptor, the key it mints SHALL carry the deployment's interceptor list as
-`interceptors`, the position of the called interceptor as `interceptorIndex` and the deployment the client called as
-`initialDeployment`, so the interceptor's call to `POST /openai/deployments/interceptor/...` reaches the next
-interceptor and, after the last, the initial deployment.
+`interceptors`, the position of the called interceptor as `interceptorIndex`, the deployment the client called as
+`initialDeployment` and the interface Core calls the interceptor on as `initialDeploymentApi`, so the interceptor's
+call to `POST /openai/deployments/interceptor/...` reaches the next interceptor and, after the last, the initial
+deployment.
 
 #### Scenario: Next interceptor
 - **WHEN** deployment `m` has interceptors `["i1", "i2"]` and `i1` sends
   `POST /openai/deployments/interceptor/chat/completions` with the key it received (`interceptorIndex: 0`)
 - **THEN** Core forwards to `i2` with a key carrying `interceptorIndex: 1`, `interceptors: ["i1", "i2"]` and
   `initialDeployment: "m"`
+
+### Requirement: Interceptor call back on the Anthropic Messages route
+On `POST /anthropic/v1/messages`, a call made with an interceptor's key SHALL go on along the key's chain when its
+`initialDeploymentApi` is `anthropicMessages` and the body `model` names its `initialDeployment`: to the key's next
+interceptor, and after the last to that deployment. A call whose body `model` names another deployment SHALL be a call
+to that deployment.
+
+#### Scenario: Next interceptor on the Anthropic Messages route
+- **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
+  with a URL, and `i1` sends `POST /anthropic/v1/messages` with the key it received (`interceptorIndex: 0`) and body `model: m`
+- **THEN** Core forwards to `i2` with a key carrying `interceptorIndex: 1`, `interceptors: ["i1", "i2"]` and
+  `initialDeployment: "m"`
+
+#### Scenario: Interceptor calling another deployment on the Anthropic Messages route
+- **WHEN** deployment `m` has interceptors `["i1"]`, `i1` declares `interfaces.anthropicMessages`, and `i1` sends
+  `POST /anthropic/v1/messages` with the key it received and body `model: guard`
+- **THEN** Core forwards the request to `guard`'s origin, and `m`'s origin receives nothing from that call
+
+#### Scenario: Router candidate after a global interceptor
+- **WHEN** the config declares `globalInterceptors: ["g"]`, router `r` chooses `m`, `m` has `interceptors: ["i2"]`,
+  `g` and `i2` declare pass-through `interfaces.anthropicMessages` with a URL, each interceptor calls Core back with
+  the body it received, and a client sends `POST /anthropic/v1/messages` with body `model: r`
+- **THEN** the request reaches `g`, then `i2`, then `m`'s origin, each once
 
 ### Requirement: Attached resources and per-request shares in the key
 Core SHALL record in the key the files, folders, deployments, prompts, skills and resource credentials the request
@@ -102,13 +126,31 @@ entries for the called deployment and for `initialDeployment`.
 
 ### Requirement: Dependency grants in the key
 For a called application that declares `resource_dependencies`, Core SHALL add to `perRequestSharedResources` each
-granted dependency with its declared rights (see resource-dependencies), adding them to an entry already there for the
-same target.
+granted explicit entry with its covered rights (see resource-dependencies), adding them to an entry already there for
+the same target. For any called application, declaring or not, a covered star SHALL be carried as `initiatorAccess`,
+`{"access": [...], "coveredBy": "user"|"admin"}`, written only when set, and never in `perRequestSharedResources`.
 
 #### Scenario: Granted dependency in the key
 - **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
 - **THEN** the key the application receives can write under `prompts/<user bucket>/dep-smoke/` and nowhere else in the
   user's bucket
+
+#### Scenario: Star in the key
+- **WHEN** a user calls an application that declares the star, which the user consented to with `read`
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}` and no
+  `perRequestSharedResources` entry for the star
+
+#### Scenario: Star approved by an administrator
+- **WHEN** a user who did not consent calls an application whose list with the star an administrator approved
+- **THEN** the stored key data has `initiatorAccess` with `"coveredBy": "admin"`
+
+#### Scenario: Star of an application without a list in the key
+- **WHEN** a user who consented to the star of an application without `resource_dependencies` with `read` calls it
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}`
+
+#### Scenario: Key without a covered star
+- **WHEN** a user who gave no consent calls an application without `resource_dependencies`
+- **THEN** the stored key data has no `initiatorAccess`
 
 ### Requirement: Authentication by a per-request key
 Core SHALL accept a per-request key in `API-KEY` alone or with any `Authorization` header, taking the identity from
@@ -323,27 +365,22 @@ nearest preceding `execution_path` entry that is not one of the deployment's int
 
 ### Requirement: Passes without an analytics row
 Core SHALL NOT write an analytics row for a pass that forwards to an interceptor, so usage an interceptor's body
-reports is not recorded, nor for these answers Core produces itself: a refusal, `No route`, `Service is not
-available`, a connect failure.
+reports is not recorded.
 
 #### Scenario: Model behind interceptors
 - **WHEN** model `m` has interceptors `["i1", "i2"]` and a client calls `m`
 - **THEN** one row is written, for `m`, and none for `i1` or `i2`
 
-#### Scenario: No route
-- **WHEN** a model's only upstream answers `503` and `maxRetryAttempts` is 1
-- **THEN** the client gets `502` and no row is written
-
 ### Requirement: Client gone from an application
 When writing to the client fails during the chunked relay of an application's answer (not a `Model` or an
-interceptor), Core SHALL reset the origin request and SHALL NOT write the pass's analytics row, delete the key it
-minted (it expires with its TTL) or, for a root pass, delete the trace's token-stats record (it expires with
-`deploymentStats.ttlMs`). A buffered non-streaming chat completion does not notice a failed write and ends as answered.
+interceptor), Core SHALL reset the origin request, write the pass's row only as "Error rows for a relay that breaks"
+says, and SHALL NOT delete the key it minted (it expires with its TTL) or, for a root pass, delete the trace's
+token-stats record (it expires with `deploymentStats.ttlMs`). A buffered non-streaming chat completion does not
+notice a failed write and ends as answered.
 
 #### Scenario: Client disconnects from an application
 - **WHEN** a client streams from root `app` and closes its connection mid-stream
-- **THEN** no `app` row is written, and the key Core sent `app` and `deployment_cost_stats_tmp:<traceId>` still
-  exist in Redis
+- **THEN** the key Core sent `app` and `deployment_cost_stats_tmp:<traceId>` still exist in Redis
 
 ### Requirement: Usage in the analytics row
 Core SHALL write in the row of a `Model` that answered 200 its own `token_usage` (none for another status), with
@@ -432,7 +469,8 @@ target's origin and an analytics row for the target, each kept and written as fo
 ### Requirement: Accepting consent refuses per-request keys
 Core SHALL answer `POST /v1/consent/{id}` from a per-request-key caller with `403` and body `User consent is not allowed
 for per-request keys`, before reading the body, and SHALL store nothing. A caller with a user's JWT or a project API
-key SHALL be served as before.
+key SHALL be served as before for a deployment consent; a resource decision from a project API key SHALL be answered
+`403` (resource-dependencies "Who may give a resource consent").
 
 #### Scenario: Application accepts consent with its key
 - **WHEN** an application called by user `u1` sends `POST /v1/consent/secured-app` with a valid consent body and the
@@ -443,3 +481,275 @@ key SHALL be served as before.
 #### Scenario: User accepts consent
 - **WHEN** user `u1` sends the same `POST /v1/consent/secured-app` with the user's JWT
 - **THEN** Core answers `200` and the call by `u1` to `secured-app` passes the consent check
+
+#### Scenario: Project key accepts a deployment consent
+- **WHEN** `proxyKey1` sends `POST /v1/consent/secured-app` with a valid consent body
+- **THEN** Core answers `200`
+
+### Requirement: Error rows for answers Core gives itself
+With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for every error answer it gives itself on
+`/openai/deployments/{id}/...`, `/openai/v1/chat/completions`, `/openai/v1/responses`, `/anthropic/v1/messages`, a deployment's
+feature calls, its MCP proxy and routes: every answer with a status outside 200-299 that Core logs at WARN as
+`Responding with error`. `response.status` SHALL be the status the client got.
+
+#### Scenario: Every upstream busy
+- **WHEN** a model's only upstream answers `429` with `maxRetryAttempts` 1
+- **THEN** the client gets `503` and one row is written with `deployment` the model and `response.status: "503"`
+
+#### Scenario: Origin answers 502
+- **WHEN** a model's only upstream answers `502` with `maxRetryAttempts` 1
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Origin answers 503
+- **WHEN** a model's only upstream answers `503` with `maxRetryAttempts` 1
+- **THEN** the client gets `502`, not `503`, and one row is written with `response.status: "502"`
+
+#### Scenario: Origin answers 504
+- **WHEN** a model's only upstream answers `504` with `maxRetryAttempts` 1
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Two upstreams, both busy
+- **WHEN** a model has two upstreams and `maxRetryAttempts: 2`, and both answer `429`
+- **THEN** the origin receives two requests, the client gets `503`, and one row is written with `response.status: "503"`
+
+#### Scenario: Last attempt busy, another upstream failed
+- **WHEN** a model has two upstreams in tiers 0 and 1 and `maxRetryAttempts: 2`, the first
+  answers `502` and the second answers `429`
+- **THEN** the client gets `502`, because not every upstream is busy, and one row is written with `response.status: "502"`
+
+#### Scenario: Last attempt failed after a busy one
+- **WHEN** a model has two upstreams in tiers 0 and 1 and `maxRetryAttempts: 2`, the first
+  answers `429` and the second answers `502`
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Connection refused
+- **WHEN** the model's endpoint refuses the connection
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Host that does not resolve
+- **WHEN** the model's endpoint names a host that does not resolve
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: No response headers
+- **WHEN** the origin accepts the request but sends no response headers within
+  `client.idleTimeout`
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Rate limit
+- **WHEN** a request exceeds the role's limit for the model
+- **THEN** the client gets `429` and one row is written with `deployment` the model and `response.status: "429"`
+
+#### Scenario: Rate limit of a child pass
+- **WHEN** application `app` calls a model with the key Core sent it, and the request exceeds
+  the role's limit for the model
+- **THEN** `app` gets `429` and one row is written for the model, with `parent_deployment: "app"`
+
+#### Scenario: Forbidden deployment
+- **WHEN** the key's role is not in the model's `userRoles`
+- **THEN** the client gets `403` and one row is written with `response.status: "403"`
+
+#### Scenario: Unknown deployment
+- **WHEN** a client calls an unknown deployment
+- **THEN** the client gets `404` and one row is written with `response.status: "404"` and no `deployment`
+
+#### Scenario: Wrong content type
+- **WHEN** a client sends a body that is not `application/json`
+- **THEN** the client gets `415` and one row is written with `response.status: "415"`
+
+#### Scenario: Body that is not JSON
+- **WHEN** a client sends a body that is not valid JSON to
+  `/openai/deployments/{id}/chat/completions`
+- **THEN** the client gets `400` and one row is written with `response.status: "400"`
+
+#### Scenario: Other surfaces
+- **WHEN** the only upstream of a model, or the endpoint of an application, answers `429`
+  with one attempt, for a call to `/openai/deployments/{id}/...`, `/openai/v1/chat/completions`, `/openai/v1/responses` or
+  `/anthropic/v1/messages`
+- **THEN** the client gets `503` and one row is written for each call
+
+#### Scenario: Decided request fails
+- **WHEN** router `r1`'s decision chooses `m1`, and `m1`'s only upstream answers `502`
+- **THEN** the client gets an error, the router row of `r1` is written as with the setting off, and one row is written for `m1`
+
+#### Scenario: Decided application with an encoded name
+- **WHEN** a router's decision chooses application `applications/<bucket>/My App` by its
+  decoded url, and nothing listens at the application's endpoint
+- **THEN** the client gets `502` and one row is written for the application, with `deployment` its encoded url
+  `applications/<bucket>/My%20App`
+
+#### Scenario: Feature call whose origin refuses the connection
+- **WHEN** a client calls `/v1/deployments/{id}/tokenize` of a model whose tokenize endpoint
+  refuses the connection
+- **THEN** the client gets `502` and one row is written with `response.status: "502"`
+
+#### Scenario: Feature call to an unknown deployment
+- **WHEN** a client calls `/v1/deployments/{id}/tokenize` of an unknown deployment
+- **THEN** the client gets `404` and one row is written with `response.status: "404"` and no `deployment`
+
+#### Scenario: Feature call that needs no origin
+- **WHEN** a client calls a feature that a model has no endpoint for and that needs none
+- **THEN** the client gets `200` and one row is written, the row written with the setting off
+
+#### Scenario: MCP call to an unknown toolset
+- **WHEN** a client sends an MCP request to an unknown toolset
+- **THEN** the client gets `404` and one row is written with `response.status: "404"`
+
+#### Scenario: MCP server that cannot be reached
+- **WHEN** the MCP server of a toolset refuses the connection
+- **THEN** the client gets `502` or `503` and one row is written with the same `response.status`
+
+#### Scenario: Route refused for a role
+- **WHEN** a client whose role a route does not allow calls it
+- **THEN** the client gets `403` and one row is written with `response.status: "403"`
+
+#### Scenario: Route that is not found
+- **WHEN** a client calls a path that no route serves
+- **THEN** the client gets `404` and one row is written with `response.status: "404"`
+
+#### Scenario: Route whose only upstream is busy
+- **WHEN** a route's only upstream answers `429` with `maxRetryAttempts` 1
+- **THEN** the client gets `503` and one row is written with `response.status: "503"`
+
+#### Scenario: Origin's error relayed on these surfaces
+- **WHEN** the origin of a feature call, an MCP request or a route answers `500`
+- **THEN** the client gets `500` and one row is written for each, the row written with the setting off
+
+#### Scenario: Setting off
+- **WHEN** `analytics.collectFailedRequests` is `false` and any of the above happens
+- **THEN** no row is written, as before
+
+### Requirement: Error rows for a relay that breaks
+With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for a pass of a `Model` whose origin's answer breaks after its
+headers, and for a pass of an application whose relay breaks. `response.status` SHALL be the status Core had set for the
+answer, as for the row of a client that left a `Model`.
+
+#### Scenario: Origin closes after the headers
+- **WHEN** a model's origin sends `200` and the event-stream headers, then closes the
+  connection with no body
+- **THEN** one row is written with `response.status: "200"`, and the client gets no complete answer
+
+#### Scenario: Origin breaks mid-stream
+- **WHEN** a model's origin sends two events, then closes the connection
+- **THEN** one row is written, and the client's stream ends without `[DONE]`
+
+#### Scenario: Client leaves a model
+- **WHEN** a client closes its connection while a model streams a `200` answer
+- **THEN** the origin stream is read to its end and one row is written, the same row as with the setting off
+
+#### Scenario: Application's origin breaks
+- **WHEN** an application's origin breaks its stream after the headers
+- **THEN** one row is written for the application
+
+#### Scenario: Client leaves an application
+- **WHEN** a client closes its connection mid-stream from an application
+- **THEN** one row is written for the application, and the key Core sent the application still exists in Redis
+
+#### Scenario: Background job
+- **WHEN** the stream of a Responses request with `background: true` breaks after its job
+  was recorded
+- **THEN** this pass writes no row: the terminal row of a background job is written when the job ends
+
+#### Scenario: Background request before its job is recorded
+- **WHEN** the stream of a Responses request with `background: true` breaks before an event
+  carried the response id, so no job was recorded
+- **THEN** one row is written for the pass
+
+#### Scenario: Setting off, the origin breaks
+- **WHEN** `analytics.collectFailedRequests` is off and a model's origin breaks its stream after the headers
+- **THEN** no row is written, as before
+
+### Requirement: No error row for what Monitoring does not log
+With `analytics.collectFailedRequests` on, Core SHALL NOT write an error row for a `401` or a `413`, which Core does not log at WARN,
+nor for an origin's error answer that Core relays, which already has its row.
+
+#### Scenario: Unknown key
+- **WHEN** a client calls with an unknown API key
+- **THEN** the client gets `401` and no row is written
+
+#### Scenario: Body too large
+- **WHEN** a client sends a body larger than `resources.maxSize`
+- **THEN** the client gets `413` and no row is written
+
+#### Scenario: Relayed origin error
+- **WHEN** a model's only upstream answers `500`
+- **THEN** the client gets `500` and one row is written, with `response.status: "500"`, the row written with the setting off
+
+### Requirement: One row per pass, and the passes that keep none
+Core SHALL write at most one analytics row for a pass. With `analytics.collectFailedRequests` on it SHALL NOT write an error row for the
+call to an interceptor, nor for a request that asks a router in decision mode to decide, from when the router is resolved
+until a candidate it chose is resolved (router-deployment "Decision failures").
+
+#### Scenario: Relayed error of a pass served in process
+- **WHEN** a client calls `/openai/v1/responses` with alias `a` of model `m`, and `m`'s origin
+  answers `404` with a `text/plain` body
+- **THEN** the client gets `404` and two rows are written, one for `a` and one for `m`, both with `response.status: "404"`
+
+#### Scenario: Retry that succeeds
+- **WHEN** a model has two upstreams and `maxRetryAttempts: 2`, the first answers `502` and
+  the second `200`
+- **THEN** one row is written, with `response.status: "200"`
+
+#### Scenario: Interceptor fails
+- **WHEN** a model has interceptor `i1`, and `i1` answers `502`
+- **THEN** no row is written for the call to `i1`
+
+#### Scenario: Router decision fails
+- **WHEN** a router's decision cannot be fetched
+- **THEN** the client gets `502` and no row is written
+
+### Requirement: Root deployment in the key
+Every key Core mints SHALL carry `rootDeployment`. On a root request it SHALL be the deployment or route the client
+called: the router after a router's decision, and never an interceptor Core forwards to. On a child request it SHALL be
+the incoming key's value. A key without a root SHALL leave the field out.
+
+#### Scenario: Root key
+- **WHEN** a client calls `POST /openai/deployments/app/chat/completions`
+- **THEN** the key Core sends to `app`'s origin has `rootDeployment: "app"`
+
+#### Scenario: Root key after a decision
+- **WHEN** a user calls router `r1` and its decision chooses `gpt-4`
+- **THEN** the key Core sends to `gpt-4` has `rootDeployment: "r1"`
+
+#### Scenario: Child key
+- **WHEN** `app` calls `POST /openai/deployments/gpt-4/chat/completions` with a key whose `rootDeployment` is `app`
+- **THEN** the key Core sends to `gpt-4`'s origin has `rootDeployment: "app"`
+
+#### Scenario: Interceptor key
+- **WHEN** the config declares `globalInterceptors: ["i1"]` and a client calls model `m`
+- **THEN** the key Core sends to `i1` has `rootDeployment: "m"`
+
+### Requirement: Key of another chain on the Anthropic Messages route
+When an interceptor key's `initialDeploymentApi` is not `anthropicMessages`, Core SHALL treat the call as a call to
+the deployment its body `model` names: it SHALL start that deployment's Anthropic chain at the first interceptor, or
+call the deployment when the list is empty. The key SHALL still supply the caller's permissions and accounting
+identity.
+
+#### Scenario: Chat key with remaining interceptors and no Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-a` calls
+  `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** Core calls `m`'s Anthropic origin, and neither chat interceptor receives an Anthropic request
+
+#### Scenario: Chat key with remaining interceptors and a different Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and `["messages-a", "messages-b"]` for Anthropic, and `chat-a`
+  calls `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** the call runs `messages-a`, then `messages-b`, then `m`'s Anthropic origin, each once
+
+#### Scenario: Last chat interceptor key starts the Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and `["messages-a", "messages-b"]` for Anthropic, and `chat-b`
+  calls `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** the call starts at `messages-a`, then runs `messages-b`, then `m`'s Anthropic origin, each once
+
+#### Scenario: Last chat interceptor key with no Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-b` calls
+  `POST /anthropic/v1/messages` with its key and body `model: m`
+- **THEN** Core calls `m`'s Anthropic origin once and starts no interceptor chain
+
+### Requirement: Decoded chain target on the Anthropic Messages route
+Core SHALL store the target deployment of an Anthropic interceptor chain in decoded form, so the chain of an
+application whose URL has escaped characters goes on along the chain like any other.
+
+#### Scenario: Escaped application target continues the chain
+- **WHEN** application `applications/public/guarded app`, stored under an escaped URL, has Anthropic interceptors
+  `["i1", "i2"]`, and the client calls it directly or a router selects it
+- **THEN** both interceptors receive `X-DIAL-DEPLOYMENT-ID: applications/public/guarded app`, their keys store that
+  decoded `initialDeployment`, and forwarding callbacks reach `i1`, `i2` and the application once each
