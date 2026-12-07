@@ -91,6 +91,16 @@ public final class ResourceDependencyAuditLog {
                 context.getTraceId(), reason);
     }
 
+    /** One event when the user's own call is refused before the start for want of the user's consent to these applications. */
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications) {
+        AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
+                        + "application_id={} source_deployment={} applications={} trace_id={}",
+                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context),
+                applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
+                context.getTraceId());
+    }
+
     private static String targetsOf(List<Consent.ResourceEntry> entries) {
         return entries.stream()
                 .map(Consent.ResourceEntry::getUrl)

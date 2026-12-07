@@ -420,10 +420,13 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
     @Test
     void testRequiredStarWithoutCover() {
-        String app = putApp("required-star-app", STAR_RW.replace("\"access\"", "\"required\": true, \"access\""));
+        String app = "applications/public/required-star-app";
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, """
+                {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star", "resource_dependencies": [%s]}"""
+                .formatted(STAR_RW.replace("\"access\"", "\"required\": true, \"access\"")), "authorization", "admin"), 200);
 
         verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"),
+                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", "proxyKey1", "Content-Type", "application/json"),
                 403, "Required resource dependencies are not accessible: *");
     }
 
@@ -667,6 +670,21 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         assertEquals(new JsonObject("""
                 {"adminConsented": false, "entries": [{"url": "*", "access": ["READ"], "consented": ["READ"], "covered": ["READ"]}]}"""),
                 answer.getJsonObject("resourceConsentStatus"));
+    }
+
+    @Test
+    void testRequiredEntryInTheStatus() {
+        String app = putApp("star-app", STAR_R.replace("\"access\"", "\"required\": true, \"access\"") + ", " + REPORTS_R);
+
+        JsonObject status = new JsonObject(send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user").body())
+                .getJsonObject("resourceConsentStatus");
+
+        List<JsonObject> entries = status.getJsonArray("entries").stream().map(entry -> (JsonObject) entry).toList();
+        assertEquals(2, entries.size(), status::encode);
+        assertEquals("*", entries.get(0).getString("url"));
+        assertEquals(true, entries.get(0).getBoolean("required"));
+        assertEquals("files/{current-user}/reports/", entries.get(1).getString("url"));
+        assertFalse(entries.get(1).containsKey("required"), status::encode);
     }
 
     /** Calls the application; returns the key data it received, as stored. */

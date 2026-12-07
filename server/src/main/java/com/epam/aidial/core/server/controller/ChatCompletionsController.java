@@ -18,6 +18,7 @@ import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
@@ -225,6 +226,8 @@ public class ChatCompletionsController extends BaseChatCompletionController {
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
             log.warn("Deployment not found {}", deploymentId, error);
+        } else if (error instanceof ResourceConsentRequiredException refusal) {
+            respondConsentRequired(deploymentId, refusal);
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
             log.warn("Deployment error {}", deploymentId, error);

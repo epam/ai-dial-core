@@ -274,8 +274,11 @@ public class ResourceDependencyValidator {
      *
      * @throws IllegalArgumentException when {@code url} is not a declarable target
      */
-    public static ResourceDescriptor resolveTarget(String url, AuthBucket initiator, EncryptionService encryption) {
+    public static ResourceDescriptor resolveTarget(String url, @Nullable AuthBucket initiator, EncryptionService encryption) {
         String[] segments = checkTarget(url);
+        if (initiator == null && isPlaceholder(segments[1])) {
+            throw new IllegalArgumentException("the initiator has no bucket for " + CURRENT_USER_PLACEHOLDER);
+        }
         return parseTarget(() -> isPlaceholder(segments[1])
                 ? ResourceDescriptorFactory.fromEncoded(ResourceTypes.of(UrlUtil.tryDecodePath(segments[0])),
                         initiator.getUserBucket(), initiator.getUserBucketLocation(), stripTypeAndBucket(url, segments))

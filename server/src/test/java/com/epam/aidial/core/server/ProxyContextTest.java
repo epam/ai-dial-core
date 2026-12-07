@@ -4,7 +4,9 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -283,6 +285,23 @@ public class ProxyContextTest {
         assertNull(context.loadMasterApiKeyData());
 
         verifyNoInteractions(proxy);
+    }
+
+    @Test
+    public void testIsChainContinuationNeedsTheInitialDeploymentOnTheInterface() {
+        ProxyContext context = context(null);
+        context.getApiKeyData().setInitialDeployment("my app[1m]");
+        context.getApiKeyData().setInitialDeploymentApi(InterfaceType.ANTHROPIC_MESSAGES.getValue());
+        Application application = new Application();
+        // a name is stored decoded in the key
+        application.setName("my%20app[1m]");
+        context.setDeployment(application);
+
+        assertTrue(context.isChainContinuation(InterfaceType.ANTHROPIC_MESSAGES));
+        assertFalse(context.isChainContinuation(InterfaceType.OPENAI_CHAT_COMPLETIONS));
+
+        application.setName("other");
+        assertFalse(context.isChainContinuation(InterfaceType.ANTHROPIC_MESSAGES));
     }
 
     private static ProxyContext context(ExtractedClaims claims) {

@@ -40,7 +40,7 @@ public class ApplicationMcpProxyController extends McpProxyController {
         this.applicationSchemaService = proxy.getApplicationSchemaService();
         this.enhancementFunctions = List.of(
                 new InjectApplicationPropsToMcpRequest(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, null));
         this.authInjector = new McpUpstreamAuthInjector(proxy);
     }
 
@@ -78,12 +78,9 @@ public class ApplicationMcpProxyController extends McpProxyController {
     }
 
     private void resolveMcpProperties(Application application) {
-        Application.Mcp mcp;
+        Application.Mcp mcp = applicationSchemaService.resolveMcp(application);
         if (application.hasApplicationTypeSchemaId()) {
-            mcp = applicationSchemaService.getMcp(application);
             application.setMcp(mcp);
-        } else {
-            mcp = application.getMcp();
         }
         if (mcp == null) {
             throw new IllegalArgumentException("Application doesn't support MCP protocol: " + application.getName());

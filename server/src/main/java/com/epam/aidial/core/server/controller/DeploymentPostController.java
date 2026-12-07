@@ -23,6 +23,7 @@ import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -349,6 +350,10 @@ public class DeploymentPostController extends BaseChatCompletionController {
             GenAiTraceAttributes.setRequestAttributes(context, requestedInterface(), requestTree);
             processChatCompletionsRequestBody(request, false);
         } catch (Throwable e) {
+            if (e instanceof ResourceConsentRequiredException refusal) {
+                respondConsentRequired(context.getDeployment().getName(), refusal);
+                return;
+            }
             if (e instanceof HttpException httpException) {
                 respond(httpException.getStatus(), httpException.getMessage());
             } else {
