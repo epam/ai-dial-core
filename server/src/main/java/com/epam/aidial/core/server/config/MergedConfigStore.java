@@ -39,6 +39,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Counter;
@@ -1463,7 +1464,7 @@ public final class MergedConfigStore implements ConfigStore {
                     try {
                         // Parse once into JsonNode; reused below for typed deserialization and as the
                         // payload echoed back through the invalid-entity sibling store on semantic failures.
-                        node = BLOB_MAPPER.readTree(body);
+                        node = readBlobBody(body);
                     } catch (Exception parseError) {
                         recordInvalid(pendingInvalid, type, canonicalId, name,
                                 "JSON parse failure: " + parseError.getMessage(),
@@ -1766,6 +1767,14 @@ public final class MergedConfigStore implements ConfigStore {
             case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE -> true;
             default -> false;
         };
+    }
+
+    private static JsonNode readBlobBody(String body) throws JsonProcessingException {
+        JsonNode node = BLOB_MAPPER.readTree(body);
+        if (node.isMissingNode() || node.isNull()) {
+            throw new JsonParseException(null, "The blob holds no JSON content");
+        }
+        return node;
     }
 
     /**

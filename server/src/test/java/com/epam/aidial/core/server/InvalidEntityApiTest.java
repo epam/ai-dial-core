@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static com.epam.aidial.core.server.util.ResourceDescriptorFactory.fromDecoded;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -98,6 +100,9 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         String name = "broken-health-model";
         putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, "garbage");
+        String emptyRole = "empty-health-role";
+        putBlob(ResourceTypes.ROLE, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                emptyRole, "");
         reload();
 
         Response health = send(HttpMethod.GET, "/v1/admin/health/config", null, "",
@@ -107,15 +112,14 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         assertEquals("degraded", body.get("status").asText());
         JsonNode skipped = body.get("skipped");
         assertTrue(skipped.isArray() && !skipped.isEmpty());
-        boolean foundEntry = false;
+        Set<String> expected = new HashSet<>(Set.of("models/platform/" + name, "roles/platform/" + emptyRole));
         for (JsonNode entry : skipped) {
-            if (("models/platform/" + name).equals(entry.get("id").asText())) {
+            if (expected.remove(entry.get("id").asText())) {
                 assertTrue(entry.get("reason").asText().toLowerCase().contains("parse"),
                         () -> "Expected parse-related reason: " + entry);
-                foundEntry = true;
             }
         }
-        assertTrue(foundEntry, () -> "Expected skipped entry for blob: " + body);
+        assertTrue(expected.isEmpty(), () -> "Expected skipped entries for blobs " + expected + ": " + body);
     }
 
     @Test
