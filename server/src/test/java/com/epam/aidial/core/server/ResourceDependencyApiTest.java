@@ -6,6 +6,7 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -463,6 +464,47 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         return send(HttpMethod.PUT, "/v1/applications/" + url, null, """
                 {"endpoint": "http://localhost:4849/chat/completions", "display_name": "Linked App", "resource_dependencies": [%s]}
                 """.formatted(dependenciesJson), headers);
+    }
+
+    private static final String STAR = """
+            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
+
+    @Test
+    void testStarStoredAndReturned() {
+        verify(putApp(bucket + "/star-app", STAR), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/" + bucket + "/star-app", null, "");
+        verify(app, 200);
+        JsonObject entry = new JsonObject(app.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals("*", entry.getJsonObject("target").getString("url"), app.body());
+        assertEquals(Set.of("READ", "WRITE"), Set.copyOf(entry.getJsonArray("access").getList()), app.body());
+    }
+
+    @Test
+    void testSecondStarRefused() {
+        Response response = putApp(bucket + "/two-stars-app", STAR + ", " + STAR.replace("\"all\"", "\"all2\""));
+
+        verify(response, 400);
+        verify(send(HttpMethod.GET, "/v1/applications/" + bucket + "/two-stars-app", null, ""), 404);
+    }
+
+    @Test
+    void testDelegatedStarRefused() {
+        Response response = putApp("platform/star-link", STAR.replace("\"access\"", "\"delegate\": true, \"access\""),
+                "authorization", "admin");
+
+        verify(response, 400);
+        assertTrue(response.body().contains("the star is never a delegated link"), response.body());
+    }
+
+    @Test
+    void testStarIsAnAcceptedTarget() {
+        for (String target : List.of("files/public/policies/", "skills/{current-user}/", "projects/{current-user}/",
+                "prompts/public/my-prompt", "*")) {
+            Response response = putApp(bucket + "/accepted-target-app", """
+                    {"kind": "dial.resourceLink", "link_id": "l", "target": {"url": "%s"}, "access": ["read"]}""".formatted(target));
+            assertEquals(200, response.status(), () -> target + ": " + response.body());
+        }
     }
 
     @Test

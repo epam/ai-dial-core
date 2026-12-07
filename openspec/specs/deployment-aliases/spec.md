@@ -342,7 +342,7 @@ and catalog fields SHALL NOT.
 Core SHALL serve aliases stored directly under `aliases/public/<name>` and SHALL call them by that url, as public
 applications are called: the url is the alias's deployment name in every endpoint, the execution path and listings.
 The bare name `<name>` SHALL NOT reach a stored alias. A stored alias SHALL keep only `presentAs`, `target`,
-`userRoles`, `defaultHeaders` (none on an alias of type `toolset`) and the display fields.
+`userRoles`, `defaultHeaders` (none on an alias of type `toolset`), `analyticsSecured` and the display fields.
 
 #### Scenario: Called by its url
 - **WHEN** an admin stores `pub-v1` with target `models/gpt-4-internal`, and a caller with no role on `gpt-4-internal` sends a chat completion to `aliases/public/pub-v1`
@@ -363,6 +363,13 @@ The bare name `<name>` SHALL NOT reach a stored alias. A stored alias SHALL keep
 #### Scenario: Not directly in the public bucket
 - **WHEN** a caller calls `aliases/<user bucket>/pub-v1` or `aliases/public/folder/pub-v1`
 - **THEN** the answer is `404` and no target receives a request
+
+#### Scenario: Secured stored alias
+- **WHEN** an admin stores `sec-v1` under `/v1/aliases/public/` and `sec-plt` under `/v1/aliases/platform/`, each with
+  target `models/m` and `analyticsSecured: true`, and a caller that is not secured calls `aliases/public/sec-v1`,
+  `sec-plt` and `m`
+- **THEN** every `PUT` answers `200`, `GET` of each alias answers `analyticsSecured: true`, `m`'s rows of the calls
+  through the aliases have no `request.body` or `response.body`, and `m`'s row of the direct call has both
 
 ### Requirement: Who may call a stored alias
 Core SHALL let a caller use a stored alias when one of the caller's roles is in the alias's `userRoles`, or, when the

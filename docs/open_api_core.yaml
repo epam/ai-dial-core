@@ -5226,6 +5226,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/consent:
+    get:
+      tags:
+      - User Consent
+      summary: /v1/consent
+      description: Lists the caller's consents to applications' resource entries. Only a user's own token is served; a project API key and a per-request key get 403.
+      operationId: listUserResourceConsents
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceConsentList"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/consent/{deployment_id}:
     get:
       tags:
@@ -5285,7 +5311,7 @@ paths:
       tags:
       - User Consent
       summary: "/v1/consent/{deployment_id}"
-      description: "Call this endpoint to accept user's consent for the deployment id.      \n"
+      description: "Call this endpoint to accept user's consent for the deployment id. With `resourceConsent`, records the user's consent to the application's resource entries: `*` (the star) for any application, any other entry as the application declares it, within the declared rights. Only a user's own token may send `resourceConsent`; both parts are checked before either is written.      \n"
       operationId: acceptUserConsent
       parameters:
       - name: deployment_id
@@ -5337,6 +5363,40 @@ paths:
       - lang: cURL
         label: CURL
         source: "curl -X POST https://chat.<company>.com/v1/consent/{deployment_id} \\\n  -H \"Api-Key: DIAL_API_KEY\"            \n"
+    delete:
+      tags:
+      - User Consent
+      summary: "/v1/consent/{deployment_id}"
+      description: "Revokes the caller's consent to an application's resource entries, or only the entry named by `url`. `deployment_id` is the record name as `GET /v1/consent` lists it, URL-encoded as a path segment; it is not resolved as an alias. Answers 200 also when nothing was stored, so an id with no record removes nothing; the deployment consent is kept."
+      operationId: revokeUserResourceConsent
+      parameters:
+      - name: deployment_id
+        in: path
+        description: "The application's name as `GET /v1/consent` lists it, URL-encoded as a path segment; an id with no record answers 200 and removes nothing"
+        required: true
+        schema:
+          type: string
+      - name: url
+        in: query
+        description: "Only this entry, `*` for the star"
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/conversations/{bucket}/{conversation_path}:
     get:
       tags:
@@ -18391,6 +18451,8 @@ components:
       properties:
         consent:
           $ref: "#/components/schemas/Consent"
+        resourceConsent:
+          $ref: "#/components/schemas/ResourceConsentDecision"
     AdminApplicationManifest:
       type: object
       properties:
@@ -22352,6 +22414,71 @@ components:
       - SIGNED_IN
       - SIGNED_OUT
       - FAILED
+    ResourceConsentDecision:
+      description: The resource entries a user consents to; a later decision sets the rights of the URLs it names.
+      type: object
+      properties:
+        entries:
+          description: "Each entry's `url` as the application declares it, or `*` for the star, with the rights consented."
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentResourceEntry"
+    ResourceConsentList:
+      description: The caller's resource consents.
+      type: object
+      properties:
+        resourceConsents:
+          description: One per application consented to.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceConsentListItem"
+    ResourceConsentListItem:
+      type: object
+      properties:
+        application:
+          description: "The application's name, as `DELETE /v1/consent/{deployment_id}` takes it."
+          type: string
+        entries:
+          description: The consented entries.
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentResourceEntry"
+        stale:
+          description: "The record covers no call: its application is gone or re-created."
+          type: boolean
+    ResourceConsentStatus:
+      description: What covers the application's resource entries for the caller.
+      type: object
+      properties:
+        adminConsented:
+          description: The administrator's approval of the application's current list holds.
+          type: boolean
+        entries:
+          description: "One per declared request entry, and one for a consented star the list does not declare."
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceConsentStatusEntry"
+    ResourceConsentStatusEntry:
+      type: object
+      properties:
+        access:
+          description: "The rights declared; for a star the list does not declare, the rights consented."
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        consented:
+          description: The rights the caller consented to.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        covered:
+          description: The rights the application gets for the caller.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        url:
+          description: "As declared, or `*`."
+          type: string
     ResourceDependency:
       description: |
         A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
@@ -22584,6 +22711,7 @@ components:
       - CODE_INTERPRETER_SESSION
       - USER_CONSENT
       - ADMIN_CONSENT
+      - USER_RESOURCE_CONSENT
       - USER_BUDGET_DEFAULT
       - TOOL_SET
       - CREDENTIALS
@@ -22668,6 +22796,8 @@ components:
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"
+        resourceConsentStatus:
+          $ref: "#/components/schemas/ResourceConsentStatus"
     RevokeResourcesRequest:
       type: object
       properties:
