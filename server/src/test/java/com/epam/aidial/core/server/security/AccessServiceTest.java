@@ -1311,14 +1311,27 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testPendingStar_NoAuditLineForNoNeededRights() {
+    public void testPendingStar_AuditLineForEmptyNeededWhenOnlyTheStarGaveTheRights() {
         pendingStarHop();
         when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
 
-        List<String> lines = auditLinesOf(() -> {
-            assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE));
-            starAccessService().getStarAccess(Set.of(USER_FILE), context);
-        });
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE)));
+
+        assertEquals(1, lines.size());
+        assertTrue(lines.get(0).contains("targets=*"), lines.get(0));
+        assertTrue(lines.get(0).contains("READ") && lines.get(0).contains("WRITE"), lines.get(0));
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineForEmptyNeededWhenOtherRulesGaveEverything() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(STAR_RW.access())));
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        List<String> lines = auditLinesOf(() ->
+                starAccessService().lookupPermissions(Set.of(USER_FILE), context));
 
         assertTrue(lines.isEmpty(), lines.toString());
     }

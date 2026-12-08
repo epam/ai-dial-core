@@ -1,10 +1,14 @@
 package com.epam.aidial.core.server;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -471,6 +475,30 @@ public class ResourceStarApiTest extends ResourceBaseTest {
         List<Integer> statuses = throughTheApp(app, "user", key -> List.of(read(file, key), write(file, key)));
 
         assertEquals(List.of(403, 403), statuses);
+    }
+
+    @Test
+    void testCopyInTheUsersBucketThroughTheStarIsAudited() {
+        String app = putApp("plain-app", null);
+        Logger auditLogger = (Logger) LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLogger.addAppender(appender);
+        try {
+            int status = throughTheApp(app, "user", key -> {
+                verify(decide(app, "read", "write"), 200);
+                return send(HttpMethod.POST, "/v1/ops/resource/copy", null, """
+                        {"sourceUrl": "files/%s/a.txt", "destinationUrl": "files/%s/b.txt"}""".formatted(userBucket, userBucket),
+                        "api-key", key, "Content-Type", "application/json").status();
+            });
+            assertEquals(200, status);
+        } finally {
+            auditLogger.detachAppender(appender);
+        }
+
+        List<String> lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("event=resource_dependency_star_use")).toList();
+        assertEquals(1, lines.size(), lines.toString());
     }
 
     @Test

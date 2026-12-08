@@ -147,7 +147,7 @@ public class UserResourceConsentService {
         if (aliasName != null) {
             alias = deploymentService.findAlias(context, aliasName);
             if (alias == null) {
-                log.debug("The alias {} the key was issued through no longer exists, so the star of {} gives nothing", aliasName, applicationId);
+                log.info("The alias {} the key was issued through no longer exists, so the star of {} gives nothing", aliasName, applicationId);
                 return null;
             }
         }

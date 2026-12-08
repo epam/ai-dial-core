@@ -405,18 +405,20 @@ public class AccessService {
     }
 
     /**
-     * Writes the audit line when a pending star gave a right the request needed that the other rules had not: once per
-     * request, with the rights the star gave on such resources.
+     * Writes the audit line when a pending star gave a right the other rules had not: once per request, with the rights
+     * the star gave on such resources. When the caller names what it needs, only a needed right counts; when it only
+     * reports the permissions, any right does.
      */
     private static void logStarUse(Map<ResourceDescriptor, Set<ResourceAccessType>> starPermissions, Map<ResourceDescriptor, Set<ResourceAccessType>> result,
                                    Map<ResourceDescriptor, ResourceDescriptor> owners, @Nullable Set<ResourceAccessType> needed, ProxyContext context) {
-        if (!context.getApiKeyData().isPendingStar() || needed == null || needed.isEmpty()) {
+        if (!context.getApiKeyData().isPendingStar()) {
             return;
         }
         Set<ResourceAccessType> given = EnumSet.noneOf(ResourceAccessType.class);
         starPermissions.forEach((resource, permissions) -> {
             Set<ResourceAccessType> held = heldBeforeStar(result, resource, owners);
-            if (!Sets.difference(Sets.intersection(permissions, needed), held == null ? Set.of() : held).isEmpty()) {
+            Set<ResourceAccessType> counted = needed == null || needed.isEmpty() ? permissions : Sets.intersection(permissions, needed);
+            if (!Sets.difference(counted, held == null ? Set.of() : held).isEmpty()) {
                 given.addAll(permissions);
             }
         });
