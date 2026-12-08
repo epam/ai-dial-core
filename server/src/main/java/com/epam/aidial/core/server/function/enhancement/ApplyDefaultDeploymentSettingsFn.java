@@ -20,12 +20,11 @@ import java.util.Set;
 public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<RequestObject> {
 
     /**
-     * The top-level body fields of Anthropic's token count, beta ones included. A generation default such as
-     * {@code max_tokens} or {@code temperature} is not one of them, so it never reaches a count body.
+     * Fields of an Anthropic message that its token count does not take: a default for one of them stays out of a count
+     * body, any other default reaches it as on a message.
      */
-    private static final Set<String> COUNT_TOKENS_FIELDS = Set.of("model", "messages", "system", "tools", "tool_choice",
-            "thinking", "cache_control", "output_config", "output_format", "speed", "mcp_servers", "context_management",
-            "compaction", "billing_policy");
+    private static final Set<String> GENERATION_FIELDS = Set.of("max_tokens", "temperature", "top_p", "top_k", "stop_sequences",
+            "stream", "metadata", "service_tier", "container", "inference_geo", "diagnostics");
 
     /**
      * The interface the client called. Every deployment this hop applies settings for resolves them under
@@ -73,7 +72,7 @@ public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<Reques
     private void applyDefaults(RequestObject request, Deployment deployment) {
         Map<String, Object> defaults = deployment.resolveDefaults(interfaceType);
         if (interfaceType == InterfaceType.ANTHROPIC_MESSAGES && Strings.CS.endsWith(context.getRequest().path(), "/count_tokens")) {
-            defaults = Maps.filterKeys(defaults, COUNT_TOKENS_FIELDS::contains);
+            defaults = Maps.filterKeys(defaults, key -> !GENERATION_FIELDS.contains(key));
         }
         request.applyDefaults(defaults);
         applyDefaultHeaders(deployment);

@@ -3,8 +3,9 @@
 - On a chain continuation `dispatch` keeps the key's interceptor list, so on both paths a router candidate's origin row behind a global interceptor names the router as `parent_deployment`, with no WARN. app-to-model-accounting "Deployment closed to per-request keys" now lists count_tokens, which such a deployment refuses `403` behind an interceptor.
 
 ## After code review
-- An interceptor that called a router from the middle of its chain got a `500` when the router picked the chain's own deployment: the candidate dropped the key's whole list, the interceptors still to run included, and `handleInterceptor(0)` read the empty list. `resolveInterceptors` now drops only those up to the caller, and with a decision `ProxyContext.hasNextInterceptor` reads the candidate's list, not the key's index. This covers every route that serves a candidate.
-- On a count, `ApplyDefaultDeploymentSettingsFn` adds only the top-level fields Anthropic's token count takes, from the interceptor's defaults and the deployment's alike.
+- An interceptor that called a router from the middle of its chain got a `500` when the router picked the chain's own deployment: the candidate skips the caller's whole chain, which left it no interceptors, and `handleInterceptor(0)` read the empty list. With a decision `ProxyContext.hasNextInterceptor` now reads the candidate's list, not the key's index, so the call goes to the origin, on every route that serves a candidate. Skipping only the interceptors up to the caller was tried and dropped: guards that each ask the same router got `502` "Router re-entered" on every route.
+- On a count, `ApplyDefaultDeploymentSettingsFn` leaves out the message fields Anthropic's token count does not take, such as `max_tokens`, from the interceptor's defaults and the deployment's alike; any other default reaches the count as before.
+- The count_tokens OpenAPI entry says the client gets what an interceptor answers.
 - `countTokensIsIntercepted` checks for exactly one analytics row; the chat-key tests check that each Anthropic interceptor receives the path called back on.
 
 ## Verification

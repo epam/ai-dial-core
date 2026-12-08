@@ -723,10 +723,10 @@ naming the called deployment, a per-request key as `API-KEY`, and the client's `
 - **THEN** `i1` receives the body with `system: "guarded"`
 
 ### Requirement: Defaults on a token count
-On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add from `anthropicMessages.defaults`, the interceptor's and
-the deployment's, only the top-level fields Anthropic's token count takes: `model`, `messages`, `system`, `tools`,
-`tool_choice`, `thinking`, `cache_control`, `output_config`, `output_format`, `speed`, `mcp_servers`,
-`context_management`, `compaction` and `billing_policy`.
+On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add every field of `anthropicMessages.defaults`, the
+interceptor's and the deployment's, except the message fields Anthropic's token count does not take: `max_tokens`,
+`temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo`
+and `diagnostics`.
 
 #### Scenario: A generation default stays out of a count
 - **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":

@@ -512,7 +512,7 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
         }
     }
 
-    // interceptors.md: a router's candidate runs only the interceptors that did not already run in front of the router
+    // a router's candidate skips the caller's whole chain, as on the other routes: here that leaves none, which was a 500
     @Test
     @DialConfigLocation(CONFIG)
     void interceptorCallsRouterThatPicksTheChainsDeployment() {
@@ -534,9 +534,8 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
             Response response = postCountTokens(requestBody("claude-chain", false));
 
             assertEquals(200, response.status(), response.body());
-            // i1 ran before the router, so the candidate runs i2 only, then its origin
-            assertEquals("{\"via_i2\":true,\"input_tokens\":5}", response.body());
-            assertEquals(List.of("/i2" + COUNT_TOKENS_PATH), second.stream().map(RecordedRequest::getPath).toList());
+            assertEquals(COUNT, response.body());
+            assertEquals(List.of(), second);
             assertEquals(1, origin.get());
         }
     }

@@ -90,9 +90,9 @@ round trips and parses per pass are read from the code (Code map).
 - [Each count now costs a round trip per interceptor, and Claude Code counts often] → this is the cost of guarding the
   count. An interceptor keeps it small by sending counts on at once.
 - [An interceptor's `anthropicMessages.defaults` now reach count bodies; a field the provider's count endpoint does not
-  accept would fail every count] → on a count Core adds only the top-level fields the Anthropic API reference lists for
-  the token count, beta ones included, from the interceptor's defaults and the deployment's alike. A generation default
-  such as `max_tokens` is left out.
+  accept would fail every count] → on a count Core leaves out the message fields the Anthropic API reference lists for
+  a message and not for the token count, such as `max_tokens`, from the interceptor's defaults and the deployment's
+  alike. Any other default reaches the count as before, an upstream-specific one included.
 
 ## Migration Plan
 

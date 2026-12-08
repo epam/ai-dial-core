@@ -259,7 +259,7 @@ public class ApplyDefaultDeploymentSettingsFnTest {
     @Test
     public void testDefaults_WhenAnthropicTokenCount() throws JsonProcessingException {
         DeploymentInterface anthropic = new DeploymentInterface("http://anthropic");
-        anthropic.setDefaults(Map.of("system", "guarded", "max_tokens", 4096, "temperature", 0.5));
+        anthropic.setDefaults(Map.of("system", "guarded", "anthropic_version", "vertex-2023-10-16", "max_tokens", 4096, "temperature", 0.5));
         Model model = new Model();
         model.setInterfaces(Map.of(InterfaceType.ANTHROPIC_MESSAGES.getValue(), anthropic));
         stubDeployment(model);
@@ -269,8 +269,9 @@ public class ApplyDefaultDeploymentSettingsFnTest {
         new ApplyDefaultDeploymentSettingsFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES)
                 .apply(new MessagesApiRequest(result));
 
-        // a count takes no generation fields, so only the ones it takes are defaulted
+        // a count takes no generation fields; any other default, one for the upstream included, reaches it
         assertEquals("guarded", result.get("system").asText());
+        assertEquals("vertex-2023-10-16", result.get("anthropic_version").asText());
         assertFalse(result.has("max_tokens"));
         assertFalse(result.has("temperature"));
     }

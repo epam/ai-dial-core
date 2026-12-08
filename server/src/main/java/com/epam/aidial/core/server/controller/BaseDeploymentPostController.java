@@ -712,9 +712,7 @@ public class BaseDeploymentPostController {
     protected List<String> resolveInterceptors(Deployment deployment, InterfaceType hop) {
         List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment, hop);
         if (context.getDecision() != null && context.getApiKeyData().isInterceptor()) {
-            // up to the caller: an interceptor that calls the router from the middle of its chain leaves the rest to run
-            ApiKeyData key = context.getApiKeyData();
-            List<String> ran = key.getInterceptors().subList(0, key.getInterceptorIndex() + 1);
+            List<String> ran = context.getApiKeyData().getInterceptors();
             return interceptors.stream().filter(interceptor -> !ran.contains(interceptor)).toList();
         }
         return interceptors;
