@@ -216,6 +216,16 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testDeclineWithRecordPathTooLong() {
+        String segment = "s".repeat(210);
+        String app = putApp(String.join("/", segment, segment, segment, segment), STAR_RW);
+
+        Response response = send(HttpMethod.POST, "/v1/consent/" + app, null, "{\"resourceDecline\": true}", "authorization", "user");
+
+        verify(response, 400, "Id too long for a resource consent record: " + app);
+    }
+
+    @Test
     void testListConsents() {
         String first = putApp("first-app", STAR_RW);
         String second = putApp("second-app", null);
@@ -506,8 +516,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
 
         assertEquals(Set.of(ResourceAccessType.WRITE), key.getPerRequestSharedResources().get("files/" + userBucket + "/team/").permissions());
-        assertNull(key.getInitiatorAccess());
-        assertTrue(key.isPendingStar());
+        assertEquals(READ_ONLY, accessOf(app), "the user's star gives the read, not the write");
         assertEquals(true, new JsonObject(send(HttpMethod.GET, "/v1/admin-consent/" + app, null, "", "authorization", "admin").body())
                 .getBoolean("consented"));
     }
@@ -528,13 +537,13 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         String app = putApp("star-app", STAR_RW);
         verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\", \"write\"]}"), 200);
         putApp("star-app", STAR_R);
-        Set<ResourceAccessType> narrowed = callAndCaptureKey(app, "authorization", "user").getInitiatorAccess().access();
+        List<Integer> narrowed = accessOf(app);
         putApp("star-app", REPORTS_R);
 
-        Set<ResourceAccessType> removed = callAndCaptureKey(app, "authorization", "user").getInitiatorAccess().access();
+        List<Integer> removed = accessOf(app);
 
-        assertEquals(Set.of(ResourceAccessType.READ), narrowed);
-        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE), removed);
+        assertEquals(READ_ONLY, narrowed);
+        assertEquals(READ_WRITE, removed);
     }
 
     @Test
@@ -545,7 +554,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
                 {"endpoint": "http://localhost:4861/chat/completions", "display_name": "Edited", "resource_dependencies": [%s]}"""
                 .formatted(STAR_RW), "authorization", "user"), 200);
 
-        assertEquals(InitiatorAccess.CoveredBy.USER, callAndCaptureKey(app, 4861, "authorization", "user").getInitiatorAccess().coveredBy());
+        assertEquals(READ_WRITE, accessOf(app, 4861));
     }
 
     @Test
@@ -737,8 +746,12 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
     /** The statuses of the user's file read and written with the key of a call of the application by the user: what the key may do. */
     private List<Integer> accessOf(String app) {
+        return accessOf(app, 4860);
+    }
+
+    private List<Integer> accessOf(String app, int port) {
         AtomicReference<List<Integer>> statuses = new AtomicReference<>();
-        try (TestWebServer server = new TestWebServer(4860)) {
+        try (TestWebServer server = new TestWebServer(port)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
                 String key = request.getHeader("Api-Key");
                 statuses.set(List.of(send(HttpMethod.GET, userFile, null, "", "api-key", key).status(),

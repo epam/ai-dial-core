@@ -33,7 +33,8 @@ import javax.annotation.Nullable;
 
 /**
  * Bakes the called application's covered resource dependencies into its per-request key, each explicit entry only as far
- * as the initiator can reach the target on their own standing, and records a covered star, or a pending one. An entry is covered by the
+ * as the initiator can reach the target on their own standing, and records the star: baked when the administrator's
+ * approval covers it, pending when the user's consent does or nothing does. An entry is covered by the
  * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. On the user's own
  * call it first asks for the consents that would fix a {@code required} star of the application or of the applications it
  * declares in {@code dependencies}, with {@link ResourceConsentRequiredException}.
@@ -151,22 +152,16 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         }
         InitiatorAccess star = cover.coverStar(declaredStar);
         if (star != null) {
-            // a user's consent short of what the star could give may be widened during the call: decided when the key is used
-            if (star.coveredBy() == InitiatorAccess.CoveredBy.USER && isUserInitiator()
-                    && !star.access().containsAll(ResourceDependencyValidator.starLimit(declaredStar))) {
-                context.getProxyApiKeyData().setPendingStar(true);
-            } else {
-                context.getProxyApiKeyData().setInitiatorAccess(star);
-            }
             granted.add(declaredStar != null ? declaredStar : ResourceDependencyValidator.consentedStar(star.access()));
-        } else {
-            if (declaredStar != null) {
-                unresolved.add(declaredStar);
-            }
-            // a consent to the star given during the call covers it, declared or not: decided when the key is used
-            if (isUserInitiator()) {
-                context.getProxyApiKeyData().setPendingStar(true);
-            }
+        } else if (declaredStar != null) {
+            unresolved.add(declaredStar);
+        }
+        // the administrator's approval covers the star as the key is issued; the user's consent, partly or not at all, is decided
+        // when the key is used, as it may be widened or withdrawn during the call
+        if (star != null && star.coveredBy() == InitiatorAccess.CoveredBy.ADMIN) {
+            context.getProxyApiKeyData().setInitiatorAccess(star);
+        } else if (isUserInitiator()) {
+            context.getProxyApiKeyData().setPendingStar(true);
         }
         Resolution reachable = bakeReachableGrants(resolvedTargets);
         return new Resolution(Stream.concat(granted.stream(), reachable.granted().stream()).toList(),

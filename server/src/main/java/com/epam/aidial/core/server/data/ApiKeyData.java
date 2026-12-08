@@ -135,8 +135,9 @@ public class ApiKeyData {
     // Left out when null, as rootDeployment
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private InitiatorAccess initiatorAccess;
-    // the star of the called application was not covered when the key was issued, declared or not, and the user may consent to it
-    // later: decided on each request made with the key, never copied into the keys it sends on. Left out when false, as analyticsSecured
+    // the star of the called application, declared or not, is the user's to give: not covered when the key was issued, or covered by the
+    // user's consent, which may be widened or withdrawn later: decided on each request made with the key, never copied into the keys
+    // it sends on. Left out when false, as analyticsSecured
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean pendingStar;
     // the X-DIAL-CLIENT-CHANNEL-ID of the user's request that started the call: set on a root request and copied into every

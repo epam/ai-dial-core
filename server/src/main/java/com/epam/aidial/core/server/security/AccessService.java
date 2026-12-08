@@ -445,6 +445,22 @@ public class AccessService {
     }
 
     /**
+     * What the caller of {@code resource} holds on it and on {@code alsoHeldOn}, for a refusal without {@code needed}, and whether
+     * a consent of the user would fix that refusal: both are read off the event loop.
+     */
+    public PermissionLookup lookupPermissionsAndAskable(ResourceDescriptor resource, Set<ResourceDescriptor> alsoHeldOn, Set<ResourceAccessType> needed,
+                                                        ProxyContext context) {
+        Set<ResourceDescriptor> resources = Sets.union(Set.of(resource), alsoHeldOn).immutableCopy();
+        Map<ResourceDescriptor, Set<ResourceAccessType>> lookup = lookupPermissions(resources, context, ResourceAccessType.ALL, permissionRules, needed);
+        Set<ResourceAccessType> permissions = lookup.values().stream().flatMap(Set::stream)
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(ResourceAccessType.class)));
+        return new PermissionLookup(permissions, !permissions.containsAll(needed) && isConsentAskable(resource, needed, context));
+    }
+
+    public record PermissionLookup(Set<ResourceAccessType> permissions, boolean consentAskable) {
+    }
+
+    /**
      * Permissions the request initiator holds on {@code resources} on their own standing. A folder that spans org units
      * keeps only the rights the initiator's roles give in every one of them, as a grant on it reaches them all; admin
      * rights add read. A folder whose rules hide a folder below it from the initiator counts not at all. Not
@@ -477,8 +493,8 @@ public class AccessService {
 
     /**
      * What a key's star gives: the initiator's reach now, within the star's rights the covering record still covers;
-     * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered when it was
-     * issued, or one pending: the application declared no list, or its star was not covered then, and the user's consent is read on the request.
+     * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered by the
+     * administrator when it was issued, or one pending: the user's consent, or none yet, is read on the request.
      */
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
@@ -518,18 +534,36 @@ public class AccessService {
      * reach last.
      */
     public boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
-        if (!isConsentAsker(context) || filterStarCandidates(Set.of(resource), context).isEmpty()) {
+        if (!isConsentAsker(context) || filterStarCandidates(Set.of(resource), context).isEmpty() || resolveStarRights(context).containsAll(needed)) {
             return false;
         }
+        Set<ResourceAccessType> limit = findWideningStarLimit(context);
         ApiKeyData apiKeyData = context.getApiKeyData();
-        Proxy proxy = context.getProxy();
-        String applicationName = apiKeyData.getSourceDeployment();
-        if (!proxy.getUserResourceConsentService().wouldStarGive(context, applicationName, apiKeyData.getAliasName(), resource.getType(), needed)
-                || proxy.getResourceConsentDeclineService().isDeclined(context, applicationName)
-                || resolveStarRights(context).containsAll(needed)) {
+        if (limit == null || !ResourceDependencyValidator.starRightsOn(resource.getType(), limit).containsAll(needed)
+                || context.getProxy().getResourceConsentDeclineService().isDeclined(context, apiKeyData.getSourceDeployment())) {
             return false;
         }
         return lookupInitiatorPermissions(Set.of(resource), context).getOrDefault(resource, Set.of()).containsAll(needed);
+    }
+
+    /**
+     * Whether a consent of the user can still widen the key's star: the star is pending, the initiator may call the
+     * application, the application's declaration allows some right, and the star does not hold all of them yet.
+     */
+    public boolean isStarWidenableByConsent(ProxyContext context) {
+        return findWideningStarLimit(context) != null;
+    }
+
+    /** The rights a consent could give the key's star when it can still widen it; null otherwise. */
+    @Nullable
+    private static Set<ResourceAccessType> findWideningStarLimit(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        if (!apiKeyData.isPendingStar() || apiKeyData.getSourceDeployment() == null) {
+            return null;
+        }
+        Set<ResourceAccessType> limit = context.getProxy().getUserResourceConsentService()
+                .findStarLimit(context, apiKeyData.getSourceDeployment(), apiKeyData.getAliasName());
+        return limit == null || limit.isEmpty() || resolveStarRights(context).containsAll(limit) ? null : limit;
     }
 
     /**
@@ -577,7 +611,8 @@ public class AccessService {
 
     /**
      * A user-covered star holds only while the user's record is for the application's current creation time, so a
-     * star baked into a key stops working once the application is deleted or re-created.
+     * star baked into a key stops working once the application is deleted or re-created. Only a key issued by an older
+     * Core carries one: a new key leaves the user's star pending.
      */
     private static Set<ResourceAccessType> readStarRights(ProxyContext context, InitiatorAccess star) {
         String application = context.getApiKeyData().getSourceDeployment();

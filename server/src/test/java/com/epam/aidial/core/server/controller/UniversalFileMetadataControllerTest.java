@@ -76,7 +76,7 @@ class UniversalFileMetadataControllerTest {
     void testInvalidRoot() {
         controller().handle("skills/not-a-valid-bucket/s/files/a.txt");
         verify(context).respond(eq(HttpStatus.BAD_REQUEST), anyString());
-        verify(accessService, never()).lookupPermissions(any(ResourceDescriptor.class), any(), any());
+        verify(accessService, never()).lookupPermissionsAndAskable(any(), any(), any(), any());
     }
 
     @Test
@@ -91,7 +91,8 @@ class UniversalFileMetadataControllerTest {
     void testHiddenPathAfterAuthorization() {
         controller().handle(fileUrl("refs/.dial-resource"));
         assertResponseFailure(HttpStatus.NOT_FOUND);
-        verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource")), context, Set.of(ResourceAccessType.READ));
+        verify(accessService).lookupPermissionsAndAskable(
+                ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource")), Set.of(), Set.of(ResourceAccessType.READ), context);
         verify(service, never()).getFileMetadata(any(), anyString(), any(), anyInt(), anyBoolean());
     }
 
@@ -121,7 +122,7 @@ class UniversalFileMetadataControllerTest {
         assertEquals(permissions, nested.getPermissions());
         assertEquals(permissions, file.getPermissions());
         // Once to authorize the read and once for the permissions to report (nothing needed), as in /v1/metadata/files
-        verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of(ResourceAccessType.READ));
+        verify(accessService).lookupPermissionsAndAskable(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), Set.of(), Set.of(ResourceAccessType.READ), context);
         verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of());
         verify(context).respond(HttpStatus.OK, "application/json", folder);
     }
@@ -170,6 +171,8 @@ class UniversalFileMetadataControllerTest {
 
     private void grant(Set<ResourceAccessType> permissions) {
         when(accessService.lookupPermissions(any(ResourceDescriptor.class), eq(context), any())).thenReturn(permissions);
+        when(accessService.lookupPermissionsAndAskable(any(ResourceDescriptor.class), any(), any(), eq(context)))
+                .thenReturn(new AccessService.PermissionLookup(permissions, false));
     }
 
     private void assertResponseFailure(HttpStatus status) {

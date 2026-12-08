@@ -39,16 +39,18 @@ route answers in its own shape.
 
 ### D2. The code only when a consent would fix the access
 The checks run on the refusal path only, cheapest first: the initiator, the channel, a star decided on use (D3: a star
-covered by an administrator or fully by the user at issue would not see a new consent), the declared `access` and the
+covered by an administrator at issue would not see a new consent), the declared `access` and the
 type cap, the call right, the No, and last the user's own reach (`lookupInitiatorPermissions` on the star's candidates).
 The question (D5) is accepted from the same keys.
 **Rejected: the code on every refusal of a key with a star** - the application would ask in vain and the retry would
 fail the same way.
 
-### D3. The star not covered at issue is decided on use
+### D3. Every star no administrator covers is decided on use
 Without this, a consent given during the call never reaches the running key of an application with a list: the key
 holds neither a covered star nor `pendingStar`. The same holds for a star the user's consent covers with fewer rights
-than it could have: its baked rights cap what a wider consent gives. The pending star already reads the current list.
+than it could have: its baked rights cap what a wider consent gives. So every star the user's consent covers is decided
+on use, which also checks the user's right to call the application on each request (the follow-up of #2446 D3); a star
+an administrator's approval covers stays baked. The pending star already reads the current list.
 Such a key now writes both the grant line at issue and `resource_dependency_star_use` on use.
 **Rejected: write the star into the key when the consent is given** - Core does not know the live keys of a user.
 
@@ -61,11 +63,12 @@ where its children ask.
 **Rejected: the field for every `interact`** - other methods would change for the applications that use them today.
 
 ### D5. Core writes the question
-The id is `resource-consent` under the key's application, and the params are `{application, path}`; the application's
-id and params are dropped. The platform says who asks, not the application; parallel refusals of one application make
-one dialog (a client shows one question per id; Chat already ignores an id it holds). A question still waiting
-unanswered is published again, and a stored answer is not reused for a later
-question, so a reloaded chat or a changed mind is asked afresh; the No (D6) is what stops repeated questions.
+Core sets the id under the key's application and the params `{application, path}`; the application's id and params
+are dropped. The platform says who asks, not the application. A question asked while one of the application waits in
+the channel takes its id and publishes it again, so parallel refusals make one dialog and a reloaded chat gets it; a
+later question gets a new id, because a client remembers answered ids (Chat ignores an id it has resolved for the life
+of the channel) and an old answer must not serve a new need. The No (D6) is what stops repeated questions. Only a key a
+consent could still widen may ask (D2).
 **Rejected: the application's id and params** - several dialogs for one need, and text that can imitate another
 application.
 
@@ -84,8 +87,8 @@ decision.
 | A key's refused read, write or listing that a consent would fix | plain `403` | coded `403` with `applications` | Consent asked during the call |
 | A key of a call with a client channel | no channel | the root request's channel | The root call's client channel |
 | `interact` `resource/consent` with a key | forwarded as sent, to the header's channel | to the key's channel, id and params set by Core | Asking through the client channel |
-| The star of an application with a list, not covered at issue | none for the whole call | decided on each request | An uncovered star is decided on use |
-| A star the user's consent covers with fewer rights than it could have | baked at issue | decided on each request: a lost call right or a narrowed list reaches the next request; a `star_use` audit line per request | An uncovered star is decided on use |
+| The star of an application with a list, not covered at issue | none for the whole call | decided on each request | A star no administrator covers is decided on use |
+| A star the user's consent covers | baked at issue (record and creation time re-read; call right only at issue) | decided on each request: a lost call right or a narrowed list reaches the next request; a `star_use` audit line per request | A star no administrator covers is decided on use |
 | Audit | — | `resource_dependency_consent_required` with `resource` for a refusal during the call; `resource_dependency_consent_asked` (`ASKED`, `DENIED`) | Asking through the client channel |
 
 ## Effect per request
@@ -101,7 +104,9 @@ Measured with a spy on `ResourceService` and Redis `INFO commandstats` around on
 declaring the star reads the user's file): a refusal that asks costs 9 Redis commands against 5 for one that does not;
 the difference is the application read (`hmget`) and the decline key (`exists`). A refusal of a key without a channel
 returns before any read. The pending star of an application with a list adds its record read (one `hmget`), once per
-request; a successful read with a covered star is unchanged (5 commands).
+request; a successful read with a covered star is unchanged (5 commands). A star the user's consent covers, now
+decided on use, also checks the call right on each request: no extra command for a direct call, one `hmget` (the
+alias) for a call through a stored alias (5 → 6).
 
 ## Risks / Trade-offs
 
@@ -129,7 +134,7 @@ None.
   `DeploymentService.java:findAlias`, `mayInitiatorCall`.
 - Pending star at issue: `ResolveResourceDependenciesFn.java:apply`, `resolveCovered`; `ApiKeyData.java:pendingStar`.
 - Channel: `ApiKeyData.java:initFromContext` (root/child pattern of `traceId`), `Proxy.java:HEADER_CLIENT_CHANNEL_ID`;
-  `ClientChannelController.java:interact`, `getRequestIdPrefix`; `ClientChannelService.java:interact`, `report`.
+  `ClientChannelController.java:interact`, `getRequestIdPrefix`; `ClientChannelService.java:interact`, `ask`, `report`.
 - No: `ConsentController.java:acceptConsent`, `isUser`; `AcceptConsentRequest.java`; TTL pattern
   `ClientChannelService.java:createChannel` (RBucket + expire), `ApiKeyStore.java:assignPerRequestApiKey`.
 - Settings: `aidial.settings.json` `applications`; `AiDial.java` (where the `applications` settings are read).

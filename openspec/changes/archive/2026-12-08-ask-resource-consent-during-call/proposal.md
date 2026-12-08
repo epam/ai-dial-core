@@ -16,10 +16,10 @@ fix it. Optional is the default for the star, so this is the common case once cl
   (`X-DIAL-CLIENT-CHANNEL-ID`) and passes it to the keys of the applications it calls; a called application's own
   header does not replace it.
 - **The application asks through the channel.** `interact` with method `resource/consent`, sent with the application's
-  key, reaches the root call's chat. Core sets the question's id (one per application in the channel) and its
-  parameters `{application, path}`; the application's own are dropped.
-- **The star of an application with a list is also decided on use** when it is not covered at key issue, so a consent
-  given during the call reaches the running key.
+  key, reaches the root call's chat. Core sets the question's id (shared by the application's questions while one
+  waits, new for a later one) and its parameters `{application, path}`; the application's own are dropped.
+- **Every star no administrator covers is decided on use**, for an application with a list too, so a consent given
+  and a call right lost during the call reach the running key.
 - **No.** `POST /v1/consent/{id}` with `{"resourceDecline": true}` and the user's token records a No: for a period
   (setting `applications.resourceConsentDeclinePeriod`, default 10 minutes) the refusal is the plain `403` and
   `resource/consent` is answered `denied` without asking. A consent ends the period.

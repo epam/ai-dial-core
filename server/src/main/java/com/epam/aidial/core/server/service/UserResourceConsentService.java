@@ -18,7 +18,6 @@ import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.epam.aidial.core.storage.resource.ResourceType;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import lombok.RequiredArgsConstructor;
@@ -74,15 +73,21 @@ public class UserResourceConsentService {
         for (Consent.ResourceEntry entry : entries) {
             checkAgainstDeclaration(entry, requests);
         }
-        if (findDescriptor(BucketBuilder.buildInitiatorBucket(context), application.getName()) == null) {
-            throw new HttpException(BAD_REQUEST, "Id too long for a resource consent record: " + deploymentId);
-        }
+        checkRecordName(context, application, deploymentId);
         return new Decision(application.getName(), application.getCreatedAt(), entries);
     }
 
     /** The name of the application {@code deploymentId} names, with the caller checks of {@link #checkDecision}: for a No to it. */
     public String checkDecline(ProxyContext context, String deploymentId) {
-        return consentedApplication(context, deploymentId).getName();
+        Application application = consentedApplication(context, deploymentId);
+        checkRecordName(context, application, deploymentId);
+        return application.getName();
+    }
+
+    private static void checkRecordName(ProxyContext context, Application application, String deploymentId) {
+        if (findDescriptor(BucketBuilder.buildInitiatorBucket(context), application.getName()) == null) {
+            throw new HttpException(BAD_REQUEST, "Id too long for a resource consent record: " + deploymentId);
+        }
     }
 
     public void applyDecision(ProxyContext context, Decision decision) {
@@ -128,8 +133,8 @@ public class UserResourceConsentService {
     }
 
     /**
-     * The star of an application that declared no list, or whose declared star was not covered, when the key was issued, as the issue would cover it now. Decided
-     * when the key is used: the initiator's record holds {@code *}, is for the application's current creation time, the
+     * The star the user's consent gives a key, as the issue would cover it now: the application declared no list, or its
+     * declared star was not covered by the administrator. Decided when the key is used: the initiator's record holds {@code *}, is for the application's current creation time, the
      * application's current declaration allows it, and the initiator may call the application ({@link #coversCall})
      * through the alias {@code aliasName} names. Null otherwise, also when that alias no longer exists (deleted or
      * renamed since the key was issued through it); the application is not read without a {@code *} record.
@@ -153,26 +158,15 @@ public class UserResourceConsentService {
     }
 
     /**
-     * Whether the user's consent to the star of the application {@code applicationId}, given by an initiator who may call it
-     * (through the alias {@code aliasName}), would give {@code needed} on a resource of {@code type}. False when the
-     * application is gone or its declared star cannot give that.
+     * The rights the user's consent could give the star of the application {@code applicationId}, called by an initiator who may
+     * call it (through the alias {@code aliasName}): all of them when it declares no star. Null when the application is gone or
+     * may not be called.
      */
-    public boolean wouldStarGive(ProxyContext context, String applicationId, @Nullable String aliasName,
-                                 ResourceType type, Set<ResourceAccessType> needed) {
-        Application application = deploymentService.findApplication(context, applicationId);
-        if (application == null) {
-            return false;
-        }
-        ResourceDependency declaredStar = ResourceDependencyValidator.firstStar(ResourceDependencyValidator.requestsOf(application));
-        Set<ResourceAccessType> limit = ResourceDependencyValidator.starLimit(declaredStar);
-        return ResourceDependencyValidator.starRightsOn(type, limit).containsAll(needed) && isCallable(context, application, aliasName);
-    }
-
-    /** The application {@code applicationId} names when the initiator may call it through the alias {@code aliasName}; null otherwise. */
     @Nullable
-    public Application findCallableApplication(ProxyContext context, String applicationId, @Nullable String aliasName) {
+    public Set<ResourceAccessType> findStarLimit(ProxyContext context, String applicationId, @Nullable String aliasName) {
         Application application = deploymentService.findApplication(context, applicationId);
-        return application != null && isCallable(context, application, aliasName) ? application : null;
+        return application == null || !isCallable(context, application, aliasName) ? null
+                : ResourceDependencyValidator.starLimit(ResourceDependencyValidator.firstStar(ResourceDependencyValidator.requestsOf(application)));
     }
 
     private boolean isCallable(ProxyContext context, Application application, @Nullable String aliasName) {

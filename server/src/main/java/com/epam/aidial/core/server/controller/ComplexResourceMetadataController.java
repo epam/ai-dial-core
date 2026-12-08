@@ -10,7 +10,6 @@ import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
-import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.ComplexResourceItemMetadata;
@@ -18,12 +17,10 @@ import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
-import com.google.common.collect.Sets;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpHeaders;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -221,22 +218,14 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
         }
 
         ResourceDescriptor finalItemResource = itemResource;
-        ResourceDescriptor finalFolderResource = folderResource;
         folderShape = folderResource.isFolder() ? folderResource : null;
         Set<ResourceDescriptor> resourcesToCheck = itemResource.equals(folderResource)
                 ? Set.of(itemResource)
                 : Set.of(itemResource, folderResource);
 
         return proxy.getTaskExecutor()
-                .submit(() -> {
-                    AccessService service = proxy.getAccessService();
-                    Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = service.lookupPermissions(resourcesToCheck, context);
-                    Set<ResourceAccessType> granted = Sets.union(
-                            permissions.getOrDefault(finalItemResource, Set.of()),
-                            permissions.getOrDefault(finalFolderResource, Set.of())).immutableCopy();
-                    return new Lookup(granted, !granted.contains(ResourceAccessType.READ)
-                            && service.isConsentAskable(finalItemResource, Set.of(ResourceAccessType.READ), context));
-                })
+                .submit(() -> proxy.getAccessService().lookupPermissionsAndAskable(
+                        finalItemResource, resourcesToCheck, Set.of(ResourceAccessType.READ), context))
                 .compose(lookup -> {
                     if (lookup.permissions().contains(ResourceAccessType.READ)) {
                         return handle(finalItemResource, lookup.permissions().contains(ResourceAccessType.WRITE));

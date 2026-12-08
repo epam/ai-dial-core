@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.data.consent.ResourceConsentList;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
@@ -121,7 +122,10 @@ public class ConsentController {
                             proxy.getConsentService().acceptConsent(context, deploymentId, request.getConsent());
                         }
                         if (decision != null) {
-                            proxy.getResourceConsentDeclineService().clear(context, decision.applicationName());
+                            // the No is for the star: a decision on other entries leaves it
+                            if (decision.entries().stream().anyMatch(entry -> ResourceDependencyValidator.STAR.equals(entry.getUrl()))) {
+                                proxy.getResourceConsentDeclineService().clear(context, decision.applicationName());
+                            }
                             resourceConsents.applyDecision(context, decision);
                         }
                         if (declinedApplication != null) {

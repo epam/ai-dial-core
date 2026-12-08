@@ -3,10 +3,11 @@
 ## 1. The star decided on use for an application with a list (D3)
 
 - [x] 1.1 Tests first: `ResourceStarApiTest.testConsentDuringTheCallOfApplicationWithList`,
-  `testRequiredStarStillRefusedBeforeTheStart` ("An uncovered star is decided on use"); unit cases in
-  `ResolveResourceDependenciesFnTest` (pending set for a user initiator when the declared star is not covered; not set
-  when covered, for an API key, for a token without a user id).
-- [x] 1.2 `ResolveResourceDependenciesFn`: set `pendingStar` when the star is not covered at issue for a user initiator.
+  `testRequiredStarStillRefusedBeforeTheStart` ("A star no administrator covers is decided on use"); unit cases in
+  `ResolveResourceDependenciesFnTest` (pending for a user initiator unless an administrator covers the star; baked
+  for an administrator's cover; not set for an API key or a token without a user id).
+- [x] 1.2 `ResolveResourceDependenciesFn`: for a user initiator, `pendingStar` unless an administrator's approval covers the
+  star (then `initiatorAccess`).
 - [x] 1.3 Verify: checkstyle; `--tests` `ResourceStarApiTest`, `ResolveResourceDependenciesFnTest`, `AccessServiceTest`,
   `UserResourceConsentApiTest`.
 
@@ -37,7 +38,7 @@
   `testWhoMayAsk`, `testWhoMayAskAfterTheCallRightIsLost`, `testWhoMayAskAfterTheApplicationIsDeleted`, `testWithoutId`, `testInBatch`
   ("Asking through the client channel"); `ClientChannelApiTest` unchanged for other methods.
 - [x] 4.2 `ClientChannelController.interact`: for `resource/consent` with a key — the key's channel, id
-  `resource-consent`, params `{application, path}`; a JSON-RPC error for a user token, an API-key initiator, a key
+  set by Core (shared while a question waits, new afterwards), params `{application, path}`; a JSON-RPC error for a user token, an API-key initiator, a key
   without a channel; the answer mapped back to each request's id.
 - [x] 4.3 Verify: checkstyle; `--tests` `ResourceConsentDuringCallApiTest`, `ClientChannelApiTest`, `ClientChannelStateTest`.
 

@@ -5,7 +5,6 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
-import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -35,11 +34,7 @@ public abstract class AccessControlBaseController {
 
         Set<ResourceAccessType> needed = Set.of(isWriteAccess ? ResourceAccessType.WRITE : ResourceAccessType.READ);
         return proxy.getTaskExecutor()
-                .submit(() -> {
-                    AccessService service = proxy.getAccessService();
-                    Set<ResourceAccessType> permissions = service.lookupPermissions(resource, context, needed);
-                    return new Lookup(permissions, !permissions.containsAll(needed) && service.isConsentAskable(resource, needed, context));
-                })
+                .submit(() -> proxy.getAccessService().lookupPermissionsAndAskable(resource, Set.of(), needed, context))
                 .compose(lookup -> {
                     if (lookup.permissions().containsAll(needed)) {
                         return handle(resource, lookup.permissions().contains(ResourceAccessType.WRITE));
@@ -57,10 +52,6 @@ public abstract class AccessControlBaseController {
      * @return a successful future to read the request body after its completion.
      */
     protected abstract Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess);
-
-    /** What the access check found, and whether a refusal would be fixed by the user's consent: both read off the event loop. */
-    record Lookup(Set<ResourceAccessType> permissions, boolean consentAskable) {
-    }
 
     /** The refusal: the coded one that asks the user's consent to the key's application, or the plain {@code 403}. */
     void respondForbidden(String resourceUrl, boolean consentAskable) {

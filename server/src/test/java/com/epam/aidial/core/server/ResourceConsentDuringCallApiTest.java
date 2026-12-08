@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -29,6 +30,7 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,6 +48,8 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
             {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
     private static final String STAR_R = """
             {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read"]}""";
+    private static final String REPORTS_R = """
+            {"kind": "dial.resourceLink", "link_id": "reports", "target": {"url": "files/{current-user}/reports/"}, "access": ["read"]}""";
     private static final String CHANNEL = "c1";
     private static final String QUESTION = """
             {"jsonrpc": "2.0", "method": "resource/consent", "id": "%s", "params": {"text": "x"}}""";
@@ -300,10 +304,12 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
                 return List.of(question, interaction.await());
             });
 
-            assertEquals(new JsonObject().put("jsonrpc", "2.0").put("method", "resource/consent").put("id", B + "/resource-consent")
+            JsonObject question = (JsonObject) seen.get(0);
+            assertTrue(question.getString("id").startsWith(B + "/resource-consent-"), question.encode());
+            assertEquals(new JsonObject().put("jsonrpc", "2.0").put("method", "resource/consent").put("id", question.getString("id"))
                             .put("params", new JsonObject().put("application", B)
                                     .put("path", new JsonArray(List.of("applications/" + userBucket + "/a", B)))),
-                    seen.get(0));
+                    question);
             JsonNode answer = (JsonNode) seen.get(1);
             assertEquals("q-7", answer.get("id").asText());
             assertEquals("success", answer.get("result").asText());
@@ -316,7 +322,7 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
             JsonNode[] answers = callChain(chat.channelId(), null, key -> {
                 Interaction first = interact(key, QUESTION.formatted("q-1"));
                 JsonObject question = chat.takeQuestion();
-                // nobody answered: the second one reaches the chat again, under the same id
+                // nobody answered: the second one reaches the chat again, under the same id, and one answer is for both
                 Interaction second = interact(key, QUESTION.formatted("q-2"));
                 assertEquals(question, chat.takeQuestion());
                 chat.answer(question, "success");
@@ -333,17 +339,60 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     @Test
     void testQuestionAfterTheAnswerWasDelivered() {
         try (Chat chat = new Chat()) {
-            JsonNode second = callChain(chat.channelId(), null, key -> {
+            List<Object> seen = callChain(chat.channelId(), null, key -> {
                 Interaction first = interact(key, QUESTION.formatted("q-1"));
-                chat.answer(chat.takeQuestion(), "success");
+                JsonObject firstQuestion = chat.takeQuestion();
+                chat.answer(firstQuestion, "success");
                 assertEquals("success", first.await().get("result").asText());
                 Interaction again = interact(key, QUESTION.formatted("q-2"));
-                chat.answer(chat.takeQuestion(), "denied");
-                return again.await();
+                JsonObject secondQuestion = chat.takeQuestion();
+                chat.answer(secondQuestion, "denied");
+                return List.of(firstQuestion, secondQuestion, again.await());
             });
 
+            JsonObject firstQuestion = (JsonObject) seen.get(0);
+            JsonObject secondQuestion = (JsonObject) seen.get(1);
+            JsonNode second = (JsonNode) seen.get(2);
+            assertNotEquals(firstQuestion.getString("id"), secondQuestion.getString("id"), "an answered question is never asked again under its id");
             assertEquals("q-2", second.get("id").asText());
             assertEquals("denied", second.get("result").asText(), "the stale answer is not reused");
+        }
+    }
+
+    @Test
+    void testQuestionAfterTheAnswerWhileAnotherApplicationWaits() {
+        String other = putApp("star-app", STAR_RW);
+        try (Chat chat = new Chat()) {
+            List<Object> seen = callChain(chat.channelId(), null, keyOfB -> {
+                Interaction first = interact(keyOfB, QUESTION.formatted("q-b1"));
+                JsonObject firstOfB = chat.takeQuestion();
+                Interaction[] ofOther = new Interaction[1];
+                JsonObject questionOfOther = throughTheApp(other, "user", chat.channelId(), keyOfOther -> {
+                    ofOther[0] = interact(keyOfOther, QUESTION.formatted("q-o1"));
+                    return chat.takeQuestion();
+                });
+                chat.answer(firstOfB, "success");
+                first.await();
+
+                Interaction second = interact(keyOfB, QUESTION.formatted("q-b2"));
+                JsonObject secondOfB = chat.takeQuestion();
+                chat.answer(secondOfB, "denied");
+                chat.answer(questionOfOther, "success");
+                return List.of(firstOfB, questionOfOther, secondOfB, second.await(), ofOther[0].await());
+            });
+
+            String firstOfB = ((JsonObject) seen.get(0)).getString("id");
+            String ofOther = ((JsonObject) seen.get(1)).getString("id");
+            String secondOfB = ((JsonObject) seen.get(2)).getString("id");
+            assertTrue(ofOther.startsWith(other + "/resource-consent-"), ofOther);
+            assertEquals(3, Set.of(firstOfB, ofOther, secondOfB).size(), "each question has its own id");
+            assertTrue(secondOfB.startsWith(B + "/resource-consent-"), secondOfB);
+            JsonNode answerOfB = (JsonNode) seen.get(3);
+            JsonNode answerOfOther = (JsonNode) seen.get(4);
+            assertEquals("q-b2", answerOfB.get("id").asText());
+            assertEquals("denied", answerOfB.get("result").asText());
+            assertEquals("q-o1", answerOfOther.get("id").asText());
+            assertEquals("success", answerOfOther.get("result").asText());
         }
     }
 
@@ -370,6 +419,11 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
 
             // a key without a channel
             assertError(callChain(null, chat.channelId(), key -> interact(key, QUESTION.formatted("q-1")).await()));
+
+            // a key whose star the user's consent already gives in full: a consent has nothing to widen
+            String consented = putApp("consented-app", STAR_RW);
+            verify(decide(consented, "read", "write"), 200);
+            assertError(throughTheApp(consented, "user", chat.channelId(), key -> interact(key, QUESTION.formatted("q-1")).await()));
 
             chat.assertNothingReachedTheChat();
         }
@@ -463,6 +517,17 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
         });
 
         assertEquals(List.of(403, 200), statuses);
+    }
+
+    @Test
+    void testDecisionOnOtherEntriesKeepsTheNo() {
+        String app = putApp("star-app", STAR_RW + ", " + REPORTS_R);
+        verify(decline(app), 200);
+        verify(send(HttpMethod.POST, "/v1/consent/" + app, null,
+                "{\"resourceConsent\": {\"entries\": [{\"url\": \"files/{current-user}/reports/\", \"access\": [\"read\"]}]}}",
+                "authorization", "user"), 200);
+
+        assertPlain(throughTheApp(app, "user", CHANNEL, key -> read(file, key)));
     }
 
     @Test

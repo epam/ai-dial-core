@@ -29,8 +29,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import javax.annotation.Nullable;
 
 @Slf4j
 public class ClientChannelService {
@@ -169,15 +171,6 @@ public class ClientChannelService {
     }
 
     public List<RpcResponseTopic.RpcResponseSubscription> interact(String channelId, List<RpcRequest> requestList, Consumer<RpcResponse> subscriber, ProxyContext context) {
-        return interact(channelId, requestList, subscriber, context, false);
-    }
-
-    /**
-     * @param question the requests are the one fixed-id question Core asks: a stored answer is dropped, never reused, and one
-     *                 not yet answered is published again, as the chat that got it may be gone
-     */
-    public List<RpcResponseTopic.RpcResponseSubscription> interact(String channelId, List<RpcRequest> requestList, Consumer<RpcResponse> subscriber,
-                                                                   ProxyContext context, boolean question) {
         List<String> requestsToBeSubscribed = new ArrayList<>();
         List<RpcResponse> responses = new ArrayList<>();
         List<RpcRequest> requestsToBePublished = new ArrayList<>();
@@ -186,18 +179,11 @@ public class ClientChannelService {
             for (RpcRequest request : requestList) {
                 String requestId = request.getId().asText();
                 PendingMessage message = pendingMessageMap.get(requestId);
-                if (question && message != null && message.getStatus() == PendingMessage.Status.RECEIVED) {
-                    pendingMessageMap.remove(requestId);
-                    message = null;
-                }
                 if (message != null) {
                     if (message.getStatus() == PendingMessage.Status.RECEIVED) {
                         responses.add(message.getRpcResponse());
                     } else {
                         requestsToBeSubscribed.add(requestId);
-                        if (question) {
-                            requestsToBePublished.add(request);
-                        }
                     }
                 } else {
                     requestsToBePublished.add(request);
@@ -225,7 +211,7 @@ public class ClientChannelService {
         List<RpcResponseTopic.RpcResponseSubscription> subscriptions = new ArrayList<>();
         for (String requestId : requestsToBeSubscribed) {
             log.debug("Register request {} . Channel ID {}", requestId, channelId);
-            RpcResponseSubscriber rpcResponseSubscriber = new RpcResponseSubscriber(channelId, context, subscriber, question);
+            RpcResponseSubscriber rpcResponseSubscriber = new RpcResponseSubscriber(channelId, context, subscriber, false);
             RpcResponseTopic.RpcResponseSubscription subscription = rpcResponseTopic.subscribe(channelId, requestId, rpcResponseSubscriber);
             subscriptions.add(subscription);
         }
@@ -238,41 +224,81 @@ public class ClientChannelService {
         return subscriptions;
     }
 
+    /**
+     * Asks the user the question Core sends for an application, under an id of {@code questionIdPrefix}: a question of the
+     * application still unanswered in the channel is published again and answers this one too, one already answered is never
+     * reused, so the question is a new one under its own id. The answer goes to {@code subscriber} under the id of {@code question}.
+     */
+    public List<RpcResponseTopic.RpcResponseSubscription> ask(String channelId, RpcRequest question, String questionIdPrefix,
+                                                              Consumer<RpcResponse> subscriber, ProxyContext context) {
+        AtomicReference<RpcRequest> toPublish = new AtomicReference<>(question);
+        AtomicReference<String> waitingId = new AtomicReference<>(question.getId().asText());
+        updateClientChannelState(channelId, context, clientChannelState -> {
+            Map<String, PendingMessage> pendingMessageMap = clientChannelState.getPendingMessages();
+            Map.Entry<String, PendingMessage> waiting = findWaitingQuestion(pendingMessageMap, questionIdPrefix);
+            if (waiting != null) {
+                waitingId.set(waiting.getKey());
+                toPublish.set(waiting.getValue().getRpcRequest());
+            } else {
+                PendingMessage pendingMessage = new PendingMessage();
+                pendingMessage.setRpcRequest(question);
+                pendingMessage.setStatus(PendingMessage.Status.CREATED);
+                pendingMessageMap.put(waitingId.get(), pendingMessage);
+            }
+            clientChannelState.removeExpiredMessages(EXPIRATION_TIMEOUT, clock.getAsLong());
+        });
+        // the waiting question answers under its own id: the answer goes back under the id this question was asked with
+        Consumer<RpcResponse> target = response -> subscriber.accept(response.copyWith(question.getId()));
+        RpcResponseTopic.RpcResponseSubscription subscription = rpcResponseTopic.subscribe(channelId, waitingId.get(),
+                new RpcResponseSubscriber(channelId, context, target, true));
+        log.debug("Publish question {} . Channel ID {}", waitingId.get(), channelId);
+        rpcRequestTopic.publish(new PubSubRequest(channelId, toPublish.get()));
+        return List.of(subscription);
+    }
+
+    @Nullable
+    private static Map.Entry<String, PendingMessage> findWaitingQuestion(Map<String, PendingMessage> pendingMessages, String questionIdPrefix) {
+        for (Map.Entry<String, PendingMessage> entry : pendingMessages.entrySet()) {
+            String id = entry.getKey();
+            if (id.startsWith(questionIdPrefix) && !id.substring(questionIdPrefix.length()).contains("/")
+                    && entry.getValue().getStatus() != PendingMessage.Status.RECEIVED) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
     private class RpcResponseSubscriber implements Consumer<RpcResponse> {
 
         private final String channelId;
         private final ProxyContext context;
         private final Consumer<RpcResponse> subscriber;
-        private final boolean question;
+        private final boolean isQuestion;
 
-        public RpcResponseSubscriber(String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean question) {
+        public RpcResponseSubscriber(String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean isQuestion) {
             this.channelId = channelId;
             this.context = context;
             this.subscriber = subscriber;
-            this.question = question;
+            this.isQuestion = isQuestion;
         }
 
         @Override
         public void accept(RpcResponse response) {
             // run subscriber in a separate thread to unblock Redis listener
-            asyncTaskExecutor.submit(() -> ClientChannelService.this.acceptResponse(response, channelId, context, subscriber, question));
+            asyncTaskExecutor.submit(() -> ClientChannelService.this.acceptResponse(response, channelId, context, subscriber, isQuestion));
         }
     }
 
-    private Void acceptResponse(RpcResponse response, String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean question) {
+    private Void acceptResponse(RpcResponse response, String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean isQuestion) {
         log.debug("RpcResponseSubscriber starts receiving response ID {} from channel {}", response.getId(), channelId);
         subscriber.accept(response);
         String responseId = response.getId().asText();
         updateClientChannelState(channelId, context, clientChannelState -> {
             PendingMessage message = clientChannelState.getPendingMessages().remove(responseId);
-            if (message == null) {
-                // the questions of one application wait under one id: the first answer removes the message for the others
-                if (question) {
-                    log.debug("Accept RPC response. Pending message is not found in channel {} for the question {}", channelId, responseId);
-                } else {
-                    log.warn("Accept RPC response. Pending message is not found in channel {} for the given response id: {}",
-                            channelId, response);
-                }
+            // the questions of one application wait under one id: the first answer removes the message for the others
+            if (message == null && !isQuestion) {
+                log.warn("Accept RPC response. Pending message is not found in channel {} for the given response id: {}",
+                        channelId, response);
             }
         });
         log.debug("RpcResponseSubscriber finishes receiving response ID {} from channel {}", responseId, channelId);

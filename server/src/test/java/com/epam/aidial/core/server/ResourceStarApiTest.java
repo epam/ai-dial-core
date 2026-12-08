@@ -613,6 +613,26 @@ public class ResourceStarApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testUserMayNoLongerCallTheApplicationWithFullyConsentedStar() {
+        // the star is covered in full by the user's consent when the key is issued; the right to call it is read on each request
+        verify(send(HttpMethod.PUT, "/v1/applications/public/star-public-app", null, appBody(STAR_RW), "authorization", "admin"), 200);
+        putAlias("a1", "user", "applications/public/star-public-app");
+        String document = new JsonObject(send(HttpMethod.GET, "/v1/consent/aliases/public/a1", null, "", "authorization", "user")
+                .body()).getJsonObject("consent").encode();
+        verify(send(HttpMethod.POST, "/v1/consent/aliases/public/a1", null, """
+                {"consent": %s, "resourceConsent": {"entries": [{"url": "*", "access": ["read", "write"]}]}}""".formatted(document),
+                "authorization", "user"), 200);
+
+        List<Integer> statuses = throughTheApp("aliases/public/a1", 4870, "user", key -> {
+            int before = read(file, key);
+            putAlias("a1", "somebody-else", "applications/public/star-public-app");
+            return List.of(before, read(file, key));
+        });
+
+        assertEquals(List.of(200, 403), statuses);
+    }
+
+    @Test
     void testAliasTheKeyWasIssuedThroughIsDeleted() {
         String outsider = bucketOf("roles:outsider");
         String outsiderFile = "/v1/files/" + outsider + "/a.txt";
@@ -652,12 +672,27 @@ public class ResourceStarApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testStarKeyWithMalformedBodyIsRefusedBeforeTheBodyIsRead() {
+    void testFullyConsentedStarWithMalformedBodyIsRefusedOnSignOut() {
         String app = consentedApp("star-app", "read", "write");
 
         Response response = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/toolset/signout", null, "not json", "api-key", key));
 
         verify(response, 403, "A key with the star cannot sign in to or out of a toolset");
+    }
+
+    @Test
+    void testAdminApprovedStarWithMalformedBodyIsRefusedOnSignInAndSignOut() {
+        String app = "applications/public/star-admin-app";
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, appBody(STAR_RW), "authorization", "admin"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+        List<Response> responses = throughTheApp(app, "user", key -> List.of(
+                send(HttpMethod.POST, "/v1/ops/toolset/signin", null, "not json", "api-key", key),
+                send(HttpMethod.POST, "/v1/ops/toolset/signout", null, "not json", "api-key", key)));
+
+        for (Response response : responses) {
+            verify(response, 403, "A key with the star cannot sign in to or out of a toolset");
+        }
     }
 
     @Test
@@ -745,8 +780,12 @@ public class ResourceStarApiTest extends ResourceBaseTest {
 
     /** A public alias of {@code secured-app}, whose own roles admit only {@code user}, admitting {@code role}. */
     private void putAlias(String name, String role) {
+        putAlias(name, role, "applications/secured-app");
+    }
+
+    private void putAlias(String name, String role, String target) {
         verify(send(HttpMethod.PUT, "/v1/aliases/public/" + name, null, """
-                {"userRoles": ["%s"], "target": {"path": "applications/secured-app"}}""".formatted(role), "authorization", "admin"), 200);
+                {"userRoles": ["%s"], "target": {"path": "%s"}}""".formatted(role, target), "authorization", "admin"), 200);
     }
 
     private Response decide(String app, String... rights) {

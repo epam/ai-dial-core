@@ -33,7 +33,7 @@ sharing and toolsets SHALL keep the plain `403`.
 
 ### Requirement: When a refusal asks
 A refusal SHALL ask only when all hold: the initiator is a user's JWT with a user id; the key carries a client channel;
-the key's star is decided on use ("An uncovered star is decided on use"); the star could give the right (the declared
+the key's star is decided on use ("A star no administrator covers is decided on use"); the star could give the right (the declared
 `access`, at most `READ` on applications and toolsets); the user holds it on the resource; the user may call the
 application along the path of the call; no No of the user to it is in force. Otherwise the plain `403`.
 
@@ -86,30 +86,29 @@ it. A key without one SHALL carry none.
 - **THEN** B's key carries no channel
 
 ### Requirement: Asking through the client channel
-`interact` `resource/consent` with a per-request key SHALL go to the key's channel whatever the header, with the id
-`resource-consent` under the key's application and params `{"application", "path"}` (the id to consent to, the call
-path), dropping the request's id and params; only from a key that could ask ("When a refusal asks", without the
-resource). Questions of one application SHALL share one id, an unanswered one SHALL be sent again under it, and an
-answer SHALL NOT serve a later question.
+`interact` `resource/consent` with a per-request key SHALL go to the key's channel whatever the header, under an id
+Core sets under the key's application and with params `{"application", "path"}` (the id to consent to, the call path),
+dropping the request's id and params; only from a key a consent could still widen ("When a refusal asks", without the
+resource). A question asked while one of the application waits SHALL share its id; a later one SHALL get a new id.
 
 #### Scenario: The question reaches the root chat
 - **WHEN** application B, called by A in the user's request with channel `c1`, sends `interact` `resource/consent`
   with id `q-7`, params `{"text": "x"}` and no header
-- **THEN** the subscriber of `c1` gets `{"method": "resource/consent", "id": "<B>/resource-consent", "params":
+- **THEN** the subscriber of `c1` gets `{"method": "resource/consent", "id": "<B>/<question id>", "params":
   {"application": "<B's id>", "path": ["<A>", "<B>"]}}`, and B gets the answer under id `q-7`
 
 #### Scenario: Two questions of one application
 - **WHEN** the application sends `resource/consent` twice with ids `q-1` and `q-2` before the user answers
-- **THEN** every question the subscriber gets has the id `<application>/resource-consent`, and one report answers both
-  requests
+- **THEN** every question the subscriber gets has the same id, and one report answers both requests
 
 #### Scenario: A question after an answer
 - **WHEN** the user answered the application's question, and the application sends `resource/consent` again
-- **THEN** the subscriber gets the question again
+- **THEN** the subscriber gets a question with a new id
 
 #### Scenario: Who may ask
 - **WHEN** `resource/consent` is sent with a user's token, with a key whose initiator is an API key, with a key without
-  a channel, or with the key of an interceptor or a route
+  a channel, with the key of an interceptor or a route, or with a key whose star the user's consent covers with every
+  right it could have
 - **THEN** the answer is a JSON-RPC error and nothing reaches a subscriber
 
 #### Scenario: Without an id
@@ -124,7 +123,7 @@ answer SHALL NOT serve a later question.
 `POST /v1/consent/{id}` with `{"resourceDecline": true}` SHALL record the user's No to the application, for the users
 and the checks of "Who may give a resource consent", and change no consent. For the period
 `applications.resourceConsentDeclinePeriod` (default 10 minutes) a refusal SHALL NOT ask and `resource/consent` SHALL be
-answered `"denied"` without a question. A resource consent to the application SHALL end the No.
+answered `"denied"` without a question. A resource consent naming `*` SHALL end the No.
 
 #### Scenario: Refusal after a No
 - **WHEN** the user posts `{"resourceDecline": true}` for the application, and it reads the user's file
@@ -146,10 +145,11 @@ answered `"denied"` without a question. A resource consent to the application SH
 - **WHEN** a per-request key posts `{"resourceDecline": true}`
 - **THEN** Core answers `403` with body `User consent is not allowed for per-request keys`
 
-### Requirement: An uncovered star is decided on use
-For a user's call of an application with a list whose star, declared or not, is not covered when the key is issued, or
-is covered by the user's consent with fewer rights than the star could have, the key's star SHALL be decided on each
-request made with it, as for an application without a list. A consent given during the call SHALL reach the key.
+### Requirement: A star no administrator covers is decided on use
+For a user's call of an application with a list whose star, declared or not, no administrator's approval covers when
+the key is issued, the key's star SHALL be decided on each request made with it, as for an application without a list,
+from the user's record, the creation time, the current list and the user's right to call the application. A consent
+given, or a call right lost, during the call SHALL reach the key.
 
 #### Scenario: Consent during the call
 - **WHEN** the user calls an application declaring the star, without a consent, and consents while the call runs
@@ -165,11 +165,42 @@ request made with it, as for an application without a list. A consent given duri
   call consents with `read` and `write`
 - **THEN** the key's next write of `files/<user bucket>/a.txt` is answered `200`
 
+#### Scenario: Call right lost during the call
+- **WHEN** the user consented to the star with all its rights, the key is alive, and the user loses the right to call
+  the application
+- **THEN** the key's next read of `files/<user bucket>/a.txt` is answered `403`
+
 #### Scenario: Required star
 - **WHEN** the application declares the star `required` and it is not covered
 - **THEN** the call is refused before the start, as today
 
 ## MODIFIED Requirements
+
+### Requirement: When a user's consent covers
+A user's consent SHALL cover only for a user initiator, only while the user may call the application with their own
+rights along the path of the call: the application itself, or the alias the call came through; a grant of a delegated
+link SHALL NOT count. For an API-key initiator Core SHALL not read user consents.
+
+#### Scenario: The user may no longer call the application
+- **WHEN** the user consented to the star of a config application with a list, it holds a key of a call, and its
+  `userRoles` then stop admitting the user
+- **THEN** that key's next request gets `403` on `files/<user bucket>/a.txt`, and the key of a later call minted
+  through a delegated link carries no star
+
+#### Scenario: The user may no longer call an application without a list
+- **WHEN** the user consented to the star of a config application without a list, it holds a key of a call, and its
+  `userRoles` then stop admitting the user
+- **THEN** that key's next request gets `403` on `files/<user bucket>/a.txt`
+
+#### Scenario: Through an alias that admits the user
+- **WHEN** a config application T's `userRoles` do not admit the user, the user consented through
+  `aliases/public/a1`, whose `userRoles` admit the user, and T is then called once through `a1` and once by another
+  application through a delegated link to T
+- **THEN** T's key carries the star on the call through `a1` and no star on the call through the link
+
+#### Scenario: API-key initiator
+- **WHEN** `proxyKey1` calls an application declaring the star and no administrator approved its list
+- **THEN** the application gets `403` on `files/<b1>/a.txt`; once the list is approved, it reads it
 
 ### Requirement: When the cover is decided
 Core SHALL decide the cover at key issue, except for a star decided on use (its own requirements). A lost call right

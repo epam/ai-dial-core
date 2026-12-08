@@ -18,7 +18,6 @@ import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.HeartbeatService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ResourceConsentDeclineService;
-import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.clientchannel.RpcResponseTopic;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -44,6 +43,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 
@@ -67,7 +67,7 @@ public class ClientChannelController {
     private final AsyncTaskExecutor taskExecutor;
     private final ClientChannelService clientChannelService;
     private final ResourceConsentDeclineService resourceConsentDeclineService;
-    private final UserResourceConsentService userResourceConsentService;
+    private final AccessService accessService;
     private final HeartbeatService heartbeatService;
 
     public ClientChannelController(ProxyContext context) {
@@ -76,7 +76,7 @@ public class ClientChannelController {
         this.taskExecutor = proxy.getTaskExecutor();
         this.clientChannelService = proxy.getClientChannelService();
         this.resourceConsentDeclineService = proxy.getResourceConsentDeclineService();
-        this.userResourceConsentService = proxy.getUserResourceConsentService();
+        this.accessService = proxy.getAccessService();
         this.heartbeatService = proxy.getHeartbeatService();
     }
 
@@ -233,9 +233,10 @@ public class ClientChannelController {
             handleRpcError(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"), null);
             return Future.succeededFuture();
         }
+        MutableObject<String> effectiveChannelIdRef = new MutableObject<>(channelId);
         context.getRequest()
                 .body()
-                .compose(json -> createResponseSubscriptions(channelId, json))
+                .compose(json -> createResponseSubscriptions(channelId, json, effectiveChannelIdRef))
                 .onSuccess(interaction -> {
                     Runnable heartbeat = () -> sendHeartbeat(response);
                     heartbeatService.subscribe(heartbeat);
@@ -248,7 +249,7 @@ public class ClientChannelController {
                         }
                     });
                 })
-                .onFailure(error -> handleRpcError(error, channelId));
+                .onFailure(error -> handleRpcError(error, effectiveChannelIdRef.get()));
 
         return Future.succeededFuture();
     }
@@ -266,7 +267,7 @@ public class ClientChannelController {
     private record Interaction(@Nullable String channelId, List<RpcResponseTopic.RpcResponseSubscription> subscriptions) {
     }
 
-    private Future<Interaction> createResponseSubscriptions(@Nullable String headerChannelId, Buffer json) {
+    private Future<Interaction> createResponseSubscriptions(@Nullable String headerChannelId, Buffer json, MutableObject<String> effectiveChannelIdRef) {
         RpcResponseSubscriber subscriber;
         try {
             subscriber = parseRpcRequest(json, headerChannelId);
@@ -278,6 +279,7 @@ public class ClientChannelController {
             return Future.succeededFuture(new Interaction(headerChannelId, List.of()));
         }
         String channelId = subscriber.isQuestion() ? context.getApiKeyData().getClientChannelId() : headerChannelId;
+        effectiveChannelIdRef.setValue(channelId);
         if (channelId == null) {
             return Future.failedFuture(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"));
         }
@@ -292,11 +294,11 @@ public class ClientChannelController {
         return Future.succeededFuture(new Interaction(channelId, List.of()));
     }
 
-    /** Runs off the event loop: reads the application, the user's No and the channel. */
+    /** Runs off the event loop: reads the application, the user's star, the user's No and the channel. */
     private List<RpcResponseTopic.RpcResponseSubscription> askQuestion(String channelId, RpcResponseSubscriber subscriber) {
         ApiKeyData key = context.getApiKeyData();
         String applicationId = key.getSourceDeployment();
-        if (userResourceConsentService.findCallableApplication(context, applicationId, key.getAliasName()) == null) {
+        if (!accessService.isStarWidenableByConsent(context)) {
             throw rejectQuestion(QUESTION_NOT_ALLOWED);
         }
         if (resourceConsentDeclineService.isDeclined(context, applicationId)) {
@@ -304,8 +306,10 @@ public class ClientChannelController {
             subscriber.answerDenied();
             return List.of();
         }
+        List<RpcResponseTopic.RpcResponseSubscription> subscriptions =
+                clientChannelService.ask(channelId, subscriber.requestsToBeSent.getFirst(), subscriber.questionIdPrefix, subscriber, context);
         ResourceDependencyAuditLog.consentAsked(context, applicationId, "ASKED");
-        return clientChannelService.interact(channelId, subscriber.requestsToBeSent, subscriber, context, true);
+        return subscriptions;
     }
 
     private RpcResponseSubscriber parseRpcRequest(Buffer buffer, @Nullable String channelId) {
@@ -385,18 +389,20 @@ public class ClientChannelController {
         final boolean isBatch;
         private final HttpServerResponse response;
         private final String sourceDeployment;
-        // the id of the question under the application, when the only request is a resource/consent
+        // the id of the question under the application, fresh for each question, when the only request is a resource/consent
+        private final String questionIdPrefix;
         private final String questionId;
 
         /**
          * @param questionParams the params Core asks the question with, when the only request is a {@code resource/consent}: it
-         *                       goes under one id for the application, so the questions of one application make one dialog
+         *                       goes under a fresh id of the application, which a question asked while it waits shares
          */
         RpcResponseSubscriber(HttpServerResponse response, String sourceDeployment, List<RpcRequest> requests,
                               boolean isBatch, String prefix, @Nullable JsonNode questionParams) {
             this.response = response;
             this.sourceDeployment = sourceDeployment;
-            this.questionId = questionParams == null ? null : prefix + "/" + QUESTION_ID;
+            this.questionIdPrefix = questionParams == null ? null : prefix + "/" + QUESTION_ID + "-";
+            this.questionId = questionParams == null ? null : questionIdPrefix + UUID.randomUUID().toString().replace("-", "");
             for (RpcRequest request : requests) {
                 ErrorMessage error = request.validate();
                 if (error != null) {

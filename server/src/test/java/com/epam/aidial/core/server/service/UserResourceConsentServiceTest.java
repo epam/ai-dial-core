@@ -210,70 +210,48 @@ class UserResourceConsentServiceTest {
         assertEquals(READ, service.findPendingStar(context, "applications/b/app", null).access());
     }
 
-    // ---- would a consent to the star give it ----
+    // ---- what a consent to the star could give ----
 
-    private static final Set<ResourceAccessType> WRITE = Set.of(ResourceAccessType.WRITE);
+    private static final Set<ResourceAccessType> READ_WRITE = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
 
     @Test
-    void consentWouldGiveWhatTheDeclaredStarAllows() {
+    void starLimitIsWhatTheDeclaredStarAllows() {
         Application application = storedApplication(7, star(ResourceAccessType.READ));
         when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
 
-        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
-        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, WRITE));
+        assertEquals(READ, service.findStarLimit(context, "applications/b/app", null));
     }
 
     @Test
-    void consentWouldGiveEverythingWhenNoStarIsDeclared() {
+    void starLimitIsEverythingWhenNoStarIsDeclared() {
         Application application = storedApplication(7);
         when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
 
-        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, WRITE));
+        assertEquals(READ_WRITE, service.findStarLimit(context, "applications/b/app", null));
     }
 
     @Test
-    void consentWouldGiveOnlyReadOnAnApplication() {
-        Application application = storedApplication(7);
-        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
-
-        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.APPLICATION, READ));
-        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.APPLICATION, WRITE));
+    void starLimitOfAnApplicationThatIsGone() {
+        assertNull(service.findStarLimit(context, "applications/b/app", null));
     }
 
     @Test
-    void consentWouldGiveNothingForAnApplicationThatIsGone() {
-        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
-    }
-
-    @Test
-    void consentWouldGiveNothingWhenTheUserMayNotCall() {
+    void starLimitWhenTheUserMayNotCall() {
         Application application = storedApplication(7);
         when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
 
-        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
+        assertNull(service.findStarLimit(context, "applications/b/app", null));
     }
 
     @Test
-    void consentWouldGiveThroughTheAliasTheKeyNamesAndNothingWhenItIsGone() {
+    void starLimitThroughTheAliasTheKeyNamesAndNothingWhenItIsGone() {
         Application application = storedApplication(7);
         Alias alias = new Alias();
         when(deploymentService.findAlias(context, "aliases/public/a1")).thenReturn(alias);
         when(deploymentService.mayInitiatorCall(context, application, alias)).thenReturn(true);
 
-        assertTrue(service.wouldStarGive(context, "applications/b/app", "aliases/public/a1", ResourceTypes.FILE, READ));
-        assertFalse(service.wouldStarGive(context, "applications/b/app", "aliases/public/gone", ResourceTypes.FILE, READ));
-    }
-
-    @Test
-    void callableApplicationNeedsTheApplicationAndTheCallRight() {
-        Application application = storedApplication(7);
-        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
-
-        assertEquals(application, service.findCallableApplication(context, "applications/b/app", null));
-        assertNull(service.findCallableApplication(context, "applications/b/other", null));
-
-        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
-        assertNull(service.findCallableApplication(context, "applications/b/app", null));
+        assertEquals(READ_WRITE, service.findStarLimit(context, "applications/b/app", "aliases/public/a1"));
+        assertNull(service.findStarLimit(context, "applications/b/app", "aliases/public/gone"));
     }
 
     private static ResourceDependency star(ResourceAccessType... access) {

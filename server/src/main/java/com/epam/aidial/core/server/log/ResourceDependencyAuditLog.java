@@ -63,8 +63,8 @@ public final class ResourceDependencyAuditLog {
     }
 
     /**
-     * One event per request in which the star of an application that declared no list, or whose star was not covered at issue, gave its rights to a check: the
-     * key was issued without a covered star, so it leaves no grant line.
+     * One event per request in which a star decided on use gave its rights to a check: a star the user's consent covers, or
+     * nothing covers, when the key was issued. The key may also have a grant line from the issue.
      */
     public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
         logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));

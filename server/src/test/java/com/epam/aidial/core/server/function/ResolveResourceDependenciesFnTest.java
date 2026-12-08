@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.function;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
@@ -35,6 +38,7 @@ import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -935,7 +939,7 @@ public class ResolveResourceDependenciesFnTest {
     }
 
     @Test
-    void testFullUserCoverOfTheStarIsBaked() {
+    void testFullUserCoverOfTheStarIsPending() {
         asUser();
         application = applicationWithStar("app", false);
         when(context.getDeployment()).thenReturn(application);
@@ -943,10 +947,25 @@ public class ResolveResourceDependenciesFnTest {
         when(userResourceConsentService.findCoveringConsent(context, application, null))
                 .thenReturn(starConsent(ResourceAccessType.READ, ResourceAccessType.WRITE));
 
-        assertFalse(fn.apply(request));
+        List<String> auditLines = auditLinesOf(() -> assertFalse(fn.apply(request)));
 
-        assertFalse(proxyApiKeyData.isPendingStar());
-        assertNotNull(proxyApiKeyData.getInitiatorAccess());
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
+        assertEquals(1, auditLines.stream().filter(line -> line.startsWith("event=resource_dependency_grant ") && line.contains("targets=*")).count(),
+                "the star is granted in the issue: " + auditLines);
+    }
+
+    private static List<String> auditLinesOf(Runnable action) {
+        Logger auditLogger = (Logger) LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLogger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            auditLogger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
     }
 
     @Test
