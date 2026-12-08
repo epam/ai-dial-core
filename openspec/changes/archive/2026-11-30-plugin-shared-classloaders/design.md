@@ -134,7 +134,7 @@ a new call site could forget it.
 
 While opening a directory's jars, Core reads entry names (not class bytes), including `META-INF/versions/<n>/`
 entries, and counts those under a shared prefix. One warning per directory names it, the number of such jars, the
-first ten jar names and a count per prefix. Malformed-jar, duplicate-provider, duplicate-id and missing-provider
+first ten jar names and a count per entry of the shared list, as the list writes it (`io.vertx.core.*`). Malformed-jar, duplicate-provider, duplicate-id and missing-provider
 errors stay as they are.
 
 **Rejected: refuse such a plugin** - fat jars commonly carry these classes, and the ignored copies are harmless.

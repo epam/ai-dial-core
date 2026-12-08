@@ -85,7 +85,7 @@ jars carry copies. A `META-INF/services` lookup through a directory's code SHALL
 - **WHEN** twelve jars of `<plugins.dir>/custom/echo/` hold classes under `io/vertx/core/`, some under
   `META-INF/versions/25/`
 - **THEN** Core starts and logs one warning naming `custom/echo`, `12 jars`, the first ten jar names and the count of
-  such entries per shared package
+  such entries per entry of the shared list, as the list writes it (`io.vertx.core.*=24`)
 
 #### Scenario: Service descriptors of the directory only
 - **WHEN** a plugin directory's code looks up `META-INF/services/com.epam.aidial.core.plugin.PluginProvider`
@@ -110,6 +110,10 @@ SHALL run under it too. Core's handlers on the plugin's answer SHALL run on the 
 #### Scenario: Core's handlers on the answer
 - **WHEN** a plugin emits its answer's body on a context other than the request's
 - **THEN** Core's handlers on the body run with the request's context current
+
+#### Scenario: Body emitted from several threads
+- **WHEN** a plugin breaks its contract and emits the chunks of its answer's body from two threads of its own at once
+- **THEN** Core reads every chunk, and completes reading the body with the request's context current
 
 ### Requirement: Plugin calls hold the request's data
 Core SHALL call `handle` on a context of the plugin's own, on the request's event loop, holding a copy of the request
