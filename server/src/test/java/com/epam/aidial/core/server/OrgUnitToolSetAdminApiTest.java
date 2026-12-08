@@ -89,8 +89,60 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
     @Test
     void testAdminApplicationAttachesUnitFolder() {
         assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
-        assertEquals(200, attachThroughTheApp("authorization", "admin"), "a folder in the unit is handed on with the admin's read");
-        assertEquals(403, attachThroughTheApp("authorization", "azp:nobody"));
+        assertEquals(200, attachThroughTheApp("authorization", "admin", "files/public/Acme/"), "a folder in the unit is handed on with the admin's read");
+        assertEquals(403, attachThroughTheApp("authorization", "azp:nobody", "files/public/Acme/"));
+    }
+
+    @Test
+    void testAdminApplicationListsUnitRules() {
+        int admin = throughTheApp("authorization", "admin", key -> listRules("public/Acme/", key));
+        assign("public/Acme", "viewer", "vi");
+        int viewer = throughTheApp("authorization", "azp:vi", key -> listRules("public/Acme/", key));
+        assertEquals(200, viewer, "control: a viewer's app lists the unit's rules");
+        assertEquals(200, admin, "an admin's app lists the unit's rules as a role reading every unit would let it");
+    }
+
+    @Test
+    void testAdminApplicationKeepsReadRulesOutsideUnits() {
+        assertEquals(200, attachThroughTheApp("authorization", "admin", "files/public/"), "nothing below public/ is hidden yet");
+
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"targetFolder": "public/Secret/", "resources": [], "rules": [{"source": "roles", "function": "EQUAL", "targets": ["secret"]}]}
+                """, "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        assertEquals(200, send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode(), "authorization", "admin").status());
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Secret/s.txt", null, "s", "authorization", "admin").status());
+
+        int read = throughTheApp("authorization", "admin", key -> send(HttpMethod.GET, "/v1/files/public/Secret/s.txt", null, null, "api-key", key).status());
+        assertEquals(403, read, "the rules outside units still decide for an admin's app");
+        assertEquals(403, attachThroughTheApp("authorization", "admin", "files/public/"), "public/ now holds a folder the rules hide");
+    }
+
+    @Test
+    void testAdminApplicationNeitherApprovesNorManagesRoles() {
+        String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
+        String source = "files/" + adminBucket + "/p.txt";
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/" + source, null, "p", "authorization", "admin").status());
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"name": "p", "targetFolder": "public/Acme/", "resources": [{"action": "ADD", "sourceUrl": "%s", "targetUrl": "files/public/Acme/p.txt"}]}
+                """.formatted(source), "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        String publication = new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode();
+
+        AtomicReference<Integer> reject = new AtomicReference<>();
+        AtomicReference<Integer> assignment = new AtomicReference<>();
+        int approve = throughTheApp("authorization", "admin", key -> {
+            reject.set(send(HttpMethod.POST, "/v1/ops/publication/reject", null, publication, "api-key", key).status());
+            assignment.set(send(HttpMethod.POST, "/v1/org-units/public/Acme/role-assignments", null,
+                    "{\"roleName\": \"viewer\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"x\"]}}",
+                    "api-key", key).status());
+            return send(HttpMethod.POST, "/v1/ops/publication/approve", null, publication, "api-key", key).status();
+        });
+
+        assertEquals(403, approve);
+        assertEquals(403, reject.get());
+        assertEquals(403, assignment.get());
     }
 
     @Test
@@ -119,12 +171,16 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
         }
     }
 
-    /** Calls the app; its upstream calls the app again with its key, attaching the unit's folder. */
-    private int attachThroughTheApp(String header, String credential) {
+    private int listRules(String folder, String key) {
+        return send(HttpMethod.POST, "/v1/ops/publication/rule/list", null, new JsonObject().put("url", folder).encode(), "api-key", key).status();
+    }
+
+    /** Calls the app; its upstream calls the app again with its key, attaching {@code folder}. */
+    private int attachThroughTheApp(String header, String credential, String folder) {
         return throughTheApp(header, credential, key -> send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(APP), null,
                 new JsonObject().put("messages", new JsonArray().add(new JsonObject().put("role", "user").put("content", "nested")
                         .put("custom_content", new JsonObject().put("attachments", new JsonArray()
-                                .add(new JsonObject().put("type", "text/plain").put("url", "files/public/Acme/")))))).encode(),
+                                .add(new JsonObject().put("type", "text/plain").put("url", folder)))))).encode(),
                 "api-key", key, "Content-Type", "application/json").status());
     }
 

@@ -2,8 +2,9 @@
 
 ## Purpose
 Which callers act through the roles that org-unit role assignments give them in the shared space, and how a caller
-matches an assignment's subject. The rest of org units (the unit tree, roles and permissions, content access inside a
-unit, approvals) is not specified here yet; `docs/org-units.md` describes it.
+matches an assignment's subject, and what an application acting for an admin reads in units. The rest of org units (the
+unit tree, roles and permissions, content access inside a unit, approvals) is not specified here yet;
+`docs/org-units.md` describes it.
 
 ## Requirements
 
@@ -66,7 +67,7 @@ units above.
 
 ### Requirement: Applications acting for an admin read every unit
 An application's per-request key whose user matches `access.admin.rules` SHALL read every unit's content, list unit
-folders in full and hand them on as a role giving read in every unit would let it, with no role assignment, and SHALL
+folders in full and their publication rules, and hand them on as a role giving read in every unit would let it, with no role assignment, and SHALL
 NOT write or approve there through that.
 
 #### Scenario: Application of an admin reads the unit

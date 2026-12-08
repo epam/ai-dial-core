@@ -162,10 +162,12 @@ public class AccessService {
     }
 
     /**
-     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down.
+     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down; an
+     * application acting for an admin reads every unit's folder.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
         return hasReadAccessBesidesUnitRoles(folder, context, null) || orgUnitGrants.readsWithoutRolesBelow(context, folder)
+                || isInitiatorAdmin(context) && isInUnit(folder)
                 || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }
 
@@ -518,7 +520,7 @@ public class AccessService {
             return Map.of();
         }
         if (isInitiatorAdmin(context)) {
-            return orgUnitGrants.insideUnits(context, resources).stream()
+            return orgUnitGrants.insideUnits(resources).stream()
                     .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.READ_ONLY));
         }
         return orgUnitGrants.access(context, resources);

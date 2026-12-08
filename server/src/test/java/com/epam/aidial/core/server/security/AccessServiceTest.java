@@ -795,6 +795,21 @@ public class AccessServiceTest {
         assertTrue(result.isEmpty());
     }
 
+    @Test
+    public void testApplicationOfAdminReadsUnitContentOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of("Acme"), "public", "public/", false);
+        chainedHop();
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        lenient().when(orgUnitGrants.isEnabled()).thenReturn(true);
+        lenient().when(orgUnitGrants.outsideUnits(any())).thenReturn(Set.of());
+        lenient().when(orgUnitGrants.insideUnits(any())).thenReturn(Set.of(unitFile));
+        AccessService emptyAdminRules = new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class), new JsonObject("{\"admin\": {\"rules\": []}}"));
+
+        assertFalse(emptyAdminRules.hasReadAccess(unitFile, context), "an empty admin rule set makes no one's application read every unit");
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccess(unitFile, context));
+    }
+
     // ---- lookupInitiatorPermissions ----
 
     @Test
