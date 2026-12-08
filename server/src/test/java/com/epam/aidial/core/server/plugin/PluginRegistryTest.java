@@ -470,7 +470,7 @@ class PluginRegistryTest {
             String warning = warnings.getFirst().getFormattedMessage();
             assertTrue(warning.contains("custom/echo"));
             assertTrue(warning.contains("12 jars"));
-            assertTrue(warning.contains("io.vertx.core.=24"));
+            assertTrue(warning.contains("io.vertx.core.*=24"));
             assertTrue(warning.contains("lib-09.jar"));
             assertFalse(warning.contains("lib-10.jar"));
         } finally {

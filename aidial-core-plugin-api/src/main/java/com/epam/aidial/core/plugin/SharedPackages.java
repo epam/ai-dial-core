@@ -15,26 +15,45 @@ import java.util.List;
 public final class SharedPackages {
 
     private static final String LIST = "shared-packages.txt";
-    private static final String TREE = "*";
+    private static final String TREE = ".*";
 
-    private static final List<String> ENTRIES = readList();
-
-    /** Packages shared without their subpackages: a plugin may put its own code in a subpackage. */
-    public static final List<String> PACKAGES = ENTRIES.stream()
-            .filter(entry -> !entry.endsWith(TREE))
-            .map(entry -> entry + ".")
-            .toList();
-
-    /** Package trees shared with all their subpackages. */
-    public static final List<String> PREFIXES = ENTRIES.stream()
-            .filter(entry -> entry.endsWith(TREE))
-            .map(entry -> entry.substring(0, entry.length() - TREE.length()))
-            .toList();
-
-    private static final List<String> PACKAGE_PATHS = PACKAGES.stream().map(entry -> entry.replace('.', '/')).toList();
-    private static final List<String> PREFIX_PATHS = PREFIXES.stream().map(entry -> entry.replace('.', '/')).toList();
+    private static final List<Entry> ENTRIES = readList().stream().map(Entry::parse).toList();
+    private static final List<String> NAMES = ENTRIES.stream().map(Entry::name).toList();
 
     private SharedPackages() {
+    }
+
+    /**
+     * The entries of the list as written: a package name alone shares that package without its subpackages, so a
+     * plugin may put its own code in a subpackage; a name ending in {@code .*} shares the whole package tree.
+     */
+    public static List<String> entries() {
+        return NAMES;
+    }
+
+    public static boolean isSharedClass(String className) {
+        return sharedEntry(className) != null;
+    }
+
+    public static boolean isSharedResource(String resourceName) {
+        for (Entry entry : ENTRIES) {
+            if (entry.matches(resourceName, entry.pathPrefix(), '/')) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns the entry, as written in the list, that makes a class shared, or {@code null} when it is not.
+     */
+    public static String sharedEntry(String className) {
+        for (Entry entry : ENTRIES) {
+            if (entry.matches(className, entry.classPrefix(), '.')) {
+                return entry.name();
+            }
+        }
+        return null;
     }
 
     private static List<String> readList() {
@@ -51,34 +70,20 @@ public final class SharedPackages {
         }
     }
 
-    public static boolean isSharedClass(String className) {
-        return sharedEntry(className) != null;
-    }
-
-    public static boolean isSharedResource(String resourceName) {
-        return match(resourceName, '/', PACKAGE_PATHS, PREFIX_PATHS) != null;
-    }
-
     /**
-     * Returns the entry of {@link #PACKAGES} or {@link #PREFIXES} that makes a class shared, or {@code null} when
-     * it is not.
+     * One entry of the list, with the prefixes of its class names and of its resource paths.
      */
-    public static String sharedEntry(String className) {
-        return match(className, '.', PACKAGES, PREFIXES);
-    }
+    private record Entry(String name, boolean tree, String classPrefix, String pathPrefix) {
 
-    private static String match(String name, char separator, List<String> packages, List<String> prefixes) {
-        for (int i = 0; i < packages.size(); i++) {
-            String entry = packages.get(i);
-            if (name.startsWith(entry) && name.indexOf(separator, entry.length()) < 0) {
-                return PACKAGES.get(i);
-            }
+        static Entry parse(String name) {
+            boolean tree = name.endsWith(TREE);
+            String classPrefix = (tree ? name.substring(0, name.length() - TREE.length()) : name) + ".";
+            return new Entry(name, tree, classPrefix, classPrefix.replace('.', '/'));
         }
-        for (int i = 0; i < prefixes.size(); i++) {
-            if (name.startsWith(prefixes.get(i))) {
-                return PREFIXES.get(i);
-            }
+
+        /** A tree takes every name under its prefix; a package alone takes none in a subpackage. */
+        boolean matches(String name, String prefix, char separator) {
+            return name.startsWith(prefix) && (tree || name.indexOf(separator, prefix.length()) < 0);
         }
-        return null;
     }
 }
