@@ -67,8 +67,8 @@ units above.
 
 ### Requirement: Applications acting for an admin read every unit
 An application's per-request key whose user matches `access.admin.rules` SHALL read every unit's content, list unit
-folders in full and their publication rules, and hand them on as a role giving read in every unit would let it, with no role assignment, and SHALL
-NOT write or approve there through that.
+folders in full and their publication rules, and hand them on, with no role assignment. It SHALL NOT write, approve,
+reject, manage role assignments or list units through that.
 
 #### Scenario: Application of an admin reads the unit
 - **WHEN** an admin with no role in the unit `Acme` calls an application, which calls the toolset

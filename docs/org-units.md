@@ -226,7 +226,8 @@ units in it.
 A person or an API key that holds a role in a unit also sees every unit above it, with no assignment there: in the
 unit list, and in listings, where each unit above holds only the child unit on the way down, not its other child
 units or any content. Taking the role away hides them again. Applications acting for a person don't get this; they
-reach a unit by its path, except that one acting for a DIAL admin reads and lists every unit.
+reach a unit by its path. One acting for a DIAL admin reads every unit's content and lists unit folders in full, but
+the unit list still shows it no units.
 
 Applications and toolsets are edited like any content, every field included, with these limits for anyone who isn't
 a DIAL admin:

@@ -166,8 +166,8 @@ public class AccessService {
      * application acting for an admin reads every unit's folder.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return hasReadAccessBesidesUnitRoles(folder, context, null) || orgUnitGrants.readsWithoutRolesBelow(context, folder)
-                || isInitiatorAdmin(context) && isInUnit(folder)
+        return hasReadAccessBesidesUnitRoles(folder, context, null) || isInitiatorAdmin(context) && isInUnit(folder)
+                || orgUnitGrants.readsWithoutRolesBelow(context, folder)
                 || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }
 
@@ -512,7 +512,7 @@ public class AccessService {
 
     /**
      * What the caller's roles grant on the shared-space resources units own; admins already hold everything, and an
-     * application acting for an admin reads it all, as the admin's own roles in a unit would let it.
+     * application acting for an admin reads it all, whatever roles the admin holds.
      */
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getUnitRoleAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
