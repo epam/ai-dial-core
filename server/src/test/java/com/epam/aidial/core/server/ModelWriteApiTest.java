@@ -103,6 +103,7 @@ public class ModelWriteApiTest extends ResourceBaseTest {
         assertTrue(get.body().contains("\"status\":\"valid\""), () -> "Expected status=valid: " + get.body());
         assertTrue(get.body().contains("\"name\":\"test-model-create\""),
                 () -> "Expected name in body: " + get.body());
+        assertFalse(get.body().contains("webSearchAffinity"), () -> "A model without the field must not carry it: " + get.body());
     }
 
     @Test

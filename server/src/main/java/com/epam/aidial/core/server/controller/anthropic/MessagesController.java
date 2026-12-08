@@ -245,7 +245,7 @@ public class MessagesController extends MessagesBaseController {
     }
 
     private Future<Void> handleNonStreamingResponse(ProxyResponse proxyResponse, Buffer upstreamBody) {
-        // the one buffered answer Core does not otherwise re-serialize: a decided request pays a parse for the router name
+        // a buffered answer is parsed only for a router decision (the router name) or a web search stamp
         Buffer decided = context.getDecision() != null && proxyResponse.statusCode() == 200
                 ? RouterModelFn.rewrite(upstreamBody, context.getDecision().getAnswerName()) : upstreamBody;
         Buffer body = proxyResponse.statusCode() == 200 ? new StampWebSearchContentFn(proxy, context).stampBody(decided) : decided;

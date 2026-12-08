@@ -1,6 +1,7 @@
 package com.epam.aidial.core.config;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -45,8 +46,10 @@ public class Model extends Deployment {
     private String endOfService;
     /**
      * Stamps the upstream into Anthropic web search results and citations of the model's answers, so that a later turn
-     * returns to the upstream that can read them. Every upstream of such a model needs an {@code id}.
+     * returns to the upstream that can read them. Every upstream of such a model needs an {@code id}. Left out when
+     * false, so payloads of models without it do not change.
      */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     @JsonAlias({"webSearchAffinity", "web_search_affinity"})
     private boolean webSearchAffinity = false;
 

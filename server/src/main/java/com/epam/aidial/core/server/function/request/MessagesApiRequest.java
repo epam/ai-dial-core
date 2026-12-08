@@ -20,7 +20,8 @@ import javax.annotation.Nullable;
 
 /**
  * Anthropic Messages API request. Pure pass-through: the body is forwarded verbatim except for the
- * model-name override applied by {@code EnhanceDeploymentRequestFn}.
+ * model-name override applied by {@code EnhanceDeploymentRequestFn} and the web search stamps, which
+ * {@code ResolveEncryptedContentAffinityFn} restores, removing the blocks the chosen upstream cannot read.
  */
 @Slf4j
 @RequiredArgsConstructor

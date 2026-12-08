@@ -35,6 +35,9 @@ import javax.annotation.Nullable;
  * id" below - not to be confused with the provider's own response id string); incoming items are decoded back
  * to that id to force routing, then restored to their original, provider-native shape before forwarding
  * upstream. Reasoning items the winning upstream could not decrypt are dropped.
+ *
+ * <p>The same stamp format also carries the web search results and citations of Anthropic answers
+ * ({@link #stampWebSearch}, {@link #resolveWebSearch}).
  */
 @Slf4j
 @UtilityClass

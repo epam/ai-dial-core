@@ -56,7 +56,8 @@ whether a provider accepts a citation whose result is gone, so the drop must be 
 On Messages, Core walks `messages[*].content`. On chat completions, it walks every array inside
 `messages[*].custom_content.state` (and inside the state of `choices[*].message` or `choices[*].delta` on the answer)
 and treats an object with an Anthropic block type as a block. It does not read the adapter's key
-`claude_message_content`. So the adapter needs no change: it stores the blocks and sends them back as they are, Core
+`claude_message_content`. Core removes blocks only as elements of an array, where Messages and the adapter keep them.
+So the adapter needs no change: it stores the blocks and sends them back as they are, Core
 stamps them on the way out and restores them on the way in, and the adapter never sees a stamp. One walk serves both
 paths and every adapter that keeps Anthropic blocks in its state.
 
@@ -141,7 +142,7 @@ later as the value of an unset field.
 Streamed answers are already parsed event by event. On Messages, Core stamps only a `content_block_start` with a
 `web_search_tool_result` (the provider sends the result block whole in that event) and a `content_block_delta` with a
 `citations_delta`. On chat completions, it walks only a chunk with `custom_content.state`. A JSON answer is parsed and
-serialized again only when the field is set and its bytes hold `"encrypted_content"` or `"encrypted_index"`. Requests are parsed already; the
+serialized again only when the field is set and a search of the body as a string finds `"encrypted_content"` or `"encrypted_index"`. Requests are parsed already; the
 walk reads the block `type` of each Messages block, or each node of each chat state, and changes the tree in place.
 
 **Rejected: parsing every JSON Messages answer** - Core does not parse them today, and most of them hold no search.
@@ -166,8 +167,8 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 | --- | --- | --- | --- | --- |
 | Request body | parsed once, serialized after the chain | the same, plus one walk that reads each stamp once | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
 | Streamed answer | each event parsed and serialized | the same, plus a type check per event | one more change per search result block and per citation event | inspection of the diff |
-| JSON Messages answer | not parsed (one parse with a router decision) | one byte search for `"encrypted_content"` or `"encrypted_index"`, only with the field set | one parse and one serialization | inspection of the diff |
-| JSON chat answer | parsed for usage and attachments | the same byte search | one more parse and serialization | inspection of the diff |
+| JSON Messages answer | not parsed (one parse with a router decision) | one copy of the body into a string for a search for `"encrypted_content"` or `"encrypted_index"`, only with the field set | one parse and one serialization | inspection of the diff |
+| JSON chat answer | parsed for usage and attachments | the same copy and search | one more parse and serialization | inspection of the diff |
 | Answer size to the client | as the provider sent it | the same | about 60 to 100 more bytes per result and per citation (the stamp) | unit test of the stamp |
 | Hashing | none | none, except one HMAC-SHA256 of the answering upstream per chat chunk or answer that carries a `custom_content.state` | one HMAC of the answering upstream per stamped streamed event, and one HMAC per upstream of the model when resolving a request that holds a stamp | inspection of the diff |
 | Redis and blob round trips | the cache entry lookup and write | the same | the same | inspection of the diff |
@@ -260,8 +261,9 @@ Content made before the field was set has no stamp and is forwarded as today.
   - the availability rule that the new check repeats in a synchronized method of `TieredBalancer` (D5).
 - `UpstreamRoute.java:next`, `TieredBalancer.java:createUpstreamUnavailableException` - the answer after a failed
   pinned attempt, unchanged (D5).
-- `Model.java` - the new field `webSearchAffinity` with `@JsonAlias({"webSearchAffinity", "web_search_affinity"})`,
-  like its neighbours (D6).
+- `Model.java` - the new field `webSearchAffinity` with `@JsonAlias({"webSearchAffinity", "web_search_affinity"})`
+  and `@JsonInclude(NON_DEFAULT)`, so a model without it is stored and returned as today, like `Deployment.analyticsSecured`
+  (D6).
 - Tests to reuse: `EncryptedContentAffinityUtilTest` (`reasoningItemFromAnotherUpstreamIsDropped` as the pattern),
   `ResponsesApiTest.testEncryptedContentAffinityPinsSecondTurnToSameUpstream`,
   `MessagesApiTest.testAutoCachingPinsSecondTurnToSameUpstream`, `ChatCompletionApiTest`, and the test models in
