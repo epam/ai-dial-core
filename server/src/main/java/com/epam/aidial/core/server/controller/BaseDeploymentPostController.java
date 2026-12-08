@@ -26,6 +26,7 @@ import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
@@ -130,6 +131,20 @@ public class BaseDeploymentPostController {
 
     protected void respond(HttpStatus status, Object result) {
         respondWithErrorRow(() -> context.respond(status, result));
+    }
+
+    /** Answers the call that needs the user's consent first in the OpenAI shape; an expected refusal, logged without a stack. */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal) {
+        respondConsentRequired(deploymentId, refusal, answer -> respond(answer));
+    }
+
+    /**
+     * @param clientAnswer answers the call, the route's way
+     */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal,
+                                          Consumer<ResourceConsentRequiredException> clientAnswer) {
+        clientAnswer.accept(refusal);
+        refusal.logRefusal(deploymentId);
     }
 
     // the span ends after the error row has read the trace's record, which the root's endSpan deletes

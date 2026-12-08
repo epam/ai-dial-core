@@ -755,6 +755,12 @@ public class ApplicationSchemaService {
         return ProxyUtil.MAPPER.treeToValue(appRoutes, APP_ROUTE_TYPE_REF);
     }
 
+    /** The MCP settings of the application: from its type schema, or its own when it has none. */
+    @Nullable
+    public Application.Mcp resolveMcp(Application application) {
+        return application.hasApplicationTypeSchemaId() ? getMcp(application) : application.getMcp();
+    }
+
     @Nullable
     @SneakyThrows
     public Application.Mcp getMcp(Application application) {

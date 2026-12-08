@@ -113,6 +113,19 @@ public class ResourceDependencyValidator {
         return dependency != null && STAR.equals(readTargetUrl(dependency));
     }
 
+    /** The star of {@code requests}: a list holds one, and when a config file holds more, only the first counts; null when none. */
+    @Nullable
+    public static ResourceDependency firstStar(List<ResourceDependency> requests) {
+        return requests.stream().filter(ResourceDependencyValidator::isStar).findFirst().orElse(null);
+    }
+
+    /** The star as the user consented to it, with {@code access}: what an application that declares no star is recorded as using. */
+    public static ResourceDependency consentedStar(Set<ResourceAccessType> access) {
+        return new ResourceDependency().setKind(ResourceDependency.KIND)
+                .setTarget(new ResourceDependency.Target().setUrl(STAR))
+                .setAccess(access);
+    }
+
     /** The entries of {@code application} that are requests: every entry but the delegated links, in their order. */
     public static List<ResourceDependency> requestsOf(Application application) {
         List<ResourceDependency> section = application.getResourceDependencies();
@@ -274,8 +287,11 @@ public class ResourceDependencyValidator {
      *
      * @throws IllegalArgumentException when {@code url} is not a declarable target
      */
-    public static ResourceDescriptor resolveTarget(String url, AuthBucket initiator, EncryptionService encryption) {
+    public static ResourceDescriptor resolveTarget(String url, @Nullable AuthBucket initiator, EncryptionService encryption) {
         String[] segments = checkTarget(url);
+        if (initiator == null && isPlaceholder(segments[1])) {
+            throw new IllegalArgumentException("the initiator has no bucket for " + CURRENT_USER_PLACEHOLDER);
+        }
         return parseTarget(() -> isPlaceholder(segments[1])
                 ? ResourceDescriptorFactory.fromEncoded(ResourceTypes.of(UrlUtil.tryDecodePath(segments[0])),
                         initiator.getUserBucket(), initiator.getUserBucketLocation(), stripTypeAndBucket(url, segments))

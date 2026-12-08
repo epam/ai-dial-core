@@ -10,12 +10,14 @@ import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ListSharedResourcesRequest;
+import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.data.SharedResourcesResponse;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.security.AccessService;
@@ -41,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
@@ -258,10 +261,13 @@ public class DeploymentService {
 
     /**
      * The alias named {@code name}: of the config (platform aliases included), or stored at {@code aliases/public/<name>};
-     * null when there is none.
+     * null when there is none or {@code name} is null. May read a stored alias.
      */
     @Nullable
-    private Alias findAlias(ProxyContext context, String name) {
+    public Alias findAlias(ProxyContext context, @Nullable String name) {
+        if (name == null) {
+            return null;
+        }
         Alias alias = context.getConfig().getAliases().get(name);
         if (alias != null || !name.startsWith(ALIAS.group() + ResourceDescriptor.PATH_SEPARATOR)) {
             return alias;
@@ -290,6 +296,73 @@ public class DeploymentService {
         ApiKeyData apiKeyData = context.getApiKeyData();
         return apiKeyData.getPerRequestKey() != null
                 && DeploymentGrants.isGranted(apiKeyData, DeploymentGrants.urlOf(context.getConfig(), deployment.getName()));
+    }
+
+    /**
+     * Whether the pass serves the user's own call: a user's JWT with a user id, and either no per-request key (a direct
+     * call) or a key whose execution path holds only the forwarders of that call, in order: the interceptors in front of a
+     * decision router, the router, the alias the key names, the interceptors up to the key's own while the pass serves their
+     * initial deployment on {@code type}. On the router's own pass a candidate counts when the call to the router did, and
+     * the interceptors in front of the router are those the router would run, in order. A decide request's key, an
+     * interceptor calling another deployment and a key an application minted do not count: nobody there can be asked.
+     */
+    public boolean isUsersOwnCall(ProxyContext context, @Nullable InterfaceType type) {
+        if (context.getExtractedClaims() == null || context.getUserId() == null) {
+            return false;
+        }
+        ApiKeyData key = context.getApiKeyData();
+        if (context.isOriginalRequest()) {
+            return true;
+        }
+        List<String> path = key.getExecutionPath();
+        if (path == null || path.isEmpty()) {
+            return false;
+        }
+        RouterDecision decision = context.getDecision();
+        if (decision != null) {
+            // the pass serves a candidate of the router the key was minted for
+            Router router = decision.getRouter();
+            return isForwardedOnly(key, path, 0, isGrantedByKey(context, router),
+                    () -> type != null && context.isChainContinuation(router.getName(), type), type);
+        }
+        // a proxy router forwards the client's request to itself: its key and its calls are not the user's
+        Map<String, Router> routers = context.getConfig().getRouters();
+        int routerAt = 0;
+        while (routerAt < path.size() && !isDecisionRouter(routers.get(path.get(routerAt)))) {
+            routerAt++;
+        }
+        int index = 0;
+        if (routerAt < path.size()) {
+            Router router = routers.get(path.get(routerAt));
+            List<String> expected = type == null ? List.of() : getInterceptors(context, router, type);
+            if (!path.subList(0, routerAt).equals(expected)) {
+                return false;
+            }
+            index = routerAt + 1;
+        }
+        return isForwardedOnly(key, path, index, context.getCallingAlias() != null, () -> type != null && context.isChainContinuation(type), type);
+    }
+
+    private static boolean isDecisionRouter(@Nullable Router router) {
+        return router != null && router.getMode() == Router.Mode.DECISION;
+    }
+
+    /**
+     * Whether {@code path} from {@code index} holds nothing but the alias the key names, when it granted the called
+     * deployment, and the interceptors of the key's chain up to its own, whose target is the called deployment.
+     */
+    private static boolean isForwardedOnly(ApiKeyData key, List<String> path, int index, boolean isAliasGranted,
+                                           BooleanSupplier isChainContinuation, @Nullable InterfaceType type) {
+        boolean isAliasConsumed = index < path.size() && path.get(index).equals(key.getAliasName()) && isAliasGranted;
+        if (isAliasConsumed) {
+            index++;
+        }
+        List<String> interceptorPath = path.subList(index, path.size());
+        if (!key.isInterceptor()) {
+            return isAliasConsumed && interceptorPath.isEmpty();
+        }
+        return interceptorPath.equals(key.getInterceptors().subList(0, key.getInterceptorIndex() + 1))
+                && type != null && isChainContinuation.getAsBoolean();
     }
 
     /**
