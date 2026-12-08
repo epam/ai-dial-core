@@ -1,5 +1,3 @@
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 // Published to GitHub Packages as com.epam.aidial:aidial-core-plugin-bom, by the release workflow with Core's version.
@@ -25,7 +23,6 @@ def matchesEntry = { String entry, String className ->
             ? className.startsWith(entry[0..-2])
             : className.startsWith(entry + '.') && className.indexOf('.', entry.length() + 1) < 0
 }
-def entriesHolding = { Collection<String> classes -> sharedEntries.findAll { entry -> classes.any { matchesEntry(entry, it) } } }
 
 configurations {
     /* Holds a dependency on :server, so resolving it lists every jar Core runs with, at the version Core ships: the
@@ -51,17 +48,18 @@ dependencies {
 
 // The plugin API is a project of this build, not a jar yet: its sources name its classes
 def apiSources = rootProject.file('aidial-core-plugin-api/src/main/java')
-def apiClassNames = { ->
-    fileTree(apiSources).include('**/*.java').files
+def apiEntries = { ->
+    def classes = fileTree(apiSources).include('**/*.java').files
             .collect { apiSources.toPath().relativize(it.toPath()).toString().replace(File.separator, '.') - ~/\.java$/ }
-            .sort()
+    sharedEntries.findAll { entry -> classes.any { matchesEntry(entry, it) } }
 }
 
-// The shared artifacts as group:name:version, in group:name order: each jar of Core's graph that holds a shared class,
-// and each jar of the same group that holds no class at all (Netty's native libraries). Every list entry must match a
-// jar, or Core cannot supply it.
-def scanSharedModules = { artifacts, List<String> apiClasses ->
-    def jars = artifacts.collect { artifact ->
+// The shared artifacts: each jar of Core's graph that holds a shared class, and each jar of the same group that holds
+// no class at all (Netty's native libraries). Every list entry must match a jar, or Core cannot supply it.
+def findSharedModules = { ->
+    def jars = configurations.coreRuntime.incoming.artifactView {
+        componentFilter { it instanceof ModuleComponentIdentifier }
+    }.artifacts.resolvedArtifacts.get().collect { artifact ->
         def classes = new ZipFile(artifact.file).withCloseable { zip ->
             zip.entries().toList()*.name
                     .findAll { it.endsWith('.class') && !it.endsWith('module-info.class') }
@@ -69,9 +67,9 @@ def scanSharedModules = { artifacts, List<String> apiClasses ->
         }
         [id: (ModuleComponentIdentifier) artifact.id.componentIdentifier,
          classless: classes.isEmpty(),
-         matched: entriesHolding(classes)]
+         matched: sharedEntries.findAll { entry -> classes.any { matchesEntry(entry, it) } }]
     }
-    def unmatched = sharedEntries - jars*.matched.flatten() - entriesHolding(apiClasses)
+    def unmatched = sharedEntries - jars*.matched.flatten() - apiEntries()
     if (unmatched) {
         throw new GradleException("No jar of Core's run-time graph holds the shared entries ${unmatched}")
     }
@@ -80,47 +78,13 @@ def scanSharedModules = { artifacts, List<String> apiClasses ->
     (holding + jars.findAll { it.classless && it.id.group in groups })*.id
             .unique { it.moduleIdentifier }
             .sort { it.moduleIdentifier.toString() }
-            .collect { "${it.moduleIdentifier}:${it.version}".toString() }
-}
-
-/* The scan opens every jar of Core's graph, and runs in every build that resolves this platform. Its result depends
-   only on those jars, the list and the plugin API's classes, so it is kept on disk under a digest of them, and a build
-   whose inputs did not change reads it back. A Gradle task cannot do this: dependency constraints must be known when a
-   configuration resolves, and Gradle runs no task to work them out. */
-def scanMemo = layout.buildDirectory.file('shared-modules/scan.txt')
-def findSharedModules = { ->
-    def artifacts = configurations.coreRuntime.incoming.artifactView {
-        componentFilter { it instanceof ModuleComponentIdentifier }
-    }.artifacts.resolvedArtifacts.get().toList()
-    def apiClasses = apiClassNames()
-    // a cached module's path holds the digest of its content
-    def inputs = artifacts.collect { "${it.id.componentIdentifier.displayName} ${it.file.absolutePath} ${it.file.length()}".toString() }.sort() +
-            sharedEntries + apiClasses
-    def digest = MessageDigest.getInstance('SHA-256')
-    inputs.each { digest.update("${it}\n".getBytes(StandardCharsets.UTF_8)) }
-    def key = digest.digest().encodeHex().toString()
-
-    def memo = scanMemo.get().asFile
-    def lines = memo.isFile() ? memo.readLines() : []
-    if (lines && lines.first() == key) {
-        logger.info('Shared modules read from {}', memo)
-        return lines.drop(1)
-    }
-    long start = System.nanoTime()
-    def modules = scanSharedModules(artifacts, apiClasses)
-    memo.parentFile.mkdirs()
-    memo.text = ([key] + modules).join('\n') + '\n'
-    logger.info('Shared modules: scanned {} jars in {} ms', artifacts.size(), (System.nanoTime() - start).intdiv(1_000_000))
-    modules
 }
 def sharedModules = providers.provider(findSharedModules.memoize())
-def moduleOf = { String coordinates -> coordinates.substring(0, coordinates.lastIndexOf(':')) }
-def versionOf = { String coordinates -> coordinates.substring(coordinates.lastIndexOf(':') + 1) }
 
 configurations.api.dependencyConstraints.addAllLater(sharedModules.map { modules ->
-    modules.collect { coordinates ->
-        dependencies.constraints.create(moduleOf(coordinates)) {
-            version { strictly versionOf(coordinates) }
+    modules.collect { module ->
+        dependencies.constraints.create(module.moduleIdentifier.toString()) {
+            version { strictly module.version }
             because 'DIAL Core provides it to plugins at this version'
         }
     }
@@ -164,7 +128,8 @@ publishing {
                 // bundle what Core provides. The plugin API is shared as well; its pin is a plain one, as a constraint
                 // on a project of this build cannot be strict
                 withXml {
-                    def provided = (sharedModules.get().collect(moduleOf) as Set) + "${project.group}:aidial-core-plugin-api".toString()
+                    def provided = (sharedModules.get()*.moduleIdentifier*.toString() as Set) +
+                            "${project.group}:aidial-core-plugin-api".toString()
                     asNode().dependencyManagement.dependencies.dependency
                             .findAll { "${it.groupId.text()}:${it.artifactId.text()}".toString() in provided }
                             .each { it.appendNode('scope', 'provided') }
