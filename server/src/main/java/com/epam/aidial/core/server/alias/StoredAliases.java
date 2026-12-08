@@ -153,7 +153,7 @@ public class StoredAliases {
     public Stored parse(String body, boolean publicBucket) {
         JsonNode node;
         try {
-            node = BLOB_MAPPER.readTree(body);
+            node = ConfigEntityCodec.readBlobBody(body);
         } catch (Exception e) {
             return new Stored(null, List.of(new ValidationWarning("body", "not JSON")), null);
         }
