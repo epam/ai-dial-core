@@ -152,29 +152,31 @@ public class ResourceOperationController {
                         throw new IllegalArgumentException("source and destination resources cannot be the same");
                     }
 
-                    Set<ResourceDescriptor> resources = Set.of(source, destination);
-                    Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
-                            accessService.lookupPermissions(resources, context);
+                    return taskExecutor.submit(() -> {
+                        Set<ResourceDescriptor> resources = Set.of(source, destination);
+                        Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
+                                accessService.lookupPermissions(resources, context);
 
-                    if (!permissions.get(source).containsAll(ResourceAccessType.ALL)) {
-                        throw new PermissionDeniedException("No read and write access to source resource");
-                    }
+                        if (!permissions.get(source).containsAll(ResourceAccessType.ALL)) {
+                            throw new PermissionDeniedException("No read and write access to source resource");
+                        }
 
-                    if (!permissions.get(destination).contains(ResourceAccessType.WRITE)) {
-                        throw new PermissionDeniedException("No write access to destination resource");
-                    }
+                        if (!permissions.get(destination).contains(ResourceAccessType.WRITE)) {
+                            throw new PermissionDeniedException("No write access to destination resource");
+                        }
 
-                    // only a DIAL admin's move keeps analyticsSecured: anyone else could carry it into a bucket they control
-                    AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = accessService.hasAdminAccess(context)
-                            ? AdminManagedFieldsWriteMode.ADMIN_MOVE
-                            : AdminManagedFieldsWriteMode.INHERIT_ONLY;
-                    List<String> buckets = List.of(source.getBucketLocation(), destination.getBucketLocation());
-                    return taskExecutor.submit(() -> lockService.underBucketLocks(buckets, () -> {
-                        orgUnitService.requireSameUnit(source, destination);
-                        resourceOperationService.moveResourceLocked(context, source, destination, request.isOverwrite(),
-                                adminManagedFieldsWriteMode, deployment -> checkSharedCopy(deployment, source, destination));
-                        return null;
-                    }));
+                        // only a DIAL admin's move keeps analyticsSecured: anyone else could carry it into a bucket they control
+                        AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = accessService.hasAdminAccess(context)
+                                ? AdminManagedFieldsWriteMode.ADMIN_MOVE
+                                : AdminManagedFieldsWriteMode.INHERIT_ONLY;
+                        List<String> buckets = List.of(source.getBucketLocation(), destination.getBucketLocation());
+                        return lockService.underBucketLocks(buckets, () -> {
+                            orgUnitService.requireSameUnit(source, destination);
+                            resourceOperationService.moveResourceLocked(context, source, destination, request.isOverwrite(),
+                                    adminManagedFieldsWriteMode, deployment -> checkSharedCopy(deployment, source, destination));
+                            return null;
+                        });
+                    });
                 })
                 .onSuccess(ignore -> context.respond(HttpStatus.OK))
                 .onFailure(this::handleServiceError);
@@ -243,25 +245,25 @@ public class ResourceOperationController {
                         throw new IllegalArgumentException("source and destination resources must have different urls");
                     }
 
-                    Set<ResourceDescriptor> resources = Set.of(source, destination);
-                    Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
-                            accessService.lookupPermissions(resources, context);
-
-                    if (!permissions.get(source).contains(ResourceAccessType.READ)) {
-                        throw new PermissionDeniedException("No read access to source resource");
-                    }
-
-                    if (!permissions.get(destination).contains(ResourceAccessType.WRITE)) {
-                        throw new PermissionDeniedException("No write access to destination resource");
-                    }
-
-                    if (source.getType() == ResourceTypes.APPLICATION || source.getType() == ResourceTypes.TOOL_SET) {
-                        if (!permissions.get(source).contains(ResourceAccessType.WRITE)) {
-                            throw new PermissionDeniedException("No write access to source resource");
-                        }
-                    }
-
                     return taskExecutor.submit(() -> {
+                        Set<ResourceDescriptor> resources = Set.of(source, destination);
+                        Map<ResourceDescriptor, Set<ResourceAccessType>> permissions =
+                                accessService.lookupPermissions(resources, context);
+
+                        if (!permissions.get(source).contains(ResourceAccessType.READ)) {
+                            throw new PermissionDeniedException("No read access to source resource");
+                        }
+
+                        if (!permissions.get(destination).contains(ResourceAccessType.WRITE)) {
+                            throw new PermissionDeniedException("No write access to destination resource");
+                        }
+
+                        if (source.getType() == ResourceTypes.APPLICATION || source.getType() == ResourceTypes.TOOL_SET) {
+                            if (!permissions.get(source).contains(ResourceAccessType.WRITE)) {
+                                throw new PermissionDeniedException("No write access to source resource");
+                            }
+                        }
+
                         resourceOperationService.copyResource(context, source, destination, request.isOverwrite(),
                                 deployment -> checkSharedCopy(deployment, source, destination));
                         return null;

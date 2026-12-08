@@ -178,6 +178,28 @@ class UserResourceConsentServiceTest {
     }
 
     @Test
+    void pendingStarGivesNothingWhenTheAliasTheKeyNamesIsGone() {
+        recordOf(STAR_RW_AT_7);
+        storedApplication(7);
+        when(deploymentService.findAlias(context, "aliases/public/a1")).thenReturn(null);
+
+        assertNull(service.findPendingStar(context, "applications/b/app", "aliases/public/a1"));
+        verify(deploymentService, never()).mayInitiatorCall(any(), any(), any());
+    }
+
+    @Test
+    void pendingStarOfProjectOnlyInitiator() {
+        recordOf(STAR_RW_AT_7);
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn("project1");
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                service.findPendingStar(context, "applications/b/app", null).access());
+    }
+
+    @Test
     void pendingStarNarrowedByTheCurrentDeclarationFirstStarCounting() {
         recordOf(STAR_RW_AT_7);
         Application application = storedApplication(7, star(ResourceAccessType.READ), star(ResourceAccessType.READ, ResourceAccessType.WRITE));

@@ -463,9 +463,9 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     @Test
     void testApiKeyInitiator() {
         String app = "applications/" + bucket + "/key-star-app";
+        // no list: a user initiator would get a pending star, so only the API-key initiator explains the absence
         verify(send(HttpMethod.PUT, "/v1/" + app, null, """
-                {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star", "resource_dependencies": [%s]}"""
-                .formatted(STAR_RW)), 200);
+                {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star"}"""), 200);
 
         ApiKeyData key = callAndCaptureKey(app, "api-key", "proxyKey1");
 

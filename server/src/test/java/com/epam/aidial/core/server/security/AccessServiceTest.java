@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.security;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
@@ -28,18 +31,20 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -1227,18 +1232,32 @@ public class AccessServiceTest {
 
     private void keepStarStateOnTheContext() {
         AtomicReference<Set<ResourceAccessType>> cache = new AtomicReference<>();
-        AtomicReference<Boolean> logged = new AtomicReference<>(false);
-        lenient().when(context.getStarRights()).thenAnswer(invocation -> cache.get());
-        lenient().doAnswer(invocation -> {
-            cache.set(invocation.getArgument(0));
-            return null;
-        }).when(context).setStarRights(any());
-        lenient().when(context.isStarUseLogged()).thenAnswer(invocation -> logged.get());
-        lenient().doAnswer(invocation -> {
-            logged.set(invocation.getArgument(0));
-            return null;
-        }).when(context).setStarUseLogged(anyBoolean());
+        AtomicBoolean logged = new AtomicBoolean();
+        lenient().when(context.resolveStarRights(any())).thenAnswer(invocation -> {
+            if (cache.get() == null) {
+                cache.set(invocation.<Supplier<Set<ResourceAccessType>>>getArgument(0).get());
+            }
+            return cache.get();
+        });
+        lenient().when(context.claimStarUseLog()).thenAnswer(invocation -> logged.compareAndSet(false, true));
         lenient().when(context.getProxy()).thenReturn(proxy);
+        starRightsCache = cache;
+    }
+
+    private AtomicReference<Set<ResourceAccessType>> starRightsCache;
+
+    private List<String> auditLinesOf(Runnable action) {
+        Logger auditLogger = (Logger) LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLogger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            auditLogger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("event=resource_dependency_star_use")).toList();
     }
 
     private AccessService starAccessService() {
@@ -1270,7 +1289,7 @@ public class AccessServiceTest {
         when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(null);
 
         assertTrue(starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE).isEmpty());
-        verify(context, never()).setStarUseLogged(true);
+        assertTrue(auditLinesOf(() -> starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.READ))).isEmpty());
     }
 
     @Test
@@ -1278,12 +1297,127 @@ public class AccessServiceTest {
         pendingStarHop();
         when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
         AccessService accessService = starAccessService();
+        Set<ResourceAccessType> needed = Set.of(ResourceAccessType.READ);
 
-        accessService.lookupPermissions(Set.of(USER_FILE), context);
-        accessService.lookupPermissions(Set.of(USER_FILE), context);
+        List<String> lines = auditLinesOf(() -> {
+            accessService.lookupPermissions(USER_FILE, context, needed);
+            accessService.lookupPermissions(USER_FILE, context, needed);
+        });
 
         verify(userResourceConsentService, times(1)).findPendingStar(context, "app1", null);
-        verify(context, times(1)).setStarUseLogged(true);
+        assertEquals(1, lines.size());
+        assertTrue(lines.get(0).contains("targets=*"), lines.get(0));
+        assertTrue(lines.get(0).contains("READ") && lines.get(0).contains("WRITE"), lines.get(0));
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineForNoNeededRights() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        List<String> lines = auditLinesOf(() -> {
+            assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE));
+            starAccessService().getStarAccess(Set.of(USER_FILE), context);
+        });
+
+        assertTrue(lines.isEmpty(), lines.toString());
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineWhenOtherRulesGaveTheNeededRight() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        // the star is asked for write, which the key's grant lacks, and gives it
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.WRITE))));
+
+        assertEquals(1, lines.size());
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineForCoveredStar() {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        starRightsCache.set(STAR_RW.access());
+
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.READ))));
+
+        assertTrue(lines.isEmpty(), lines.toString());
+    }
+
+    @Test
+    public void testPendingStar_AskedWhenNeededIsNotHeld() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.WRITE)));
+
+        verify(userResourceConsentService).findPendingStar(context, "app1", null);
+    }
+
+    @Test
+    public void testPendingStar_AskedForAnEmptyNeededWhenCollectedIsPartial() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of()));
+
+        verify(userResourceConsentService).findPendingStar(context, "app1", null);
+    }
+
+    @Test
+    public void testPendingStar_NotAskedWhereItCannotCompleteNeeded() {
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+
+        assertTrue(starAccessService().lookupPermissions(app, context, Set.of(ResourceAccessType.WRITE)).isEmpty());
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testPendingStar_GivesAtMostReadOnApplicationsAndToolsets() {
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+        ResourceDescriptor toolset = new ResourceDescriptor(ResourceTypes.TOOL_SET, "tools", List.of(), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = starAccessService().getStarAccess(Set.of(app, toolset), context);
+
+        assertEquals(ResourceAccessType.READ_ONLY, permissions.get(app));
+        assertEquals(ResourceAccessType.READ_ONLY, permissions.get(toolset));
+    }
+
+    @Test
+    public void testStar_CoveredStarGivesItsRights() {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        starRightsCache.set(Set.of(ResourceAccessType.READ));
+
+        assertEquals(ResourceAccessType.READ_ONLY, starAccessService().getStarAccess(Set.of(USER_FILE), context).get(USER_FILE));
+    }
+
+    @Test
+    public void testPendingStar_ComplexPathIsJudgedWithItsOwnersRights() {
+        ResourceDescriptor skill = new ResourceDescriptor(ResourceTypes.SKILL, "s", List.of(), "bucket", "Users/user-sub/", false);
+        ResourceDescriptor path = new ResourceDescriptor(ResourceTypes.SKILL, "a.md", List.of("s", "files"), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(skill.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+
+        starAccessService().lookupPermissions(path, context, Set.of(ResourceAccessType.WRITE));
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
     }
 
     @Test
@@ -1293,7 +1427,7 @@ public class AccessServiceTest {
 
         assertTrue(starAccessService().hasStar(context));
 
-        verify(context, never()).setStarUseLogged(true);
+        assertTrue(auditLinesOf(() -> starAccessService().hasStar(context)).isEmpty());
     }
 
     @Test
@@ -1384,7 +1518,7 @@ public class AccessServiceTest {
         keepStarStateOnTheContext();
         when(orgUnitGrants.isEnabled()).thenReturn(true);
         when(orgUnitGrants.initiatorAccess(any(), any())).thenReturn(Map.of(publicFile, ResourceAccessType.ALL));
-        context.setStarRights(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE));
+        starRightsCache.set(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE));
 
         assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
                 starAccessService().lookupPermissions(Set.of(publicFile), context).get(publicFile));

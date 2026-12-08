@@ -53,6 +53,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -208,10 +210,14 @@ public class ProxyContext {
     private Set<String> unitsAboveHeldRoles;
 
     // the star rights the covering record still allows, read at most once per request
-    private volatile Set<ResourceAccessType> starRights;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private Set<ResourceAccessType> starRights;
 
     // the use of a pending star was written to the audit log, once per request
-    private volatile boolean starUseLogged;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private final AtomicBoolean starUseLogged = new AtomicBoolean();
 
     // stands for "nothing to read" in masterApiKeyData, so a miss or a failed read is not repeated
     private static final ApiKeyData NO_MASTER_COPY = new ApiKeyData();
@@ -249,6 +255,19 @@ public class ProxyContext {
         }
         this.spanId = spanId;
         this.traceFlags = traceFlags;
+    }
+
+    /** The star rights, read by {@code reader} on the first call only, also when concurrent checks ask at once. */
+    public synchronized Set<ResourceAccessType> resolveStarRights(Supplier<Set<ResourceAccessType>> reader) {
+        if (starRights == null) {
+            starRights = reader.get();
+        }
+        return starRights;
+    }
+
+    /** Whether this call is the first to write the use of the star to the audit log. */
+    public boolean claimStarUseLog() {
+        return starUseLogged.compareAndSet(false, true);
     }
 
     private void initExtractedClaims(ExtractedClaims extractedClaims, Key originalKey) {

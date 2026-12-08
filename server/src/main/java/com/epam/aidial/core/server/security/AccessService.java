@@ -38,6 +38,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -297,7 +298,8 @@ public class AccessService {
 
     /**
      * The permissions on the resource, for a caller that refuses the request without {@code needed}: all of them, except
-     * that a key's star is not asked once the other rules have given {@code needed}.
+     * that a key's star is not asked once the other rules have given {@code needed}, nor when it could not complete
+     * {@code needed} with what they gave (it gives at most {@code READ} on applications and toolsets).
      */
     public Set<ResourceAccessType> lookupPermissions(ResourceDescriptor resource, ProxyContext context, Set<ResourceAccessType> needed) {
         return lookupPermissions(Set.of(resource), context, ResourceAccessType.ALL, permissionRules, needed).get(resource);
@@ -330,16 +332,23 @@ public class AccessService {
                 owners.put(resource, target.resource());
             }
         }
+        Map<ResourceDescriptor, ResourceDescriptor> ownersByPath = owners;
         Set<ResourceDescriptor> remainingResources = new HashSet<>(resources);
         remainingResources.addAll(owners.values());
         for (PermissionRule permissionRule : rules) {
             // the star can only add what the other rules left: it costs a read of the user's record, and gives nothing on
-            // a resource the others already give what it could, or what the caller needs
+            // a resource the others already give what it could, or what the caller needs, or where it cannot give the rest
+            // of what the caller needs; a path inside a skill or project is judged with what its resource holds
             Set<ResourceDescriptor> askedResources = permissionRule == starRule
-                    ? remainingResources.stream().filter(resource -> !isSatisfiedBeforeStar(result.get(resource), resource, needed)).collect(Collectors.toSet())
+                    ? remainingResources.stream()
+                            .filter(resource -> !isSkippedForStar(heldBeforeStar(result, resource, ownersByPath), resource, needed))
+                            .collect(Collectors.toSet())
                     : remainingResources;
             Map<ResourceDescriptor, Set<ResourceAccessType>> rulePermissions =
                     permissionRule.apply(askedResources, context);
+            if (permissionRule == starRule) {
+                logStarUse(rulePermissions, result, ownersByPath, needed, context);
+            }
 
             // Merge permissions returned by the rule with previously collected permissions
             rulePermissions.forEach((resource, permissions) -> {
@@ -374,13 +383,46 @@ public class AccessService {
         return result;
     }
 
-    private static boolean isSatisfiedBeforeStar(@Nullable Set<ResourceAccessType> collected, ResourceDescriptor resource,
-                                                 @Nullable Set<ResourceAccessType> needed) {
-        if (collected == null) {
-            return false;
+    @Nullable
+    private static Set<ResourceAccessType> heldBeforeStar(Map<ResourceDescriptor, Set<ResourceAccessType>> collected, ResourceDescriptor resource,
+                                                          Map<ResourceDescriptor, ResourceDescriptor> owners) {
+        Set<ResourceAccessType> own = collected.get(resource);
+        Set<ResourceAccessType> ownerRights = collected.get(owners.get(resource));
+        if (own == null || ownerRights == null) {
+            return own == null ? ownerRights : own;
         }
-        return collected.containsAll(ResourceDependencyValidator.starRightsOn(resource.getType(), ResourceDependencyValidator.STAR_RIGHTS))
-                || needed != null && !needed.isEmpty() && collected.containsAll(needed);
+        return Sets.union(own, ownerRights);
+    }
+
+    private static boolean isSkippedForStar(@Nullable Set<ResourceAccessType> collected, ResourceDescriptor resource,
+                                            @Nullable Set<ResourceAccessType> needed) {
+        Set<ResourceAccessType> starRights = ResourceDependencyValidator.starRightsOn(resource.getType(), ResourceDependencyValidator.STAR_RIGHTS);
+        Set<ResourceAccessType> held = collected == null ? Set.of() : collected;
+        if (collected != null && held.containsAll(starRights)) {
+            return true;
+        }
+        return needed != null && !needed.isEmpty() && (held.containsAll(needed) || !Sets.union(held, starRights).containsAll(needed));
+    }
+
+    /**
+     * Writes the audit line when a pending star gave a right the request needed that the other rules had not: once per
+     * request, with the rights the star gave on such resources.
+     */
+    private static void logStarUse(Map<ResourceDescriptor, Set<ResourceAccessType>> starPermissions, Map<ResourceDescriptor, Set<ResourceAccessType>> result,
+                                   Map<ResourceDescriptor, ResourceDescriptor> owners, @Nullable Set<ResourceAccessType> needed, ProxyContext context) {
+        if (!context.getApiKeyData().isPendingStar() || needed == null || needed.isEmpty()) {
+            return;
+        }
+        Set<ResourceAccessType> given = EnumSet.noneOf(ResourceAccessType.class);
+        starPermissions.forEach((resource, permissions) -> {
+            Set<ResourceAccessType> held = heldBeforeStar(result, resource, owners);
+            if (!Sets.difference(Sets.intersection(permissions, needed), held == null ? Set.of() : held).isEmpty()) {
+                given.addAll(permissions);
+            }
+        });
+        if (!given.isEmpty() && context.claimStarUseLog()) {
+            ResourceDependencyAuditLog.starUse(context, context.getApiKeyData().getSourceDeployment(), ResourceDependencyValidator.consentedStar(given));
+        }
     }
 
     /**
@@ -455,11 +497,6 @@ public class AccessService {
                 result.put(resource, access);
             }
         });
-        if (!result.isEmpty() && context.getApiKeyData().isPendingStar() && !context.isStarUseLogged()) {
-            context.setStarUseLogged(true);
-            ResourceDependencyAuditLog.starUse(context, context.getApiKeyData().getSourceDeployment(),
-                    ResourceDependencyValidator.consentedStar(rights));
-        }
         return result;
     }
 
@@ -499,13 +536,10 @@ public class AccessService {
 
     /** The star's rights within what its covering record still covers, read at most once per request. */
     private static Set<ResourceAccessType> resolveStarRights(ProxyContext context) {
-        Set<ResourceAccessType> rights = context.getStarRights();
-        if (rights == null) {
+        return context.resolveStarRights(() -> {
             InitiatorAccess star = context.getApiKeyData().getInitiatorAccess();
-            rights = star != null ? readStarRights(context, star) : readPendingStarRights(context);
-            context.setStarRights(rights);
-        }
-        return rights;
+            return star != null ? readStarRights(context, star) : readPendingStarRights(context);
+        });
     }
 
     /**

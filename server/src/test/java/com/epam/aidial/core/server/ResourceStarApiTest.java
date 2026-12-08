@@ -523,6 +523,27 @@ public class ResourceStarApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testAliasTheKeyWasIssuedThroughIsDeleted() {
+        String outsider = bucketOf("roles:outsider");
+        String outsiderFile = "/v1/files/" + outsider + "/a.txt";
+        verify(upload(HttpMethod.PUT, outsiderFile, null, "a", "authorization", "roles:outsider"), 200);
+        putAlias("a1", "outsider");
+        String document = new JsonObject(send(HttpMethod.GET, "/v1/consent/aliases/public/a1", null, "", "authorization", "roles:outsider")
+                .body()).getJsonObject("consent").encode();
+        verify(send(HttpMethod.POST, "/v1/consent/aliases/public/a1", null, """
+                {"consent": %s, "resourceConsent": {"entries": [{"url": "*", "access": ["read"]}]}}""".formatted(document),
+                "authorization", "roles:outsider"), 200);
+
+        List<Integer> statuses = throughTheApp("aliases/public/a1", 9876, "roles:outsider", key -> {
+            int before = read(outsiderFile, key);
+            verify(send(HttpMethod.DELETE, "/v1/aliases/public/a1", null, "", "authorization", "admin"), 204);
+            return List.of(before, read(outsiderFile, key));
+        });
+
+        assertEquals(List.of(200, 403), statuses);
+    }
+
+    @Test
     void testOwnAttachedFileWithoutConsent() {
         String app = putApp("plain-app", null);
         AtomicReference<Integer> status = new AtomicReference<>();

@@ -51,6 +51,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -785,6 +786,19 @@ public class ResolveResourceDependenciesFnTest {
     }
 
     @Test
+    void testPendingStarOfProjectOnlyInitiator() {
+        asUser();
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn("project1");
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
     void testNoPendingStarForApiKeyInitiator() {
         when(context.getDeployment()).thenReturn(application);
 
@@ -821,9 +835,11 @@ public class ResolveResourceDependenciesFnTest {
         asUser();
         application.setDependencies(List.of("applications/public/b"));
         when(context.getDeployment()).thenReturn(application);
+        doReturn(true).when(deploymentService).isUsersOwnCall(any(), any());
 
         assertFalse(fn.apply(request));
 
+        verify(deploymentService).isUsersOwnCall(any(), any());
         assertTrue(proxyApiKeyData.isPendingStar());
         verifyNoInteractions(userResourceConsentService);
     }
