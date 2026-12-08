@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouteType;
@@ -204,6 +205,9 @@ public class ProxyContext {
 
     // the org units above those where the caller holds a role, read at most once per request
     private Set<String> unitsAboveHeldRoles;
+
+    // the star rights the covering record still allows, read at most once per request
+    private Set<ResourceAccessType> starRights;
 
     // stands for "nothing to read" in masterApiKeyData, so a miss or a failed read is not repeated
     private static final ApiKeyData NO_MASTER_COPY = new ApiKeyData();

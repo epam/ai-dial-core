@@ -68,6 +68,7 @@ import java.util.function.Function;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
+import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.readBlobBody;
 
 /**
  * {@link ConfigStore} implementation that builds the runtime {@link Config} as the
@@ -412,7 +413,7 @@ public final class MergedConfigStore implements ConfigStore {
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
                 return;
             }
-            JsonNode node = BLOB_MAPPER.readTree(body);
+            JsonNode node = readBlobBody(body);
             // Blob fetch + readTree above stay OUTSIDE the lock (IO). Everything that reads or
             // mutates shared in-memory state — the GLOBAL_SETTINGS dispatch, entity deserialization,
             // the prior-secret snapshot, and the ApiKeyStore/Config mutations — runs under a single
@@ -1481,7 +1482,7 @@ public final class MergedConfigStore implements ConfigStore {
                     try {
                         // Parse once into JsonNode; reused below for typed deserialization and as the
                         // payload echoed back through the invalid-entity sibling store on semantic failures.
-                        node = BLOB_MAPPER.readTree(body);
+                        node = readBlobBody(body);
                     } catch (Exception parseError) {
                         recordInvalid(pendingInvalid, type, canonicalId, name,
                                 "JSON parse failure: " + parseError.getMessage(),
@@ -1610,7 +1611,7 @@ public final class MergedConfigStore implements ConfigStore {
         String canonicalId = canonicalId(ResourceTypes.GLOBAL_SETTINGS, ResourceDescriptor.PLATFORM_BUCKET, "global");
         JsonNode payload;
         try {
-            payload = BLOB_MAPPER.readTree(body);
+            payload = readBlobBody(body);
         } catch (Exception parseError) {
             log.warn("Failed to parse settings singleton blob as JSON", parseError);
             recordInvalid(pendingInvalid, ResourceTypes.GLOBAL_SETTINGS, canonicalId, "global",

@@ -106,9 +106,10 @@ To hide a whole conversation, set the flag on the deployment the client calls.
 ### Upgrading
 
 Upgrade every DIAL Core replica before setting `analyticsSecured` on any deployment. A DIAL Core version without the
-field rejects a config file in which any deployment has it, even as `false`, and cannot read a custom application or
-toolset stored with `analytics_secured: true`. To roll back, remove the field from the config file, set it to `false`
-on every custom application and toolset that has it (a stored resource leaves out a `false` field), then downgrade.
+field rejects a config file in which any deployment has it, even as `false`, and cannot read a custom application,
+toolset or stored alias with `analytics_secured: true`. To roll back, remove the field from the config file, set it to
+`false` on every custom application, toolset and stored alias that has it (a stored resource leaves out a `false`
+field), then downgrade.
 
 **Example**:
 

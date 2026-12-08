@@ -154,11 +154,17 @@ grant on user buckets.
 ### Requirement: Global reader access
 Core SHALL grant `READ` on every resource, public or private, to a caller that does not use a per-request key and
 matches `access.globalReader.rules` (default `[{"function":"CONTAIN","source":"roles","targets":["global-reader"]}]`).
-An empty or absent list SHALL grant nobody.
+An empty or absent list SHALL grant nobody. A per-request key SHALL get no global-reader grant, also with a covered
+star.
 
 #### Scenario: Global reader reads a user bucket
 - **WHEN** a JWT with role `global-reader` sends `GET /v1/conversations/<b1>/folder/conversation`
 - **THEN** Core answers `200`, and a `PUT` to the same URL is answered `403`
+
+#### Scenario: Star key of a global reader
+- **WHEN** a user with role `global-reader` consented to the star of an application with `read`, and the application
+  sends `GET /v1/conversations/<b1>/folder/conversation` with its key
+- **THEN** Core answers `403`, and the application reads `files/<user bucket>/a.txt` with the same key
 
 ### Requirement: Code application creation roles
 Core SHALL answer `403` with body `User doesn't have sufficient permissions to create code app` to a `PUT` of an
@@ -455,7 +461,9 @@ authored by another bucket SHALL be answered `400`.
 
 ### Requirement: Review bucket access
 Core SHALL grant the publication author `READ` only on its review copies (bucket `<author bucket>publications/<id>/`)
-and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`.
+and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`, except a per-request key with `READ` that an
+entry granted in it covers or that its covered star reaches (resource-dependencies "The initiator's rights under the
+star").
 
 #### Scenario: Author reads the review copy
 - **WHEN** `proxyKey1` sends `GET` on its publication's `reviewUrl`
@@ -464,6 +472,11 @@ and an admin `READ`, `WRITE` and `SHARE` on them; others SHALL get `403`.
 #### Scenario: Other user
 - **WHEN** a JWT with role `user` sends `GET` on that `reviewUrl`
 - **THEN** Core answers `403`
+
+#### Scenario: Administrator's star key reads a review copy
+- **WHEN** an admin consented to the star of an application with `read` and `write`, and the application sends `GET`
+  and `PUT` on a pending publication's `reviewUrl` with its key
+- **THEN** the `GET` is answered `200` and the `PUT` `403`
 
 ### Requirement: Read, list and delete publications
 Core SHALL allow `POST /v1/ops/publication/{get|delete}` with `{"url":"publications/<bucket>/<id>"}` and `list` with
@@ -496,6 +509,22 @@ On approve Core SHALL set `"status":"APPROVED"`, drop it from `publications/publ
 - **WHEN** an admin approves a publication of `conversations/public/folder/conversation` with rules
   `[{"function":"EQUAL","source":"roles","targets":["user"]}]`
 - **THEN** the review copy answers `404`, a JWT with role `user` gets `200` on the target, and `proxyKey1` gets `403`
+
+### Requirement: Author of a published application or toolset
+A published application or toolset SHALL keep the `author` of its source, as `GET` and `owner` of its listing entry
+report it, whether or not the publication has `displayAuthor`. `displayAuthor` SHALL be only the audit `author` of the
+published copy, in `GET /v1/metadata/`.
+
+#### Scenario: Published application keeps its author
+- **WHEN** a user saved an application with `"author": "original-dev"`, and an admin approves its publication with
+  `"displayAuthor": "dream-team"`
+- **THEN** `GET /v1/applications/public/<name>` has `author` `original-dev`, its entry in `GET /openai/applications`
+  has `owner` `original-dev`, and `GET /v1/metadata/applications/public/<name>` has `author` `dream-team`
+
+#### Scenario: Published toolset keeps its author
+- **WHEN** a user saved a toolset with `"author": "original-dev"`, and an admin approves its publication with
+  `"displayAuthor": "dream-team"`
+- **THEN** `GET /v1/toolsets/public/<name>` has `author` `original-dev`
 
 ### Requirement: Rejecting a publication
 On reject with `{"url","comment"}` Core SHALL set `"status":"REJECTED"`, drop it from `publications/public/`, delete
@@ -632,3 +661,50 @@ a copy SHALL remain possible when source and destination permissions permit it.
 - **WHEN** a caller moves a complex file within public space into, out of or between org units
 - **THEN** Core answers 409 and keeps both sides unchanged; an authorized copy of the same file can succeed
 - **Test:** `OrgUnitSkillApiTest.testComplexFileMoveAcrossUnitOwners`
+
+### Requirement: Handing on a public folder
+Handing on a public folder SHALL need the caller to pass the read rules of the folder and of every folder below it
+that no org unit owns, a rule counting by its folder path: attaching it to a request or a response, granting `READ` on
+it, a schema-rich application's file property, a resource dependency. Otherwise Core SHALL answer `403`, or leave the
+folder out of a response's grants. Admins, global readers, a folder the key holds and write-only grants SHALL be
+unaffected.
+
+#### Scenario: Attachment over a folder the rules hide
+- **WHEN** `public/pf/hidden/` has rules only admins match and a user attaches `files/public/pf/` to a chat completion,
+  with org units off or on
+- **THEN** Core answers `403`; attaching `files/public/pf/open/` succeeds, and so does an admin's attachment of
+  `files/public/pf/`
+
+#### Scenario: Grant over a folder the rules hide
+- **WHEN** an application's key, issued for that user, grants `READ` on `files/public/pf/` to another application
+- **THEN** Core answers `403` with body `Access to resource is forbidden: files/public/pf/`; a grant on
+  `files/public/pf/open/` succeeds
+
+#### Scenario: Folder in a deployment's response
+- **WHEN** an application's key, issued for that user, calls a model whose response attaches `files/public/pf/`
+- **THEN** the call succeeds, and the key gets `403` on `files/public/pf/hidden/h.txt`
+
+#### Scenario: Folder in a schema-rich application's file property
+- **WHEN** the user saves an application whose schema-declared file property is `files/public/pf/`
+- **THEN** Core answers `403` with body `No read access to file: files/public/pf/`; with `files/public/pf/open/` the
+  application is saved
+
+#### Scenario: Rule with nothing behind it
+- **WHEN** `public/pf2/team/` keeps its admins-only rule after its last file is deleted, and the user attaches
+  `files/public/pf2/`
+- **THEN** Core answers `403`, while the user still reads `files/public/pf2/open/o.txt`
+
+#### Scenario: Rule left inside a unit
+- **WHEN** org units are on, a rule nobody matches remains on `public/Acme/Risk/` inside unit `Acme/Risk`, and a user
+  who holds roles in every unit attaches `files/public/`
+- **THEN** the call succeeds
+
+### Requirement: Admin rights of a key with a covered star
+A per-request key with a covered star SHALL get `READ` only, within the star's rights, where the admin access reaches,
+when its initiator matches a non-empty `access.admin.rules`; it is never admin for administrative actions
+(resource-dependencies "The initiator's rights under the star", "Administrative actions stay with the user").
+
+#### Scenario: Administrator's star key reads public content the rules hide
+- **WHEN** an admin consented to the star of an application with `read` and `write`, and the folder rules let only role
+  `team-x` read `prompts/public/star-admin/`
+- **THEN** the application reads `prompts/public/star-admin/p` with its key and gets `403` writing it

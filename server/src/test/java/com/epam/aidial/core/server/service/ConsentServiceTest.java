@@ -84,6 +84,12 @@ public class ConsentServiceTest {
     @Mock
     private LongSupplier clock;
 
+    @Mock
+    private UserResourceConsentService resourceConsents;
+
+    @Mock
+    private AdminConsentService adminConsentMock;
+
     @InjectMocks
     private ConsentService service;
 
@@ -154,6 +160,10 @@ public class ConsentServiceTest {
                         "consentRequired" : true
                       }
                     }
+                  },
+                  "resourceConsentStatus" : {
+                    "adminConsented" : false,
+                    "entries" : [ ]
                   }
                 }""", response);
     }
@@ -241,6 +251,10 @@ public class ConsentServiceTest {
                         "consentRequired" : true
                       }
                     }
+                  },
+                  "resourceConsentStatus" : {
+                    "adminConsented" : false,
+                    "entries" : [ ]
                   }
                 }""", response);
     }
@@ -304,7 +318,30 @@ public class ConsentServiceTest {
         assertNotNull(response);
         verifyJson("""
                 {
-                  "accepted" : true
+                  "accepted" : true,
+                  "consent" : {
+                    "deployments" : {
+                      "A" : {
+                        "consentRequired" : false
+                      },
+                      "B" : {
+                        "consentRequired" : false
+                      },
+                      "C" : {
+                        "consentRequired" : false
+                      },
+                      "X" : {
+                        "consentRequired" : true
+                      },
+                      "Y" : {
+                        "consentRequired" : true
+                      }
+                    }
+                  },
+                  "resourceConsentStatus" : {
+                    "adminConsented" : false,
+                    "entries" : [ ]
+                  }
                 }""", response);
     }
 
@@ -339,7 +376,30 @@ public class ConsentServiceTest {
         assertNotNull(response);
         verifyJson("""
                 {
-                  "accepted" : true
+                  "accepted" : true,
+                  "consent" : {
+                    "deployments" : {
+                      "A" : {
+                        "consentRequired" : false
+                      },
+                      "B" : {
+                        "consentRequired" : false
+                      },
+                      "C" : {
+                        "consentRequired" : false
+                      },
+                      "X" : {
+                        "consentRequired" : false
+                      },
+                      "Y" : {
+                        "consentRequired" : false
+                      }
+                    }
+                  },
+                  "resourceConsentStatus" : {
+                    "adminConsented" : false,
+                    "entries" : [ ]
+                  }
                 }""", response);
     }
 
@@ -635,7 +695,7 @@ public class ConsentServiceTest {
 
 
     @Test
-    public void testBuildConsent_IncludesDeclaredResourcesRegardlessOfConsentRequiredFlag() {
+    public void testBuildConsent_DeclaringApplicationFollowsConsentRequiredAndCarriesItsEntries() {
         String jsonConfig = """
                 {
                   "applications": {
@@ -649,15 +709,14 @@ public class ConsentServiceTest {
                 """;
         Config config = buildConfig(jsonConfig);
         when(context.getConfig()).thenReturn(config);
-        when(context.getUserId()).thenReturn("user-sub");
         when(deploymentService.findDeployment(eq(context), anyString())).thenCallRealMethod();
 
         ReviewConsentResponse response = service.buildConsent(context, "A");
 
-        // No deployment sets consentRequired, yet the declaration alone keeps the app off auto-accept.
+        // no deployment sets consentRequired, so the document is accepted; the entries are the resource consent's
         verifyJson("""
                 {
-                  "accepted" : false,
+                  "accepted" : true,
                   "consent" : {
                     "deployments" : {
                       "A" : {
@@ -668,8 +727,41 @@ public class ConsentServiceTest {
                       "access" : [ "WRITE" ],
                       "url" : "skills/{current-user}/"
                     } ]
+                  },
+                  "resourceConsentStatus" : {
+                    "adminConsented" : false,
+                    "entries" : [ {
+                      "access" : [ "WRITE" ],
+                      "consented" : [ ],
+                      "covered" : [ ],
+                      "url" : "skills/{current-user}/"
+                    } ]
                   }
                 }""", response);
+    }
+
+    @Test
+    public void testBuildConsent_StoredConsentIsComparedWithoutResources() {
+        String jsonConfig = """
+                {
+                  "applications": {
+                    "A": {
+                       "features": {"consentRequired": true},
+                       "resource_dependencies": [
+                         {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "skills/{current-user}/"}, "access": ["WRITE"]}
+                       ]
+                    }
+                  }
+                }
+                """;
+        when(context.getConfig()).thenReturn(buildConfig(jsonConfig));
+        when(context.getUserId()).thenReturn("user-sub");
+        when(deploymentService.findDeployment(eq(context), anyString())).thenCallRealMethod();
+        when(resourceService.getResource(any(ResourceDescriptor.class))).thenReturn("""
+                {"deployments": {"A": {"consentRequired": true}}, "resources": [{"url": "files/{current-user}/old/", "access": ["READ"]}]}
+                """);
+
+        assertTrue(service.buildConsent(context, "A").accepted());
     }
 
     @Test

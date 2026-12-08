@@ -1,10 +1,15 @@
 package com.epam.aidial.core.server;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
+import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -12,14 +17,16 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
-import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import okhttp3.mockwebserver.MockResponse;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
 import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
@@ -32,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class CustomApplicationApiTest extends ResourceBaseTest {
 
@@ -174,6 +182,52 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
                 """, "authorization", "admin");
         verify(response, 200);
 
+    }
+
+    @Test
+    void testApplicationAuthor() {
+        String resourceUrl = "/v1/applications/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String openAiUrl = "/openai/applications/applications/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String withoutAuthor = """
+                {"endpoint": "http://application1/v1/completions", "display_name": "App"}
+                """;
+        String withAuthor = """
+                {"endpoint": "http://application1/v1/completions", "display_name": "App", "author": "%s"}
+                """;
+
+        // created without author: the caller's name
+        verify(send(HttpMethod.PUT, resourceUrl + "plain", null, withoutAuthor), 200);
+        assertEquals("EPM-RTC-GPT", authorOf(send(HttpMethod.GET, resourceUrl + "plain", null, "")));
+
+        // created with another author: stored as sent, the audit author of the resource is still the caller
+        Response response = send(HttpMethod.PUT, resourceUrl + "copy", null, withAuthor.formatted("original-dev"));
+        verify(response, 200);
+        assertEquals("EPM-RTC-GPT", new JsonObject(response.body()).getString("author"));
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+        assertEquals("original-dev", ownerOf(send(HttpMethod.GET, openAiUrl + "copy", null, "")));
+
+        // created with an empty author: anonymous
+        verify(send(HttpMethod.PUT, resourceUrl + "anon", null, withAuthor.formatted("")), 200);
+        assertEquals("", authorOf(send(HttpMethod.GET, resourceUrl + "anon", null, "")));
+        assertEquals("", ownerOf(send(HttpMethod.GET, openAiUrl + "anon", null, "")));
+
+        // an update without author keeps it, an update with author replaces it
+        verify(send(HttpMethod.PUT, resourceUrl + "copy", null, withoutAuthor), 200);
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+        verify(send(HttpMethod.PUT, resourceUrl + "copy", null, withAuthor.formatted("team-y")), 200);
+        assertEquals("team-y", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+    }
+
+    @Test
+    void testApplicationSavedBeforeBodyAuthorShowsAuditAuthor() {
+        String resourceUrl = "applications/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/legacy";
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(resourceUrl, dial.getEncryptionService());
+        dial.getResourceService().putResource(descriptor, """
+                {"endpoint": "http://application1/v1/completions", "display_name": "Legacy"}
+                """, EtagHeader.ANY, "legacy-user", false);
+
+        assertEquals("legacy-user", authorOf(send(HttpMethod.GET, "/v1/" + resourceUrl, null, "")));
+        assertEquals("legacy-user", ownerOf(send(HttpMethod.GET, "/openai/applications/" + resourceUrl, null, "")));
     }
 
     @Test
@@ -2215,7 +2269,7 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
                 "authorization", "admin");
         verify(response, 200);
 
-        // User-authored (own bucket) with the flag at its default (on): accepted.
+        // User-authored (own bucket): accepted.
         response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
                 dependencyAppBody("""
                         {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}"""));
@@ -2227,7 +2281,7 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
                         {"kind": "dial.resourceLink", "link_id": "lnk_bad", "target": {"url": "files/public/*/"}, "access": ["read"]}"""));
         verify(response, 400);
 
-        // Shape violations are rejected for every author; admin + public bucket isolates shape from the ceiling.
+        // Shape violations are rejected for every author.
         String[][] invalidSections = {
                 {"wrong kind", "{\"kind\": \"dial.resource\", \"link_id\": \"lnk_1\", \"target\": {\"url\": \"files/public/f/\"}, \"access\": [\"read\"]}"},
                 {"concrete personal url", "{\"kind\": \"dial.resourceLink\", \"link_id\": \"lnk_1\", \"target\": {\"url\": \"users/bob/files/f/\"}, \"access\": [\"read\"]}"},
@@ -2265,8 +2319,22 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
                 """.formatted(dependenciesJson);
     }
 
-    /** The governance flag off: a user's write that changes the section is rejected; an admin's is not gated. */
-    public static class AllowUserResourceDependenciesOff extends ResourceBaseTest {
+    /** The removed setting is ignored where it is still configured: a user's list passes the same rules as an admin's. */
+    public static class RemovedSetting extends ResourceBaseTest {
+
+        // attached before the server starts, so it sees the startup warning
+        private static final ListAppender<ILoggingEvent> STARTUP_LOG = new ListAppender<>();
+
+        @BeforeAll
+        static void captureStartupLog() {
+            STARTUP_LOG.start();
+            ((Logger) LoggerFactory.getLogger(ApplicationService.class)).addAppender(STARTUP_LOG);
+        }
+
+        @AfterAll
+        static void releaseStartupLog() {
+            ((Logger) LoggerFactory.getLogger(ApplicationService.class)).detachAppender(STARTUP_LOG);
+        }
 
         @Override
         protected JsonObject additionalSettingsOverrides() {
@@ -2274,73 +2342,23 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
         }
 
         @Test
-        void testUserAuthoredDependenciesWhileFlagOff() {
-            Response response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}"""));
-            verify(response, 403);
-
-            // a malformed section is a shape error (400) regardless of the author — shape check runs before the ceiling
-            response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_bad", "target": {"url": "files/public/*/"}, "access": ["read"]}"""));
-            verify(response, 400);
-
-            // The ceiling is keyed on the author, not the destination bucket: an admin prototyping in
-            // their own bucket authors an admin app — the section is accepted even with the flag off.
-            String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
-            response = send(HttpMethod.PUT, "/v1/applications/" + adminBucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}"""),
-                    "authorization", "admin");
-            verify(response, 200);
+        void testRemovedSettingIgnored() {
+            verify(send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null, dependencyAppBody("""
+                    {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}""")), 200);
+            assertTrue(STARTUP_LOG.list.stream().anyMatch(event -> event.getLevel() == Level.WARN
+                    && event.getFormattedMessage().startsWith("applications.allowUserAuthoredDependencies is removed and ignored")),
+                    () -> "Startup log: " + STARTUP_LOG.list);
         }
     }
 
-    /** The governance flag on: user-authored apps may declare dependencies; malformed shapes are still a 400. */
-    public static class AllowUserResourceDependenciesOn extends ResourceBaseTest {
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject().put("applications", new JsonObject().put("allowUserAuthoredDependencies", true));
-        }
-
-        @Test
-        void testUserAuthoredDependenciesWhileFlagOn() {
-            Response response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"], "required": true}"""));
-            verify(response, 200);
-
-            // {current-user}/ alone is not a typed target: 400
-            response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_root", "target": {"url": "{current-user}/"}, "access": ["write"]}"""));
-            verify(response, 400);
-
-            // the old current-user/… spelling: 400
-            response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_untyped", "target": {"url": "current-user/rootstuff/"}, "access": ["write"]}"""));
-            verify(response, 400);
-        }
-    }
-
-    /** Admin rules unconfigured, the flag off: nobody counts as an admin author, so the flag applies to every write. */
-    public static class AdminRulesUnconfigured extends ResourceBaseTest {
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject().put("access", new JsonObject().put("admin", new JsonObject().put("rules", new JsonArray())))
-                    .put("applications", new JsonObject().put("allowUserAuthoredDependencies", false));
-        }
-
-        @Test
-        void testUserAuthoredDependenciesRejectedWithoutAdminRules() {
-            Response response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,
-                    dependencyAppBody("""
-                            {"kind": "dial.resourceLink", "link_id": "lnk_skills", "target": {"url": "skills/{current-user}/"}, "access": ["write"]}"""));
-            verify(response, 403);
+    @Test
+    void testUserSectionShapeRules() {
+        String url = "/v1/applications/" + bucket + "/resource-dependency-app";
+        for (String entry : List.of(
+                "{\"kind\": \"dial.resourceLink\", \"link_id\": \"lnk_root\", \"target\": {\"url\": \"{current-user}/\"}, \"access\": [\"write\"]}",
+                "{\"kind\": \"dial.resourceLink\", \"link_id\": \"lnk_untyped\", \"target\": {\"url\": \"current-user/rootstuff/\"}, \"access\": [\"write\"]}")) {
+            Response response = send(HttpMethod.PUT, url, null, dependencyAppBody(entry));
+            assertEquals(400, response.status(), () -> entry + ": " + response.body());
         }
     }
 

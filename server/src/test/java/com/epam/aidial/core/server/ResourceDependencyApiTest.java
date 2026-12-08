@@ -1,12 +1,12 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.config.Rule;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -289,11 +289,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         // a public target resolves only as far as the user's own publication rules reach — the declaration never widens it
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-open/some.txt", null, "open", "authorization", "admin"), 200);
         verify(upload(HttpMethod.PUT, "/v1/files/public/dep-restricted/some.txt", null, "restricted", "authorization", "admin"), 200);
-        Rule adminsOnly = new Rule();
-        adminsOnly.setSource("roles");
-        adminsOnly.setFunction(Rule.Function.EQUAL);
-        adminsOnly.setTargets(List.of("admin"));
-        dial.getProxy().getRuleService().storeRules("public/dep-restricted/", List.of(adminsOnly));
+        dial.getProxy().getRuleService().storeRules("public/dep-restricted/", rolesRule("admin"));
 
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk_open", "target": {"url": "files/public/dep-open/"}, "access": ["read"]},
@@ -324,6 +320,39 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         assertTrue(events.stream().anyMatch(e -> e.startsWith("event=resource_dependency_grant") && e.contains("targets=files/public/dep-open/")),
                 events::toString);
         assertTrue(events.stream().anyMatch(e -> e.startsWith("event=resource_dependency_denial") && e.contains("targets=files/public/dep-restricted/")),
+                events::toString);
+    }
+
+    @Test
+    void testPublicFolderTargetNeedsTheRulesOfEveryFolderBelow() {
+        verify(upload(HttpMethod.PUT, "/v1/files/public/dep-parent/open/some.txt", null, "open", "authorization", "admin"), 200);
+        verify(upload(HttpMethod.PUT, "/v1/files/public/dep-parent/hidden/some.txt", null, "hidden", "authorization", "admin"), 200);
+        dial.getProxy().getRuleService().storeRules("public/dep-parent/hidden/", rolesRule("admin"));
+
+        verify(putDeclaringApp("""
+                {"kind": "dial.resourceLink", "link_id": "lnk_parent", "target": {"url": "files/public/dep-parent/"}, "access": ["read"]}
+                """), 200);
+        verify(grantConsent(), 200);
+
+        AtomicReference<Integer> hiddenViaApp = new AtomicReference<>();
+        List<String> events = captureAuditEvents("applications/public/dep-e2e-app", () -> {
+            try (TestWebServer server = new TestWebServer(4849)) {
+                server.map(HttpMethod.POST, "/chat/completions", request -> {
+                    hiddenViaApp.set(send(HttpMethod.GET, "/v1/files/public/dep-parent/hidden/some.txt", null, "",
+                            "api-key", request.getHeader("Api-Key")).status());
+                    return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                            "Content-Type", "application/json");
+                });
+                verify(send(HttpMethod.POST, "/openai/deployments/applications/public/dep-e2e-app/chat/completions", null, """
+                        {"messages":[{"role":"user","content":"how are you?"}]}
+                        """, "authorization", "user", "Content-Type", "application/json"), 200);
+            }
+        });
+
+        assertEquals(200, send(HttpMethod.GET, "/v1/files/public/dep-parent/open/some.txt", null, "", "authorization", "user").status());
+        assertEquals(403, send(HttpMethod.GET, "/v1/files/public/dep-parent/hidden/some.txt", null, "", "authorization", "user").status());
+        assertEquals(403, hiddenViaApp.get(), "the folder hands on a subfolder the rules hide from the user");
+        assertTrue(events.stream().anyMatch(e -> e.startsWith("event=resource_dependency_denial") && e.contains("targets=files/public/dep-parent/")),
                 events::toString);
     }
 
@@ -435,6 +464,47 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         return send(HttpMethod.PUT, "/v1/applications/" + url, null, """
                 {"endpoint": "http://localhost:4849/chat/completions", "display_name": "Linked App", "resource_dependencies": [%s]}
                 """.formatted(dependenciesJson), headers);
+    }
+
+    private static final String STAR = """
+            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
+
+    @Test
+    void testStarStoredAndReturned() {
+        verify(putApp(bucket + "/star-app", STAR), 200);
+
+        Response app = send(HttpMethod.GET, "/v1/applications/" + bucket + "/star-app", null, "");
+        verify(app, 200);
+        JsonObject entry = new JsonObject(app.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals("*", entry.getJsonObject("target").getString("url"), app.body());
+        assertEquals(Set.of("READ", "WRITE"), Set.copyOf(entry.getJsonArray("access").getList()), app.body());
+    }
+
+    @Test
+    void testSecondStarRefused() {
+        Response response = putApp(bucket + "/two-stars-app", STAR + ", " + STAR.replace("\"all\"", "\"all2\""));
+
+        verify(response, 400);
+        verify(send(HttpMethod.GET, "/v1/applications/" + bucket + "/two-stars-app", null, ""), 404);
+    }
+
+    @Test
+    void testDelegatedStarRefused() {
+        Response response = putApp("platform/star-link", STAR.replace("\"access\"", "\"delegate\": true, \"access\""),
+                "authorization", "admin");
+
+        verify(response, 400);
+        assertTrue(response.body().contains("the star is never a delegated link"), response.body());
+    }
+
+    @Test
+    void testStarIsAnAcceptedTarget() {
+        for (String target : List.of("files/public/policies/", "skills/{current-user}/", "projects/{current-user}/",
+                "prompts/public/my-prompt", "*")) {
+            Response response = putApp(bucket + "/accepted-target-app", """
+                    {"kind": "dial.resourceLink", "link_id": "l", "target": {"url": "%s"}, "access": ["read"]}""".formatted(target));
+            assertEquals(200, response.status(), () -> target + ": " + response.body());
+        }
     }
 
     @Test

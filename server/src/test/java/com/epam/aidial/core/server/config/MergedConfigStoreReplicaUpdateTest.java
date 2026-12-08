@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.GlobalSettings;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Plugin;
+import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.config.SpendingLimits;
@@ -231,6 +232,19 @@ public class MergedConfigStoreReplicaUpdateTest {
         Plugin applied = store.get().getPlugins().get("p1");
         assertEquals("test-echo", applied.getPluginId());
         assertEquals("hi", applied.getSettings().get("greeting").asText());
+    }
+
+    @Test
+    public void emptyRoleBodyFromAnotherPodKeepsTheRole() {
+        Config seeded = newConfig();
+        seeded.setRoles(new HashMap<>(java.util.Map.of("r1", new Role())));
+        MergedConfigStore store = initStore(seeded, MergedConfigStore.MODE_ABORT);
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("roles/platform/r1", null);
+        when(resourceService.getResource(descriptor)).thenReturn("");
+
+        store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
+
+        assertTrue(store.get().getRoles().containsKey("r1"));
     }
 
     @Test

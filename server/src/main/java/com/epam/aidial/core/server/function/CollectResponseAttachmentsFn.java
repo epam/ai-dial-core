@@ -33,22 +33,27 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
         }
         ObjectNode objectNode = (ObjectNode) tree;
         try {
-            Map<String, Set<ResourceAccessType>> permittedAttachments = new HashMap<>();
             Set<String> attachments = collectAttachments(objectNode);
-            for (String attachment : attachments) {
-                processAttachedFile(attachment, permittedAttachments);
-            }
-            if (permittedAttachments.isEmpty()) {
+            if (attachments.isEmpty()) {
                 return Future.succeededFuture(tree);
             }
+            // the access checks read storage (shares, the star's consent record), so they never run on the event loop
             return proxy.getTaskExecutor().submit(() -> {
-                proxy.getApiKeyStore().updatePerRequestApiKey(perRequestKey, json -> updateAutoSharedAttachments(json, permittedAttachments, perRequestKey));
-                return tree;
-            }).map(stored -> {
+                Map<String, Set<ResourceAccessType>> permittedAttachments = new HashMap<>();
+                for (String attachment : attachments) {
+                    processAttachedFile(attachment, permittedAttachments);
+                }
+                if (!permittedAttachments.isEmpty()) {
+                    proxy.getApiKeyStore().updatePerRequestApiKey(perRequestKey, json -> updateAutoSharedAttachments(json, permittedAttachments, perRequestKey));
+                }
+                return permittedAttachments;
+            }).map(permittedAttachments -> {
                 // an origin plugin's in-process calls share this record and never read the stored key again: without
                 // this its next call would not see the grant. Back on the request's context, where the calls read it
-                addAttachments(context.getApiKeyData(), permittedAttachments);
-                return stored;
+                if (!permittedAttachments.isEmpty()) {
+                    addAttachments(context.getApiKeyData(), permittedAttachments);
+                }
+                return tree;
             });
         } catch (Throwable e) {
             return Future.failedFuture(e);

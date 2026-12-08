@@ -234,7 +234,7 @@ so that the id listings show is the id callers send. `GET` of a blob that calls 
 example without `target`) answers it with `status: invalid` and its `validationWarnings`. If storage cannot list the
 stored aliases, listings answer without them.
 
-**Body.** Only `target`, `presentAs`, `userRoles`, `defaultHeaders` and the display fields `displayName`,
+**Body.** Only `target`, `presentAs`, `userRoles`, `defaultHeaders`, `analyticsSecured` and the display fields `displayName`,
 `displayVersion`, `iconUrl`, `description`, `intro` and `descriptionKeywords`, with the meaning above;
 non-empty `defaultHeaders` on an alias of type `toolset` answers `400`. Any other field answers `400` (`status` and a `name` equal to `<alias_name>` from a `GET` answer are ignored, so it can be sent back;
 another `name` answers `400`).

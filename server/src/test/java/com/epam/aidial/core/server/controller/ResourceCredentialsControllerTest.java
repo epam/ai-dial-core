@@ -44,6 +44,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -94,6 +95,8 @@ class ResourceCredentialsControllerTest {
             }
         }).when(taskExecutor).submit(any(Callable.class));
 
+        // a user's key without the star, as every request carries one; a test that needs another stubs its own
+        lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         controller = new ResourceCredentialsController(proxy, context);
     }
 
