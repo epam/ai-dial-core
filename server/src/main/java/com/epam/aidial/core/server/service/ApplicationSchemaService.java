@@ -17,10 +17,12 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.ApplicationTypeResourceException;
 import com.epam.aidial.core.server.validation.ApplicationTypeSchemaValidationException;
+import com.epam.aidial.core.server.validation.CollectionIssueKind;
 import com.epam.aidial.core.server.validation.DialFileKeyword;
 import com.epam.aidial.core.server.validation.DialMetaKeyword;
 import com.epam.aidial.core.server.validation.DialResourceKeyKeyword;
 import com.epam.aidial.core.server.validation.ListCollector;
+import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -32,10 +34,15 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Ticker;
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.util.concurrent.UncheckedExecutionException;
 import com.networknt.schema.CollectorContext;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonMetaSchema;
 import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaException;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.ValidationMessage;
 import lombok.SneakyThrows;
@@ -59,6 +66,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.metaschemas.MetaSchemaHolder.APPLICATION_TYPE_COMPLETION_ENDPOINT;
@@ -87,6 +95,8 @@ public class ApplicationSchemaService {
             .metaSchema(DIAL_META_SCHEMA)
             .defaultMetaSchemaIri(DIAL_META_SCHEMA.getIri())
             .build();
+
+    private static final JsonSchemaFactory REFERENCE_SCHEMA_FACTORY = ReferenceSchemaFactory.of(DIAL_META_SCHEMA);
 
     private static final TypeReference<LinkedHashMap<String, Route>> APP_ROUTE_TYPE_REF = new TypeReference<>() {
         @Override
@@ -123,6 +133,13 @@ public class ApplicationSchemaService {
     private final EncryptionService encryptionService;
 
     private final HttpClient httpClient;
+
+    /** How long the dependency list keeps the document that a Runner returned, so that naming an Application in a loop does not download it each time. */
+    private static final Duration RUNNER_DOCUMENT_TTL = Duration.ofSeconds(30);
+    private static final int RUNNER_DOCUMENT_LIMIT = 100;
+
+    /** The documents of the Runners by endpoint, for the dependency list only; request processing has its own cache. */
+    private final Cache<String, ObjectNode> runnerDocuments;
 
     private static final class CachedSchema {
         // the schema text in the config this entry was built from, before any download: the entry is current
@@ -163,17 +180,30 @@ public class ApplicationSchemaService {
             builder.proxy(proxySelector);
         }
         this.httpClient = builder.build();
+        this.runnerDocuments = newRunnerDocuments(Ticker.systemTicker());
     }
 
     @VisibleForTesting
     ApplicationSchemaService(ResourceService resourceService, ConfigStore configStore,
                              ComplexResourceService complexResourceService,
                              EncryptionService encryptionService, HttpClient httpClient) {
+        this(resourceService, configStore, complexResourceService, encryptionService, httpClient, Ticker.systemTicker());
+    }
+
+    @VisibleForTesting
+    ApplicationSchemaService(ResourceService resourceService, ConfigStore configStore,
+                             ComplexResourceService complexResourceService,
+                             EncryptionService encryptionService, HttpClient httpClient, Ticker ticker) {
         this.resourceService = resourceService;
         this.configStore = configStore;
         this.complexResourceService = complexResourceService;
         this.encryptionService = encryptionService;
         this.httpClient = httpClient;
+        this.runnerDocuments = newRunnerDocuments(ticker);
+    }
+
+    private static Cache<String, ObjectNode> newRunnerDocuments(Ticker ticker) {
+        return CacheBuilder.newBuilder().ticker(ticker).expireAfterWrite(RUNNER_DOCUMENT_TTL).maximumSize(RUNNER_DOCUMENT_LIMIT).build();
     }
 
     @VisibleForTesting
@@ -223,12 +253,43 @@ public class ApplicationSchemaService {
         }
         String url = schema.get(MetaSchemaHolder.DIAL_APPLICATION_TYPE_SCHEMA_ENDPOINT).textValue();
         try {
-            ObjectNode appSchema = downloadAppSchema(url);
+            ObjectNode appSchema = downloadAppSchema(url, false);
             merge(appSchema, schema);
             return new CachedSchema(source, appSchema.toString(), appSchema);
         } catch (Exception e) {
             log.warn("Failed to download application schema: {}", url, e);
             throw new ApplicationTypeSchemaProcessingException("Failed to download application schema: " + url, e);
+        }
+    }
+
+    /**
+     * As {@link #build}, for the dependency list: a failed download logs no endpoint or response, the exception carries no endpoint or
+     * cause, and an interrupt is rethrown. The cache is not touched.
+     */
+    @SneakyThrows
+    private CachedSchema buildQuietly(String source) {
+        JsonNode schema;
+        try {
+            schema = ProxyUtil.MAPPER.readTree(source);
+        } catch (JsonProcessingException e) {
+            throw new ApplicationTypeSchemaProcessingException("Application schema is not valid JSON");
+        }
+        if (!schema.has(MetaSchemaHolder.DIAL_APPLICATION_TYPE_SCHEMA_ENDPOINT)) {
+            return new CachedSchema(source, source, schema);
+        }
+        String url = schema.get(MetaSchemaHolder.DIAL_APPLICATION_TYPE_SCHEMA_ENDPOINT).textValue();
+        try {
+            ObjectNode appSchema = downloadRunnerDocument(url);
+            merge(appSchema, schema);
+            return new CachedSchema(source, appSchema.toString(), appSchema);
+        } catch (Exception e) {
+            if (e instanceof InterruptedException) {
+                // an interrupt is neither a failure of the runner nor a reason to go on
+                Thread.currentThread().interrupt();
+                throw e;
+            }
+            log.warn("Failed to download application schema");
+            throw new ApplicationTypeSchemaProcessingException("Failed to download application schema");
         }
     }
 
@@ -303,21 +364,48 @@ public class ApplicationSchemaService {
         }
     }
 
+    /**
+     * The document of a Runner for the dependency list: a copy of the one kept for {@link #RUNNER_DOCUMENT_TTL}, which concurrent callers
+     * download once. The caller merges into what it gets, so the kept document is never handed out. A failed download is not kept.
+     */
     @SneakyThrows
-    private ObjectNode downloadAppSchema(String url) {
+    private ObjectNode downloadRunnerDocument(String url) {
+        try {
+            return runnerDocuments.get(url, () -> downloadAppSchema(url, true)).deepCopy();
+        } catch (ExecutionException | UncheckedExecutionException e) {
+            throw e.getCause();
+        }
+    }
+
+    /**
+     * @param isQuiet when set, nothing of the endpoint or of the response is logged
+     */
+    private ObjectNode downloadAppSchema(String url, boolean isQuiet) {
+        HttpResponse<String> response = requestAppSchema(url);
+        if (response.statusCode() != 200) {
+            if (isQuiet) {
+                log.debug("Error of downloading application schema: status {}", response.statusCode());
+            } else {
+                log.debug("Error of downloading application schema {}: status {}, response {}, headers: {}",
+                        url, response.statusCode(), response.body(), response.headers());
+            }
+            throw new HttpException(response.statusCode(), "Application runner returned error on downloading application schema");
+        }
+        return parseAppSchema(response.body());
+    }
+
+    @SneakyThrows
+    private HttpResponse<String> requestAppSchema(String url) {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
                 .timeout(java.time.Duration.ofSeconds(5))
                 .GET()
                 .build();
-        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
-        int status = response.statusCode();
-        String body = response.body();
-        if (status != 200) {
-            log.debug("Error of downloading application schema {}: status {}, response {}, headers: {}",
-                    request.uri(), response.statusCode(), response.body(), response.headers());
-            throw new HttpException(status, "Application runner returned error on downloading application schema");
-        }
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    @SneakyThrows
+    private static ObjectNode parseAppSchema(String body) {
         JsonNode tree = ProxyUtil.MAPPER.readTree(body);
         if (!tree.isObject()) {
             throw new ApplicationTypeSchemaProcessingException("Application schema is not JSON object");
@@ -543,6 +631,30 @@ public class ApplicationSchemaService {
     public List<ResourceDescriptor> getDeployments(Application application) {
         return getApplicationResources(application, Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET),
                 ListCollector.ResourceCollectorType.ALL_RESOURCES, false);
+    }
+
+    /**
+     * Builds the schema from the given configuration without the cache of request processing, which it neither reads nor writes, so the
+     * dependency list never replaces the schema that request processing uses. The document of a Runner is the exception to "live": it is kept for
+     * {@link #RUNNER_DOCUMENT_TTL}, so a caller cannot make Core download it on every request. A missing or unusable schema is an
+     * {@link ReferenceSchema} with an issue; any other failure propagates.
+     */
+    public ReferenceSchema buildReferenceSchema(URI schemaId, Config config) {
+        String source = config.getCustomApplicationSchema(schemaId);
+        if (source == null) {
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND);
+        }
+        CachedSchema cached;
+        try {
+            cached = buildQuietly(source);
+        } catch (ApplicationTypeSchemaProcessingException e) {
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE);
+        }
+        try {
+            return new ReferenceSchema(REFERENCE_SCHEMA_FACTORY.getSchema(cached.raw), null);
+        } catch (JsonSchemaException e) {
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE);
+        }
     }
 
     @SuppressWarnings("unchecked")
