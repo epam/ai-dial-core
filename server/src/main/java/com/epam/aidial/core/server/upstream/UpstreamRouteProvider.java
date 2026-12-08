@@ -141,7 +141,7 @@ public class UpstreamRouteProvider {
             if (originalUpstream != null) {
                 context.setOriginalUpstream(originalUpstream);
             } else if (cachedId != null || cachedEndpoint != null) {
-                log.warn("cached upstream doesn't exist any longer in config: id={}, endpoint={}", cachedId, cachedEndpoint);
+                log.warn("cached upstream is not among the upstreams of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
             } else {
                 log.debug("no cached upstream found: prefixPath={}", context.getEntry().prefixPath());
             }

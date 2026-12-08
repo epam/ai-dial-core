@@ -1641,6 +1641,14 @@ public class ConfigPostProcessorTest {
         ConfigPostProcessor.validateModelInvariants(model, Map.of(), warnings);
         assertEquals(1, warnings.size());
         assertEquals("upstreams[1].id", warnings.get(0).getField());
+
+        Upstream duplicate = new Upstream();
+        duplicate.setId("up-a");
+        model.setUpstreams(List.of(withId, duplicate));
+        warnings.clear();
+        ConfigPostProcessor.validateModelInvariants(model, Map.of(), warnings);
+        assertEquals(1, warnings.size());
+        assertEquals("upstreams[1].id", warnings.get(0).getField());
     }
 
     @Test

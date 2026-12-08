@@ -620,10 +620,7 @@ public class MessagesApiTest extends ResourceBaseTest {
     public void testWebSearchSecondTurnPinned() throws IOException {
         AtomicReference<RecordedRequest> last = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
-            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
-                last.set(request);
-                return searchOrigin(request);
-            });
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
             String answer = firstTurn(client, "claude-web-search", "up-b");
 
             Response second = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");

@@ -128,8 +128,8 @@ rollback risk to the models that need it. With the default `false`, nothing chan
 run for every model, whatever the field, so a stamped body that reaches a model without the field (a router fallback
 to another provider) is cleaned, and turning the field off later leaves no stamp unread. An operator sets the field on
 every deployment that a router can pick for the same conversation, so content made by any of them carries a stamp.
-A model that sets the field must give every upstream an `id`, and the config rules enforce it on every write surface
-(a stamp without `h` cannot pin a turn).
+A model that sets the field must give every upstream a distinct `id`, and the config rules enforce it on every write
+surface (a stamp without `h` cannot pin a turn, and two upstreams with one `id` would send content of the second to the first).
 
 **Rejected: always on for every model with `upstreams`, as for reasoning stamps** - it reaches models whose content any
 upstream can read, and a rollback then breaks their conversations too.
@@ -164,7 +164,7 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 
 | What | Today | After, no web search content | After, with web search content | How measured |
 | --- | --- | --- | --- | --- |
-| Request body | parsed once, serialized after the chain | the same, plus one walk that stops at the first stamp or at the end of the body | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
+| Request body | parsed once, serialized after the chain | the same, plus one walk that reads each stamp once | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
 | Streamed answer | each event parsed and serialized | the same, plus a type check per event | one more change per search result block and per citation event | inspection of the diff |
 | JSON Messages answer | not parsed (one parse with a router decision) | one byte search for `"encrypted_content"` or `"encrypted_index"`, only with the field set | one parse and one serialization | inspection of the diff |
 | JSON chat answer | parsed for usage and attachments | the same byte search | one more parse and serialization | inspection of the diff |
@@ -183,7 +183,8 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 - [Lost context] → removed results are gone for the later turns too, as removed reasoning is. The answer text stays.
 - [The newest upstream wins] → in a conversation with searches from two upstreams, the older searches are dropped
   (D3).
-- [Upstreams without `id`] → rejected for a model that sets the field (D6), so every stamp of such a model carries `h`.
+- [Upstreams without `id`, or with equal ids] → rejected for a model that sets the field (D6), so every stamp of such a
+  model carries `h`, and `h` names one upstream.
 - [Undocumented provider rules] → the docs say that both values must be sent back unchanged and that a
   `server_tool_use` without its result is rejected. They do not say whether removing a result with its
   `server_tool_use` and its citations is accepted, or whether Vertex checks `encrypted_index` per project. Task 6.1

@@ -5,9 +5,10 @@
 - [x] 1.1 Compare `design.md` with the code on `development`; on a drift, correct the decision or the Code map entry in
       place
 - [x] 1.2 D6: `Model.webSearchAffinity` (boolean, default `false`, alias `web_search_affinity`)
-- [x] 1.2a Tests first: `ConfigPostProcessorTest` - a model with `webSearchAffinity` and an upstream without `id` is
+- [x] 1.2a Tests first: `ConfigPostProcessorTest` - a model with `webSearchAffinity` and an upstream without `id`, or
+      two upstreams with the same `id`, is
       rejected, one without the field is accepted (`testWebSearchAffinityRequiresUpstreamIds`); a Configuration API
-      PUT of such a model gets `422`, and a PUT of a model with the field round-trips through GET
+      PUT of such a model gets `422`
 - [x] 1.2b D6: the rule in `ConfigPostProcessor.validateModelInvariants`
 - [x] 1.3 Test models in `server/src/test/resources/aidial.config.json`: `m` with `webSearchAffinity: true`,
       `maxRetryAttempts: 2` and upstreams `up-a` and `up-b` with distinct keys that serve Messages and chat

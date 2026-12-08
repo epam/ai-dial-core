@@ -26,16 +26,20 @@ the `id` of the upstream that answered, not the `id` itself. Core SHALL not chan
 - **WHEN** model `m` does not set `webSearchAffinity` and answers with the same blocks
 - **THEN** the client gets `cipher-1` and `idx-1` as `up-a` sent them
 
-### Requirement: Upstream ids required for web search affinity
-A model with `webSearchAffinity: true` SHALL give every upstream an `id`. The config load, the Configuration API,
-apply and validate SHALL reject a model that does not.
+### Requirement: Unique upstream ids required for web search affinity
+A model with `webSearchAffinity: true` SHALL give every upstream an `id`, and no two of its upstreams SHALL have the
+same `id`. The config load, the Configuration API, apply and validate SHALL reject a model that does not.
 
 #### Scenario: Upstream without id
 - **WHEN** a model sets `webSearchAffinity: true` and one of its upstreams has no `id`
 - **THEN** the model is rejected, naming the upstream
 
+#### Scenario: Two upstreams with the same id
+- **WHEN** a model sets `webSearchAffinity: true` and two of its upstreams have the same `id`
+- **THEN** the model is rejected, naming the second upstream
+
 #### Scenario: Upstream without id, field not set
-- **WHEN** a model does not set `webSearchAffinity` and has an upstream without `id`
+- **WHEN** a model does not set `webSearchAffinity` and has an upstream without `id`, or two upstreams with the same `id`
 - **THEN** the model is accepted as today
 
 ### Requirement: Web search content stamped in the chat completion state
