@@ -109,6 +109,10 @@ request; a successful read with a covered star is unchanged (5 commands).
   dialog shows who asks from Core's data, and a No stops it for the period.
 - A Core release before this one ignores the channel field and `resourceDecline` is unknown there: during a rolling
   upgrade an old pod answers the plain `403`.
+- The coded refusal tells the application, before any consent, that the user holds the right: an application can probe
+  public folders, review copies and public content and learn the user's org-unit roles, review or administrator
+  status (never the data). In the user's own bucket the owner holds every right, so nothing is learnt there. Accepted:
+  a No turns the refusal plain again.
 - The No lives only in Redis: every pod sees it, and a Redis loss forgets it, so the user is asked again.
 
 ## Migration Plan
