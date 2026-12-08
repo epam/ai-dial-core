@@ -68,6 +68,56 @@ class EmbeddedProxyResponseTest {
         }
     }
 
+    @Test
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    void testBodyReadFromAnotherThreadKeepsChunksAndCompletesOnTheRequestContext() {
+        Vertx vertx = Vertx.vertx();
+        try {
+            ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+            ReadStream<Buffer> body = mock(ReadStream.class);
+            CompletableFuture<Handler<Buffer>> data = new CompletableFuture<>();
+            CompletableFuture<Handler<Void>> end = new CompletableFuture<>();
+            when(body.handler(any())).thenAnswer(invocation -> {
+                data.complete(invocation.getArgument(0));
+                return body;
+            });
+            when(body.endHandler(any())).thenAnswer(invocation -> {
+                end.complete(invocation.getArgument(0));
+                return body;
+            });
+            Response answer = mock(Response.class);
+            when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+            when(answer.body()).thenReturn(body);
+            EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+            CompletableFuture<Object[]> read = new CompletableFuture<>();
+            request.runOnContext(ignored -> response.body()
+                    .onComplete(result -> read.complete(new Object[] {result.result().toString(), Vertx.currentContext()})));
+
+            // a plugin breaking the contract: its body comes from threads of its own, two at once, not an event loop
+            int chunks = 20_000;
+            Thread first = Thread.ofPlatform().start(() -> emit(data.join(), "a", chunks));
+            Thread second = Thread.ofPlatform().start(() -> emit(data.join(), "b", chunks));
+            first.join(10_000);
+            second.join(10_000);
+            end.join().handle(null);
+
+            Object[] result = read.get(10, TimeUnit.SECONDS);
+            String content = (String) result[0];
+            assertEquals(2 * chunks, content.length());
+            assertEquals(chunks, content.chars().filter(c -> c == 'a').count());
+            assertEquals(request, result[1]);
+        } finally {
+            vertx.close();
+        }
+    }
+
+    private static void emit(Handler<Buffer> handler, String chunk, int times) {
+        for (int i = 0; i < times; i++) {
+            handler.handle(Buffer.buffer(chunk));
+        }
+    }
+
     private static List<Object> contextAndLoader() {
         Context current = Vertx.currentContext();
         return List.of(current, Thread.currentThread().getContextClassLoader());
