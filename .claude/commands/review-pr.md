@@ -1,7 +1,7 @@
 ---
 description: Review a pull request at a depth set by its size and risk, then post only the findings the reviewer confirms.
 argument-hint: <pr-number> [low|medium|high|xhigh|max]
-allowed-tools: Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api user), Bash(gh api repos/epam/ai-dial-core/pulls/$1/comments --paginate), Bash(git diff:*), Bash(git log:*), Bash(git fetch:*), Bash(git merge-base:*), Bash(git worktree:*), Bash(./gradlew:*), Bash(lsof -iTCP:16370:*), Bash(mkdir "${TMPDIR:-/tmp}/ai-dial-core-tests.lock"), Bash(rmdir "${TMPDIR:-/tmp}/ai-dial-core-tests.lock"), Skill(code-review), Agent
+allowed-tools: Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api user), Bash(gh api --method GET repos/epam/ai-dial-core/pulls/:*), Bash(git range-diff:*), Bash(git diff:*), Bash(git log:*), Bash(git fetch:*), Bash(git merge-base:*), Bash(git worktree:*), Bash(./gradlew:*), Bash(lsof -iTCP:16370:*), Bash(mkdir "${TMPDIR:-/tmp}/ai-dial-core-tests.lock"), Bash(rmdir "${TMPDIR:-/tmp}/ai-dial-core-tests.lock"), Skill(code-review), Agent
 ---
 
 # Review a pull request
@@ -18,15 +18,19 @@ Nothing reaches the PR until the user confirms it.
    ```
    gh pr view $1 --json number,title,author,isDraft,additions,deletions,files,body,baseRefName,headRefName,headRefOid
    gh pr diff $1
-   gh api repos/epam/ai-dial-core/pulls/$1/comments --paginate
+   gh api --method GET repos/epam/ai-dial-core/pulls/$1/comments --paginate
    ```
 
-   **Re-review.** If the PR already has review comments from the current user (`gh api user`), this is a re-review. The newest `commit_id` on those comments is the last reviewed head. Before anything else, run a **fix check** on each earlier `Blocking:` comment:
+   **Re-review.** If the PR already has review comments from the current user (`gh api user`), this is a re-review. The last reviewed head is the `original_commit_id` of the newest of those comments (by `created_at`). Don't use `commit_id`: GitHub moves it to the current head on every push while the comment isn't outdated. Before anything else, run a **fix check** on each earlier `Blocking:` comment:
    - read the author's reply and the code at the new head;
    - re-run the confirming test attached to the comment (in the step 7 worktree, under its lock);
    - mark it **fixed**, **not fixed**, or **disputed** (the author argues against it: show it to the user to decide).
 
-   The review in steps 4 to 9 then covers only `git diff <last reviewed head>..<new head>` and the files the fixes touched.
+   The review in steps 4 to 9 then covers only what the author changed since the last reviewed head, plus the files the fixes touched. Fetch the old head first (`git fetch origin <old head>`). Then:
+   - if the old head is an ancestor of the new head (`git merge-base --is-ancestor <old head> <new head>`), use `git diff <old head>..<new head>`;
+   - otherwise the branch was rebased (e.g. a stacked PR moved onto `development` after its parent merged), and a plain diff would pull in everything the base gained. Use `git range-diff <old merge-base>..<old head> <new merge-base>..<new head>`, where each merge-base is taken against `origin/<baseRefName>`.
+
+   If the old head can't be fetched, say so and review the whole PR.
 
    **Rounds.** Steps 4 to 9 are round 1. Run round 2 only if round 1 had at least one confirmed finding: it gets round 1's list and looks only for what round 1 missed. At most two rounds per head; a new push starts again at round 1.
 
