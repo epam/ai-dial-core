@@ -141,7 +141,7 @@ later as the value of an unset field.
 Streamed answers are already parsed event by event. On Messages, Core stamps only a `content_block_start` with a
 `web_search_tool_result` (the provider sends the result block whole in that event) and a `content_block_delta` with a
 `citations_delta`. On chat completions, it walks only a chunk with `custom_content.state`. A JSON answer is parsed and
-serialized again only when the field is set and its bytes hold `"encrypted_content"`. Requests are parsed already; the
+serialized again only when the field is set and its bytes hold `"encrypted_content"` or `"encrypted_index"`. Requests are parsed already; the
 walk reads the block `type` of each Messages block, or each node of each chat state, and changes the tree in place.
 
 **Rejected: parsing every JSON Messages answer** - Core does not parse them today, and most of them hold no search.
@@ -164,12 +164,12 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 
 | What | Today | After, no web search content | After, with web search content | How measured |
 | --- | --- | --- | --- | --- |
-| Request body | parsed once, serialized after the chain | the same, plus one walk over block types or state nodes | the same walk; values restored and blocks removed in place | inspection of the diff |
+| Request body | parsed once, serialized after the chain | the same, plus one walk that stops at the first stamp or at the end of the body | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
 | Streamed answer | each event parsed and serialized | the same, plus a type check per event | one more change per search result block and per citation event | inspection of the diff |
-| JSON Messages answer | not parsed (one parse with a router decision) | one byte search for `"encrypted_content"`, only with the field set | one parse and one serialization | inspection of the diff |
+| JSON Messages answer | not parsed (one parse with a router decision) | one byte search for `"encrypted_content"` or `"encrypted_index"`, only with the field set | one parse and one serialization | inspection of the diff |
 | JSON chat answer | parsed for usage and attachments | the same byte search | one more parse and serialization | inspection of the diff |
 | Answer size to the client | as the provider sent it | the same | about 60 to 100 more bytes per result and per citation (the stamp) | unit test of the stamp |
-| Hashing | none | none | one HMAC-SHA256 per upstream of the model when stamping an answer and when resolving a request with stamps | inspection of the diff |
+| Hashing | none | none, except one HMAC-SHA256 of the answering upstream per chat chunk or answer that carries a `custom_content.state` | one HMAC of the answering upstream per stamped streamed event, and one HMAC per upstream of the model when resolving a request that holds a stamp | inspection of the diff |
 | Redis and blob round trips | the cache entry lookup and write | the same | the same | inspection of the diff |
 
 ## Risks / Trade-offs
@@ -213,8 +213,9 @@ Content made before the field was set has no stamp and is forwarded as today.
 ## Code map
 
 - `EncryptedContentAffinityUtil.java:wrapContent`, `EncryptedContentAffinityUtil.java:unwrapContent` - the shared stamp
-  format (D1). Both become usable for any field name (`encrypted_content`, `encrypted_index`), and the unwrap accepts a
-  payload with `h` in place of `u`, or with neither.
+  format (D1) of the reasoning stamps, unchanged. Their encode and decode steps (`encodeContentStamp`,
+  `readContentStamp`) are shared with the web search stamps, which work for any field name (`encrypted_content`,
+  `encrypted_index`) and accept a payload with `h` in place of `u`, or with neither.
 - `EncryptedContentAffinityUtil.java:resolveAndUnwrap` - the reasoning loop, unchanged; the model for the new web
   search walk: configured upstream ids, in-place removal, one warning (D3, D4); the reasoning loop keeps the first
   stamp, the web search walk the newest. New methods

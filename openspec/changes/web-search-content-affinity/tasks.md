@@ -7,7 +7,7 @@
 - [x] 1.2 D6: `Model.webSearchAffinity` (boolean, default `false`, alias `web_search_affinity`)
 - [x] 1.2a Tests first: `ConfigPostProcessorTest` - a model with `webSearchAffinity` and an upstream without `id` is
       rejected, one without the field is accepted (`testWebSearchAffinityRequiresUpstreamIds`); a Configuration API
-      PUT of such a model gets `400`, and a PUT of a model with the field round-trips through GET
+      PUT of such a model gets `422`, and a PUT of a model with the field round-trips through GET
 - [x] 1.2b D6: the rule in `ConfigPostProcessor.validateModelInvariants`
 - [x] 1.3 Test models in `server/src/test/resources/aidial.config.json`: `m` with `webSearchAffinity: true`,
       `maxRetryAttempts: 2` and upstreams `up-a` and `up-b` with distinct keys that serve Messages and chat
@@ -24,7 +24,8 @@
       `citations` list removed (`webSearchCitationDropped`), the header's upstream wins
       (`webSearchHeaderUpstreamWins`), the last available stamped upstream wins (`webSearchLastAvailableUpstreamWins`),
       unstamped content untouched (`webSearchUnstampedContentKept`), and the reasoning tests unchanged
-- [x] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload with `h` or with neither field accepted;
+- [x] 2.2 D1: the web search stamps reuse the stamp encode and decode steps of the reasoning stamps (`encodeContentStamp`,
+      `readContentStamp`) for any field name, with a payload with `h` or with neither field accepted;
       a generic `hmac(purpose, value)` in `EncryptionService`, and the `h` made from it in `EncryptedContentAffinityUtil`
 - [x] 2.3 D2, D4: the stamp walk over a JSON tree and the resolve walk over block arrays, with the preferred upstream
       and the availability check as inputs; one warning per request
@@ -49,10 +50,10 @@
       down" (`testWebSearchMovesFromCoolingUpstream`), "Content from another deployment"
       (`testWebSearchFromAnotherDeploymentDropped`), "Content from two upstreams" (`testWebSearchLastUpstreamWins`),
       "Unstamped content" (`testWebSearchUnstampedForwarded`), "503 then the next request moves"
-      (`testWebSearchPinnedFailureThenMove`). "Upstream no longer configured" and "Field turned off later" are covered by
-      the resolve walk tests of `EncryptedContentAffinityUtilTest` (which reads no field), "Stamped upstream drained" by
-      `testUpstreamAvailability`, and "Stamp wins over the cache entry" by the order of the chain (the stamp is a
-      narrowed upstream id, which the cache entry lookup then cannot override)
+      (`testWebSearchPinnedFailureThenMove`), "Stamp wins over the cache entry" (`testWebSearchStampWinsOverCacheEntry`).
+      "Upstream no longer configured" and "Field turned off later" are covered by
+      the resolve walk tests of `EncryptedContentAffinityUtilTest` (which reads no field), and "Stamped upstream drained" by
+      `testUpstreamAvailability`
 - [x] 4.2 D3, D7: `ResolveEncryptedContentAffinityFn` for `MessagesApiRequest` in both Messages chains, before
       `BuildUpstreamCacheFn`; `MessagesBaseController.prepareUpstreamRoute` uses the resolved upstream after the header
 - [x] 4.3 D7: `StampWebSearchContentFn` in the `MessagesSseListener` functions; the stamp in

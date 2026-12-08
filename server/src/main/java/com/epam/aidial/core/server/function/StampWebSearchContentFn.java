@@ -49,15 +49,16 @@ public class StampWebSearchContentFn extends BaseResponseFunction {
     }
 
     private static boolean holdsStampableValue(Buffer body) {
-        String text = new String(body.getBytes(), StandardCharsets.ISO_8859_1);
+        String text = body.toString(StandardCharsets.ISO_8859_1);
         return text.contains("\"encrypted_content\"") || text.contains("\"encrypted_index\"");
     }
 
     private boolean stampTree(JsonNode tree) {
         boolean changed = false;
         switch (tree.path("type").asText()) {
-            case "content_block_start" -> changed = stampNode(tree.get("content_block"));
-            case "content_block_delta" -> changed = stampNode(tree.get("delta"));
+            case "content_block_start" -> changed = hasType(tree.get("content_block"), "web_search_tool_result")
+                    && stampNode(tree.get("content_block"));
+            case "content_block_delta" -> changed = hasType(tree.get("delta"), "citations_delta") && stampNode(tree.get("delta"));
             case "message" -> changed = stampNode(tree.get("content"));
             default -> {
             }
@@ -67,6 +68,10 @@ public class StampWebSearchContentFn extends BaseResponseFunction {
             changed |= stampNode(choice.path("delta").path("custom_content").get("state"));
         }
         return changed;
+    }
+
+    private static boolean hasType(@Nullable JsonNode node, String type) {
+        return node != null && type.equals(node.path("type").asText());
     }
 
     private boolean stampNode(@Nullable JsonNode node) {

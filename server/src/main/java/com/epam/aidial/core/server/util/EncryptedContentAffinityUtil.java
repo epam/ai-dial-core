@@ -306,6 +306,9 @@ public class EncryptedContentAffinityUtil {
      */
     public WebSearchResolution resolveWebSearch(List<? extends JsonNode> roots, Model model, @Nullable String preferredUpstreamId,
                                                 Predicate<String> isAvailable, UnaryOperator<String> upstreamHash) {
+        if (roots.stream().noneMatch(EncryptedContentAffinityUtil::holdsWebSearchStamp)) {
+            return new WebSearchResolution(preferredUpstreamId, false);
+        }
         Map<String, String> upstreamByHash = new HashMap<>();
         for (Upstream upstream : model.getUpstreams()) {
             if (upstream.getId() != null) {
@@ -329,6 +332,18 @@ public class EncryptedContentAffinityUtil {
             log.warn("Removed {} web search block(s) that upstream '{}' of model '{}' cannot read", pruner.removed, chosen, model.getName());
         }
         return new WebSearchResolution(chosen, pruner.changed);
+    }
+
+    private boolean holdsWebSearchStamp(JsonNode node) {
+        if (node instanceof ObjectNode object && readWebSearchStamp(object) != null) {
+            return true;
+        }
+        for (JsonNode child : node) {
+            if (holdsWebSearchStamp(child)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void collectWebSearchUpstreams(JsonNode node, String deploymentName, Map<String, String> upstreamByHash, List<String> out) {

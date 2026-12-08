@@ -770,6 +770,32 @@ public class MessagesApiTest extends ResourceBaseTest {
         }
     }
 
+    @Test
+    public void testWebSearchStampWinsOverCacheEntry() throws IOException, InterruptedException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                last.set(request);
+                MockResponse response = searchOrigin(request);
+                if ("keyA".equals(request.getHeader("X-UPSTREAM-KEY"))) {
+                    response.setHeader("X-DIAL-CACHE-BREAKPOINT-PATH", "prefix.body.messages[0].content[0]");
+                    response.setHeader("X-DIAL-CACHE-EXPIRE-AT", String.valueOf(Instant.now().plusSeconds(600).getEpochSecond()));
+                }
+                return response;
+            });
+            String answer = firstTurn(client, "claude-cache-tiers", "up-b");
+            String pinned = "{\"model\":\"claude-cache-tiers\",\"max_tokens\":100,\"stream\":false,"
+                    + "\"messages\":[{\"role\":\"user\",\"content\":\"Search\"}]}";
+            assertEquals(200, post(client, MESSAGES_PATH, pinned, "api-key", "proxyKey1", "X-UPSTREAM-ID", "up-a").status());
+            awaitPin();
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-cache-tiers", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, second.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+        }
+    }
+
     private static TestWebServer.Handler searchOriginAndRecord(AtomicReference<RecordedRequest> last) {
         return request -> {
             last.set(request);

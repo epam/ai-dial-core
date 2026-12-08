@@ -472,6 +472,13 @@ public class EncryptedContentAffinityUtilTest {
         assertNull(resolution.upstreamId());
         assertFalse(resolution.changed());
         assertEquals(searchTurn("1"), content);
+
+        WebSearchResolution preferred = EncryptedContentAffinityUtil.resolveWebSearch(List.of(content), SEARCH_MODEL, "up-b", id -> true,
+                id -> {
+                    throw new AssertionError("no hash without a stamp");
+                });
+        assertEquals("up-b", preferred.upstreamId());
+        assertFalse(preferred.changed());
     }
 
     @Test

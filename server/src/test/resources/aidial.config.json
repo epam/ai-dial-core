@@ -331,6 +331,7 @@
       "type": "chat",
       "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
       "features": { "autoCachingSupported": true },
+      "webSearchAffinity": true,
       "upstreams": [
         {"endpoint": "http://upstream-a/v1/messages", "key": "keyA", "id": "up-a", "tier": 0},
         {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b", "tier": 1}
