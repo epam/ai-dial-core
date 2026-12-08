@@ -8,6 +8,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.VertxInternal;
+import io.vertx.core.impl.WorkerPool;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,6 +19,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
@@ -135,7 +137,8 @@ class AsyncTaskExecutorTest {
     @Test
     @SuppressWarnings("unchecked")
     void taskThatFailsToSubmitIsNoLongerQueued() {
-        Vertx failing = mock(Vertx.class);
+        VertxInternal failing = mock(VertxInternal.class);
+        when(failing.getWorkerPool()).thenReturn(new WorkerPool(mock(ExecutorService.class), null));
         when(failing.executeBlocking(any(Callable.class), anyBoolean())).thenThrow(new IllegalStateException("closed"));
         AsyncTaskExecutor executor = new AsyncTaskExecutor(failing, new JsonObject().put("useVirtualThreads", false));
         double queuedBefore = queuedTasks();

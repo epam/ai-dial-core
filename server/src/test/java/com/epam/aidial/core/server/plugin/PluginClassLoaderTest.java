@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
-import java.util.stream.Stream;
 import javax.tools.ToolProvider;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -153,14 +152,15 @@ class PluginClassLoaderTest {
 
     @Test
     void testExactSharedBoundaryAndVersionedEntryDetection() {
-        assertEquals(List.of("com.epam.aidial.core.plugin."), SharedPackages.PACKAGES);
-        assertEquals(8, SharedPackages.PREFIXES.size());
-        for (String entry : sharedEntries()) {
-            assertTrue(entry.endsWith("."));
-            assertTrue(SharedPackages.isSharedClass(entry + "Example"));
-            assertTrue(SharedPackages.isSharedClass(entry + "Example$Inner"));
-            assertTrue(SharedPackages.isSharedResource(entry.replace('.', '/') + "Example.class"));
-            assertEquals(entry, PluginRegistry.resolveSharedPackage("META-INF/versions/25/" + entry.replace('.', '/') + "Example.class"));
+        List<String> entries = SharedPackages.entries();
+        assertEquals(List.of("com.epam.aidial.core.plugin"), entries.stream().filter(entry -> !entry.endsWith(".*")).toList());
+        assertEquals(8, entries.stream().filter(entry -> entry.endsWith(".*")).count());
+        for (String entry : entries) {
+            String prefix = prefix(entry);
+            assertEquals(entry, SharedPackages.sharedEntry(prefix + "Example"));
+            assertTrue(SharedPackages.isSharedClass(prefix + "Example$Inner"));
+            assertTrue(SharedPackages.isSharedResource(prefix.replace('.', '/') + "Example.class"));
+            assertEquals(entry, PluginRegistry.resolveSharedPackage("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
         }
         // a package tree takes its subpackages, a package does not
         assertTrue(SharedPackages.isSharedClass("io.vertx.core.json.JsonObject"));
@@ -213,29 +213,30 @@ class PluginClassLoaderTest {
         // One class per published prefix, by name: a prefix added without a probe, or a library Core stops carrying,
         // fails here rather than at a plugin's first request
         Map<String, String> probes = Map.of(
-                "com.epam.aidial.core.plugin.", "com.epam.aidial.core.plugin.PluginProvider",
-                "io.vertx.core.", "io.vertx.core.Vertx",
-                "io.netty.", "io.netty.buffer.ByteBuf",
-                "com.fasterxml.jackson.core.", "com.fasterxml.jackson.core.JsonFactory",
-                "com.fasterxml.jackson.databind.", "com.fasterxml.jackson.databind.ObjectMapper",
-                "com.fasterxml.jackson.annotation.", "com.fasterxml.jackson.annotation.JsonProperty",
-                "org.slf4j.", "org.slf4j.Logger",
-                "io.opentelemetry.api.", "io.opentelemetry.api.OpenTelemetry",
-                "io.opentelemetry.context.", "io.opentelemetry.context.Context");
-        assertEquals(Set.copyOf(sharedEntries()), probes.keySet());
+                "com.epam.aidial.core.plugin", "com.epam.aidial.core.plugin.PluginProvider",
+                "io.vertx.core.*", "io.vertx.core.Vertx",
+                "io.netty.*", "io.netty.buffer.ByteBuf",
+                "com.fasterxml.jackson.core.*", "com.fasterxml.jackson.core.JsonFactory",
+                "com.fasterxml.jackson.databind.*", "com.fasterxml.jackson.databind.ObjectMapper",
+                "com.fasterxml.jackson.annotation.*", "com.fasterxml.jackson.annotation.JsonProperty",
+                "org.slf4j.*", "org.slf4j.Logger",
+                "io.opentelemetry.api.*", "io.opentelemetry.api.OpenTelemetry",
+                "io.opentelemetry.context.*", "io.opentelemetry.context.Context");
+        assertEquals(Set.copyOf(SharedPackages.entries()), probes.keySet());
         ClassLoader core = PluginRegistry.class.getClassLoader();
         ClassLoader filter = new SharedClassLoader(core);
         for (var probe : probes.entrySet()) {
             String name = probe.getValue();
-            assertTrue(name.startsWith(probe.getKey()), name);
+            assertEquals(probe.getKey(), SharedPackages.sharedEntry(name), name);
             Class<?> shared = filter.loadClass(name);
             assertSame(core.loadClass(name), shared, name);
             assertNotSame(ClassLoader.getPlatformClassLoader(), shared.getClassLoader(), name);
         }
     }
 
-    private static List<String> sharedEntries() {
-        return Stream.concat(SharedPackages.PACKAGES.stream(), SharedPackages.PREFIXES.stream()).toList();
+    /** The class name prefix of a list entry: {@code io.vertx.core.*} and {@code io.vertx.core} give {@code io.vertx.core.}. */
+    private static String prefix(String entry) {
+        return (entry.endsWith(".*") ? entry.substring(0, entry.length() - 2) : entry) + ".";
     }
 
     private static void assertSameResource(Class<?> shared, ClassLoader loader) {

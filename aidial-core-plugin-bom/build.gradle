@@ -14,8 +14,10 @@ javaPlatform {
 // The one list of shared packages, which SharedPackages reads at run time: read here from the source tree, as Core's
 // build resolves this platform before the plugin API is compiled
 def sharedList = rootProject.file('aidial-core-plugin-api/src/main/resources/com/epam/aidial/core/plugin/shared-packages.txt')
-def sharedEntries = sharedList.readLines()*.strip().findAll { it && !it.startsWith('#') }
-// The same match as SharedPackages: a tree takes every subpackage, a package alone none of them
+def readSharedEntries = { -> sharedList.readLines()*.strip().findAll { it && !it.startsWith('#') } }
+def sharedEntries = readSharedEntries()
+// The same match as SharedPackages: a tree takes every subpackage, a package alone none of them. checkSharedMatcher
+// checks both against the same samples
 def matchesEntry = { String entry, String className ->
     entry.endsWith('.*')
             ? className.startsWith(entry[0..-2])
@@ -87,6 +89,33 @@ configurations.api.dependencyConstraints.addAllLater(sharedModules.map { modules
         }
     }
 })
+
+// SharedPackages matches at run time, matchesEntry here: the one rule written twice, so both are checked against the
+// samples of the plugin API's tests (SharedPackagesTest there)
+def matcherSamples = rootProject.file('aidial-core-plugin-api/src/test/resources/com/epam/aidial/core/plugin/shared-packages-samples.txt')
+def checkSharedMatcher = tasks.register('checkSharedMatcher') {
+    group = 'verification'
+    description = 'Checks that the BOM matches class names to shared-packages.txt entries as SharedPackages does'
+    def passed = layout.buildDirectory.file('checkSharedMatcher/passed')
+    inputs.files(sharedList, matcherSamples)
+    outputs.file(passed)
+    doLast {
+        def entries = readSharedEntries()
+        def samples = matcherSamples.readLines()*.strip().findAll { it && !it.startsWith('#') }
+        def mismatches = samples.collect { sample ->
+            def (className, expected) = sample.split(/\s+/) as List
+            def matched = entries.findAll { matchesEntry(it, className) }
+            matched == (expected == 'none' ? [] : [expected]) ? null : "${className}: expected ${expected}, matched ${matched ?: 'none'}"
+        }.findAll()
+        if (!samples || mismatches) {
+            throw new GradleException("The BOM's matcher disagrees with ${matcherSamples.name}:\n${mismatches.join('\n') ?: 'no samples'}")
+        }
+        passed.get().asFile.text = "${samples.size()} samples\n"
+    }
+}
+tasks.named('check') {
+    dependsOn checkSharedMatcher
+}
 
 publishing {
     publications {

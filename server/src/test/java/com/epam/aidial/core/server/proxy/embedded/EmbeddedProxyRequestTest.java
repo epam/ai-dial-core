@@ -210,6 +210,8 @@ class EmbeddedProxyRequestTest {
         ExecutionException error = assertThrows(ExecutionException.class, () -> await(request.send(Buffer.buffer("{}"))));
 
         assertInstanceOf(IllegalStateException.class, error.getCause());
+        // no attempt, so no host to register or close
+        verify(pass, never()).addHostDelegate(any());
     }
 
     @Test

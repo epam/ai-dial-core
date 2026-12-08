@@ -53,7 +53,7 @@ class PluginRegistryTest {
     void testJarInThePluginDirectoryIsLoaded() throws IOException {
         writeJar("custom/echo/jar-echo.jar", JarEchoPluginProvider.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
@@ -61,7 +61,7 @@ class PluginRegistryTest {
 
     @Test
     void testMissingDirectoryLoadsOnlyTheClasspathProviders() {
-        PluginRegistry registry = PluginRegistry.load(new JsonObject().put("dir", dir.resolve("missing").toString()));
+        PluginRegistry registry = TestPlugins.load(new JsonObject().put("dir", dir.resolve("missing").toString()));
 
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
         assertInstanceOf(TestOriginPluginProvider.class, registry.get(TestOriginPluginProvider.ID));
@@ -73,7 +73,7 @@ class PluginRegistryTest {
         writeJar("builtin/echo/a.jar", JarEchoPluginProvider.class.getName());
         writeJar("custom/echo/b.jar", JarEchoPluginProvider.SameId.class.getName());
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("'jar-echo'"), error.getMessage());
         assertTrue(error.getMessage().contains("builtin/echo"), error.getMessage());
@@ -85,7 +85,7 @@ class PluginRegistryTest {
         Files.createDirectories(dir.resolve("custom/broken"));
         Files.writeString(dir.resolve("custom/broken/broken.jar"), "not a jar");
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("broken.jar"), error.getMessage());
     }
@@ -95,7 +95,7 @@ class PluginRegistryTest {
         writeJar("custom/echo/echo-1.0.jar", JarEchoPluginProvider.class.getName());
         writeJar("custom/echo/echo-1.1.jar", JarEchoPluginProvider.class.getName());
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("echo-1.0.jar"), error.getMessage());
         assertTrue(error.getMessage().contains("echo-1.1.jar"), error.getMessage());
@@ -105,7 +105,7 @@ class PluginRegistryTest {
     void testJarOutsidePluginDirectoryFailsTheLoad() throws IOException {
         writeJar("echo.jar", JarEchoPluginProvider.class.getName());
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("echo.jar"), error.getMessage());
         assertTrue(error.getMessage().contains("<group>/<plugin>/"), error.getMessage());
@@ -113,7 +113,7 @@ class PluginRegistryTest {
         Files.delete(dir.resolve("echo.jar"));
         writeJar("custom/echo.jar", JarEchoPluginProvider.class.getName());
 
-        error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("echo.jar"), error.getMessage());
         assertTrue(error.getMessage().contains("<group>/<plugin>/"), error.getMessage());
@@ -124,7 +124,7 @@ class PluginRegistryTest {
         Files.createDirectories(dir.resolve("custom/empty"));
         Files.writeString(dir.resolve("custom/empty/README.txt"), "not a jar");
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("custom/empty"), error.getMessage());
 
@@ -135,7 +135,7 @@ class PluginRegistryTest {
             out.closeEntry();
         }
 
-        error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("custom/empty") && error.getMessage().contains("registers no plugin provider"), error.getMessage());
     }
@@ -148,7 +148,7 @@ class PluginRegistryTest {
         Files.createDirectories(dir.resolve("custom/lost+found"));
         Files.createDirectories(dir.resolve("custom/.cache"));
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
     }
@@ -158,7 +158,7 @@ class PluginRegistryTest {
         writeIsolatedPlugin("custom/a", "id-a");
         writeIsolatedPlugin("custom/b", "id-b");
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         // One provider class name and one helper class name in both directories: each provider's id() calls the
         // helper of its own directory
@@ -169,8 +169,8 @@ class PluginRegistryTest {
         assertEquals(a.getClass().getName(), b.getClass().getName());
         assertNotSame(a.getClass(), b.getClass());
         // Directory providers are scoped to their own loader; the classpath's are not wrapped
-        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-a")).contexts().loader());
-        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-b")).contexts().loader());
+        assertSame(a.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-a")).loader());
+        assertSame(b.getClass().getClassLoader(), assertInstanceOf(ScopedPlugins.ScopedProvider.class, registry.get("id-b")).loader());
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
 
@@ -184,7 +184,7 @@ class PluginRegistryTest {
                         + " \"kotlin.Unit\"}) { try { Class.forName(name, false, ProbeProvider.class.getClassLoader()); seen.append(':').append(name); }"
                         + " catch (ClassNotFoundException e) { } } return seen.toString(); } }"));
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertNotNull(registry.get("probe"));
     }
@@ -196,7 +196,7 @@ class PluginRegistryTest {
         Path pluginDir = Files.createDirectories(dir.resolve("samples/forward"));
         Files.copy(sample, pluginDir.resolve(sample.getFileName()));
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         PluginProvider provider = registry.get("forward");
         assertNotNull(provider);
@@ -211,7 +211,7 @@ class PluginRegistryTest {
     void testBlankPluginIdFailsTheLoad() throws IOException {
         writeJar("custom/no-type/no-type.jar", JarEchoPluginProvider.NoId.class.getName());
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("declares no id"), error.getMessage());
     }
@@ -220,7 +220,7 @@ class PluginRegistryTest {
     void testProviderOverridingOnlyTypeLoadsUnderThatId() throws IOException {
         writeJar("custom/legacy/legacy.jar", LegacyTypePluginProvider.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertEquals(LegacyTypePluginProvider.class.getName(), unwrap(registry.get(LegacyTypePluginProvider.ID)).getClass().getName());
     }
@@ -229,7 +229,7 @@ class PluginRegistryTest {
     void testInvalidSettingsSchemaFailsTheLoad() throws IOException {
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.BadSchema.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("settings schema"), message);
     }
@@ -238,7 +238,7 @@ class PluginRegistryTest {
     void testSchemaOfAnotherDraftFailsTheLoad() throws IOException {
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.OtherDraft.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("$schema"), message);
     }
@@ -247,7 +247,7 @@ class PluginRegistryTest {
     void testSubschemaOfAnotherDraftFailsTheLoad() throws IOException {
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.NestedOtherDraft.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("$schema"), message);
     }
@@ -256,7 +256,7 @@ class PluginRegistryTest {
     void testPropertyNamedSchemaLoads() throws IOException {
         writeJar("custom/good/good.jar", JarEchoPluginProvider.PropertyNamedSchema.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertNotNull(registry.settingsSchema("good"));
     }
@@ -265,7 +265,7 @@ class PluginRegistryTest {
     void testRefIntoTheMetaSchemaLoads() throws IOException {
         writeJar("custom/good/good.jar", JarEchoPluginProvider.MetaSchemaPointer.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertNotNull(registry.settingsSchema("good"));
     }
@@ -274,7 +274,7 @@ class PluginRegistryTest {
     void testDraft07NamedByItsHttpsAddressLoads() throws IOException {
         writeJar("custom/good/good.jar", JarEchoPluginProvider.HttpsDraft.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertEquals(JarEchoPluginProvider.HttpsDraft.class.getName(), unwrap(registry.get("good")).getClass().getName());
         assertNotNull(registry.settingsSchema("good"));
@@ -287,7 +287,7 @@ class PluginRegistryTest {
     void testNoTargetsFailsTheLoad() throws IOException {
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.NoTargets.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("targets"), message);
     }
@@ -296,7 +296,7 @@ class PluginRegistryTest {
     void testListIsOrderedByIdWithTheMetadata() throws IOException {
         writeJar("custom/echo/echo.jar", JarEchoPluginProvider.class.getName());
 
-        List<PluginProviderItem> listed = PluginRegistry.load(settings()).list();
+        List<PluginProviderItem> listed = TestPlugins.load(settings()).list();
 
         List<String> ids = listed.stream().map(PluginProviderItem::id).toList();
         assertEquals(ids.stream().sorted().toList(), ids);
@@ -315,7 +315,7 @@ class PluginRegistryTest {
             System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, server.url("/schema.json").toString());
             writeJar("custom/bad/bad.jar", JarEchoPluginProvider.RemoteRef.class.getName());
 
-            String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+            String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
             assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains(JarEchoPluginProvider.RemoteRef.url()), message);
             assertEquals(0, server.getRequestCount());
@@ -327,7 +327,7 @@ class PluginRegistryTest {
         System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, "http://localhost:1/unused.json");
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.UnusedRef.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("http://localhost:1/unused.json"), message);
     }
@@ -337,7 +337,7 @@ class PluginRegistryTest {
         System.setProperty(JarEchoPluginProvider.RemoteRef.URL_PROPERTY, "http://localhost:1/unused.json");
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.PropertyNamedDefault.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains("'bad'") && message.contains("custom/bad") && message.contains("http://localhost:1/unused.json"), message);
     }
@@ -346,7 +346,7 @@ class PluginRegistryTest {
     void testRefAndSchemaAsDataLoad() throws IOException {
         writeJar("custom/good/good.jar", JarEchoPluginProvider.DataLiterals.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertNotNull(registry.settingsSchema("good"));
     }
@@ -355,7 +355,7 @@ class PluginRegistryTest {
     void testThrowingMetadataFailsTheLoad() throws IOException {
         writeJar("custom/bad/bad.jar", JarEchoPluginProvider.ThrowingSchema.class.getName());
 
-        String message = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings())).getMessage();
+        String message = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings())).getMessage();
 
         assertTrue(message.contains(JarEchoPluginProvider.ThrowingSchema.class.getName()) && message.contains("custom/bad"), message);
     }
@@ -364,7 +364,7 @@ class PluginRegistryTest {
     void testMissingProviderClassFailsTheLoad() throws IOException {
         writeJar("custom/missing/missing.jar", "com.example.MissingProvider");
 
-        IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings()));
+        IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings()));
 
         assertTrue(error.getMessage().contains("com.example.MissingProvider"), error.getMessage());
     }
@@ -374,7 +374,7 @@ class PluginRegistryTest {
         writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.class.getName());
         writeJar("custom/other/other.jar", OtherPluginProvider.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings());
+        PluginRegistry registry = TestPlugins.load(settings());
 
         assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
         assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
@@ -386,7 +386,7 @@ class PluginRegistryTest {
         writeJar("custom/other/other.jar", OtherPluginProvider.class.getName());
 
         // The string form, as an environment variable gives it
-        PluginRegistry registry = PluginRegistry.load(settings().put("exclude", "builtin/*"));
+        PluginRegistry registry = TestPlugins.load(settings().put("exclude", "builtin/*"));
 
         assertNull(registry.get(JarEchoPluginProvider.ID));
         assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
@@ -397,7 +397,7 @@ class PluginRegistryTest {
         writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.class.getName());
         writeJar("custom/other/other.jar", OtherPluginProvider.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings().put("exclude", "builtin/echo, custom/other,"));
+        PluginRegistry registry = TestPlugins.load(settings().put("exclude", "builtin/echo, custom/other,"));
 
         assertNull(registry.get(JarEchoPluginProvider.ID));
         assertNull(registry.get(OtherPluginProvider.ID));
@@ -410,7 +410,7 @@ class PluginRegistryTest {
         writeJar("custom/other/other.jar", OtherPluginProvider.class.getName());
 
         // Array items are stripped and blank ones dropped, as in the string form
-        PluginRegistry registry = PluginRegistry.load(settings().put("include", new JsonArray().add(" custom/* ").add("")));
+        PluginRegistry registry = TestPlugins.load(settings().put("include", new JsonArray().add(" custom/* ").add("")));
 
         assertNull(registry.get(JarEchoPluginProvider.ID));
         assertEquals(OtherPluginProvider.class.getName(), unwrap(registry.get(OtherPluginProvider.ID)).getClass().getName());
@@ -419,7 +419,7 @@ class PluginRegistryTest {
     @Test
     void testEmptyIncludeFailsTheLoad() {
         for (Object include : List.of("", " , ", new JsonArray(), new JsonArray().add(" "))) {
-            IllegalStateException error = assertThrows(IllegalStateException.class, () -> PluginRegistry.load(settings().put("include", include)));
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> TestPlugins.load(settings().put("include", include)));
 
             assertTrue(error.getMessage().contains("plugins.include is empty"), error.getMessage());
         }
@@ -430,7 +430,7 @@ class PluginRegistryTest {
         writeJar("builtin/echo/echo.jar", JarEchoPluginProvider.SameId.class.getName());
         writeJar("custom/echo/echo.jar", JarEchoPluginProvider.class.getName());
 
-        PluginRegistry registry = PluginRegistry.load(settings().put("exclude", new JsonArray().add("builtin/echo")));
+        PluginRegistry registry = TestPlugins.load(settings().put("exclude", new JsonArray().add("builtin/echo")));
 
         assertEquals(JarEchoPluginProvider.class.getName(), unwrap(registry.get(JarEchoPluginProvider.ID)).getClass().getName());
         assertNotSame(JarEchoPluginProvider.class, unwrap(registry.get(JarEchoPluginProvider.ID)).getClass());
@@ -441,7 +441,7 @@ class PluginRegistryTest {
         Files.createDirectories(dir.resolve("custom/broken"));
         Files.writeString(dir.resolve("custom/broken/broken.jar"), "not a jar");
 
-        PluginRegistry registry = PluginRegistry.load(settings().put("exclude", new JsonArray().add("custom/broken")));
+        PluginRegistry registry = TestPlugins.load(settings().put("exclude", new JsonArray().add("custom/broken")));
 
         assertInstanceOf(TestEchoPluginProvider.class, registry.get(TestEchoPluginProvider.ID));
     }
@@ -464,13 +464,13 @@ class PluginRegistryTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            PluginRegistry.load(settings());
+            TestPlugins.load(settings());
             var warnings = appender.list.stream().filter(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN).toList();
             assertEquals(1, warnings.size());
             String warning = warnings.getFirst().getFormattedMessage();
             assertTrue(warning.contains("custom/echo"));
             assertTrue(warning.contains("12 jars"));
-            assertTrue(warning.contains("io.vertx.core.=24"));
+            assertTrue(warning.contains("io.vertx.core.*=24"));
             assertTrue(warning.contains("lib-09.jar"));
             assertFalse(warning.contains("lib-10.jar"));
         } finally {
@@ -483,17 +483,17 @@ class PluginRegistryTest {
     void testMalformedPatternFailsTheLoad() {
         for (String pattern : List.of("a/b/c", "builtin", "builtin/", "/echo", "built*/echo", "built in/echo", "'builtin/echo'")) {
             IllegalStateException error = assertThrows(IllegalStateException.class,
-                    () -> PluginRegistry.load(settings().put("exclude", new JsonArray().add(pattern))));
+                    () -> TestPlugins.load(settings().put("exclude", new JsonArray().add(pattern))));
 
             assertTrue(error.getMessage().contains("'" + pattern + "'"), error.getMessage());
         }
         IllegalStateException nullItem = assertThrows(IllegalStateException.class,
-                () -> PluginRegistry.load(settings().put("exclude", new JsonArray().addNull())));
+                () -> TestPlugins.load(settings().put("exclude", new JsonArray().addNull())));
 
         assertTrue(nullItem.getMessage().contains("'null'"), nullItem.getMessage());
         // A list in brackets that is not JSON reaches Core as a string, as from an environment variable
         IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> PluginRegistry.load(settings().put("exclude", "[builtin/echo, custom/old]")));
+                () -> TestPlugins.load(settings().put("exclude", "[builtin/echo, custom/old]")));
 
         assertTrue(error.getMessage().contains("'[builtin/echo'"), error.getMessage());
     }

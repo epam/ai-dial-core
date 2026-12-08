@@ -18,7 +18,7 @@
   `targets` and `settingsSchema`, which together make the provider's metadata.
 - Directory providers are then wrapped in `ScopedPlugins` decorators. `create` runs on the plugin's base context of
   the event loop, `handle` and Core's calls into the answer on a call context of the plugin's holding a copy of the
-  request's locals (`PluginContexts`): Vert.x sets the plugin's loader on every dispatch there, so the plugin's timers,
+  request's locals (`PluginDirectoryRuntime`): Vert.x sets the plugin's loader on every dispatch there, so the plugin's timers,
   `executeBlocking` tasks, client callbacks and host answers run under it too. Core's side of the answer goes back to
   the request's context. Checked end to end by `PluginContextApiTest`.
 - The plugin contexts get Core's async task executor as their worker pool, so a plugin's `executeBlocking` tasks run

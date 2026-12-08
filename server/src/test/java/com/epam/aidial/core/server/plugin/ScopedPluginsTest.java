@@ -6,6 +6,7 @@ import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.plugin.PluginTarget;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
+import com.epam.aidial.core.server.vertx.ContextUtil;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
@@ -55,7 +56,7 @@ class ScopedPluginsTest {
         when(delegate.validate(any())).thenAnswer(ignored -> expectOrigin(List.of()));
         when(delegate.create(any(), any())).thenAnswer(ignored -> expectOrigin(plugin));
         doAnswer(ignored -> expectOrigin(null)).when(plugin).close();
-        PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin, null);
+        PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, runtime());
 
         // what the provider declares reaches Core through the wrapper, not the interface's defaults
         assertEquals("t", provider.id());
@@ -75,18 +76,18 @@ class ScopedPluginsTest {
     @Test
     void testNullsStayNull() {
         PluginProvider delegate = mock(PluginProvider.class);
-        assertNull(new ScopedPlugins.ScopedProvider(delegate, origin, null).create(JsonNodeFactory.instance.objectNode(), null));
+        assertNull(new ScopedPlugins.ScopedProvider(delegate, runtime()).create(JsonNodeFactory.instance.objectNode(), null));
         Plugin plugin = mock(Plugin.class);
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null));
+        assertNull(new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null));
         when(plugin.handle(any(), any())).thenReturn(Future.succeededFuture());
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null).result());
+        assertNull(new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null).result());
     }
 
     @Test
     void testExceptionRestoresLoader() {
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(), any())).thenThrow(new NoClassDefFoundError("private dependency"));
-        assertThrows(NoClassDefFoundError.class, () -> new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(null, null));
+        assertThrows(NoClassDefFoundError.class, () -> new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null));
         assertSame(previous, Thread.currentThread().getContextClassLoader());
     }
 
@@ -96,7 +97,7 @@ class ScopedPluginsTest {
         Promise<Response> pending = Promise.promise();
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(Request.class), any(HostDelegate.class))).thenAnswer(ignored -> expectOrigin(pending.future()));
-        Future<Response> answer = new ScopedPlugins.ScopedPlugin(plugin, new PluginContexts(origin)).handle(mock(Request.class), mock(HostDelegate.class));
+        Future<Response> answer = new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(mock(Request.class), mock(HostDelegate.class));
         assertFalse(answer.isComplete());
         assertSame(previous, Thread.currentThread().getContextClassLoader());
 
@@ -140,7 +141,7 @@ class ScopedPluginsTest {
                 vertx.setTimer(1, id -> tick.complete(Thread.currentThread().getContextClassLoader()));
                 return mock(Plugin.class);
             });
-            PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, origin, null);
+            PluginProvider provider = new ScopedPlugins.ScopedProvider(delegate, runtime());
             ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
             request.putLocal("request", "r1");
             CompletableFuture<Object[]> after = new CompletableFuture<>();
@@ -164,13 +165,13 @@ class ScopedPluginsTest {
     void testCallContextIsOnTheRequestLoopWithCopiedLocals() {
         Vertx vertx = Vertx.vertx();
         try {
-            Plugin plugin = new ScopedPlugins.ScopedPlugin(mock(Plugin.class), new PluginContexts(origin));
+            Plugin plugin = new ScopedPlugins.ScopedPlugin(mock(Plugin.class), runtime());
             ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
             Object otelKey = new Object();
             request.putLocal(otelKey, "otel");
             request.putLocal("proxyContext", "pc");
 
-            ContextInternal call = PluginContexts.callContext(plugin, request);
+            ContextInternal call = ScopedPlugins.callContext(plugin, request);
             assertSame(origin, call.classLoader());
             assertSame(request.nettyEventLoop(), call.nettyEventLoop());
             assertEquals("otel", call.getLocal(otelKey));
@@ -179,11 +180,11 @@ class ScopedPluginsTest {
             call.putLocal("plugin", "own");
             assertNull(request.getLocal("plugin"));
             // one base context per event loop, a fresh duplicate per call
-            ContextInternal again = PluginContexts.callContext(plugin, request);
+            ContextInternal again = ScopedPlugins.callContext(plugin, request);
             assertNotSame(call, again);
             assertSame(call.unwrap(), again.unwrap());
             // a plugin not loaded from a directory runs on the request's context
-            assertSame(request, PluginContexts.callContext(mock(Plugin.class), request));
+            assertSame(request, ScopedPlugins.callContext(mock(Plugin.class), request));
         } finally {
             vertx.close();
         }
@@ -205,12 +206,12 @@ class ScopedPluginsTest {
                 seen.add(Vertx.currentContext());
                 return 200;
             });
-            Plugin plugin = new ScopedPlugins.ScopedPlugin(delegate, new PluginContexts(origin));
+            Plugin plugin = new ScopedPlugins.ScopedPlugin(delegate, runtime());
             ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
             CompletableFuture<Object[]> done = new CompletableFuture<>();
             request.runOnContext(ignored -> {
-                ContextInternal call = PluginContexts.callContext(plugin, request);
-                Response answer = PluginContexts.call(call, () -> plugin.handle(null, null)).result();
+                ContextInternal call = ScopedPlugins.callContext(plugin, request);
+                Response answer = ContextUtil.dispatch(call, () -> plugin.handle(null, null)).result();
                 // Core reads the answer from the request's context
                 answer.statusCode();
                 done.complete(new Object[] {call, Vertx.currentContext()});
@@ -222,6 +223,10 @@ class ScopedPluginsTest {
         } finally {
             vertx.close();
         }
+    }
+
+    private PluginDirectoryRuntime runtime() {
+        return new PluginDirectoryRuntime(origin, TestPlugins.WORKER_POOL);
     }
 
     private <T> T expectOrigin(T result) {

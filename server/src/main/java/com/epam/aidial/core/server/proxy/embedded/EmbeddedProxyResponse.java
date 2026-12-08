@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
 import com.epam.aidial.core.plugin.Response;
-import com.epam.aidial.core.server.plugin.PluginContexts;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.vertx.ContextUtil;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
@@ -71,10 +71,11 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     public Future<Buffer> body() {
         Promise<Buffer> promise = Promise.promise();
         Buffer content = Buffer.buffer();
-        // completed with the request's context current: its listeners are Core's
+        // completed with the request's context current: its listeners are Core's. The chunks go there too, so a plugin
+        // emitting from another thread neither races the end handler on the buffer nor reorders its chunks
         body.exceptionHandler(onRequestContext(promise::tryFail));
         body.endHandler(onRequestContext(ignored -> promise.tryComplete(content)));
-        body.handler(content::appendBuffer);
+        body.handler(onRequestContext(content::appendBuffer));
         body.resume();
         return promise.future().onComplete(ignored -> onBodyRead.run());
     }
@@ -126,6 +127,6 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     /** On the request's context: inline on its event loop, otherwise a task there. */
     private <E> Handler<E> onRequestContext(Handler<E> handler) {
-        return PluginContexts.on(requestContext, handler);
+        return ContextUtil.emitOn(requestContext, handler);
     }
 }

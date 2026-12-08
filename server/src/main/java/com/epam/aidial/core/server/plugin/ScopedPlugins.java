@@ -14,174 +14,193 @@ import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.VertxInternal;
-import io.vertx.core.impl.WorkerPool;
 import io.vertx.core.streams.ReadStream;
 
 import java.util.List;
 import java.util.Set;
-import java.util.function.Supplier;
-import javax.annotation.Nullable;
 
 /**
- * Decorators that run a plugin directory's code under its loader whenever Core calls it. The registry wraps a
- * directory's providers once; the plugin a provider creates, its responses and their body streams are wrapped in turn.
- *
- * <p>{@code create} runs on the plugin's base context of the current event loop ({@link PluginContexts}), so what the
- * plugin sets up there (timers, clients) stays on a context whose class loader is the plugin's. {@code handle} runs on
- * the call context Core gives it ({@link PluginContexts#callContext}); Core's calls into the response and its body run
- * on that same context. What the plugin schedules from these calls, and the answers of its host calls, Vert.x runs on
- * the plugin's contexts, under its loader. Calls with no Vert.x context (what a provider declares, {@code validate},
- * {@code close}, a plugin called outside an embedded request) only set the thread context class loader.
+ * Decorators that run a plugin directory's code in its {@link CallScope} whenever Core calls it, on the contexts
+ * {@link PluginDirectoryRuntime} describes. The registry wraps a directory's providers once; the plugin a provider
+ * creates, its responses and their body streams are wrapped in turn.
  */
-final class ScopedPlugins {
+public final class ScopedPlugins {
 
     private ScopedPlugins() {
     }
 
-    private static <T> T call(ClassLoader loader, Supplier<T> call) {
-        try (var _ = PluginClassLoaderScope.enter(loader)) {
-            return call.get();
+    /**
+     * The context Core calls {@code plugin} on for the request on {@code requestContext}
+     * ({@link PluginDirectoryRuntime#callContext}); {@code requestContext} itself for a plugin Core does not load from a
+     * plugin directory.
+     */
+    public static ContextInternal callContext(Plugin plugin, ContextInternal requestContext) {
+        return plugin instanceof ScopedPlugin scoped ? scoped.runtime.callContext(requestContext) : requestContext;
+    }
+
+    static final class ScopedProvider implements PluginProvider {
+
+        private final PluginProvider delegate;
+        private final PluginDirectoryRuntime runtime;
+
+        ScopedProvider(PluginProvider delegate, PluginDirectoryRuntime runtime) {
+            this.delegate = delegate;
+            this.runtime = runtime;
         }
-    }
 
-    /** On {@code context} when the plugin has one there, else under the loader alone. */
-    private static <T> T call(@Nullable ContextInternal context, ClassLoader loader, Supplier<T> call) {
-        return context == null ? call(loader, call) : PluginContexts.call(context, call);
-    }
-
-    private static void run(ClassLoader loader, Runnable call) {
-        try (var _ = PluginClassLoaderScope.enter(loader)) {
-            call.run();
+        PluginProvider delegate() {
+            return delegate;
         }
-    }
 
-    private static void run(@Nullable ContextInternal context, ClassLoader loader, Runnable call) {
-        call(context, loader, () -> {
-            call.run();
-            return null;
-        });
-    }
-
-    record ScopedProvider(PluginProvider delegate, PluginContexts contexts) implements PluginProvider {
-
-        ScopedProvider(PluginProvider delegate, ClassLoader loader, @Nullable WorkerPool workerPool) {
-            this(delegate, new PluginContexts(loader, workerPool));
+        ClassLoader loader() {
+            return runtime.loader();
         }
 
         // Every method of the provider, default ones included: a wrapper that kept a default would hide what the
         // provider declares. type() stays the default, which Core never calls: the default id() of the delegate does
         @Override
         public String id() {
-            return call(contexts.loader(), delegate::id);
+            return runtime.loaderScope().call(delegate::id);
         }
 
         @Override
         public String description() {
-            return call(contexts.loader(), delegate::description);
+            return runtime.loaderScope().call(delegate::description);
         }
 
         @Override
         public Set<PluginTarget> targets() {
-            return call(contexts.loader(), delegate::targets);
+            return runtime.loaderScope().call(delegate::targets);
         }
 
         @Override
         public ObjectNode settingsSchema() {
-            return call(contexts.loader(), delegate::settingsSchema);
+            return runtime.loaderScope().call(delegate::settingsSchema);
         }
 
         @Override
         public List<Problem> validate(ObjectNode settings) {
-            return call(contexts.loader(), () -> delegate.validate(settings));
+            return runtime.loaderScope().call(() -> delegate.validate(settings));
         }
 
         @Override
         public Plugin create(ObjectNode settings, Vertx vertx) {
             // the base context, not a request's: what the plugin sets up here outlives the request that got here first
-            ContextInternal base = vertx instanceof VertxInternal internal ? contexts.base(internal, ContextInternal.current()) : null;
-            Plugin plugin = call(base, contexts.loader(), () -> delegate.create(settings, vertx));
+            CallScope scope = vertx instanceof VertxInternal internal
+                    ? CallScope.ofVertxContext(runtime.base(internal, ContextInternal.current()))
+                    : runtime.loaderScope();
+            Plugin plugin = scope.call(() -> delegate.create(settings, vertx));
             // null stays null: PluginManager reports a provider that returned none
-            return plugin == null ? null : new ScopedPlugin(plugin, contexts);
+            return plugin == null ? null : new ScopedPlugin(plugin, runtime);
         }
     }
 
-    record ScopedPlugin(Plugin delegate, PluginContexts contexts) implements Plugin {
+    static final class ScopedPlugin implements Plugin {
+
+        private final Plugin delegate;
+        private final PluginDirectoryRuntime runtime;
+
+        ScopedPlugin(Plugin delegate, PluginDirectoryRuntime runtime) {
+            this.delegate = delegate;
+            this.runtime = runtime;
+        }
+
+        Plugin delegate() {
+            return delegate;
+        }
 
         @Override
         public Future<Response> handle(Request request, HostDelegate host) {
-            // the call context Core runs this on (PluginContexts.callContext), or none outside an embedded request
+            // the call context Core runs this on (callContext), or none outside an embedded request
             ContextInternal current = ContextInternal.current();
-            ContextInternal context = current != null && current.classLoader() == contexts.loader() ? current : null;
-            Future<Response> answer = call(context, contexts.loader(), () -> delegate.handle(request, host));
+            CallScope scope = current != null && current.classLoader() == runtime.loader()
+                    ? CallScope.ofVertxContext(current)
+                    : runtime.loaderScope();
+            Future<Response> answer = scope.call(() -> delegate.handle(request, host));
             // null stays null, and so does a null response: the embedded request reports both
-            return answer == null ? null : answer.map(response -> response == null ? null : new ScopedResponse(response, context, contexts.loader()));
+            return answer == null ? null : answer.map(response -> response == null ? null : new ScopedResponse(response, scope));
         }
 
         @Override
         public void close() {
-            run(contexts.loader(), delegate::close);
+            runtime.loaderScope().run(delegate::close);
         }
     }
 
-    record ScopedResponse(Response delegate, @Nullable ContextInternal context, ClassLoader loader) implements Response {
+    private static final class ScopedResponse implements Response {
+
+        private final Response delegate;
+        private final CallScope scope;
+
+        ScopedResponse(Response delegate, CallScope scope) {
+            this.delegate = delegate;
+            this.scope = scope;
+        }
 
         @Override
         public int statusCode() {
-            return call(context, loader, delegate::statusCode);
+            return scope.call(delegate::statusCode);
         }
 
         @Override
         public MultiMap headers() {
-            return call(context, loader, delegate::headers);
+            return scope.call(delegate::headers);
         }
 
         @Override
         public ReadStream<Buffer> body() {
-            ReadStream<Buffer> body = call(context, loader, delegate::body);
-            return body == null ? null : new ScopedReadStream(body, context, loader);
+            ReadStream<Buffer> body = scope.call(delegate::body);
+            return body == null ? null : new ScopedReadStream(body, scope);
         }
 
         @Override
         public void cancel() {
-            run(context, loader, delegate::cancel);
+            scope.run(delegate::cancel);
         }
     }
 
-    record ScopedReadStream(ReadStream<Buffer> delegate, @Nullable ContextInternal context, ClassLoader loader) implements ReadStream<Buffer> {
+    private static final class ScopedReadStream implements ReadStream<Buffer> {
+
+        private final ReadStream<Buffer> delegate;
+        private final CallScope scope;
+
+        ScopedReadStream(ReadStream<Buffer> delegate, CallScope scope) {
+            this.delegate = delegate;
+            this.scope = scope;
+        }
 
         @Override
         public ReadStream<Buffer> exceptionHandler(Handler<Throwable> handler) {
-            run(context, loader, () -> delegate.exceptionHandler(handler));
-            return this;
+            return inScope(() -> delegate.exceptionHandler(handler));
         }
 
         @Override
         public ReadStream<Buffer> handler(Handler<Buffer> handler) {
-            run(context, loader, () -> delegate.handler(handler));
-            return this;
+            return inScope(() -> delegate.handler(handler));
         }
 
         @Override
         public ReadStream<Buffer> pause() {
-            run(context, loader, delegate::pause);
-            return this;
+            return inScope(delegate::pause);
         }
 
         @Override
         public ReadStream<Buffer> resume() {
-            run(context, loader, delegate::resume);
-            return this;
+            return inScope(delegate::resume);
         }
 
         @Override
         public ReadStream<Buffer> fetch(long amount) {
-            run(context, loader, () -> delegate.fetch(amount));
-            return this;
+            return inScope(() -> delegate.fetch(amount));
         }
 
         @Override
         public ReadStream<Buffer> endHandler(Handler<Void> endHandler) {
-            run(context, loader, () -> delegate.endHandler(endHandler));
+            return inScope(() -> delegate.endHandler(endHandler));
+        }
+
+        private ScopedReadStream inScope(Runnable call) {
+            scope.run(call);
             return this;
         }
     }

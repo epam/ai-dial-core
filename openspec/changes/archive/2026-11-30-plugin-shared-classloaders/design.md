@@ -40,21 +40,21 @@ sequenceDiagram
 ### D1. Plugins see a fixed list of shared packages, taken from Core's own loader
 
 The plugin loader's parent is a filter whose own parent is the JDK platform loader. The filter forwards a class or
-resource request to Core's loader only when the name falls under one of these entries, published in the plugin API.
-`SharedPackages.PACKAGES` holds the plugin API package alone, without subpackages, so a plugin may keep its own
-code in one (the repository's sample does, in `com.epam.aidial.core.plugin.samples`). `SharedPackages.PREFIXES`
-holds package trees, shared with all their subpackages:
+resource request to Core's loader only when the name falls under one of these entries, published in the plugin API
+as `SharedPackages.entries()` (the list `shared-packages.txt` holds). The plugin API package is shared alone, without
+subpackages, so a plugin may keep its own code in one (the repository's sample does, in
+`com.epam.aidial.core.plugin.samples`). An entry ending in `.*` is a package tree, shared with all its subpackages:
 
 ```text
-com.epam.aidial.core.plugin.         (package only)
-io.vertx.core.
-io.netty.
-com.fasterxml.jackson.core.
-com.fasterxml.jackson.databind.
-com.fasterxml.jackson.annotation.
-org.slf4j.
-io.opentelemetry.api.
-io.opentelemetry.context.
+com.epam.aidial.core.plugin
+io.vertx.core.*
+io.netty.*
+com.fasterxml.jackson.core.*
+com.fasterxml.jackson.databind.*
+com.fasterxml.jackson.annotation.*
+org.slf4j.*
+io.opentelemetry.api.*
+io.opentelemetry.context.*
 ```
 
 Every other class resolves from the JDK platform loader or from the directory's own jars, never from Core or
@@ -96,7 +96,8 @@ interfaces have plugin-private implementations.
 The registry creates each directory's providers and reads what they declare (`id()`, `description()`, `targets()`,
 `settingsSchema()`) with the directory's loader as the TCCL. Core's own checks of what it read, the settings
 schema compile included, run under Core's TCCL: the schema library finds the bundled draft-07 meta-schema through it.
-After the startup checks, it wraps each directory provider in a decorator. The decorator forwards every method of
+It wraps each directory provider in a decorator as it creates it, before reading what the provider declares, and
+keeps the provider's own class name for its error messages. The decorator forwards every method of
 `PluginProvider` that Core calls, default ones included: one it left to the interface's default would hide what the
 provider declares. The deprecated `type()` is not forwarded; Core reads it only through `id()`. Providers on Core's
 classpath are not wrapped. A `null` plugin, future, response or body stays `null`, so the existing error answers
@@ -104,7 +105,7 @@ still apply.
 
 A Vert.x context carries a class loader, which Vert.x sets as the TCCL whenever it runs something on the context: a
 callback, a timer, an `executeBlocking` task, a future's listener. So the decorator runs plugin code on contexts of
-the plugin's own, created with the directory's loader, one base context per event loop (`PluginContexts`):
+the plugin's own, created with the directory's loader, one base context per event loop (`PluginDirectoryRuntime`, one per plugin directory):
 
 - `create` runs on the plugin's base context of the current event loop: the timers and clients the plugin sets up
   there keep a context that holds no request, rather than the duplicated context of the request that came first.
@@ -238,7 +239,8 @@ On `development`:
 
 - `server/src/main/java/com/epam/aidial/core/server/plugin/PluginRegistry.java:load`, `addProviders`, `describe`,
   `listJars`, `Entry`: directory loaders, provider discovery and the reading of what a provider declares under the
-  directory's TCCL, the bundled-shared warning, and the wrapping of each directory entry's provider after the checks.
+  directory's TCCL, the bundled-shared warning (`IgnoredSharedClassesReport`), and the wrapping of each directory provider as it is
+  created.
 - `server/src/main/java/com/epam/aidial/core/server/plugin/PluginManager.java:create`, `createOutsideRequest`,
   `closePlugin`: unchanged callers of the wrapped provider and plugin.
 - `server/src/main/java/com/epam/aidial/core/server/config/ConfigPostProcessor.java:validatePlugin`: unchanged caller
@@ -255,9 +257,10 @@ On `development`:
   Core's executor as a Vert.x `WorkerPool`, each task measured as a submitted one (D6); `AiDial.java` hands it to
   `PluginRegistry.load`.
 - New, with no counterpart on `development`: `SharedPackages` (plugin API), `PluginClassLoader`,
-  `SharedClassLoader`, `PluginClassLoaderScope`, `PluginContexts` and `ScopedPlugins` (server `plugin` package).
+  `SharedClassLoader`, `CallScope`, `PluginDirectoryRuntime` and `ScopedPlugins` (server `plugin` package), and
+  `ContextUtil` (server `vertx` package).
 - Tests: `PluginRegistryTest` (`testSamplePluginJarIsLoaded`, `testCorePrivateClassesAreHiddenFromPluginDirectories`),
-  `PluginClassLoaderTest`, `PluginClassLoaderScopeTest`, `ScopedPluginsTest`,
+  `PluginClassLoaderTest`, `CallScopeTest`, `ScopedPluginsTest`,
   `KotlinRuntimeTest`, `PluginContextApiTest` (a directory plugin serving a request end to end),
   `AsyncTaskExecutorTest` (`workerPoolRunsContextBlockingTasksAsMeasuredTasks`, `workerPoolFailedTaskFailsItsFuture`),
   `EmbeddedProxyResponseTest`; `config/JarEchoPluginProvider.java:writeJar` writes real class bytes into fixture jars.

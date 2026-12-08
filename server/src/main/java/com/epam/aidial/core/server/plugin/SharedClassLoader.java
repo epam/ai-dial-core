@@ -19,14 +19,8 @@ final class SharedClassLoader extends ClassLoader {
 
     @Override
     protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-        try {
-            return getParent().loadClass(name); // i.e. JDK platform class loader, see constructor.
-        } catch (ClassNotFoundException e) {
-            if (SharedPackages.isSharedClass(name)) {
-                return shared.loadClass(name);
-            }
-            throw e;
-        }
+        // no shared package is the JDK's, so a shared name skips the platform loader and the exception it would throw
+        return SharedPackages.isSharedClass(name) ? shared.loadClass(name) : getParent().loadClass(name);
     }
 
     @Override
