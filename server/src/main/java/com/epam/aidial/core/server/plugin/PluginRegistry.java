@@ -2,7 +2,6 @@ package com.epam.aidial.core.server.plugin;
 
 import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.plugin.PluginTarget;
-import com.epam.aidial.core.plugin.SharedPackages;
 import com.epam.aidial.core.server.data.PluginProviderItem;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -35,12 +34,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.ServiceConfigurationError;
 import java.util.ServiceLoader;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.function.Function;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -420,21 +416,6 @@ public final class PluginRegistry {
         return new PluginJars(jars, registeredBy.keySet(), versions);
     }
 
-    @Nullable
-    static String resolveSharedPackage(String entry) {
-        if (!entry.endsWith(".class")) {
-            return null;
-        }
-        if (entry.startsWith("META-INF/versions/")) {
-            int versionEnd = entry.indexOf('/', "META-INF/versions/".length());
-            if (versionEnd < 0) {
-                return null;
-            }
-            entry = entry.substring(versionEnd + 1);
-        }
-        return SharedPackages.sharedEntry(entry.substring(0, entry.length() - ".class".length()).replace('/', '.'));
-    }
-
     private static List<Path> listSorted(Path dir) {
         try (Stream<Path> entries = Files.list(dir)) {
             return entries.sorted().toList();
@@ -463,39 +444,6 @@ public final class PluginRegistry {
      * the jar registering each class that has one.
      */
     private record PluginJars(List<URL> urls, Set<String> providerClasses, Map<String, String> versions) {
-    }
-
-    /**
-     * The copies of shared classes a plugin directory's jars bundle, which its loader ignores: one bounded warning.
-     */
-    private static final class IgnoredSharedClassesReport {
-
-        private static final int MAX_JARS_NAMED = 10;
-
-        private final Map<String, Long> entriesByPackage = new TreeMap<>();
-        private final List<String> jarsNamed = new ArrayList<>();
-        private int jars;
-
-        void scan(JarFile file, String fileName) {
-            Map<String, Long> found = file.stream()
-                    .map(entry -> resolveSharedPackage(entry.getName()))
-                    .filter(Objects::nonNull)
-                    .collect(Collectors.groupingBy(Function.identity(), Collectors.counting()));
-            if (found.isEmpty()) {
-                return;
-            }
-            found.forEach((sharedPackage, count) -> entriesByPackage.merge(sharedPackage, count, Long::sum));
-            if (jars++ < MAX_JARS_NAMED) {
-                jarsNamed.add(fileName);
-            }
-        }
-
-        void warn(Path pluginDir) {
-            if (jars > 0) {
-                log.warn("Plugin directory {}/{} bundles ignored Shared classes: {} jars, first jars {}, package entry counts {}",
-                        pluginDir.getParent().getFileName(), pluginDir.getFileName(), jars, jarsNamed, entriesByPackage);
-            }
-        }
     }
 
     /**

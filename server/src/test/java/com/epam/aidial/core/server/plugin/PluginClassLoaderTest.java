@@ -160,18 +160,18 @@ class PluginClassLoaderTest {
             assertEquals(entry, SharedPackages.sharedEntry(prefix + "Example"));
             assertTrue(SharedPackages.isSharedClass(prefix + "Example$Inner"));
             assertTrue(SharedPackages.isSharedResource(prefix.replace('.', '/') + "Example.class"));
-            assertEquals(entry, PluginRegistry.resolveSharedPackage("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
+            assertEquals(entry, IgnoredSharedClassesReport.sharedEntryOf("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
         }
         // a package tree takes its subpackages, a package does not
         assertTrue(SharedPackages.isSharedClass("io.vertx.core.json.JsonObject"));
         assertFalse(SharedPackages.isSharedClass("com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider"));
         assertFalse(SharedPackages.isSharedResource("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
-        assertNull(PluginRegistry.resolveSharedPackage("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
-        assertNull(PluginRegistry.resolveSharedPackage("com/epam/aidial/core/pluginx/Example.class"));
-        assertNull(PluginRegistry.resolveSharedPackage("io/vertx/ext/Example.class"));
-        assertNull(PluginRegistry.resolveSharedPackage("io/vertx/corex/Example.class"));
-        assertNull(PluginRegistry.resolveSharedPackage("io/vertx/core/example.txt"));
-        assertNull(PluginRegistry.resolveSharedPackage("META-INF/versions/Example.class"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("com/epam/aidial/core/pluginx/Example.class"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/ext/Example.class"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/corex/Example.class"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/core/example.txt"));
+        assertNull(IgnoredSharedClassesReport.sharedEntryOf("META-INF/versions/Example.class"));
     }
 
     @Test
