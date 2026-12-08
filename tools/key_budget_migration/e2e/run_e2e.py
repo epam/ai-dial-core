@@ -467,9 +467,10 @@ class Harness:
         # The fixture's file entries stayed in place through the binds, deliberately — they hold the
         # id the rebuild releases. They are now dropped before the enforce switch: a Core that still
         # declares the migrated file keys does not start in enforce — the boot guard counts them
-        # unbound, its overlap skip never firing at rebuild (see design.md Risks / tasks 6.4 item 6:
-        # the file-config cleanup is a prerequisite of the enforce switch). The drop and the reload
-        # are the required step (task 6.4 item 6, runbook "Required cleanup").
+        # unbound, its overlap skip never firing at rebuild — on a Core before #2464, which is the
+        # image this change's base builds (see design.md Risks / tasks 6.4 item 6: the file-config
+        # cleanup is required before the enforce switch on a pre-#2464 Core, recommended with it).
+        # The drop and the reload are this step (task 6.4 item 6, runbook "File-config cleanup").
         with open(self.fixture_path, "r", encoding="utf-8") as stream:
             fixture = json.load(stream)
         # one edit, never per-key: empty the keys map, everything else as it was

@@ -93,11 +93,13 @@
   context (timestamp, tool version, base URL, the plan's path and digest), an outcome row per key with every
   failure's message verbatim, the closing unbound-key set, the exit status — secret-free like the plan, and the
   artifact the operator keeps for the change ticket; the
-  required file-config cleanup — drop the moved keys from `aidial.config.json` in one edit and reload, never
-  per-key, **before** the `enforce` switch: a Core that still declares the migrated file keys does not start in
-  `enforce` — the boot guard counts them unbound, its overlap skip never firing at rebuild (a Core bug tracked
-  separately by the owner; Migration Plan) — and until the drop the `shadow` warning lists them too, with a
-  duplicate-secret WARN on every rebuild and a stale second source of truth per leftover entry (Migration Plan);
+  file-config cleanup — drop the moved keys from `aidial.config.json` in one edit and reload, never
+  per-key, **before** the `enforce` switch on a Core before #2464: a pre-#2464 Core that still declares the migrated
+  file keys does not start in `enforce` — the boot guard counts them unbound, its overlap skip never firing at
+  rebuild (a Core bug tracked separately by the owner; fixed upstream by #2464, commit 738518cc3, after which the
+  guard's skip fires at boot and the cleanup is recommended, not required; Migration Plan) — and until the drop the
+  `shadow` warning lists them too on such a Core, with a duplicate-secret WARN on every rebuild and a stale second
+  source of truth per leftover entry (Migration Plan);
   verification (re-run `plan` until every entry is
   `already-bound`, the `apply` closing report, the `shadow` rebuild warning, and, before trusting a run on a
   deployment, the unit suite and the local-Core end-to-end check of task 6 — the tool's tests are not in CI, and
@@ -199,9 +201,11 @@ or credential. The prerequisites are generic: a compose-driven local stack runni
      the target `budget`, the hash-named key included;
   6. re-run `plan`: every entry `already-bound`; re-run `apply`: no writes (D10). The fixture's file entries stay
      in place through the binds, deliberately — they hold the `id` the rebuild releases — and are dropped before
-     the switch: the harness removes them from the fixture in one edit and reloads, because a Core that still
-     declares the migrated file keys does not start in `enforce` (verified live — the boot guard counts them
-     unbound; Risks);
+     the switch: the harness removes them from the fixture in one edit and reloads, because a Core before #2464
+     (the e2e image is built from this change's base, 6.2) that still declares the migrated file keys does not
+     start in `enforce`; the cleanup is required on that Core, not recommended (on a Core carrying #2464 the
+     guard's skip fires at boot and the drop is recommended; Risks) — the boot guard counts them unbound as
+     verified live (Risks);
   7. the acceptance criterion: with the file entries dropped, the same settings `PUT` now answers 200 and a restart
      in `enforce` comes up healthy — the restart is the proof, not the `PUT`, which checks the stored config and
      passes even while the file still declares the keys (Risks); and a chat completion, on the

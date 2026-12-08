@@ -62,8 +62,9 @@ parses the `keys` map of the deployment's `aidial.config.json` (secret → recor
 the `keys` type to every caller, so the operator's file is the only source. `apply` takes the same `--file-config`
 whenever it is given — not only when the plan holds file entries — so the closing unbound report can enumerate file
 keys added since `plan` (D11); it re-reads the file as the drift check for the plan's file entries (D2). After the
-move, the migrated entries are dropped from that same config — a prerequisite of the `enforce` switch, not a
-recommendation (Migration Plan, Risks): a Core that still declares them does not start in `enforce`. Roles:
+move, the migrated entries are dropped from that same config — a prerequisite of the `enforce` switch on a Core
+before #2464, and a recommendation on a Core carrying it (Migration Plan, Risks): a pre-#2464 Core that still
+declares them does not start in `enforce`. Roles:
 `GET /v1/roles/platform/<name>`, then the supplied file config, then `GET /v1/admin/config/file/roles/<name>` — blob
 first because a role edited through the API wins the merge.
 **Rejected: discovering file keys through Core's API** - would need a Core change (the surface is closed by design);
@@ -299,11 +300,13 @@ identity-verified deletes — the very machinery the runbook assigns to whoever 
 After the writes, `apply` lists the keys again and reports every key still bound to no budget, with the source of
 each — on stdout and as the run report's closing section (D15). For blob keys that is the key read's `budget` field. For file keys the tool cannot see secrets, so it applies
 the rule by outcome: a file key whose entry moved and bound (or was `already-bound`) is not reported; every other
-file key the file still declares is reported. On a config that no longer declares the migrated keys — the
-prerequisite state of the switch (Migration Plan) — that is the set the `shadow` rebuild warning logs and the
-`enforce` guard refuses for, seen without pod logs, and it is the go/no-go signal for the mode switch. While the
-file still declares a moved-and-bound key the tool stays silent on it, but the boot guard does not: on this Core the
-guard's overlap skip never fires at rebuild (Risks), which is why the drop precedes the switch.
+file key the file still declares is reported. On a config that no longer declares the migrated keys — the clean
+state the switch expects, and on a pre-#2464 Core its prerequisite (Migration Plan) — that is the set the `shadow`
+rebuild warning logs and the `enforce` guard refuses for, seen without pod logs, and it is the go/no-go signal for
+the mode switch. While the
+file still declares a moved-and-bound key the tool stays silent on it; on a Core before #2464 the boot guard does not
+(the guard's overlap skip never fires at rebuild — Risks), which is why the drop precedes the switch on such a Core;
+on a Core carrying #2464 the guard's skip fires too, so the boot passes without the drop.
 **Rejected: report every file key the file still declares** - a moved-and-bound file key would be wrongly listed as
 unbound during the migration window; the moved key is bound, and its entry is dropped before the switch (Migration
 Plan).
@@ -486,20 +489,26 @@ make, two per key plus reads and one migrate call, only while it runs.
   `KEY_HASH_LENGTH` or the prefix rule, the tool's prediction drifts; the verification at `apply` turns the drift into
   a visible failed entry naming the runbook's hand path, never a silent mis-bind. Flagged so a Core change to the
   formula knows the tool follows it.
-- [Leaving the migrated file-key entries declared in `aidial.config.json` blocks the `enforce` switch — verified
-  live on this Core: an `enforce` boot with them declared fails (`Proxy failed to start`, the unbound-key guard
-  naming the file keys), and dropping them makes the same boot healthy] → the cleanup is a **prerequisite of the
-  mode switch**, not a recommendation. The guard's overlap skip — `findUnboundKeys` not counting a file key whose
-  secret a key of the API holds — never fires at rebuild: `checkUnboundKeys` runs before `processSemantic` in
-  `rebuildMergedConfig`, and only `processSemantic` → `ApiKeyStore.addProjectKeysLocked` back-fills a file key's
-  `Key.key` from its map key, the secret the skip compares; at guard time it is unset, so every still-declared file
-  key counts as unbound (a Core bug, tracked separately by the owner — not this change's to fix). The settings `PUT`
+- [Leaving the migrated file-key entries declared in `aidial.config.json` blocks the `enforce` switch on a Core
+  before #2464 — verified live on a pre-fix Core: an `enforce` boot with them declared fails (`Proxy failed to
+  start`, the unbound-key guard naming the file keys), and dropping them makes the same boot healthy; on a Core
+  carrying #2464 (commit 738518cc3) the overlap tolerance fires at boot, so a Core with the entries still declared
+  starts in `enforce`, and the cleanup is **recommended**, not a prerequisite] → on a pre-#2464 Core the cleanup is a
+  **prerequisite of the mode switch**, not a recommendation; on a Core carrying #2464 it is recommended — the
+  duplicate-secret WARN, the inert stale entry, resurfacing and the two sources of truth all persist until the drop.
+  Pre-#2464 the guard's overlap skip — `findUnboundKeys` not counting a file key whose secret a key of the API holds
+  — never fires at rebuild: `checkUnboundKeys` runs before `processSemantic` in `rebuildMergedConfig`, and only
+  `processSemantic` → `ApiKeyStore.addProjectKeysLocked` back-fills a file key's `Key.key` from its map key, the
+  secret the skip compares; at guard time it is unset, so every still-declared file key counts as unbound (a Core
+  bug, tracked separately by the owner — not this change's to fix, and fixed upstream by #2464, which compares the
+  map key instead — so the same skip now fires at boot and in shadow). The settings `PUT`
   to `enforce` answers 200 anyway — `findEnforceBlocker` checks the stored config, whose file keys carry the secrets
   back-filled by the last rebuild — so a green `PUT` is not proof the boot passes; the drop, one edit plus a reload
   and never per-key, comes first (Migration Plan, runbook). While the entries remain, each rebuild also logs the
   duplicate-secret WARN (`putAndWarnOnDuplicateSecret`), a leftover entry is a stale second source of truth for its
   key — delete the blob key and the file key reappears, unbound — and the `shadow` warning lists the still-declared
-  file keys for the same reason the boot guard refuses them, so it goes quiet only after the drop.
+  file keys for the same pre-#2464 reason the boot guard refuses them, so on such a Core it goes quiet only after
+  the drop.
 - [A fixed priority can tie with an existing budget of the cost object, and the policy write does not refuse it] →
   the tie is harmless while the policy serves only key bindings — a bound key's budget is its only payer, and the
   binding's instance is matched by no other caller; a later assignment of the same policy runs Core's tie check at
@@ -567,17 +576,20 @@ migrate endpoint once for the file keys, then writes each binding with the count
 declares any key with an `id`, its bind is refused until a full rebuild releases the `id` (D9's two-pass correction),
 so let a rebuild land (a restart) and run `plan` + `apply` once more — now the migrated keys read `already-bound` — and
 only then re-run `plan` to confirm every entry `already-bound`; watch the `shadow` warning until it lists nothing —
-with file keys, that point comes only after the drop below; drop the moved file-key entries from
+with file keys, on a Core before #2464 that point comes only after the drop below; drop the moved file-key entries from
 `aidial.config.json` — one edit plus a reload, never per-key — and only then switch to `enforce`.
-Dropping the moved keys from `aidial.config.json` is a cutover step, a prerequisite of the `enforce` switch — not
-optional cleanup: a Core that still declares the migrated file keys does not start in `enforce` (verified live;
-Risks). At load the file keys still go in first and the API keys over them
+Dropping the moved keys from `aidial.config.json` is a cutover step: on a Core before #2464 it is a prerequisite of
+the `enforce` switch, not optional cleanup — a pre-#2464 Core that still declares the migrated file keys does not
+start in `enforce` (verified live; Risks); on a Core carrying #2464 (commit 738518cc3) the guard's overlap tolerance
+fires at boot, so the switch passes with the entries still declared and the drop is recommended, not required.
+At load the file keys still go in first and the API keys over them
 (`ApiKeyStore.addProjectKeysLocked` → `putAndWarnOnDuplicateSecret`, "last one
-wins"), so the blob key wins and calls do not misroute while the entries remain — but the boot guard counts every
-still-declared file key as unbound, because the overlap skip in `findUnboundKeys` never fires at rebuild (Risks), and
-the same guard logs the same list as the `shadow` warning, so the warning goes quiet only after the drop. Until then
-each rebuild also logs a duplicate-secret WARN, and a leftover entry is a stale second source of truth — delete the
-blob key and the file key reappears, unbound. The runbook states the step and its sequence. Rollback: move the mode
+wins"), so the blob key wins and calls do not misroute while the entries remain — but on a pre-#2464 Core the boot
+guard counts every still-declared file key as unbound, because the overlap skip in `findUnboundKeys` never fires at
+rebuild (Risks), and the same guard logs the same list as the `shadow` warning, so on that Core the warning goes
+quiet only after the drop. Until then each rebuild also logs a duplicate-secret WARN, and a leftover entry is a
+stale second source of truth — delete the blob key and the file key reappears, unbound. The runbook states the step
+and its sequence. Rollback: move the mode
 back to `shadow` or `off` (no
 key unbinding needed); to downgrade Core, remove `budget` and `id` from the keys first.
 
@@ -592,8 +604,9 @@ Every entry is on `development` — the base of this change — which carries th
   by secret is refused 409 while the file declares the key — D9), `validateFileKeyIds` (a file key that declares a
   `budget` in the file needs an `id` — Core's rule, untouched by this change: the tool binds after the move, never in
   the file — D9), `findUnboundKeys` (the guard's unbound set and its skip for a file key whose secret a key of the
-  API holds — D11; a skip that compares the file key's `Key.key`, unset at guard time, which is why a still-declared
-  file key counts as unbound at boot — Risks): the shapes the plan's checks mirror.
+  API holds — D11; on a Core before #2464 the skip compares the file key's `Key.key`, unset at guard time, which is
+  why a still-declared file key counts as unbound at boot, and #2464 changes it to compare the file key's map key —
+  its raw secret — so the skip fires at boot — Risks): the shapes the plan's checks mirror.
 - `server/src/main/java/com/epam/aidial/core/server/config/MergedConfigStore.java` - `checkUnboundKeys` (the
   `enforce` refusal the tool clears the way for, and its place in `rebuildMergedConfig`: it runs before
   `processSemantic`, so a file key's secret is not yet back-filled when the guard sees it — Risks), `findEnforceBlocker`
