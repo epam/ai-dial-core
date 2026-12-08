@@ -448,12 +448,18 @@ public class EncryptedContentAffinityUtil {
         }
 
         private void pruneArray(ArrayNode array) {
-            for (int i = 0; i < array.size(); i++) {
-                if (isRemoved(array.get(i))) {
-                    array.remove(i--);
+            List<JsonNode> kept = new ArrayList<>(array.size());
+            for (JsonNode element : array) {
+                if (isRemoved(element)) {
                     removed++;
                     changed = true;
+                } else {
+                    kept.add(element);
                 }
+            }
+            if (kept.size() < array.size()) {
+                array.removeAll();
+                array.addAll(kept);
             }
             array.forEach(this::prune);
         }
