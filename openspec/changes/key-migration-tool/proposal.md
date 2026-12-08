@@ -20,7 +20,8 @@ keys.
   failures, is safe to re-run, and ends with the unbound-key report the boot guard would see.
 - An operator runbook `docs/key-migration.md`: the full `off → shadow → enforce` cutover — what `shadow` shows, when
   to copy counters, the keys with no representable budget (the operator resolves them; no default amount), the
-  recommended file-config cleanup after the moves, verification, and rollback.
+  required file-config cleanup (the moved keys dropped from `aidial.config.json` before the `enforce` switch — a
+  Core that still declares them does not start in `enforce`), verification, and rollback.
 
 Out of scope: bulk-withdraw of budgets (epic #2361 open item); token and request budgets, rolling windows; any
 proposal source beyond the role `costLimit`; enumerating file-config keys through Core's API (the file-keys surface is
