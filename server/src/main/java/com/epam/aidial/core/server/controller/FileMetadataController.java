@@ -55,7 +55,7 @@ public class FileMetadataController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = FileMetadata.class)),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 500)
             }

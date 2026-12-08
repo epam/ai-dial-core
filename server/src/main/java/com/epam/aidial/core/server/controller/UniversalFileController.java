@@ -5,6 +5,7 @@ import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -76,7 +77,7 @@ public class UniversalFileController extends AccessControlBaseController {
                             @ApiHeader(name = "Content-Type", description = "Stored file MIME type"),
                             @ApiHeader(name = "Content-Length", description = "File size", schema = Long.class)}),
                     @ApiResponse(code = 304, headers = {@ApiHeader(name = "ETag", description = "File ETag")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404),
                     @ApiResponse(code = 412), @ApiResponse(code = 500)
             })
     @ApiOperation(
@@ -96,7 +97,7 @@ public class UniversalFileController extends AccessControlBaseController {
                             @ApiHeader(name = "Content-Type", description = "Stored file MIME type"),
                             @ApiHeader(name = "Content-Length", description = "File size", schema = Long.class)}),
                     @ApiResponse(code = 304, headers = {@ApiHeader(name = "ETag", description = "File ETag")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404),
                     @ApiResponse(code = 412), @ApiResponse(code = 500)
             })
     private Future<?> download(FileTarget target) {
@@ -135,7 +136,7 @@ public class UniversalFileController extends AccessControlBaseController {
                     @ApiResponse(code = 200, body = @ApiSchema(implementation = FileMetadata.class), contentTypes = {"application/json"}, headers = {
                             @ApiHeader(name = "ETag", description = "Written file ETag"),
                             @ApiHeader(name = "X-Resource-ETag", description = "Committed owning resource ETag")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Create the owning resource with its whole-resource v2 PUT API first"),
                     @ApiResponse(code = 412), @ApiResponse(code = 413), @ApiResponse(code = 500)
             })
@@ -153,7 +154,7 @@ public class UniversalFileController extends AccessControlBaseController {
                     @ApiResponse(code = 200, body = @ApiSchema(implementation = FileMetadata.class), contentTypes = {"application/json"}, headers = {
                             @ApiHeader(name = "ETag", description = "Written file ETag"),
                             @ApiHeader(name = "X-Resource-ETag", description = "Committed owning resource ETag")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Create the owning resource with its whole-resource v2 PUT API first"),
                     @ApiResponse(code = 412), @ApiResponse(code = 413), @ApiResponse(code = 500)
             })
@@ -218,7 +219,7 @@ public class UniversalFileController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Empty success response; entrypoint deletion remains subject to resource validation", headers = {
                             @ApiHeader(name = "X-Resource-ETag", description = "Owning resource aggregate ETag after deletion")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404),
                     @ApiResponse(code = 412), @ApiResponse(code = 500)
             })
     @ApiOperation(
@@ -234,7 +235,7 @@ public class UniversalFileController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Empty success response", headers = {
                             @ApiHeader(name = "X-Resource-ETag", description = "Owning resource aggregate ETag after deletion")}),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404),
+                    @ApiResponse(code = 400), @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404),
                     @ApiResponse(code = 412), @ApiResponse(code = 500)
             })
     private Future<?> delete(FileTarget target) {

@@ -18,6 +18,7 @@ import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.OrgUnitApprovals;
 import com.epam.aidial.core.server.service.OrgUnitGrants;
+import com.epam.aidial.core.server.service.ResourceConsentDeclineService;
 import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.service.ShareService;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
@@ -1535,5 +1536,164 @@ public class AccessServiceTest {
 
         assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
                 starAccessService().lookupPermissions(Set.of(publicFile), context).get(publicFile));
+    }
+
+    // ---- isConsentAskable: would a consent of the user fix the refusal ----
+
+    private static final Set<ResourceAccessType> NEED_READ = Set.of(ResourceAccessType.READ);
+    private static final Set<ResourceAccessType> NEED_WRITE = Set.of(ResourceAccessType.WRITE);
+
+    private ResourceConsentDeclineService declineService;
+
+    /** A hop of a user's call whose pending star nothing covers; the star's consent would give what the application's declaration allows. */
+    private void askingHop() {
+        pendingStarHop();
+        context.getApiKeyData().setClientChannelId("c1");
+        lenient().when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        declineService = mock(ResourceConsentDeclineService.class);
+        lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
+        lenient().when(proxy.getResourceConsentDeclineService()).thenReturn(declineService);
+        lenient().when(userResourceConsentService.wouldStarGive(eq(context), eq("app1"), any(), any(), any())).thenReturn(true);
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(null);
+    }
+
+    @Test
+    public void testConsentAskable_Pending() {
+        askingHop();
+
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotForAnOriginalRequest() {
+        askingHop();
+        context.getApiKeyData().setPerRequestKey(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForAnApiKeyInitiator() {
+        askingHop();
+        when(context.getExtractedClaims()).thenReturn(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForTokenWithoutUserId() {
+        askingHop();
+        when(context.getUserId()).thenReturn(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotWithoutChannel() {
+        askingHop();
+        context.getApiKeyData().setClientChannelId(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWithoutStar() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWhoseStarTheAdministratorCovers() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+        context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.ADMIN));
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWhoseStarTheUserCoveredAtIssue() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+        context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER));
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForResourceTheStarCannotAddTo() {
+        askingHop();
+        ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
+
+        assertFalse(starAccessService().isConsentAskable(other, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService, declineService);
+    }
+
+    @Test
+    public void testConsentAskable_NotWhenConsentWouldNotGiveIt() {
+        askingHop();
+        when(userResourceConsentService.wouldStarGive(eq(context), eq("app1"), any(), any(), any())).thenReturn(false);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(declineService);
+    }
+
+    @Test
+    public void testConsentAskable_AsksTheConsentServiceAboutTheTypeAndTheAlias() {
+        askingHop();
+        context.getApiKeyData().setAliasName("aliases/public/a1");
+
+        starAccessService().isConsentAskable(USER_FILE, NEED_READ, context);
+
+        verify(userResourceConsentService).wouldStarGive(context, "app1", "aliases/public/a1", ResourceTypes.FILE, NEED_READ);
+    }
+
+    @Test
+    public void testConsentAskable_NotWhenTheStarAlreadyGivesTheRights() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+    }
+
+    @Test
+    public void testConsentAskable_WhenTheStarCoversLessThanNeeded() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null))
+                .thenReturn(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER));
+
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotAfterNo() {
+        askingHop();
+        when(declineService.isDeclined(context, "app1")).thenReturn(true);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAsker_NeedsPendingStarAndApplication() {
+        askingHop();
+        assertTrue(AccessService.isConsentAsker(context));
+
+        context.getApiKeyData().setSourceDeployment(null);
+        assertFalse(AccessService.isConsentAsker(context));
+
+        context.getApiKeyData().setSourceDeployment("app1");
+        context.getApiKeyData().setPendingStar(false);
+        assertFalse(AccessService.isConsentAsker(context));
     }
 }

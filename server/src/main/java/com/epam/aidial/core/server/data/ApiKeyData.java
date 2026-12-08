@@ -135,12 +135,22 @@ public class ApiKeyData {
     // Left out when null, as rootDeployment
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private InitiatorAccess initiatorAccess;
-    // the user may have consented to the star of the called application, which declares no list: decided on each request made
-    // with the key, never copied into the keys it sends on. Left out when false, as analyticsSecured
+    // the star of the called application was not covered when the key was issued, declared or not, and the user may consent to it
+    // later: decided on each request made with the key, never copied into the keys it sends on. Left out when false, as analyticsSecured
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean pendingStar;
+    // the X-DIAL-CLIENT-CHANNEL-ID of the user's request that started the call: set on a root request and copied into every
+    // key minted below it, a child's own header never counts: the chat where the user is asked for a resource consent during the
+    // call. Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String clientChannelId;
 
     public ApiKeyData() {
+    }
+
+    /** The id the user's consent to the key's application is given by: the alias the call came by, else the application. */
+    public String resolveConsentApplicationId() {
+        return aliasName != null ? aliasName : sourceDeployment;
     }
 
     public static ApiKeyData createProxyApiKeyData(ProxyContext context) {
@@ -198,6 +208,10 @@ public class ApiKeyData {
                 proxyApiKeyData.setKeyId(context.getKeyId());
             }
             proxyApiKeyData.setTraceId(context.getTraceId());
+            if (context.getExtractedClaims() != null) {
+                String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
+                proxyApiKeyData.setClientChannelId(channelId == null || channelId.isBlank() ? null : channelId);
+            }
         } else {
             proxyApiKeyData.setOriginalKey(apiKeyData.getOriginalKey());
             proxyApiKeyData.setExtractedClaims(apiKeyData.getExtractedClaims());
@@ -205,6 +219,7 @@ public class ApiKeyData {
             proxyApiKeyData.setHeaderCostObject(apiKeyData.getHeaderCostObject());
             proxyApiKeyData.setKeyId(apiKeyData.getKeyId());
             proxyApiKeyData.setTraceId(apiKeyData.getTraceId());
+            proxyApiKeyData.setClientChannelId(apiKeyData.getClientChannelId());
         }
         String receiver = null;
         if (context.getDeployment() != null) {

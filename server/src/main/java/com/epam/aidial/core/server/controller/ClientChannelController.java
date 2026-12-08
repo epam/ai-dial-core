@@ -9,11 +9,16 @@ import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.jsonrpc.domain.ErrorMessage;
 import com.epam.aidial.core.server.jsonrpc.domain.RpcRequest;
 import com.epam.aidial.core.server.jsonrpc.domain.RpcResponse;
+import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
+import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.HeartbeatService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentDeclineService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.clientchannel.RpcResponseTopic;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -22,6 +27,9 @@ import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import com.fasterxml.jackson.databind.node.ValueNode;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
@@ -49,9 +57,17 @@ public class ClientChannelController {
         }
     };
 
+    private static final String RESOURCE_CONSENT_METHOD = "resource/consent";
+    private static final String QUESTION_ID = "resource-consent";
+    private static final String QUESTION_NOT_ALLOWED =
+            "resource/consent is allowed only for an application called on behalf of a user in a chat with a client channel, "
+                    + "which the user can consent to";
+
     private final ProxyContext context;
     private final AsyncTaskExecutor taskExecutor;
     private final ClientChannelService clientChannelService;
+    private final ResourceConsentDeclineService resourceConsentDeclineService;
+    private final UserResourceConsentService userResourceConsentService;
     private final HeartbeatService heartbeatService;
 
     public ClientChannelController(ProxyContext context) {
@@ -59,6 +75,8 @@ public class ClientChannelController {
         Proxy proxy = context.getProxy();
         this.taskExecutor = proxy.getTaskExecutor();
         this.clientChannelService = proxy.getClientChannelService();
+        this.resourceConsentDeclineService = proxy.getResourceConsentDeclineService();
+        this.userResourceConsentService = proxy.getUserResourceConsentService();
         this.heartbeatService = proxy.getHeartbeatService();
     }
 
@@ -195,8 +213,9 @@ public class ClientChannelController {
 
             tags = {"Client channel"},
             parameters = {
-                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER, required = true,
-                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID)
+                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER, required = false,
+                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID + ". Ignored for `resource/consent` sent with a per-request key: "
+                                    + "the channel of the key is used")
             },
             responses = {
                     @ApiResponse(code = 200, description = "Success", contentTypes = "text/event-stream", body = @ApiSchema(implementation = String.class)),
@@ -209,21 +228,22 @@ public class ClientChannelController {
         HttpServerResponse response = context.getResponse();
         setupEventStreamResponse(response);
         String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
-        if (channelId == null) {
+        // a question of resource/consent goes to the channel of the key, whatever the header
+        if (channelId == null && context.getApiKeyData().getClientChannelId() == null) {
             handleRpcError(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"), null);
             return Future.succeededFuture();
         }
         context.getRequest()
                 .body()
                 .compose(json -> createResponseSubscriptions(channelId, json))
-                .onSuccess(subscriptions -> {
+                .onSuccess(interaction -> {
                     Runnable heartbeat = () -> sendHeartbeat(response);
                     heartbeatService.subscribe(heartbeat);
                     response.closeHandler(event -> {
                         log.debug("Deployment closes channel {}. User {}. Project {}",
-                                channelId, context.getUserId(), context.getProject());
+                                interaction.channelId(), context.getUserId(), context.getProject());
                         heartbeatService.unsubscribe(heartbeat);
-                        for (RpcResponseTopic.RpcResponseSubscription subscription : subscriptions) {
+                        for (RpcResponseTopic.RpcResponseSubscription subscription : interaction.subscriptions()) {
                             subscription.close();
                         }
                     });
@@ -240,26 +260,55 @@ public class ClientChannelController {
                 .write(""); // to force writing header
     }
 
-    private Future<List<RpcResponseTopic.RpcResponseSubscription>> createResponseSubscriptions(String channelId, Buffer json) {
-        RpcResponseSubscriber subscriber;
-        try {
-            subscriber = parseRpcRequest(json, channelId);
-        } catch (RpcParsingException e) {
-            RpcResponse message = new RpcResponse(e.errorMessage);
-            HttpServerResponse response = context.getResponse();
-            sendMessage(response, message);
-            return Future.succeededFuture(List.of());
-        }
-
-        if (subscriber.ready()) {
-            subscriber.sendResponse();
-            return Future.succeededFuture(List.of());
-        } else {
-            return taskExecutor.submit(() -> clientChannelService.interact(channelId, subscriber.requestsToBeSent, subscriber, context));
-        }
+    /**
+     * @param channelId the channel the request went to: the header's, or for a question the key's
+     */
+    private record Interaction(@Nullable String channelId, List<RpcResponseTopic.RpcResponseSubscription> subscriptions) {
     }
 
-    private RpcResponseSubscriber parseRpcRequest(Buffer buffer, String channelId) {
+    private Future<Interaction> createResponseSubscriptions(@Nullable String headerChannelId, Buffer json) {
+        RpcResponseSubscriber subscriber;
+        try {
+            subscriber = parseRpcRequest(json, headerChannelId);
+        } catch (RpcParsingException e) {
+            return sendRejection(e, headerChannelId);
+        }
+        if (subscriber.ready()) {
+            subscriber.sendResponse();
+            return Future.succeededFuture(new Interaction(headerChannelId, List.of()));
+        }
+        String channelId = subscriber.isQuestion() ? context.getApiKeyData().getClientChannelId() : headerChannelId;
+        if (channelId == null) {
+            return Future.failedFuture(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"));
+        }
+        return taskExecutor.submit(() -> new Interaction(channelId, subscriber.isQuestion()
+                        ? askQuestion(channelId, subscriber)
+                        : clientChannelService.interact(channelId, subscriber.requestsToBeSent, subscriber, context)))
+                .recover(error -> error instanceof RpcParsingException e ? sendRejection(e, channelId) : Future.failedFuture(error));
+    }
+
+    private Future<Interaction> sendRejection(RpcParsingException e, @Nullable String channelId) {
+        sendMessage(context.getResponse(), new RpcResponse(e.errorMessage));
+        return Future.succeededFuture(new Interaction(channelId, List.of()));
+    }
+
+    /** Runs off the event loop: reads the application, the user's No and the channel. */
+    private List<RpcResponseTopic.RpcResponseSubscription> askQuestion(String channelId, RpcResponseSubscriber subscriber) {
+        ApiKeyData key = context.getApiKeyData();
+        String applicationId = key.getSourceDeployment();
+        if (userResourceConsentService.findCallableApplication(context, applicationId, key.getAliasName()) == null) {
+            throw rejectQuestion(QUESTION_NOT_ALLOWED);
+        }
+        if (resourceConsentDeclineService.isDeclined(context, applicationId)) {
+            ResourceDependencyAuditLog.consentAsked(context, applicationId, "DENIED");
+            subscriber.answerDenied();
+            return List.of();
+        }
+        ResourceDependencyAuditLog.consentAsked(context, applicationId, "ASKED");
+        return clientChannelService.interact(channelId, subscriber.requestsToBeSent, subscriber, context, true);
+    }
+
+    private RpcResponseSubscriber parseRpcRequest(Buffer buffer, @Nullable String channelId) {
         JsonNode root;
         try {
             String text = buffer.toString(StandardCharsets.UTF_8);
@@ -271,16 +320,46 @@ public class ClientChannelController {
             String sourceDeployment = context.getSourceDeployment();
             if (root.isArray()) {
                 List<RpcRequest> requests = ProxyUtil.MAPPER.treeToValue(root, REQ_BATCH_REF);
-                return new RpcResponseSubscriber(response, sourceDeployment, requests, true, prefix);
+                if (requests.stream().anyMatch(ClientChannelController::isQuestion)) {
+                    throw rejectQuestion("resource/consent is not allowed in a batch");
+                }
+                return new RpcResponseSubscriber(response, sourceDeployment, requests, true, prefix, null);
             } else {
                 RpcRequest request = ProxyUtil.MAPPER.treeToValue(root, RpcRequest.class);
-                return new RpcResponseSubscriber(response, sourceDeployment, List.of(request), false, prefix);
+                return new RpcResponseSubscriber(response, sourceDeployment, List.of(request), false, prefix,
+                        isQuestion(request) ? buildQuestionParams(request) : null);
             }
+        } catch (RpcParsingException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("Unable to parse RPC request", e);
             ErrorMessage message = new ErrorMessage(-32700, "Parse error", null);
             throw new RpcParsingException(message);
         }
+    }
+
+    private static boolean isQuestion(RpcRequest request) {
+        return RESOURCE_CONSENT_METHOD.equals(request.getMethod());
+    }
+
+    /** The params of the question Core asks for the application of the key; the request's own params are dropped. */
+    private JsonNode buildQuestionParams(RpcRequest request) {
+        if (!AccessService.isConsentAsker(context)) {
+            throw rejectQuestion(QUESTION_NOT_ALLOWED);
+        }
+        if (request.getId().isNull()) {
+            throw rejectQuestion("resource/consent needs an id");
+        }
+        ApiKeyData key = context.getApiKeyData();
+        ObjectNode params = ProxyUtil.MAPPER.createObjectNode();
+        params.put("application", key.resolveConsentApplicationId());
+        ArrayNode path = params.putArray("path");
+        key.getExecutionPath().forEach(path::add);
+        return params;
+    }
+
+    private static RpcParsingException rejectQuestion(String message) {
+        return new RpcParsingException(new ErrorMessage(-32000, message, null));
     }
 
     private String getRequestIdPrefix() {
@@ -306,18 +385,30 @@ public class ClientChannelController {
         final boolean isBatch;
         private final HttpServerResponse response;
         private final String sourceDeployment;
+        // the id of the question under the application, when the only request is a resource/consent
+        private final String questionId;
 
+        /**
+         * @param questionParams the params Core asks the question with, when the only request is a {@code resource/consent}: it
+         *                       goes under one id for the application, so the questions of one application make one dialog
+         */
         RpcResponseSubscriber(HttpServerResponse response, String sourceDeployment, List<RpcRequest> requests,
-                              boolean isBatch, String prefix) {
+                              boolean isBatch, String prefix, @Nullable JsonNode questionParams) {
             this.response = response;
             this.sourceDeployment = sourceDeployment;
+            this.questionId = questionParams == null ? null : prefix + "/" + QUESTION_ID;
             for (RpcRequest request : requests) {
                 ErrorMessage error = request.validate();
                 if (error != null) {
                     RpcResponse rpcResponse = new RpcResponse(error);
                     responses.add(rpcResponse);
                 } else {
-                    if (!request.getId().isNull()) {
+                    if (questionParams != null) {
+                        compositeToOriginalRequestId.put(questionId, request.getId());
+                        RpcRequest question = request.copyWith(questionId);
+                        question.setParams(questionParams);
+                        requestsToBeSent.add(question);
+                    } else if (!request.getId().isNull()) {
                         String id = prefix + "/" + request.getId().asText();
                         compositeToOriginalRequestId.put(id, request.getId());
                         requestsToBeSent.add(request.copyWith(id));
@@ -327,6 +418,19 @@ public class ClientChannelController {
                 }
             }
             this.isBatch = isBatch;
+        }
+
+        boolean isQuestion() {
+            return questionId != null;
+        }
+
+        /** The user said No to the application: the answer is at once, and nothing is asked. */
+        void answerDenied() {
+            RpcResponse denied = new RpcResponse();
+            denied.setJsonrpc(RpcResponse.VERSION);
+            denied.setId(new TextNode(questionId));
+            denied.setResult("denied");
+            accept(denied);
         }
 
         public void accept(RpcResponse response) {

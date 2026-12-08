@@ -169,6 +169,15 @@ public class ClientChannelService {
     }
 
     public List<RpcResponseTopic.RpcResponseSubscription> interact(String channelId, List<RpcRequest> requestList, Consumer<RpcResponse> subscriber, ProxyContext context) {
+        return interact(channelId, requestList, subscriber, context, false);
+    }
+
+    /**
+     * @param question the requests are the one fixed-id question Core asks: a stored answer is dropped, never reused, and one
+     *                 not yet answered is published again, as the chat that got it may be gone
+     */
+    public List<RpcResponseTopic.RpcResponseSubscription> interact(String channelId, List<RpcRequest> requestList, Consumer<RpcResponse> subscriber,
+                                                                   ProxyContext context, boolean question) {
         List<String> requestsToBeSubscribed = new ArrayList<>();
         List<RpcResponse> responses = new ArrayList<>();
         List<RpcRequest> requestsToBePublished = new ArrayList<>();
@@ -177,11 +186,18 @@ public class ClientChannelService {
             for (RpcRequest request : requestList) {
                 String requestId = request.getId().asText();
                 PendingMessage message = pendingMessageMap.get(requestId);
+                if (question && message != null && message.getStatus() == PendingMessage.Status.RECEIVED) {
+                    pendingMessageMap.remove(requestId);
+                    message = null;
+                }
                 if (message != null) {
                     if (message.getStatus() == PendingMessage.Status.RECEIVED) {
                         responses.add(message.getRpcResponse());
                     } else {
                         requestsToBeSubscribed.add(requestId);
+                        if (question) {
+                            requestsToBePublished.add(request);
+                        }
                     }
                 } else {
                     requestsToBePublished.add(request);
@@ -209,7 +225,7 @@ public class ClientChannelService {
         List<RpcResponseTopic.RpcResponseSubscription> subscriptions = new ArrayList<>();
         for (String requestId : requestsToBeSubscribed) {
             log.debug("Register request {} . Channel ID {}", requestId, channelId);
-            RpcResponseSubscriber rpcResponseSubscriber = new RpcResponseSubscriber(channelId, context, subscriber);
+            RpcResponseSubscriber rpcResponseSubscriber = new RpcResponseSubscriber(channelId, context, subscriber, question);
             RpcResponseTopic.RpcResponseSubscription subscription = rpcResponseTopic.subscribe(channelId, requestId, rpcResponseSubscriber);
             subscriptions.add(subscription);
         }
@@ -227,29 +243,36 @@ public class ClientChannelService {
         private final String channelId;
         private final ProxyContext context;
         private final Consumer<RpcResponse> subscriber;
+        private final boolean question;
 
-        public RpcResponseSubscriber(String channelId, ProxyContext context, Consumer<RpcResponse> subscriber) {
+        public RpcResponseSubscriber(String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean question) {
             this.channelId = channelId;
             this.context = context;
             this.subscriber = subscriber;
+            this.question = question;
         }
 
         @Override
         public void accept(RpcResponse response) {
             // run subscriber in a separate thread to unblock Redis listener
-            asyncTaskExecutor.submit(() -> ClientChannelService.this.acceptResponse(response, channelId, context, subscriber));
+            asyncTaskExecutor.submit(() -> ClientChannelService.this.acceptResponse(response, channelId, context, subscriber, question));
         }
     }
 
-    private Void acceptResponse(RpcResponse response, String channelId, ProxyContext context, Consumer<RpcResponse> subscriber) {
+    private Void acceptResponse(RpcResponse response, String channelId, ProxyContext context, Consumer<RpcResponse> subscriber, boolean question) {
         log.debug("RpcResponseSubscriber starts receiving response ID {} from channel {}", response.getId(), channelId);
         subscriber.accept(response);
         String responseId = response.getId().asText();
         updateClientChannelState(channelId, context, clientChannelState -> {
             PendingMessage message = clientChannelState.getPendingMessages().remove(responseId);
             if (message == null) {
-                log.warn("Accept RPC response. Pending message is not found in channel {} for the given response id: {}",
-                        channelId, response);
+                // the questions of one application wait under one id: the first answer removes the message for the others
+                if (question) {
+                    log.debug("Accept RPC response. Pending message is not found in channel {} for the question {}", channelId, responseId);
+                } else {
+                    log.warn("Accept RPC response. Pending message is not found in channel {} for the given response id: {}",
+                            channelId, response);
+                }
             }
         });
         log.debug("RpcResponseSubscriber finishes receiving response ID {} from channel {}", responseId, channelId);

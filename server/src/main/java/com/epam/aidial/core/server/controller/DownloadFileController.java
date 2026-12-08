@@ -39,7 +39,8 @@ public class DownloadFileController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = OpenApiDescriptions.RESPONSE_SUCCESS,
                             body = @ApiSchema(implementation = byte[].class), contentTypes = {"application/octet-stream"}),
-                    @ApiResponse(code = 401, description = OpenApiDescriptions.RESPONSE_INVALID_AUTHENTICATION)
+                    @ApiResponse(code = 401, description = OpenApiDescriptions.RESPONSE_INVALID_AUTHENTICATION),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED)
             }
     )
     protected Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess) {

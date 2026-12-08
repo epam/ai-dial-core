@@ -119,6 +119,15 @@ public class ResourceDependencyValidator {
         return requests.stream().filter(ResourceDependencyValidator::isStar).findFirst().orElse(null);
     }
 
+    /** The rights the star could give: the declared star's grantable access within {@link #STAR_RIGHTS}, or all of them when none is declared. */
+    public static Set<ResourceAccessType> starLimit(@Nullable ResourceDependency declaredStar) {
+        if (declaredStar == null) {
+            return STAR_RIGHTS;
+        }
+        Set<ResourceAccessType> grantable = grantableAccessOf(declaredStar);
+        return grantable == null ? Set.of() : Set.copyOf(Sets.intersection(grantable, STAR_RIGHTS));
+    }
+
     /** The star as the user consented to it, with {@code access}: what an application that declares no star is recorded as using. */
     public static ResourceDependency consentedStar(Set<ResourceAccessType> access) {
         return new ResourceDependency().setKind(ResourceDependency.KIND)

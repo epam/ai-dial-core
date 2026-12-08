@@ -82,6 +82,7 @@ import com.epam.aidial.core.server.service.OrgUnitSettings;
 import com.epam.aidial.core.server.service.PerRequestPermissionService;
 import com.epam.aidial.core.server.service.PublicationService;
 import com.epam.aidial.core.server.service.PublicationUtil;
+import com.epam.aidial.core.server.service.ResourceConsentDeclineService;
 import com.epam.aidial.core.server.service.ResourceOperationService;
 import com.epam.aidial.core.server.service.ResponseMappingService;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
@@ -411,6 +412,12 @@ public class AiDial {
 
             AdminConsentService adminConsentService = new AdminConsentService(deploymentService, resourceService, clock);
             UserResourceConsentService userResourceConsentService = new UserResourceConsentService(resourceService, deploymentService);
+            long resourceConsentDeclinePeriodMs = settings("applications").getLong("resourceConsentDeclinePeriod", 600_000L);
+            if (resourceConsentDeclinePeriodMs <= 0) {
+                throw new IllegalArgumentException("applications.resourceConsentDeclinePeriod must be positive, but got: " + resourceConsentDeclinePeriodMs);
+            }
+            ResourceConsentDeclineService resourceConsentDeclineService = new ResourceConsentDeclineService(
+                    redis, storage.getPrefix(), Duration.ofMillis(resourceConsentDeclinePeriodMs));
             ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService,
                     applicationSchemaService);
             applicationService.setAdminConsentService(adminConsentService);
@@ -476,7 +483,7 @@ public class AiDial {
                     storage, encryptionService, apiKeyStore, tokenStatsTracker, resourceService, invitationService,
                     shareService, publicationService, accessService, lockService, resourceOperationService, ruleService,
                     notificationService, applicationService, externalServiceService, userExternalServiceService, codeInterpreterService, heartbeatService, upstreamCacheService,
-                    consentService, adminConsentService, userResourceConsentService, deploymentService, healthCheckController,
+                    consentService, adminConsentService, userResourceConsentService, resourceConsentDeclineService, deploymentService, healthCheckController,
                     wellKnownResourceMetadataService, resourceMetadataController,
                     toolSetService, securedResourceService, mcpHttpClientBuilder, toolSetRepairService, applicationSchemaService,
                     catalogSchemaService, authorizationHeaderProvider,

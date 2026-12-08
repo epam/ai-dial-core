@@ -33,7 +33,7 @@ import javax.annotation.Nullable;
 
 /**
  * Bakes the called application's covered resource dependencies into its per-request key, each explicit entry only as far
- * as the initiator can reach the target on their own standing, and records a covered star. An entry is covered by the
+ * as the initiator can reach the target on their own standing, and records a covered star, or a pending one. An entry is covered by the
  * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. On the user's own
  * call it first asks for the consents that would fix a {@code required} star of the application or of the applications it
  * declares in {@code dependencies}, with {@link ResourceConsentRequiredException}.
@@ -66,8 +66,7 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         try {
             boolean asksUser = hasKeyToBakeInto && proxy.getDeploymentService().isUsersOwnCall(context, type);
             // an application without a list reads no consent: its star is decided when the key is used, where the star could add
-            if (declaration.isEmpty() && hasKeyToBakeInto && context.getExtractedClaims() != null
-                    && (context.getUserId() != null || context.getProject() != null)) {
+            if (declaration.isEmpty() && hasKeyToBakeInto && isUserInitiator()) {
                 context.getProxyApiKeyData().setPendingStar(true);
             }
             // an API-key initiator holds no consent, so its call never reads one
@@ -122,6 +121,11 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         }
     }
 
+    /** An API-key initiator holds no consent, and a token without a user id or project has nobody to hold one. */
+    private boolean isUserInitiator() {
+        return context.getExtractedClaims() != null && (context.getUserId() != null || context.getProject() != null);
+    }
+
     private Resolution resolveCovered(List<ResourceDependency> declaration, ResourceCover cover) {
         // a token without a user id or project has no bucket: a {current-user} target resolves to nothing for it
         AuthBucket userBucket = context.getUserId() != null || context.getProject() != null ? BucketBuilder.buildBucket(context) : null;
@@ -147,10 +151,22 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         }
         InitiatorAccess star = cover.coverStar(declaredStar);
         if (star != null) {
-            context.getProxyApiKeyData().setInitiatorAccess(star);
+            // a user's consent short of what the star could give may be widened during the call: decided when the key is used
+            if (star.coveredBy() == InitiatorAccess.CoveredBy.USER && isUserInitiator()
+                    && !star.access().containsAll(ResourceDependencyValidator.starLimit(declaredStar))) {
+                context.getProxyApiKeyData().setPendingStar(true);
+            } else {
+                context.getProxyApiKeyData().setInitiatorAccess(star);
+            }
             granted.add(declaredStar != null ? declaredStar : ResourceDependencyValidator.consentedStar(star.access()));
-        } else if (declaredStar != null) {
-            unresolved.add(declaredStar);
+        } else {
+            if (declaredStar != null) {
+                unresolved.add(declaredStar);
+            }
+            // a consent to the star given during the call covers it, declared or not: decided when the key is used
+            if (isUserInitiator()) {
+                context.getProxyApiKeyData().setPendingStar(true);
+            }
         }
         Resolution reachable = bakeReachableGrants(resolvedTargets);
         return new Resolution(Stream.concat(granted.stream(), reachable.granted().stream()).toList(),

@@ -97,11 +97,16 @@ public class ConsentController {
                         return Future.succeededFuture();
                     }
 
-                    if (request == null || (request.getConsent() == null && request.getResourceConsent() == null)) {
+                    boolean decline = request != null && Boolean.TRUE.equals(request.getResourceDecline());
+                    if (request == null || (request.getConsent() == null && request.getResourceConsent() == null && !decline)) {
                         context.respond(HttpStatus.BAD_REQUEST, "User consent is missed");
                         return Future.succeededFuture();
                     }
-                    if (request.getResourceConsent() != null && !isUser()) {
+                    if (decline && request.getResourceConsent() != null) {
+                        context.respond(HttpStatus.BAD_REQUEST, "A resource consent and a resource decline can't be sent together");
+                        return Future.succeededFuture();
+                    }
+                    if ((request.getResourceConsent() != null || decline) && !isUser()) {
                         context.respond(HttpStatus.FORBIDDEN, ONLY_A_USER);
                         return Future.succeededFuture();
                     }
@@ -111,17 +116,25 @@ public class ConsentController {
                         // both parts are checked before either is written
                         UserResourceConsentService.Decision decision = request.getResourceConsent() == null ? null
                                 : resourceConsents.checkDecision(context, deploymentId, request.getResourceConsent());
+                        String declinedApplication = decline ? resourceConsents.checkDecline(context, deploymentId) : null;
                         if (request.getConsent() != null) {
                             proxy.getConsentService().acceptConsent(context, deploymentId, request.getConsent());
                         }
                         if (decision != null) {
+                            proxy.getResourceConsentDeclineService().clear(context, decision.applicationName());
                             resourceConsents.applyDecision(context, decision);
+                        }
+                        if (declinedApplication != null) {
+                            proxy.getResourceConsentDeclineService().decline(context, declinedApplication);
                         }
                         return null;
                     });
                     if (request.getResourceConsent() != null) {
                         accepted.onComplete(result -> ResourceDependencyAuditLog.userConsent(context, deploymentId, "DECIDE",
                                 request.getResourceConsent().getEntries(), result.cause()));
+                    }
+                    if (decline) {
+                        accepted.onComplete(result -> ResourceDependencyAuditLog.userConsent(context, deploymentId, "DECLINE", null, result.cause()));
                     }
                     return accepted;
                 })

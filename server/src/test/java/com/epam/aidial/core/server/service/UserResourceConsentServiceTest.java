@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -206,6 +208,72 @@ class UserResourceConsentServiceTest {
         when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
 
         assertEquals(READ, service.findPendingStar(context, "applications/b/app", null).access());
+    }
+
+    // ---- would a consent to the star give it ----
+
+    private static final Set<ResourceAccessType> WRITE = Set.of(ResourceAccessType.WRITE);
+
+    @Test
+    void consentWouldGiveWhatTheDeclaredStarAllows() {
+        Application application = storedApplication(7, star(ResourceAccessType.READ));
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
+        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, WRITE));
+    }
+
+    @Test
+    void consentWouldGiveEverythingWhenNoStarIsDeclared() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, WRITE));
+    }
+
+    @Test
+    void consentWouldGiveOnlyReadOnAnApplication() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertTrue(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.APPLICATION, READ));
+        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.APPLICATION, WRITE));
+    }
+
+    @Test
+    void consentWouldGiveNothingForAnApplicationThatIsGone() {
+        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
+    }
+
+    @Test
+    void consentWouldGiveNothingWhenTheUserMayNotCall() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
+
+        assertFalse(service.wouldStarGive(context, "applications/b/app", null, ResourceTypes.FILE, READ));
+    }
+
+    @Test
+    void consentWouldGiveThroughTheAliasTheKeyNamesAndNothingWhenItIsGone() {
+        Application application = storedApplication(7);
+        Alias alias = new Alias();
+        when(deploymentService.findAlias(context, "aliases/public/a1")).thenReturn(alias);
+        when(deploymentService.mayInitiatorCall(context, application, alias)).thenReturn(true);
+
+        assertTrue(service.wouldStarGive(context, "applications/b/app", "aliases/public/a1", ResourceTypes.FILE, READ));
+        assertFalse(service.wouldStarGive(context, "applications/b/app", "aliases/public/gone", ResourceTypes.FILE, READ));
+    }
+
+    @Test
+    void callableApplicationNeedsTheApplicationAndTheCallRight() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(application, service.findCallableApplication(context, "applications/b/app", null));
+        assertNull(service.findCallableApplication(context, "applications/b/other", null));
+
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
+        assertNull(service.findCallableApplication(context, "applications/b/app", null));
     }
 
     private static ResourceDependency star(ResourceAccessType... access) {

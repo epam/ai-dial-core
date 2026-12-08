@@ -33,11 +33,18 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     private static final String REPORTS_R = """
             {"kind": "dial.resourceLink", "link_id": "reports", "target": {"url": "files/{current-user}/reports/"}, "access": ["read"]}""";
 
+    private static final List<Integer> NONE = List.of(403, 403);
+    private static final List<Integer> READ_ONLY = List.of(200, 403);
+    private static final List<Integer> READ_WRITE = List.of(200, 200);
+
     private String userBucket;
+    private String userFile;
 
     @BeforeEach
     void userBucket() {
         userBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "user").body()).getString("bucket");
+        userFile = "/v1/files/" + userBucket + "/a.txt";
+        verify(upload(HttpMethod.PUT, userFile, null, "a", "authorization", "user"), 200);
     }
 
     @Test
@@ -370,8 +377,10 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
         ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
 
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), key.getInitiatorAccess());
+        // a consent short of the declared rights may be widened during the call: decided when the key is used
+        assertTrue(key.isPendingStar());
         assertFalse(key.getPerRequestSharedResources().containsKey("*"));
+        assertEquals(READ_ONLY, accessOf(app));
     }
 
     @Test
@@ -445,19 +454,28 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         assertEquals(Set.of(ResourceAccessType.READ),
                 key.getPerRequestSharedResources().get("files/" + userBucket + "/reports/").permissions());
         assertNull(key.getInitiatorAccess());
-        assertFalse(key.isPendingStar(), "the application declares a list");
+        assertTrue(key.isPendingStar(), "the list declares no star, which the user may still consent to during the call");
     }
 
     @Test
     void testReCreatedApplication() {
+        reCreatedApplication("[\"read\", \"write\"]");
+    }
+
+    @Test
+    void testReCreatedApplicationWithReadOnlyConsent() {
+        reCreatedApplication("[\"read\"]");
+    }
+
+    private void reCreatedApplication(String consented) {
         time = 1000;
         String app = putApp("star-app", STAR_RW);
-        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        verify(decide(app, "{\"url\": \"*\", \"access\": " + consented + "}"), 200);
         verify(send(HttpMethod.DELETE, "/v1/" + app, null, "", "authorization", "user"), 200);
         time = 2000;
         putApp("star-app", STAR_RW);
 
-        assertNull(callAndCaptureKey(app, "authorization", "user").getInitiatorAccess());
+        assertEquals(NONE, accessOf(app));
     }
 
     @Test
@@ -488,7 +506,8 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
 
         assertEquals(Set.of(ResourceAccessType.WRITE), key.getPerRequestSharedResources().get("files/" + userBucket + "/team/").permissions());
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), key.getInitiatorAccess());
+        assertNull(key.getInitiatorAccess());
+        assertTrue(key.isPendingStar());
         assertEquals(true, new JsonObject(send(HttpMethod.GET, "/v1/admin-consent/" + app, null, "", "authorization", "admin").body())
                 .getBoolean("consented"));
     }
@@ -499,7 +518,9 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
         putApp("star-app", STAR_RW);
 
-        assertEquals(Set.of(ResourceAccessType.READ), callAndCaptureKey(app, "authorization", "user").getInitiatorAccess().access());
+        ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
+        assertTrue(key.isPendingStar(), "the consent no longer covers all the star could give");
+        assertEquals(READ_ONLY, accessOf(app));
     }
 
     @Test
@@ -519,7 +540,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     @Test
     void testEditsKeepTheConsent() {
         String app = putApp("star-app", STAR_RW);
-        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\", \"write\"]}"), 200);
         verify(send(HttpMethod.PUT, "/v1/" + app, null, """
                 {"endpoint": "http://localhost:4861/chat/completions", "display_name": "Edited", "resource_dependencies": [%s]}"""
                 .formatted(STAR_RW), "authorization", "user"), 200);
@@ -636,15 +657,24 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         }
 
         assertEquals(200, live.get(), "the live key keeps the star");
-        assertNull(callAndCaptureKey(app, "authorization", "user").getInitiatorAccess(), "the next call's key carries none");
+        assertEquals(NONE, accessOf(app), "the next call's key carries none, and the user has not consented to the new list");
     }
 
     @Test
     void testMoveAndCopy() {
+        moveAndCopy("[\"read\", \"write\"]", READ_WRITE);
+    }
+
+    @Test
+    void testMoveAndCopyWithReadOnlyConsent() {
+        moveAndCopy("[\"read\"]", READ_ONLY);
+    }
+
+    private void moveAndCopy(String consented, List<Integer> expectedOfTheOriginal) {
         String moved = putApp("x", STAR_RW);
         String copied = putApp("w", STAR_RW);
-        verify(decide(moved, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
-        verify(decide(copied, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        verify(decide(moved, "{\"url\": \"*\", \"access\": " + consented + "}"), 200);
+        verify(decide(copied, "{\"url\": \"*\", \"access\": " + consented + "}"), 200);
         String y = "applications/" + userBucket + "/y";
         String z = "applications/" + userBucket + "/z";
         verify(operationRequest("/v1/ops/resource/move", "{\"sourceUrl\": \"%s\", \"destinationUrl\": \"%s\"}".formatted(moved, y),
@@ -652,20 +682,29 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         verify(operationRequest("/v1/ops/resource/copy", "{\"sourceUrl\": \"%s\", \"destinationUrl\": \"%s\"}".formatted(copied, z),
                 "authorization", "user"), 200);
 
-        assertNull(callAndCaptureKey(y, "authorization", "user").getInitiatorAccess());
-        assertNull(callAndCaptureKey(z, "authorization", "user").getInitiatorAccess());
-        assertEquals(InitiatorAccess.CoveredBy.USER, callAndCaptureKey(copied, "authorization", "user").getInitiatorAccess().coveredBy());
+        assertEquals(NONE, accessOf(y));
+        assertEquals(NONE, accessOf(z));
+        assertEquals(expectedOfTheOriginal, accessOf(copied));
     }
 
     @Test
     void testOverwriteIsAnEdit() {
+        overwrite("[\"read\", \"write\"]", READ_WRITE);
+    }
+
+    @Test
+    void testOverwriteWithReadOnlyConsent() {
+        overwrite("[\"read\"]", READ_ONLY);
+    }
+
+    private void overwrite(String consented, List<Integer> expected) {
         String app = putApp("x", STAR_RW);
         String other = putApp("other", STAR_RW);
-        verify(decide(app, "{\"url\": \"*\", \"access\": [\"read\"]}"), 200);
+        verify(decide(app, "{\"url\": \"*\", \"access\": " + consented + "}"), 200);
         verify(operationRequest("/v1/ops/resource/copy", "{\"sourceUrl\": \"%s\", \"destinationUrl\": \"%s\", \"overwrite\": true}"
                 .formatted(other, app), "authorization", "user"), 200);
 
-        assertEquals(InitiatorAccess.CoveredBy.USER, callAndCaptureKey(app, "authorization", "user").getInitiatorAccess().coveredBy());
+        assertEquals(expected, accessOf(app));
     }
 
     @Test
@@ -694,6 +733,23 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         assertEquals(true, entries.get(0).getBoolean("required"));
         assertEquals("files/{current-user}/reports/", entries.get(1).getString("url"));
         assertFalse(entries.get(1).containsKey("required"), status::encode);
+    }
+
+    /** The statuses of the user's file read and written with the key of a call of the application by the user: what the key may do. */
+    private List<Integer> accessOf(String app) {
+        AtomicReference<List<Integer>> statuses = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4860)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                String key = request.getHeader("Api-Key");
+                statuses.set(List.of(send(HttpMethod.GET, userFile, null, "", "api-key", key).status(),
+                        upload(HttpMethod.PUT, userFile, null, "w", "api-key", key).status()));
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        return statuses.get();
     }
 
     /** Calls the application; returns the key data it received, as stored. */

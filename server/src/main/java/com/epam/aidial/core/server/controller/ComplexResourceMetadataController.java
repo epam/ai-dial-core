@@ -6,9 +6,11 @@ import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.ComplexResourceItemMetadata;
@@ -16,10 +18,12 @@ import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.google.common.collect.Sets;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpHeaders;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -72,7 +76,7 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
                     @ApiResponse(code = 200, description = "The complex resources and grouping folders at this level",
                             body = @ApiSchema(oneOf = {ResourceFolderMetadata.class, ComplexResourceItemMetadata.class})),
                     @ApiResponse(code = 400, description = "Bad request - limit out of range"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Grouping folder not found"),
                     @ApiResponse(code = 500)
             },
@@ -100,7 +104,7 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
                     @ApiResponse(code = 200, description = "The complex resources and grouping folders at this level",
                             body = @ApiSchema(oneOf = {ResourceFolderMetadata.class, ComplexResourceItemMetadata.class})),
                     @ApiResponse(code = 400, description = "Bad request - limit out of range"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Grouping folder not found"),
                     @ApiResponse(code = 500)
             },
@@ -130,7 +134,7 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
                     @ApiResponse(code = 200, description = "The files of the resource's current version",
                             body = @ApiSchema(implementation = MetadataBase.class)),
                     @ApiResponse(code = 400, description = "Bad request - limit out of range"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Resource not found"),
                     @ApiResponse(code = 500)
             },
@@ -160,7 +164,7 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
                     @ApiResponse(code = 200, description = "The files of the resource's current version",
                             body = @ApiSchema(implementation = MetadataBase.class)),
                     @ApiResponse(code = 400, description = "Bad request - limit out of range"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Resource not found"),
                     @ApiResponse(code = 500)
             },
@@ -224,18 +228,20 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
                 : Set.of(itemResource, folderResource);
 
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getAccessService().lookupPermissions(resourcesToCheck, context))
-                .compose(permissions -> {
-                    Set<ResourceAccessType> itemPermissions = permissions.getOrDefault(finalItemResource, Set.of());
-                    Set<ResourceAccessType> folderPermissions = permissions.getOrDefault(finalFolderResource, Set.of());
-                    boolean hasAccess = itemPermissions.contains(ResourceAccessType.READ)
-                            || folderPermissions.contains(ResourceAccessType.READ);
-                    if (hasAccess) {
-                        boolean hasWriteAccess = itemPermissions.contains(ResourceAccessType.WRITE)
-                                || folderPermissions.contains(ResourceAccessType.WRITE);
-                        return handle(finalItemResource, hasWriteAccess);
+                .submit(() -> {
+                    AccessService service = proxy.getAccessService();
+                    Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = service.lookupPermissions(resourcesToCheck, context);
+                    Set<ResourceAccessType> granted = Sets.union(
+                            permissions.getOrDefault(finalItemResource, Set.of()),
+                            permissions.getOrDefault(finalFolderResource, Set.of())).immutableCopy();
+                    return new Lookup(granted, !granted.contains(ResourceAccessType.READ)
+                            && service.isConsentAskable(finalItemResource, Set.of(ResourceAccessType.READ), context));
+                })
+                .compose(lookup -> {
+                    if (lookup.permissions().contains(ResourceAccessType.READ)) {
+                        return handle(finalItemResource, lookup.permissions().contains(ResourceAccessType.WRITE));
                     } else {
-                        context.respond(HttpStatus.FORBIDDEN, "You don't have an access to: " + itemResourceUrl);
+                        respondForbidden(itemResourceUrl, lookup.consentAskable());
                         return Future.succeededFuture();
                     }
                 });

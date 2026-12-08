@@ -452,6 +452,57 @@ class ApiKeyDataTest {
         assertEquals("IMF/TKT-1", ProxyUtil.convertToObject(ProxyUtil.convertToString(key), ApiKeyData.class).getBudgetIndication());
     }
 
+    @Test
+    void clientChannelIsLeftOutWhenAbsent() {
+        // a Core without the field refuses a stored key that has it
+        assertFalse(ProxyUtil.convertToString(new ApiKeyData()).contains("clientChannelId"));
+
+        ApiKeyData key = new ApiKeyData();
+        key.setClientChannelId("c1");
+        assertEquals("c1", ProxyUtil.convertToObject(ProxyUtil.convertToString(key), ApiKeyData.class).getClientChannelId());
+    }
+
+    @Test
+    void rootKeyTakesTheChannelOfTheRequestAndChildKeyOfItsParent() {
+        ProxyContext rootContext = context(new ApiKeyData());
+        when(rootContext.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        when(rootContext.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID)).thenReturn("c1");
+        ApiKeyData root = new ApiKeyData();
+        ApiKeyData.initFromContext(root, rootContext);
+        assertEquals("c1", root.getClientChannelId());
+
+        root.setPerRequestKey("prk");
+        root.setExecutionPath(List.of("app"));
+        ProxyContext childContext = context(root);
+        when(childContext.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID)).thenReturn("c2");
+        ApiKeyData child = new ApiKeyData();
+        ApiKeyData.initFromContext(child, childContext);
+        assertEquals("c1", child.getClientChannelId());
+    }
+
+    @Test
+    void rootKeyOfAnApiKeyInitiatorTakesNoChannel() {
+        ProxyContext rootContext = context(new ApiKeyData());
+        when(rootContext.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID)).thenReturn("c1");
+        ApiKeyData root = new ApiKeyData();
+
+        ApiKeyData.initFromContext(root, rootContext);
+
+        assertNull(root.getClientChannelId());
+    }
+
+    @Test
+    void blankChannelHeaderIsNoChannel() {
+        ProxyContext rootContext = context(new ApiKeyData());
+        when(rootContext.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        when(rootContext.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID)).thenReturn(" ");
+        ApiKeyData root = new ApiKeyData();
+
+        ApiKeyData.initFromContext(root, rootContext);
+
+        assertNull(root.getClientChannelId());
+    }
+
     private static ProxyContext context(ApiKeyData apiKeyData) {
         return context(apiKeyData, mock(Deployment.class));
     }

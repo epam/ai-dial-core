@@ -18,6 +18,7 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
  * What a per-request key with a covered star does: the initiator's reach, within the star's rights and what the record
@@ -512,6 +513,67 @@ public class ResourceStarApiTest extends ResourceBaseTest {
         });
 
         assertEquals(List.of(403, 200), statuses);
+    }
+
+    // ---- an application with a list whose star is not covered when the key is issued: decided when the key is used ----
+
+    @Test
+    void testConsentDuringTheCallOfApplicationWithList() {
+        String app = putApp("star-app", STAR_RW);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> {
+            int before = read(file, key);
+            verify(decide(app, "read"), 200);
+            return List.of(before, read(file, key), write(file, key));
+        });
+
+        assertEquals(List.of(403, 200, 403), statuses);
+    }
+
+    @Test
+    void testConsentDuringTheCallOfApplicationWithListWithoutStar() {
+        String app = putApp("star-app", """
+                {"kind": "dial.resourceLink", "link_id": "reports", "target": {"url": "files/{current-user}/reports/"}, "access": ["read"]}""");
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> {
+            int before = read(file, key);
+            verify(decide(app, "read"), 200);
+            return List.of(before, read(file, key));
+        });
+
+        assertEquals(List.of(403, 200), statuses);
+    }
+
+    @Test
+    void testRequiredStarStillRefusedBeforeTheStart() {
+        String app = putApp("star-app", STAR_RW.replace("\"access\"", "\"required\": true, \"access\""));
+        AtomicReference<String> keyOfApp = new AtomicReference<>();
+
+        try (TestWebServer server = new TestWebServer(4870)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                keyOfApp.set(request.getHeader("Api-Key"));
+                return TestWebServer.createResponse(200, "{\"id\":\"c\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user",
+                    "Content-Type", "application/json"), 403);
+        }
+
+        assertNull(keyOfApp.get(), "the application is not called");
+    }
+
+    @Test
+    void testWiderConsentDuringTheCall() {
+        String app = consentedApp("star-app", "read");
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> {
+            int before = write(file, key);
+            verify(decide(app, "read", "write"), 200);
+            return List.of(before, write(file, key), read(file, key));
+        });
+
+        assertEquals(List.of(403, 200, 200), statuses);
     }
 
     @Test

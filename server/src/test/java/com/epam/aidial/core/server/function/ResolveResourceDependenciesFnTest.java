@@ -9,6 +9,8 @@ import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.consent.Consent;
+import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
@@ -44,6 +46,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -845,7 +848,7 @@ public class ResolveResourceDependenciesFnTest {
     }
 
     @Test
-    void testDeclaredApplicationReadsTheRecordAndIsNotPending() {
+    void testDeclaredStarNotCoveredIsPending() {
         asUser();
         application = applicationWithStar("app", false);
         when(context.getDeployment()).thenReturn(application);
@@ -853,8 +856,110 @@ public class ResolveResourceDependenciesFnTest {
 
         assertFalse(fn.apply(request));
 
-        assertFalse(proxyApiKeyData.isPendingStar());
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
         verify(userResourceConsentService).findCoveringConsent(context, application, null);
+    }
+
+    @Test
+    void testUndeclaredStarNotCoveredIsPending() {
+        asUser();
+        application = new Application();
+        application.setName("app");
+        application.setResourceDependencies(List.of(dependency("files/{current-user}/reports/", false)));
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
+    }
+
+    @Test
+    void testDeclaredStarCoveredIsNotPending() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(true);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        assertNotNull(proxyApiKeyData.getInitiatorAccess());
+    }
+
+    @Test
+    void testDeclaredStarNotCoveredIsNotPendingForApiKeyInitiator() {
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+    }
+
+    @Test
+    void testDeclaredStarNotCoveredIsNotPendingForTokenWithoutUserIdAndProject() {
+        asUser();
+        when(context.getUserId()).thenReturn(null);
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+    }
+
+    private UserResourceConsent starConsent(ResourceAccessType... rights) {
+        Consent.ResourceEntry entry = new Consent.ResourceEntry();
+        entry.setUrl("*");
+        entry.setAccess(Set.of(rights));
+        return new UserResourceConsent().setEntries(List.of(entry));
+    }
+
+    @Test
+    void testPartialUserCoverOfTheStarIsPending() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(userResourceConsentService.findCoveringConsent(context, application, null)).thenReturn(starConsent(ResourceAccessType.READ));
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
+    }
+
+    @Test
+    void testFullUserCoverOfTheStarIsBaked() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(userResourceConsentService.findCoveringConsent(context, application, null))
+                .thenReturn(starConsent(ResourceAccessType.READ, ResourceAccessType.WRITE));
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        assertNotNull(proxyApiKeyData.getInitiatorAccess());
+    }
+
+    @Test
+    void testAdminCoverOfTheStarIsBaked() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(true);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        assertNotNull(proxyApiKeyData.getInitiatorAccess());
     }
 
     private ResourceDescriptor userSkillsFolder() {

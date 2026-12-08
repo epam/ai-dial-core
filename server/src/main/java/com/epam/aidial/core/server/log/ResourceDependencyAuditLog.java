@@ -63,7 +63,7 @@ public final class ResourceDependencyAuditLog {
     }
 
     /**
-     * One event per request in which the star of an application that declared no list gave its rights to a check: the
+     * One event per request in which the star of an application that declared no list, or whose star was not covered at issue, gave its rights to a check: the
      * key was issued without a covered star, so it leaves no grant line.
      */
     public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
@@ -108,6 +108,23 @@ public final class ResourceDependencyAuditLog {
                 sourceDeployment(context),
                 applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
                 context.getTraceId());
+    }
+
+    /** One event when a key's access to {@code resource} is refused for want of the user's consent, which the application may ask for. */
+    public static void consentRequiredDuringCall(ProxyContext context, String applicationId, List<String> applications, String resource) {
+        AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
+                        + "application_id={} source_deployment={} applications={} resource={} trace_id={}",
+                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context),
+                applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
+                sanitizeToken(resource), context.getTraceId());
+    }
+
+    /** One event when Core asks the user for the key's application ({@code ASKED}), or answers {@code denied} from the user's No ({@code DENIED}). */
+    public static void consentAsked(ProxyContext context, String applicationId, String outcome) {
+        AUDIT.info("event=resource_dependency_consent_asked outcome={} actor={} user_id={} application_id={} source_deployment={} trace_id={}",
+                outcome, actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context), context.getTraceId());
     }
 
     private static String targetsOf(List<Consent.ResourceEntry> entries) {

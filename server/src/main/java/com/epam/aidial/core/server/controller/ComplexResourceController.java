@@ -6,6 +6,7 @@ import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -81,7 +82,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             },
             responses = {
                     @ApiResponse(code = 400, description = "Path is a folder; use metadata listing"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 500)
             },
             extensions = {
@@ -99,7 +100,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             },
             responses = {
                     @ApiResponse(code = 400, description = "Path is a folder; use metadata listing"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 500)
             },
             extensions = {
@@ -170,7 +171,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The ETag of the uploaded resource version")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - invalid content type or malformed request"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 409, description = "An org unit holds this path"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
@@ -199,7 +200,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The ETag of the uploaded resource version")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - invalid content type or malformed request"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 409, description = "An org unit holds this path"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
@@ -261,7 +262,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The ETag of the created grouping folder")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - the folder already exists or a resource/folder name collision was detected"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 500)
             },
@@ -284,7 +285,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The ETag of the created grouping folder")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - the folder already exists or a resource/folder name collision was detected"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 500)
             },
@@ -320,7 +321,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Grouping folder deleted successfully"),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Grouping folder not found"),
                     @ApiResponse(code = 409, description = "Conflict - the folder is not empty"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
@@ -344,7 +345,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Grouping folder deleted successfully"),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Grouping folder not found"),
                     @ApiResponse(code = 409, description = "Conflict - the folder is not empty"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
@@ -386,7 +387,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "Content-Length", description = "Size of the ZIP archive in bytes", schema = Integer.class)
                             }),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Folder resource not found"),
                     @ApiResponse(code = 500)
             },
@@ -412,7 +413,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "Content-Length", description = "Size of the ZIP archive in bytes", schema = Integer.class)
                             }),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Folder resource not found"),
                     @ApiResponse(code = 500)
             },
@@ -450,7 +451,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Folder resource deleted successfully"),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Folder resource not found"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)
@@ -473,7 +474,7 @@ public class ComplexResourceController extends AccessControlBaseController {
             responses = {
                     @ApiResponse(code = 200, description = "Folder resource deleted successfully"),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "Folder resource not found"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)
@@ -518,7 +519,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The new ETag of the skill after file upload")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - invalid content type or malformed request"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)
@@ -547,7 +548,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The new ETag of the project after file upload")
                             }),
                     @ApiResponse(code = 400, description = "Bad request - invalid content type or malformed request"),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)
@@ -622,7 +623,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "Content-Type", description = "MIME type of the file"),
                                     @ApiHeader(name = "Content-Length", description = "Size of the file in bytes", schema = Long.class)
                             }),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "File or skill not found"),
                     @ApiResponse(code = 500)
             },
@@ -648,7 +649,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "Content-Type", description = "MIME type of the file"),
                                     @ApiHeader(name = "Content-Length", description = "Size of the file in bytes", schema = Long.class)
                             }),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "File or project not found"),
                     @ApiResponse(code = 500)
             },
@@ -690,7 +691,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The new ETag of the skill after file deletion")
                             }),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "File or skill not found"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)
@@ -717,7 +718,7 @@ public class ComplexResourceController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "The new ETag of the project after file deletion")
                             }),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 404, description = "File or project not found"),
                     @ApiResponse(code = 412, description = "Precondition failed - ETag mismatch"),
                     @ApiResponse(code = 500)

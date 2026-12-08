@@ -105,7 +105,8 @@
     "connectTimeout": 10000
   },
   "applications": {
-    "includeCustomApps": true
+    "includeCustomApps": true,
+    "resourceConsentDeclinePeriod": 600000
   },
   "dependencyList": {
     "maxResources": 1000

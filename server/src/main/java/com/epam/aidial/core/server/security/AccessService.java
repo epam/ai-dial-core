@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.security;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Rule;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
@@ -477,7 +478,7 @@ public class AccessService {
     /**
      * What a key's star gives: the initiator's reach now, within the star's rights the covering record still covers;
      * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered when it was
-     * issued, or one pending: the application declared no list, and the user's consent is read on the request.
+     * issued, or one pending: the application declared no list, or its star was not covered then, and the user's consent is read on the request.
      */
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
@@ -509,6 +510,36 @@ public class AccessService {
     public boolean hasStar(ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
         return apiKeyData.getInitiatorAccess() != null || apiKeyData.isPendingStar() && !resolveStarRights(context).isEmpty();
+    }
+
+    /**
+     * Whether a consent of the user to the key's application would give the key the {@code needed} rights on {@code resource}:
+     * the check that a refusal may ask the user, run only after a refusal. Checks that read nothing come first, the user's
+     * reach last.
+     */
+    public boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
+        if (!isConsentAsker(context) || filterStarCandidates(Set.of(resource), context).isEmpty()) {
+            return false;
+        }
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        Proxy proxy = context.getProxy();
+        String applicationName = apiKeyData.getSourceDeployment();
+        if (!proxy.getUserResourceConsentService().wouldStarGive(context, applicationName, apiKeyData.getAliasName(), resource.getType(), needed)
+                || proxy.getResourceConsentDeclineService().isDeclined(context, applicationName)
+                || resolveStarRights(context).containsAll(needed)) {
+            return false;
+        }
+        return lookupInitiatorPermissions(Set.of(resource), context).getOrDefault(resource, Set.of()).containsAll(needed);
+    }
+
+    /**
+     * Whether the key is one a user's consent can widen and the user can be asked through: an application called on
+     * behalf of a user in a chat with a client channel, whose star is pending. Reads nothing.
+     */
+    public static boolean isConsentAsker(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        return !context.isOriginalRequest() && context.getExtractedClaims() != null && context.getUserId() != null
+                && apiKeyData.getClientChannelId() != null && apiKeyData.isPendingStar() && apiKeyData.getSourceDeployment() != null;
     }
 
     private static boolean hasStarKey(ApiKeyData apiKeyData) {
