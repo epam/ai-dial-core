@@ -125,7 +125,7 @@ public final class KeyValidator {
         });
         List<String> unbound = new ArrayList<>();
         keysByMapKey.forEach((mapKey, key) -> {
-            if (key == null || (!mapKey.startsWith(Key.ID_PREFIX) && apiSecrets.contains(key.getKey()))) {
+            if (key == null || (!mapKey.startsWith(Key.ID_PREFIX) && apiSecrets.contains(mapKey))) {
                 return;
             }
             if (CostObjectIndex.resolveKeyInstanceId(key) == null) {
