@@ -1,0 +1,155 @@
+package com.epam.aidial.core.server;
+
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.ToIntFunction;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * #2442: an admin who can put a toolset into a unit's folder can also use it through an application, with no role in
+ * that unit, as they can when calling it themselves.
+ */
+public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
+
+    private static final String APP = "applications/public/unit-toolset-app";
+    private static final String TOOLSET_MCP = "/v1/toolset/toolsets/public/Acme/unit-tools/mcp";
+    private static final String MCP_REQUEST = """
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_weather", "arguments": {}}}
+            """;
+    private static final String MCP_RESPONSE = """
+            {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "sunny"}]}}
+            """;
+
+    @Override
+    protected JsonObject additionalSettingsOverrides() {
+        return new JsonObject().put("orgUnits", new JsonObject().put("enabled", true));
+    }
+
+    @BeforeEach
+    void unitWithToolSet() {
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"targetFolder": "public/Acme/", "resources": [], "rules": []}
+                """, "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        assertEquals(200, send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode(), "authorization", "admin").status());
+        assertEquals(200, send(HttpMethod.POST, "/v1/org-units/public", null, "{\"name\": \"Acme\"}", "authorization", "admin").status());
+
+        verify(send(HttpMethod.PUT, "/v1/toolsets/public/Acme/unit-tools", null, """
+                {
+                  "endpoint": "http://localhost:9876/mcp",
+                  "transport": "HTTP",
+                  "allowed_tools": ["get_weather"],
+                  "auth_settings": {"authentication_type": "NONE"}
+                }
+                """, "authorization", "admin"), 200);
+        verify(send(HttpMethod.PUT, "/v1/" + APP, null, """
+                {"endpoint": "http://localhost:4850/chat/completions", "display_name": "Unit Toolset App"}
+                """, "authorization", "admin", "If-None-Match", "*"), 200);
+    }
+
+    @Test
+    void testAdminCallsUnitToolSetDirectly() {
+        try (TestWebServer ignored = mcpServer()) {
+            Response response = callToolSet("authorization", "admin");
+            assertEquals(200, response.status(), response.body());
+        }
+    }
+
+    @Test
+    void testAdminCallsUnitToolSetThroughApplication() {
+        assertEquals(200, callToolSetThroughTheApp("authorization", "admin"),
+                "an admin uses the toolset through an app without a role in the unit");
+    }
+
+    @Test
+    void testAdminListsUnitFolderThroughApplication() {
+        Response[] listing = new Response[1];
+        throughTheApp("authorization", "admin", key -> {
+            listing[0] = send(HttpMethod.GET, "/v1/metadata/toolsets/public/Acme/", null, null, "api-key", key);
+            return listing[0].status();
+        });
+        verifyNotExact(listing[0], 200, "\"url\":\"toolsets/public/Acme/unit-tools\"");
+    }
+
+    @Test
+    void testAdminApplicationIsDeniedWritingUnitContent() {
+        int write = throughTheApp("authorization", "admin", key -> send(HttpMethod.PUT, "/v1/toolsets/public/Acme/app-tools", null, """
+                {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "auth_settings": {"authentication_type": "NONE"}}
+                """, "api-key", key).status());
+        assertEquals(403, write, "the application acting for an admin only reads");
+    }
+
+    @Test
+    void testAdminApplicationAttachesUnitFolder() {
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
+        assertEquals(200, attachThroughTheApp("authorization", "admin"), "a folder in the unit is handed on with the admin's read");
+        assertEquals(403, attachThroughTheApp("authorization", "azp:nobody"));
+    }
+
+    @Test
+    void testUnitViewerCallsUnitToolSetThroughApplication() {
+        assign("public/Acme", "viewer", "vi");
+        assertEquals(200, callToolSetThroughTheApp("authorization", "azp:vi"));
+    }
+
+    @Test
+    void testOutsiderIsDeniedUnitToolSetThroughApplication() {
+        assertEquals(403, callToolSetThroughTheApp("authorization", "azp:nobody"));
+    }
+
+    private Response callToolSet(String header, String credential) {
+        return send(HttpMethod.POST, TOOLSET_MCP, null, MCP_REQUEST, "Content-Type", "application/json", header, credential);
+    }
+
+    private static TestWebServer mcpServer() {
+        return new TestWebServer(9876, request -> TestWebServer.createResponse(200, MCP_RESPONSE, "Content-Type", "application/json"));
+    }
+
+    /** Calls the app; returns what its upstream got calling the toolset with the per-request key it received. */
+    private int callToolSetThroughTheApp(String header, String credential) {
+        try (TestWebServer ignored = mcpServer()) {
+            return throughTheApp(header, credential, key -> callToolSet("api-key", key).status());
+        }
+    }
+
+    /** Calls the app; its upstream calls the app again with its key, attaching the unit's folder. */
+    private int attachThroughTheApp(String header, String credential) {
+        return throughTheApp(header, credential, key -> send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(APP), null,
+                new JsonObject().put("messages", new JsonArray().add(new JsonObject().put("role", "user").put("content", "nested")
+                        .put("custom_content", new JsonObject().put("attachments", new JsonArray()
+                                .add(new JsonObject().put("type", "text/plain").put("url", "files/public/Acme/")))))).encode(),
+                "api-key", key, "Content-Type", "application/json").status());
+    }
+
+    /** Calls the app; returns what its upstream got doing {@code withKey} with the per-request key it received. */
+    private int throughTheApp(String header, String credential, ToIntFunction<String> withKey) {
+        AtomicReference<Integer> status = new AtomicReference<>();
+        try (TestWebServer app = new TestWebServer(4850)) {
+            app.map(HttpMethod.POST, "/chat/completions", request -> {
+                if (!request.getBody().readUtf8().contains("nested")) {
+                    status.set(withKey.applyAsInt(request.getHeader("Api-Key")));
+                }
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            Response completion = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(APP), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", header, credential, "Content-Type", "application/json");
+            assertEquals(200, completion.status(), completion.body());
+        }
+        return status.get();
+    }
+
+    private void assign(String unit, String roleName, String azp) {
+        Response response = send(HttpMethod.POST, "/v1/org-units/" + unit + "/role-assignments", null,
+                "{\"roleName\": \"%s\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"%s\"]}}"
+                        .formatted(roleName, azp), "authorization", "admin");
+        assertEquals(200, response.status(), response.body());
+    }
+}

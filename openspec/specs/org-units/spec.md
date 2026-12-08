@@ -63,3 +63,16 @@ units above.
   `write`
 - **THEN** the application's key uploads `files/public/Acme/b.txt` with `200`, and approving a publication into
   `public/Acme/` with it is answered `403`
+
+### Requirement: Applications acting for an admin read every unit
+An application's per-request key whose user matches `access.admin.rules` SHALL read every unit's content, list unit
+folders in full and hand them on as a role giving read in every unit would let it, with no role assignment, and SHALL
+NOT write or approve there through that.
+
+#### Scenario: Application of an admin reads the unit
+- **WHEN** an admin with no role in the unit `Acme` calls an application, which calls the toolset
+  `toolsets/public/Acme/unit-tools` with its per-request key
+- **THEN** the MCP call is answered `200`, `GET /v1/metadata/toolsets/public/Acme/` with the key lists the toolset,
+  attaching `files/public/Acme/` with the key is accepted, and putting `toolsets/public/Acme/app-tools` with it gets
+  `403`; called by a user with no role in `Acme`, the toolset call and the attachment get `403`
+

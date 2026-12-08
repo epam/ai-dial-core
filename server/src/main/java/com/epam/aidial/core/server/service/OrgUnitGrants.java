@@ -49,6 +49,24 @@ public class OrgUnitGrants {
     }
 
     /**
+     * The shared-space content units own, which roles decide; none while org units are off.
+     */
+    public Set<ResourceDescriptor> insideUnits(ProxyContext context, Set<ResourceDescriptor> resources) {
+        List<ResourceDescriptor> candidates = candidates(context, resources);
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        Map<String, OrgUnit> units = orgUnits.getUnitList().units();
+        Set<ResourceDescriptor> inside = new HashSet<>();
+        for (ResourceDescriptor resource : candidates) {
+            if (!OrgUnitService.ownerOf(units, resource).equals(OrgUnitService.SHARED_SPACE_KEY)) {
+                inside.add(resource);
+            }
+        }
+        return inside;
+    }
+
+    /**
      * Whether any of the folder keys, such as {@code public/a/b/}, is owned by no unit, which the read rules decide; all
      * of them are while org units are off. Reads the unit tree once, and not at all for no keys.
      */
