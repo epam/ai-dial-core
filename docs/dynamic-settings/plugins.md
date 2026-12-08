@@ -132,8 +132,6 @@ A shared package tree is shared whole: every `io.netty` module (including ones D
 
 Shared classes come from DIAL Core's own class loader; every other class comes from the plugin's own jars only, even when DIAL Core carries the same library at another version. A plugin bundles everything outside the shared package list. Only the jars directly in the plugin directory count: a jar named by a manifest `Class-Path` entry (for example `lib/*.jar`) is not loaded, so put every jar in the plugin directory itself. Do not bundle shared classes: DIAL Core ignores those copies and logs a bounded startup warning identifying the plugin and jars. A shared-package class missing from DIAL Core never falls back to the plugin's copy.
 
-Kotlin is plugin-private. A plugin using reflection bundles compatible `kotlin-stdlib` and `kotlin-reflect` together; DIAL Core's own Kotlin is not visible to it.
-
 Service discovery through a plugin loader reads only that directory's `META-INF/services` descriptors. How plugin code runs, and where the plugin's class loader does not reach, is in [Rules for plugin code](#rules-for-plugin-code).
 
 DIAL Core does not start when:
@@ -146,8 +144,6 @@ DIAL Core does not start when:
 * a plugin class declares a settings schema DIAL Core refuses (see [Settings schema](#settings-schema)), declares no targets, or fails while DIAL Core reads what it declares; the message names the class and the plugin directory.
 
 At start DIAL Core logs each plugin directory, `Loaded plugin directory custom/translator: ids [...]` or `Excluded plugin directory builtin/echo`. New plugin code needs a restart of DIAL Core; the `plugins` entries and their settings reload with the rest of the config.
-
-Moving from an earlier version: move each plugin's jars into `<plugins.dir>/<group>/<plugin>/` in the rollout that brings this version. The earlier version reads only the flat directory, so a rollback takes the old layout back with it.
 
 ### Rules for plugin code
 
