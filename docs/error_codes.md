@@ -6,6 +6,7 @@ DIAL Core server cannot or will not process the request due to something that is
  - Resource URL is malformed
  - Both API key and Authorization headers are provided
  - Folder can't be downloaded
+ - The body of `POST /v1/ops/resource/list-dependencies` is missing or empty, has a field other than `resources`, holds more than 100 items, or is not a valid selection of Applications, which for an administrator includes an Application outside `public/` and `platform/`, or whose walk reaches more resources than `dependencyList.maxResources` allows (1000 by default) (see [Dependency list](dependency-list.md))
  - A resource consent (`POST /v1/consent/{id}` with `resourceConsent`) with no entries or an entry with no rights, naming an entry the application does not declare, asking for more rights than declared, or whose record path would exceed the storage limit
  - A user's request to a deployment with a malformed budget header, in every `spendingLimits.mode`: `code` `invalid_budget_indication` for an `X-DIAL-BUDGET` that is not `<costObject>/<id>`, `invalid_cost_object` for an `X-DIAL-COST-OBJECT` that is not one name. `cost_object_mismatch` when the indicated budget is on another cost object than the call's, where the identity provider sets `costObjectPath`; `budget_indication_required` when `spendingLimits.budgetMandatory` is on and the request indicates no budget. `budget_mismatch` when an API key bound to a budget sends an `X-DIAL-BUDGET` that names another budget, in every mode. These come with the DIAL error body on every route
  - A key write (`PUT /v1/keys/...`, or a `Key` manifest) without `budget` while `spendingLimits.mode` is `shadow` or `enforce`, with a malformed `budget`, or with `copyCounters=true` and no binding or a budget kept per object
@@ -29,6 +30,7 @@ User is authenticated by Core but doesn't have insufficient permissions to a res
 - access to attached files in chat completion request
 - a required resource dependency of the application is not accessible to the user or not approved by an administrator
 - only administrators can manage an application's admin consent, and only for an application they can read in the config, the public or review bucket, or their own bucket
+- an application, authenticated with its per-request key, calls `POST /v1/ops/resource/list-dependencies`, or a user selects there an Application they may not read or one in `platform/`
 - a resource consent, its list or its revocation is sent with a project API key, a per request API key or a token without a user id (`Only a user can consent to resources`); a resource consent from a user who may not call the application (`Forbidden deployment: <id>`)
 - with `spendingLimits.mode: enforce`, no budget of the caller's cost object covers the model, on any route but the Messages and Responses ones (see 402, and 429 below): the error body has `code` `no_budget` and a `message` that names the model and the cost object, and no `retry-after`. Only an admin adding a budget makes the call pass. `no_budget` is also the code when the budget a request indicates with `X-DIAL-BUDGET` is not one the caller holds, when nothing is indicated or defaulted and `spendingLimits.autoBudgetSelection` is off, and when the budget an API key is bound to has been withdrawn (its policy deleted, or changed so it can no longer be bound); the key keeps working for everything else
 - with `spendingLimits.mode: enforce`, the declared payer does not cover the call: `code` `budget_not_applicable` for the budget indicated with `X-DIAL-BUDGET` or the budget an API key is bound to, `default_budget_not_applicable` for the user's default budget. The Messages and Responses routes answer these as they answer `no_budget`
@@ -39,6 +41,7 @@ The user request has been authenticated and authorized but DIAL Core server can'
 - application, model
 - file
 - conversation, prompt
+- an Application selected in `POST /v1/ops/resource/list-dependencies`
 
 #### 405 METHOD NOT ALLOWED
 
@@ -74,6 +77,7 @@ In that case, the request (usually an upload or a modification of a resource) ca
 The status code indicates that the request entity was larger than limits defined by server:
 - `maxUploadedFileSize` defined in storage settings if content type is `multipart/form-data`. The default value is 512 Mb.
 - `maxSize` defined in resource settings. The default value is 67 Mb. It does not apply to the archive sent to `POST /v1/admin/system-import`.
+- 409600 bytes for the body of `POST /v1/ops/resource/list-dependencies`, which is not configurable (see [Dependency list](dependency-list.md)).
 
 #### 415 UNSUPPORTED_MEDIA_TYPE
 
