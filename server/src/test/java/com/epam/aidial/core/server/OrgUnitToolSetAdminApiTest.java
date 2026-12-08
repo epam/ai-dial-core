@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * #2442: an admin who can put a toolset into a unit's folder can also use it through an application, with no role in
@@ -70,12 +71,7 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
 
     @Test
     void testAdminListsUnitFolderThroughApplication() {
-        Response[] listing = new Response[1];
-        throughTheApp("authorization", "admin", key -> {
-            listing[0] = send(HttpMethod.GET, "/v1/metadata/toolsets/public/Acme/", null, null, "api-key", key);
-            return listing[0].status();
-        });
-        verifyNotExact(listing[0], 200, "\"url\":\"toolsets/public/Acme/unit-tools\"");
+        verifyNotExact(listFolderThroughTheApp("authorization", "admin", "toolsets/public/Acme/"), 200, "\"url\":\"toolsets/public/Acme/unit-tools\"");
     }
 
     @Test
@@ -95,6 +91,12 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
 
     @Test
     void testAdminApplicationListsUnitRules() {
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
+        verifyNotExact(listFolderThroughTheApp("authorization", "admin", "files/public/"), 200, "\"url\":\"files/public/Acme/\"");
+        Response outsider = listFolderThroughTheApp("authorization", "azp:nobody", "files/public/");
+        assertEquals(200, outsider.status(), outsider.body());
+        assertFalse(outsider.body().contains("files/public/Acme/"), "control: an outsider's app doesn't see the unit folder");
+
         int admin = throughTheApp("authorization", "admin", key -> listRules("public/Acme/", key));
         assign("public/Acme", "viewer", "vi");
         int viewer = throughTheApp("authorization", "azp:vi", key -> listRules("public/Acme/", key));
@@ -123,6 +125,7 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
     void testAdminApplicationNeitherApprovesNorManagesRoles() {
         String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
         String source = "files/" + adminBucket + "/p.txt";
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
         assertEquals(200, upload(HttpMethod.PUT, "/v1/" + source, null, "p", "authorization", "admin").status());
         Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
                 {"name": "p", "targetFolder": "public/Acme/", "resources": [{"action": "ADD", "sourceUrl": "%s", "targetUrl": "files/public/Acme/p.txt"}]}
@@ -132,7 +135,11 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
 
         AtomicReference<Integer> reject = new AtomicReference<>();
         AtomicReference<Integer> assignment = new AtomicReference<>();
+        AtomicReference<Integer> create = new AtomicReference<>();
         int approve = throughTheApp("authorization", "admin", key -> {
+            create.set(send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                    {"name": "d", "targetFolder": "public/Acme/", "resources": [{"action": "DELETE", "targetUrl": "files/public/Acme/a.txt"}]}
+                    """, "api-key", key).status());
             reject.set(send(HttpMethod.POST, "/v1/ops/publication/reject", null, publication, "api-key", key).status());
             assignment.set(send(HttpMethod.POST, "/v1/org-units/public/Acme/role-assignments", null,
                     "{\"roleName\": \"viewer\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"x\"]}}",
@@ -143,6 +150,7 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
         assertEquals(403, approve);
         assertEquals(403, reject.get());
         assertEquals(403, assignment.get());
+        assertEquals(200, create.get(), "an admin's app may ask for a change in the unit, which an approver decides");
     }
 
     @Test
@@ -169,6 +177,15 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
         try (TestWebServer ignored = mcpServer()) {
             return throughTheApp(header, credential, key -> callToolSet("api-key", key).status());
         }
+    }
+
+    private Response listFolderThroughTheApp(String header, String credential, String folder) {
+        Response[] listing = new Response[1];
+        throughTheApp(header, credential, key -> {
+            listing[0] = send(HttpMethod.GET, "/v1/metadata/" + folder, null, null, "api-key", key);
+            return listing[0].status();
+        });
+        return listing[0];
     }
 
     private int listRules(String folder, String key) {
