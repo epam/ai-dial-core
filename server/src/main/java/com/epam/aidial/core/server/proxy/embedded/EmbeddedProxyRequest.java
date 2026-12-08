@@ -30,9 +30,8 @@ import javax.annotation.Nullable;
 /**
  * A {@link ProxyRequest} answered by a plugin running in Core. Its futures complete on the request's Vert.x context,
  * as the HTTP client's do, so {@link #send(Buffer)} is called on the request's event loop and calls the plugin there,
- * on the plugin's call context ({@link ScopedPlugins#callContext}): the same event loop, the plugin's class loader, a
- * copy of the request's locals. Core's handling of the answer and its body goes back to the request's context. Not
- * thread-safe: both contexts share the request's event loop.
+ * on the plugin's call context ({@link ScopedPlugins#callContext}; the contexts are described in
+ * {@code PluginDirectoryRuntime}). Not thread-safe: the request's context and the call context share its event loop.
  *
  * <p>The {@code Plugin} contract has the plugin complete its future and emit its body on its call context. A plugin
  * that breaks it and uses another thread still reaches Core on the request's event loop: Core moves the answer, its
@@ -156,7 +155,6 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
             promise.fail(e);
             return promise.future();
         }
-        // the plugin's own context on this event loop, with the request's locals; the request's for a Core plugin
         ContextInternal pluginContext = ScopedPlugins.callContext(target, context);
         if (router != null) {
             host = VertxHostDelegate.forRouter(proxyContext.getProxy(), proxyContext, pluginContext, context, router.callKey());

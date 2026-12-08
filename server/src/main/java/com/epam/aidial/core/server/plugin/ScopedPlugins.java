@@ -20,14 +20,9 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Decorators that run a plugin directory's code in its {@link CallScope} whenever Core calls it. The registry wraps a
- * directory's providers once; the plugin a provider creates, its responses and their body streams are wrapped in turn.
- *
- * <p>{@code create} runs on the plugin's base context of the current event loop, so what the plugin sets up there
- * (timers, clients) stays on a context whose class loader is the plugin's. {@code handle} runs on the call context Core
- * gives it ({@link #callContext}), and Core's calls into the response and its body run there too. Calls with no Vert.x
- * context (what a provider declares, {@code validate}, {@code close}, a plugin called outside an embedded request) only
- * set the thread context class loader.
+ * Decorators that run a plugin directory's code in its {@link CallScope} whenever Core calls it, on the contexts
+ * {@link PluginDirectoryRuntime} describes. The registry wraps a directory's providers once; the plugin a provider
+ * creates, its responses and their body streams are wrapped in turn.
  */
 public final class ScopedPlugins {
 
@@ -35,9 +30,9 @@ public final class ScopedPlugins {
     }
 
     /**
-     * The context Core calls {@code plugin} on for the request on {@code requestContext}: a duplicate of the plugin's
-     * base context on the request's event loop, with a copy of the request's locals ({@link PluginDirectoryRuntime}).
-     * {@code requestContext} itself for a plugin Core does not load from a plugin directory.
+     * The context Core calls {@code plugin} on for the request on {@code requestContext}
+     * ({@link PluginDirectoryRuntime#callContext}); {@code requestContext} itself for a plugin Core does not load from a
+     * plugin directory.
      */
     public static ContextInternal callContext(Plugin plugin, ContextInternal requestContext) {
         return plugin instanceof ScopedPlugin scoped ? scoped.runtime.callContext(requestContext) : requestContext;

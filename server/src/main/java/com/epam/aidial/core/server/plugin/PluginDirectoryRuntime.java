@@ -11,16 +11,23 @@ import javax.annotation.Nullable;
 
 /**
  * What a plugin directory's code runs on, shared by every provider of the directory and every plugin they create: the
- * directory's loader and its Vert.x contexts, one base context per event loop, created with that loader as its class
- * loader. Vert.x sets a context's class loader as the thread context class loader whenever it runs
- * something on it, so everything a plugin schedules from its own code (timers, {@code runOnContext},
- * {@code executeBlocking}, its HTTP clients' callbacks, the futures of host calls) runs under the plugin's loader
- * without Core wrapping it.
+ * directory's loader and its Vert.x contexts, one base context per event loop, created with that loader as their class
+ * loader. Vert.x sets a context's class loader as the thread context class loader whenever it runs something on it, so
+ * everything a plugin schedules from its own code (timers, {@code runOnContext}, {@code executeBlocking}, its HTTP
+ * clients' callbacks, the futures of host calls) runs under the plugin's loader without Core wrapping it.
  *
- * <p>A request's call into the plugin runs on a duplicate of the base context of the request's event loop, so the
- * plugin and Core still take turns on one thread. The duplicate starts with a copy of the request context's locals
- * (the request's {@code ProxyContext} for the log layout, the OpenTelemetry context, ...), so logs and traces of the
- * plugin's code stay attributed to the request.
+ * <ul>
+ *   <li>{@code create} runs on the base context of the current event loop: what the plugin sets up there outlives the
+ *   request that got there first, and holds no request's data.</li>
+ *   <li>{@code handle} runs on a call context: a duplicate of the base context on the request's event loop, so the
+ *   plugin and Core still take turns on one thread. It starts with a copy of the request context's locals (the
+ *   request's {@code ProxyContext} for the log layout, the OpenTelemetry context, ...), so the plugin's logs and traces
+ *   stay attributed to the request. Core's calls into the answer and its body run there too.</li>
+ *   <li>Core's own code goes back to the request's context, under Core's loader: its handlers on the answer, whichever
+ *   context the plugin emits on, and the child passes of the plugin's host calls.</li>
+ *   <li>Calls with no Vert.x context to run on (what a provider declares, {@code validate}, {@code close}, a plugin
+ *   called outside an embedded request) only set the thread context class loader ({@link #loaderScope}).</li>
+ * </ul>
  *
  * <p>The base contexts take Core's worker pool ({@code AsyncTaskExecutor.workerPool()}), so a plugin's
  * {@code executeBlocking} runs as Core's own blocking tasks do, measured by the same {@code dial_async_task*} meters.

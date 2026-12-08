@@ -44,10 +44,9 @@ final class PluginClassLoader extends URLClassLoader {
         }
         String path = name.replace('.', '/') + ".class";
         URL first = super.findResource(path);
-        if (first == null) { // no class in any of jars, so short circuit
+        if (first == null) {
             throw new ClassNotFoundException(name);
         }
-        // check that class file belongs to one of root jars this plugin owns, not manifest's Class-Path:
         if (isDirectoryResource(first)) {
             return super.findClass(name);
         }
