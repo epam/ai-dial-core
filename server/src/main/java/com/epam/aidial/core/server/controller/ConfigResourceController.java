@@ -1563,7 +1563,7 @@ public class ConfigResourceController implements Controller {
         return switch (type) {
             case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> {
                 try {
-                    yield BLOB_MAPPER.readTree(body);
+                    yield ConfigEntityCodec.readBlobBody(body);
                 } catch (JsonProcessingException e) {
                     throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                             "Stored schema is malformed at " + locationOf(e));
@@ -1571,7 +1571,7 @@ public class ConfigResourceController implements Controller {
             }
             default -> {
                 try {
-                    yield ConfigEntityCodec.treeToEntity(BLOB_MAPPER.readTree(body), entityClassFor(entityType));
+                    yield ConfigEntityCodec.treeToEntity(ConfigEntityCodec.readBlobBody(body), entityClassFor(entityType));
                 } catch (JsonProcessingException e) {
                     throw new HttpException(HttpStatus.INTERNAL_SERVER_ERROR,
                             "Stored entity is malformed at " + locationOf(e));

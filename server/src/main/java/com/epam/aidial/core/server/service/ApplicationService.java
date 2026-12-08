@@ -5,7 +5,6 @@ import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceAuthSettings;
-import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.metaschemas.CopyAppBucketOptions;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigPostProcessor;
@@ -93,7 +92,6 @@ public class ApplicationService {
     private final int checkSize;
     @Getter
     private final boolean includeCustomApps;
-    private final boolean allowUserAuthoredDependencies;
 
     private final ApplicationSchemaService applicationSchemaService;
     private final CatalogSchemaService catalogSchemaService;
@@ -133,7 +131,10 @@ public class ApplicationService {
         this.checkDelay = settings.getLong("checkDelay", 300000L);
         this.checkSize = settings.getInteger("checkSize", 64);
         this.includeCustomApps = settings.getBoolean("includeCustomApps", false);
-        this.allowUserAuthoredDependencies = settings.getBoolean("allowUserAuthoredDependencies", true);
+        if (settings.containsKey("allowUserAuthoredDependencies")) {
+            log.warn("applications.allowUserAuthoredDependencies is removed and ignored: a user's list grants nothing without "
+                    + "an administrator's approval or the user's own consent");
+        }
 
         if (controller.isActive()) {
             long checkPeriod = settings.getLong("checkPeriod", 300000L);
@@ -180,7 +181,9 @@ public class ApplicationService {
             throw new ResourceNotFoundException("Application is not found: " + resource.getUrl());
         }
 
-        application.setAuthor(meta.getAuthor());
+        if (application.getAuthor() == null) {
+            application.setAuthor(meta.getAuthor());
+        }
         application.setCreatedAt(meta.getCreatedAt());
         application.setUpdatedAt(meta.getUpdatedAt());
         // Route-upstream secrets (routes[].upstreams[].key/secretExtraData) are @EncryptedField,
@@ -199,7 +202,9 @@ public class ApplicationService {
         if (application == null) {
             throw new IllegalArgumentException("Application content is missed");
         }
-        application.setAuthor(meta.getAuthor());
+        if (application.getAuthor() == null) {
+            application.setAuthor(meta.getAuthor());
+        }
         application.setCreatedAt(meta.getCreatedAt());
         application.setUpdatedAt(meta.getUpdatedAt());
         decryptRouteSecretsTolerant(application, meta.getDescriptor());
@@ -266,9 +271,12 @@ public class ApplicationService {
         MutableBoolean dropApproval = new MutableBoolean();
         ResourceItemMetadata meta = resourceService.computeResource(resource, etag, author, json -> {
             Application existing = ProxyUtil.convertToObject(json, Application.class);
+            if (application.getAuthor() == null) {
+                application.setAuthor(existing == null ? author : existing.getAuthor());
+            }
             boolean declared = declaresDependencies(existing);
             prepareAdminManagedFields(application, existing, adminManagedFieldsWriteMode);
-            inheritOrGuardDependencies(application, existing, userAuthored, dependenciesSubmitted);
+            inheritDependencies(application, existing, userAuthored, dependenciesSubmitted);
             boolean declares = declaresDependencies(application);
             verifySchemaRichApp(application, existing);
             prepareApplicationFunction(resource, application, existing);
@@ -352,19 +360,10 @@ public class ApplicationService {
         return node;
     }
 
-    // resource_dependencies is admin-managed when the flag is off: a non-admin omitting the section inherits the stored
-    // list (so a read-modify-write can't silently wipe an approved declaration), and a non-admin changing it is rejected.
-    private void inheritOrGuardDependencies(Application application, Application existing,
-                                             boolean userAuthored, boolean dependenciesSubmitted) {
-        if (!userAuthored) {
-            return;
-        }
-        List<ResourceDependency> stored = existing != null ? existing.getResourceDependencies() : null;
-        if (!dependenciesSubmitted) {
-            application.setResourceDependencies(stored);
-        } else if (!allowUserAuthoredDependencies && !sameDeclaration(application.getResourceDependencies(), stored)) {
-            throw new HttpException(HttpStatus.FORBIDDEN,
-                    "User-authored applications may not change resource dependencies (applications.allowUserAuthoredDependencies is disabled)");
+    private static void inheritDependencies(Application application, Application existing,
+                                            boolean userAuthored, boolean dependenciesSubmitted) {
+        if (userAuthored && !dependenciesSubmitted) {
+            application.setResourceDependencies(existing != null ? existing.getResourceDependencies() : null);
         }
     }
 
@@ -664,13 +663,6 @@ public class ApplicationService {
         if (applicationSchemaService.getCopyAppBucketOptions(application) == CopyAppBucketOptions.ENABLED) {
             copyAppFileBucket(source, destination);
         }
-    }
-
-    // an empty list declares nothing, like an absent one
-    private static boolean sameDeclaration(List<ResourceDependency> submitted, List<ResourceDependency> stored) {
-        boolean submittedEmpty = submitted == null || submitted.isEmpty();
-        boolean storedEmpty = stored == null || stored.isEmpty();
-        return submittedEmpty || storedEmpty ? submittedEmpty == storedEmpty : submitted.equals(stored);
     }
 
     private static boolean declaresDependencies(Application application) {
