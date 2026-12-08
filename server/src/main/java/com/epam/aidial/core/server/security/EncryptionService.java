@@ -7,9 +7,9 @@ import lombok.extern.slf4j.Slf4j;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.spec.KeySpec;
-import java.util.Arrays;
-import java.util.Base64;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -24,11 +24,9 @@ public class EncryptionService {
 
     private static final String TRANSFORMATION = "AES/CBC/PKCS5Padding";
     private static final String HMAC_ALGORITHM = "HmacSHA256";
-    private static final String UPSTREAM_HASH_LABEL = "web-search-affinity";
-    private static final int UPSTREAM_HASH_BYTES = 12;
 
     private final SecretKey key;
-    private final SecretKey upstreamHashKey;
+    private final Map<String, SecretKey> hmacKeys = new ConcurrentHashMap<>();
     private final IvParameterSpec iv = new IvParameterSpec(
             new byte[]{25, -13, -25, -119, -42, 117, -118, -128, -101, 20, -103, -81, -48, -23, -54, -113});
 
@@ -38,19 +36,18 @@ public class EncryptionService {
             throw new IllegalArgumentException("Unsupported encryption properties");
         }
         this.key = getSecretKey(settings.getString("secret"), settings.getString("key"));
-        this.upstreamHashKey = deriveHmacKey(key, UPSTREAM_HASH_LABEL);
     }
 
     /**
-     * Returns an opaque, stable tag of an upstream id: the first 12 bytes of its HMAC-SHA256, in base64url. The HMAC key
-     * is derived from the encryption settings, so a holder of the tag cannot find the id by hashing likely names.
+     * Returns the HMAC-SHA256 of {@code value} under a key derived from the encryption settings for {@code purpose}.
+     * A different purpose gives an unrelated key, and none of them is the AES key.
      */
-    public String upstreamHash(String upstreamId) {
+    public byte[] hmac(String purpose, String value) {
+        SecretKey purposeKey = hmacKeys.computeIfAbsent(purpose, label -> deriveHmacKey(key, label));
         try {
             Mac mac = Mac.getInstance(HMAC_ALGORITHM);
-            mac.init(upstreamHashKey);
-            byte[] digest = mac.doFinal(upstreamId.getBytes(StandardCharsets.UTF_8));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(digest, UPSTREAM_HASH_BYTES));
+            mac.init(purposeKey);
+            return mac.doFinal(value.getBytes(StandardCharsets.UTF_8));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

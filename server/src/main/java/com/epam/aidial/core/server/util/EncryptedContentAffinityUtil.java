@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.util;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.security.EncryptionService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -11,6 +12,7 @@ import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -43,6 +45,8 @@ public class EncryptedContentAffinityUtil {
     private static final String WEB_SEARCH_RESULT_LOCATION = "web_search_result_location";
     private static final String WEB_SEARCH_TOOL_RESULT = "web_search_tool_result";
     private static final String SERVER_TOOL_USE = "server_tool_use";
+    private static final String UPSTREAM_HASH_PURPOSE = "web-search-affinity";
+    private static final int UPSTREAM_HASH_BYTES = 12;
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
@@ -246,6 +250,15 @@ public class EncryptedContentAffinityUtil {
         return CONTENT_WRAP_PREFIX
                 + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload))
                 + ";" + originalContent;
+    }
+
+    /**
+     * The tag of an upstream id that a web search stamp carries as {@code h}: the first 12 bytes of its keyed hash, in
+     * base64url. The key comes from the encryption settings, so a holder of the tag cannot find the id by hashing likely names.
+     */
+    public UnaryOperator<String> upstreamHasher(EncryptionService encryptionService) {
+        return upstreamId -> ENCODER.encodeToString(
+                Arrays.copyOf(encryptionService.hmac(UPSTREAM_HASH_PURPOSE, upstreamId), UPSTREAM_HASH_BYTES));
     }
 
     /**

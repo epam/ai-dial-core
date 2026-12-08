@@ -25,7 +25,7 @@
       (`webSearchHeaderUpstreamWins`), the last available stamped upstream wins (`webSearchLastAvailableUpstreamWins`),
       unstamped content untouched (`webSearchUnstampedContentKept`), and the reasoning tests unchanged
 - [x] 2.2 D1: `wrapContent` and `unwrapContent` for any field name, payload with `h` or with neither field accepted;
-      the HMAC key from `EncryptionService`, derived with its own label
+      a generic `hmac(purpose, value)` in `EncryptionService`, and the `h` made from it in `EncryptedContentAffinityUtil`
 - [x] 2.3 D2, D4: the stamp walk over a JSON tree and the resolve walk over block arrays, with the preferred upstream
       and the availability check as inputs; one warning per request
 - [x] 2.4 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*EncryptedContentAffinityUtilTest"`

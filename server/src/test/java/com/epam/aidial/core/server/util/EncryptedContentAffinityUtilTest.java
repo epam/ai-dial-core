@@ -341,8 +341,8 @@ public class EncryptedContentAffinityUtilTest {
         EncryptedContentAffinityUtil.wrapOutputArray(ProxyUtil.MAPPER.missingNode(), "upstream-a", "deploy-x");
     }
 
-    private static final UnaryOperator<String> HASH =
-            new EncryptionService(new JsonObject().put("secret", "s").put("key", "k"))::upstreamHash;
+    private static final UnaryOperator<String> HASH = EncryptedContentAffinityUtil.upstreamHasher(
+            new EncryptionService(new JsonObject().put("secret", "s").put("key", "k")));
     private static final Model SEARCH_MODEL = model("m", "up-a", "up-b");
 
     @Test

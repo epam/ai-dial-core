@@ -50,7 +50,7 @@ public class ResolveEncryptedContentAffinityFn extends BaseRequestFunction<Reque
         WebSearchResolution resolution = EncryptedContentAffinityUtil.resolveWebSearch(roots, model,
                 header == null || header.isBlank() ? null : header,
                 upstreamId -> routeProvider.isUpstreamAvailable(model, upstreamId),
-                proxy.getEncryptionService()::upstreamHash);
+                EncryptedContentAffinityUtil.upstreamHasher(proxy.getEncryptionService()));
         if (resolution.upstreamId() != null) {
             request.setEncryptedUpstreamId(resolution.upstreamId());
         }

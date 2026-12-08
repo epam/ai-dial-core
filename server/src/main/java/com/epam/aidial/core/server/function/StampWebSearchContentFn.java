@@ -75,7 +75,7 @@ public class StampWebSearchContentFn extends BaseResponseFunction {
         }
         Model model = (Model) context.getDeployment();
         return EncryptedContentAffinityUtil.stampWebSearch(node, upstreamId(model), model.getName(),
-                proxy.getEncryptionService()::upstreamHash);
+                EncryptedContentAffinityUtil.upstreamHasher(proxy.getEncryptionService()));
     }
 
     @Nullable

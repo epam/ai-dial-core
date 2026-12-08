@@ -221,9 +221,11 @@ Content made before the field was set has no stamp and is forwarded as today.
   in the same class: the stamp walk over a JSON tree and the resolve walk over a list of block arrays, with the
   preferred upstream (the header) and an availability check as inputs.
 - `EncryptedContentAffinityUtil.java:hasConfiguredUpstreams` - decides whether a stamp carries `h` (D1).
-- `EncryptionService.java` (built in `AiDial.java` from the static `encryption` settings) - a new method that returns
-  `h` for an upstream id; its HMAC key is derived once from the AES key with its own label, so it is not the AES key
-  (D1).
+- `EncryptionService.java` (built in `AiDial.java` from the static `encryption` settings) - a generic keyed hash,
+  `hmac(purpose, value)`, whose key is derived from the AES key per purpose, so it is not the AES key; the service
+  knows nothing of upstreams or web search (D1).
+- `EncryptedContentAffinityUtil.java:upstreamHasher` - the purpose label, the cut to 12 bytes and the base64url that
+  make `h` out of `hmac` (D1).
 - `ConfigPostProcessor.java:validateModelInvariants` - the rule that a model with `webSearchAffinity` gives every
   upstream an `id` (D6); the one hook that the file load, the Configuration API, apply and validate share.
 - `ResolveEncryptedContentAffinityFn.java:apply` - today only for `ResponsesApiRequest`. Gains `MessagesApiRequest`
