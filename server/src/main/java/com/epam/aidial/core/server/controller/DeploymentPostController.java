@@ -257,10 +257,14 @@ public class DeploymentPostController extends BaseChatCompletionController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof HttpException e) {
             respond(e);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (e.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, e.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
@@ -318,7 +322,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
         try {
             result.throwIfError();
         } catch (HttpException e) {
-            log.warn("Rate limit error {}. Deployment: {}", result.errorMessage(), deploymentId);
+            log.info("Rate limit error {}. Deployment: {}", result.errorMessage(), deploymentId);
             Throwable error = decisions.nextCandidateOrError(e, failure -> respond((HttpException) failure));
             if (error != null) {
                 respond((HttpException) error);
