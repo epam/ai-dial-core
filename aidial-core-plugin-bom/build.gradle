@@ -11,9 +11,9 @@ javaPlatform {
     allowDependencies() // the Jackson BOM import
 }
 
-// The one list of shared packages, which SharedPackages reads at run time: read here from the source tree, as Core's
-// build resolves this platform before the plugin API is compiled
-def sharedList = rootProject.file('aidial-core-plugin-api/src/main/resources/com/epam/aidial/core/plugin/shared-packages.txt')
+// The one list of shared packages, which Core's SharedPackages reads at run time: read here from the source tree, as
+// Core's build resolves this platform before the server is compiled
+def sharedList = rootProject.file('server/src/main/resources/com/epam/aidial/core/server/plugin/shared-packages.txt')
 def readSharedEntries = { -> sharedList.readLines()*.strip().findAll { it && !it.startsWith('#') } }
 def sharedEntries = readSharedEntries()
 // The same match as SharedPackages: a tree takes every subpackage, a package alone none of them. checkSharedMatcher
@@ -91,8 +91,8 @@ configurations.api.dependencyConstraints.addAllLater(sharedModules.map { modules
 })
 
 // SharedPackages matches at run time, matchesEntry here: the one rule written twice, so both are checked against the
-// samples of the plugin API's tests (SharedPackagesTest there)
-def matcherSamples = rootProject.file('aidial-core-plugin-api/src/test/resources/com/epam/aidial/core/plugin/shared-packages-samples.txt')
+// samples of the server's tests (SharedPackagesTest there)
+def matcherSamples = rootProject.file('server/src/test/resources/com/epam/aidial/core/server/plugin/shared-packages-samples.txt')
 def checkSharedMatcher = tasks.register('checkSharedMatcher') {
     group = 'verification'
     description = 'Checks that the BOM matches class names to shared-packages.txt entries as SharedPackages does'

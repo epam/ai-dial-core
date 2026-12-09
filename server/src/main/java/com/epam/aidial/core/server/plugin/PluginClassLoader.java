@@ -1,7 +1,5 @@
 package com.epam.aidial.core.server.plugin;
 
-import com.epam.aidial.core.plugin.SharedPackages;
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;

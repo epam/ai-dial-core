@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server.plugin;
 
-import com.epam.aidial.core.plugin.SharedPackages;
 import lombok.extern.slf4j.Slf4j;
 
 import java.nio.file.Path;

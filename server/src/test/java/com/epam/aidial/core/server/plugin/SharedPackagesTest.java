@@ -1,4 +1,4 @@
-package com.epam.aidial.core.plugin;
+package com.epam.aidial.core.server.plugin;
 
 import org.junit.jupiter.api.Test;
 

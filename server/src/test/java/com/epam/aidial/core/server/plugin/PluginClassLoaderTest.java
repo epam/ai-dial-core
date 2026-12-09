@@ -1,7 +1,6 @@
 package com.epam.aidial.core.server.plugin;
 
 import com.epam.aidial.core.plugin.PluginProvider;
-import com.epam.aidial.core.plugin.SharedPackages;
 import com.epam.aidial.core.server.config.JarEchoPluginProvider;
 import io.vertx.core.Vertx;
 import org.junit.jupiter.api.Test;
