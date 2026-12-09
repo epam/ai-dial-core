@@ -25,7 +25,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * The pass of {@code POST /anthropic/v1/messages} that forwards to an interceptor's {@code anthropicMessages} interface.
+ * The pass of {@code POST /anthropic/v1/messages} or its {@code count_tokens} that forwards to an interceptor's
+ * {@code anthropicMessages} interface, on the path it came in on.
  */
 class MessagesInterceptorController extends BaseInterceptorController {
 

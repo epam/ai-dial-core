@@ -88,7 +88,7 @@ public class InterceptorPluginApiTest extends ResourceBaseTest {
         assertEquals("/v2/openai/deployments/pi/chat/completions?api-version=1", onlyRequest().uri());
     }
 
-    // deployment-origin "Interceptor plugin on every intercepted route"
+    // deployment-origin "Interceptor plugin on every route that runs interceptors"
 
     @Test
     void testEmbeddingsHandedToTheInterceptorsPlugin() {
@@ -160,14 +160,21 @@ public class InterceptorPluginApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testTokenCountingNotInterceptedByThePlugin() {
+    void testTokenCountingHandedToThePlugin() {
         interceptor("pi", "p1", "anthropicMessages");
         model("m", "[\"pi\"]", "anthropicMessages");
+        String body = messagesBody("m");
 
-        verify(chat("/anthropic/v1/messages/count_tokens", messagesBody("m")), 200);
+        verify(chat(COUNT_TOKENS_PATH, body), 200);
 
-        assertEquals(List.of("/anthropic/v1/messages/count_tokens"), originPaths());
-        assertTrue(TestOriginPluginProvider.REQUESTS.isEmpty());
+        Request request = onlyRequest();
+        assertEquals(HttpMethod.POST, request.method());
+        assertEquals(COUNT_TOKENS_PATH, request.uri());
+        assertEquals(readTree(body), readTree(request.body().toString()));
+        assertEquals("m", request.headers().get("X-DIAL-DEPLOYMENT-ID"));
+        assertNotNull(request.headers().get("API-KEY"));
+        assertNotEquals("proxyKey1", request.headers().get("API-KEY"));
+        assertTrue(originRequests.isEmpty());
     }
 
     // deployment-origin "Interceptor plugin answer"
@@ -448,6 +455,19 @@ public class InterceptorPluginApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testTokenCountingCallGoesOn() {
+        interceptor("pi", "p1", "anthropicMessages");
+        model("m", "[\"pi\"]", "anthropicMessages");
+
+        Response response = chat(COUNT_TOKENS_PATH, messagesBody("m"), "X-Test-Call", COUNT_TOKENS_PATH);
+
+        verify(response, 200);
+        assertEquals(ORIGIN_COUNT, response.body());
+        assertEquals(COUNT_TOKENS_PATH, onlyRequest().uri());
+        assertEquals(List.of(COUNT_TOKENS_PATH), originPaths());
+    }
+
+    @Test
     @SneakyThrows
     void testItemOperationGoesOn() {
         interceptor("pi", "p1", "openaiResponses");
@@ -570,6 +590,9 @@ public class InterceptorPluginApiTest extends ResourceBaseTest {
     private static final String ORIGIN = "http://localhost:" + ORIGIN_PORT;
     private static final String ORIGIN_RESPONSE_ID = "resp-origin-1";
     private static final String NEXT_HOP = "/openai/deployments/interceptor/chat/completions";
+    private static final String COUNT_TOKENS_PATH = "/anthropic/v1/messages/count_tokens";
+    // differs from test-origin's own count, so a client can tell the origin's
+    private static final String ORIGIN_COUNT = "{\"input_tokens\":12}";
     // the shared test config gives role default token limits on this model
     private static final String LIMITED_MODEL = "chat-gpt-35-turbo";
     private static final String[] JSON = {"content-type", "application/json"};
@@ -624,7 +647,7 @@ public class InterceptorPluginApiTest extends ResourceBaseTest {
         } else if (path.contains("/openai/v1/responses/")) {
             body = "{\"id\":\"%s\",\"object\":\"response\",\"status\":\"completed\"}".formatted(path.substring(path.lastIndexOf('/') + 1));
         } else if (path.endsWith("/anthropic/v1/messages/count_tokens")) {
-            body = "{\"input_tokens\":10}";
+            body = ORIGIN_COUNT;
         } else if (path.endsWith("/anthropic/v1/messages")) {
             body = MESSAGE_ANSWER;
         } else {
