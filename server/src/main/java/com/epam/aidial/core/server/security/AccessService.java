@@ -834,7 +834,7 @@ public class AccessService {
             }
             Set<ResourceDescriptor> inside = new HashSet<>(all);
             inside.removeAll(outside);
-            allowed.addAll(isInitiatorAdmin(context) ? inside : orgUnitGrants.visibleInListing(context, inside));
+            allowed.addAll(isInitiatorAdmin(context) ? orgUnitGrants.insideUnits(inside) : orgUnitGrants.visibleInListing(context, inside));
             folder.setItems(items.stream().filter(item -> allowed.contains(resources.get(item))).toList());
         }
     }

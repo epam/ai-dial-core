@@ -11,6 +11,7 @@ import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * #2442: an admin who can put a toolset into a unit's folder can also use it through an application, with no role in
@@ -118,6 +119,10 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
 
         int read = throughTheApp("authorization", "admin", key -> send(HttpMethod.GET, "/v1/files/public/Secret/s.txt", null, null, "api-key", key).status());
         assertEquals(403, read, "the rules outside units still decide for an admin's app");
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
+        Response listing = listFolderThroughTheApp("authorization", "admin", "files/public/");
+        verifyNotExact(listing, 200, "\"url\":\"files/public/Acme/\"");
+        assertFalse(listing.body().contains("files/public/Secret/"), "the rules still hide a folder under no unit: " + listing.body());
         assertEquals(403, attachThroughTheApp("authorization", "admin", "files/public/"), "public/ now holds a folder the rules hide");
     }
 
@@ -216,6 +221,7 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
                     "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", header, credential, "Content-Type", "application/json");
             assertEquals(200, completion.status(), completion.body());
         }
+        assertNotNull(status.get(), "the app's upstream made no call with the key");
         return status.get();
     }
 

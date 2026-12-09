@@ -54,14 +54,18 @@ the unit folders, which is all a picker needs.
 
 ## Effect per request
 
-None: an admin's application skips the role and unit-policy reads it made before; checking whether its user is an
-admin matches the admin rules in memory. Other callers do the same reads as today.
+An admin's application skips the role and unit-policy reads it made before. Every application's key now also matches
+the admin rules against its user's claims, in memory, on each unit check of a request. Listing a unit folder's
+publication rules reads the unit tree once more for an admin's application. Other callers do the same reads as today.
 
 ## Risks / Trade-offs
 
 - [Any application an admin uses, a user-authored one included, reads every unit's content and can pass it to its
   endpoint] → read only, no writes or decisions; admins choose which applications they call; the star with admin
   consent remains the way to grant more.
+- [The admin rules match at any hop, so an application that an admin's application calls in turn, which the admin
+  never chose, reads every unit too] → as every other right an application gets from its user's claims; limiting it to
+  the first hop, or to applications the admin consented to, is the reviewer's call on D1.
 - [A `REGEX` admin rule is compiled on each check] → the default rule is `CONTAIN`; acceptable until measured otherwise.
 
 ## Migration Plan
@@ -72,8 +76,8 @@ None.
 
 - `AccessService.getUnitRoleAccess` - for a key whose initiator is admin, `READ` on what `OrgUnitGrants.insideUnits`
   returns; otherwise `OrgUnitGrants.access` as today.
-- `AccessService.filterForbidden` - every item a unit owns stays for such a key, in place of
-  `OrgUnitGrants.visibleInListing`.
+- `AccessService.filterForbidden` - every item `OrgUnitGrants.insideUnits` returns stays for such a key, in place of
+  `OrgUnitGrants.visibleInListing`, so it lists what it reads.
 - `AccessService.readsEveryPartBelow` - such a key reads every unit below; `hasFolderHiddenByRulesBelow` still applies.
 - `AccessService.hasReadAccessBesidesRolesBelow` - true for such a key on a folder in a unit; used by
   `PublicationController.checkRuleAccess`.

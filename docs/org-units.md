@@ -206,7 +206,8 @@ reads it (`roles` means the caller's DIAL roles). Signed-in people and API keys 
 key has no other claims, so it matches only `roles` subjects, through its configured roles. An application's
 per-request key matches with its user's claims and only reads through what it matches. When its user is a DIAL admin
 (matches `access.admin.rules`), it reads all unit content, lists unit folders in full, lists their publication rules
-and attaches them, as a role that reads in every unit would let it, and still writes and approves nothing there. An approved
+and attaches them, as a role that reads in every unit would let it. It may also create publication requests into a
+unit, which the unit's approvers decide, and still writes, approves and rejects nothing there. An approved
 [resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key may also write there. A stored subject with any
 other function, a source that isn't a plain claim name or path, `EQUAL` without targets or `TRUE` with them grants
 nothing.
