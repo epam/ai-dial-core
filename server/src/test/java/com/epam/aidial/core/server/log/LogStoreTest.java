@@ -90,6 +90,35 @@ class LogStoreTest {
     }
 
     @Test
+    void saveErrorResponseKeepsThePackageOfTheExhaustedBudget() {
+        RecordingStore store = new RecordingStore(true);
+        ProxyContext exhausted = context(429);
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null));
+
+        store.saveErrorResponse(exhausted);
+
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().limitPackage());
+    }
+
+    @Test
+    void saveErrorResponseKeepsTheKeyOfTheExhaustedBudget() {
+        RecordingStore store = new RecordingStore(true);
+        ProxyContext exhausted = context(429);
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", "keys/platform/k"));
+
+        store.saveErrorResponse(exhausted);
+
+        assertEquals("keys/platform/k", store.saved.get(0).getBudgetCheck().limitKey());
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().limitPackage());
+    }
+
+    @Test
+    void exhaustedWithPackageRefusesOnlyInEnforceMode() {
+        assertTrue(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null).isRefusal());
+        assertFalse(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").exhausted("engineering", null).isRefusal());
+    }
+
+    @Test
     void saveErrorResponseDoesNothingWithTheSettingOff() {
         RecordingStore store = new RecordingStore(false);
 

@@ -1229,6 +1229,59 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSpendingLimitsPackageIsWrittenAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering", null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsHaveNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null, null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsPackageIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g", null));
+
+        assertEquals("e\"n\\g", logOf(context).get("spending_limits").get("package").asText());
+    }
+
+    @Test
+    public void testSpendingLimitsKeyIsWrittenAfterPackage() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(
+                BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", "keys/platform/imf-app"));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\","
+                + "\"package\":\"engineering\",\"key\":\"keys/platform/imf-app\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsHaveNoKeyWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", null));
+
+        assertFalse(logOf(context).get("spending_limits").has("key"));
+    }
+
+    @Test
+    public void testSpendingLimitsKeyIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("p", "k\"e\\y"));
+
+        assertEquals("k\"e\\y", logOf(context).get("spending_limits").get("key").asText());
+    }
+
+    @Test
     public void testSpendingLimitsOffHaveTheModeOnly() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.OFF);

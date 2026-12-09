@@ -5,6 +5,8 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicyKind;
+import com.epam.aidial.core.config.policy.PolicyObjectSet;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.security.ExtractedClaims;
@@ -241,6 +243,31 @@ public class EffectiveBudgets {
      */
     public String resolveMatchedObject(BudgetInstance instance, List<String> chain) {
         return instance.covered().isAll() ? chain.get(chain.size() - 1) : chain.get(instance.covered().indexOfFirstCovered(chain));
+    }
+
+    /**
+     * The package the budget covers the call by: the first, by name, of the budget's {@code @<package>} terms that holds the
+     * matched object. Null for {@code "*"}, when the object lists the matched object by name, and when no package holds it.
+     * The budget must cover the call.
+     */
+    @Nullable
+    String resolveLimitPackage(BudgetInstance instance, List<String> chain, Map<String, PolicyPackage> packagesByName) {
+        PolicyObjectSet object = instance.policy().getObject();
+        if (object.isAll()) {
+            return null;
+        }
+        String matched = resolveMatchedObject(instance, chain);
+        if (object.contains(matched)) {
+            return null;
+        }
+        return object.packageNames().stream()
+                .sorted()
+                .filter(name -> {
+                    PolicyPackage policyPackage = packagesByName.get(name);
+                    return policyPackage != null && policyPackage.getDeployments() != null && policyPackage.getDeployments().contains(matched);
+                })
+                .findFirst()
+                .orElse(null);
     }
 
     /**
