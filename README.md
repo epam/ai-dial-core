@@ -304,6 +304,18 @@ See [Universal File API](docs/universal-file-api.md) for v1 file routes and cros
 
 </details>
 
+<details>
+<summary><b>Dependency List Configurations</b></summary>
+
+Limits of [`POST /v1/ops/resource/list-dependencies`](./docs/dependency-list.md), which lists the resources that the selected resources reach, whatever
+their types (Applications for now).
+
+| Setting                     | Default | Required | Description                                                                                                                                                                                                                                                                        |
+|-----------------------------|:-------:|:--------:|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| dependencyList.maxResources |  1000   |    No    | The most distinct resources, of any type, that the roots of one request may reach, counting the roots and the resources that do not exist or that the caller may not read. A request that reaches more is a `400`, answered as soon as a resource names the one that passes the limit. Must be at least 1 |
+
+</details>
+
 <details> 
 <summary><b>Complex Resource Sweep Configurations</b></summary>
 

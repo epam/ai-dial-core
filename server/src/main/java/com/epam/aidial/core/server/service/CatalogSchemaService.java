@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.metaschemas.CatalogMetaSchemaHolder;
 import com.epam.aidial.core.server.config.ConfigStore;
@@ -10,7 +11,9 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.CatalogFileKeyword;
 import com.epam.aidial.core.server.validation.CatalogSchemaValidationException;
+import com.epam.aidial.core.server.validation.CollectionIssueKind;
 import com.epam.aidial.core.server.validation.ListCollector;
+import com.epam.aidial.core.server.validation.ReferenceSchemaFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceType;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -20,6 +23,7 @@ import com.networknt.schema.CollectorContext;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.JsonMetaSchema;
 import com.networknt.schema.JsonSchema;
+import com.networknt.schema.JsonSchemaException;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.ValidationMessage;
 import lombok.SneakyThrows;
@@ -52,6 +56,8 @@ public class CatalogSchemaService {
             .metaSchema(CATALOG_DIAL_META_SCHEMA)
             .defaultMetaSchemaIri(CATALOG_DIAL_META_SCHEMA.getIri())
             .build();
+
+    private static final JsonSchemaFactory REFERENCE_SCHEMA_FACTORY = ReferenceSchemaFactory.of(CATALOG_DIAL_META_SCHEMA);
 
     private final ResourceService resourceService;
     private final ConfigStore configStore;
@@ -131,6 +137,23 @@ public class CatalogSchemaService {
             }
         }
         return result;
+    }
+
+    /**
+     * The catalog schema as the dependency list holds it: evaluable, or the reason why it is not. The counterpart of
+     * {@link ApplicationSchemaService#buildReferenceSchema}, without a Runner document, because a catalog schema is self-contained. A missing
+     * or unusable schema is a {@link ReferenceSchema} with an issue; any other failure propagates.
+     */
+    public ReferenceSchema buildReferenceSchema(URI schemaId, Config config) {
+        String schemaText = config.getCatalogSchema(schemaId);
+        if (schemaText == null) {
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_NOT_FOUND);
+        }
+        try {
+            return new ReferenceSchema(REFERENCE_SCHEMA_FACTORY.getSchema(schemaText), null);
+        } catch (JsonSchemaException e) {
+            return new ReferenceSchema(null, CollectionIssueKind.SCHEMA_UNAVAILABLE);
+        }
     }
 
     /**

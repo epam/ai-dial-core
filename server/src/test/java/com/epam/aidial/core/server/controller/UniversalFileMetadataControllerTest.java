@@ -120,8 +120,9 @@ class UniversalFileMetadataControllerTest {
         assertEquals(permissions, folder.getPermissions());
         assertEquals(permissions, nested.getPermissions());
         assertEquals(permissions, file.getPermissions());
-        // Once to authorize the read and once for the permissions to report, as in /v1/metadata/files
-        verify(accessService, times(2)).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of(ResourceAccessType.READ));
+        // Once to authorize the read and once for the permissions to report (nothing needed), as in /v1/metadata/files
+        verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of(ResourceAccessType.READ));
+        verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of());
         verify(context).respond(HttpStatus.OK, "application/json", folder);
     }
 

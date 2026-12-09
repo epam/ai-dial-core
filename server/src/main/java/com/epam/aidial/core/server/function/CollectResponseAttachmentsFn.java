@@ -18,6 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 @Slf4j
 public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction {
@@ -40,8 +41,11 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
             // the access checks read storage (shares, the star's consent record), so they never run on the event loop
             return proxy.getTaskExecutor().submit(() -> {
                 Map<String, Set<ResourceAccessType>> permittedAttachments = new HashMap<>();
+                // one context for all attachments: the star's consent is read once, not once per attachment
+                boolean isInterceptorSource = isInterceptorSource();
+                ProxyContext deploymentContext = isInterceptorSource ? null : context.copyWith(context.getProxyApiKeyData());
                 for (String attachment : attachments) {
-                    processAttachedFile(attachment, permittedAttachments);
+                    processAttachedFile(attachment, isInterceptorSource, deploymentContext, permittedAttachments);
                 }
                 if (!permittedAttachments.isEmpty()) {
                     proxy.getApiKeyStore().updatePerRequestApiKey(perRequestKey, json -> updateAutoSharedAttachments(json, permittedAttachments, perRequestKey));
@@ -95,13 +99,20 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
         apiKeyData.setAttachedFolders(folders);
     }
 
-    private void processAttachedFile(String url, Map<String, Set<ResourceAccessType>> permittedAttachments) {
+    private boolean isInterceptorSource() {
+        return context.getConfig().getInterceptors().containsKey(context.getApiKeyData().getSourceDeployment());
+    }
+
+    /**
+     * @param deploymentContext the context with the key data of the target deployment; not used when an interceptor is the source
+     */
+    private void processAttachedFile(String url, boolean isInterceptorSource, @Nullable ProxyContext deploymentContext,
+                                     Map<String, Set<ResourceAccessType>> permittedAttachments) {
         ResourceDescriptor resource = fromAnyUrl(url, proxy.getEncryptionService());
         if (resource == null) {
             return;
         }
-        String sourceDeployment = context.getApiKeyData().getSourceDeployment();
-        if (context.getConfig().getInterceptors().containsKey(sourceDeployment)) {
+        if (isInterceptorSource) {
             // Note. permission check: make sure that the target deployment has access to the resource only
             // we don't check other permissions like admin, share or publishing access since we give full permissions to the source deployment
             Map<ResourceDescriptor, Set<ResourceAccessType>> result = AccessService.getAppResourceAccess(Set.of(resource),
@@ -110,8 +121,6 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
                 permittedAttachments.put(resource.getUrl(), ResourceAccessType.ALL);
             }
         } else {
-            // build context with API key data of the target deployment
-            ProxyContext deploymentContext = context.copyWith(context.getProxyApiKeyData());
             AccessService accessService = proxy.getAccessService();
             if (accessService.hasReadAccessToContentOf(resource, deploymentContext)) {
                 permittedAttachments.put(resource.getUrl(), ResourceAccessType.READ_ONLY);
