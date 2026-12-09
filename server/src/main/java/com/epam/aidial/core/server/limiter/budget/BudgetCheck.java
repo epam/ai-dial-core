@@ -7,13 +7,21 @@ import javax.annotation.Nullable;
 /**
  * What the pre-call budget check found for one model call of a JWT caller, written to the call's analytics row.
  *
- * @param costObject the cost object the call is charged to; null in {@code off} mode
- * @param outcome    null in {@code off} mode and when a budget counter could not be read
- * @param payer      the budget that pays, set with {@link Outcome#PAID} only
+ * @param costObject   the cost object the call is charged to; null in {@code off} mode
+ * @param outcome      null in {@code off} mode and when a budget counter could not be read
+ * @param payer        the budget that pays, set with {@link Outcome#PAID} only
+ * @param limitPackage the name, without {@code @}, of the package through which the budget or cap that decided an
+ *                     {@link Outcome#EXHAUSTED} outcome covers the call; null when no package does
+ * @param limitKey     with a package, the id of the API key whose bound budget decided the refusal; null otherwise
  */
-public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer) {
+public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer,
+                          @Nullable String limitPackage, @Nullable String limitKey) {
 
     public static final BudgetCheck OFF = new BudgetCheck(SpendingLimitMode.OFF, null, null, null);
+
+    public BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer) {
+        this(mode, costObject, outcome, payer, null, null);
+    }
 
     /**
      * The check of a call in {@code shadow} or {@code enforce} mode before a budget counter is read: no outcome yet.
@@ -31,7 +39,11 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
     }
 
     public BudgetCheck exhausted() {
-        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null);
+        return exhausted(null, null);
+    }
+
+    public BudgetCheck exhausted(@Nullable String limitPackage, @Nullable String limitKey) {
+        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, limitPackage, limitKey);
     }
 
     /** True when the check refused the call: {@code enforce} mode, and no budget pays. */
