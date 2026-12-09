@@ -86,6 +86,20 @@ class LockServiceTest {
     }
 
     @Test
+    void testUnlockResult() {
+        Assertions.assertEquals(LockService.UnlockResult.NOT_HELD, service.tryUnlock("lock:unlock-result", 1));
+
+        LockService.Lock lock = service.lock("unlock-result");
+        Assertions.assertEquals(LockService.UnlockResult.HELD_BY_OTHER, service.tryUnlock("lock:unlock-result", 1));
+        Assertions.assertNull(service.tryLock("unlock-result"), "the lock of another owner must stay held");
+
+        lock.close();
+        LockService.Lock again = service.tryLock("unlock-result");
+        Assertions.assertNotNull(again);
+        again.close();
+    }
+
+    @Test
     void testTryLockBuckets() {
         List<String> buckets = List.of("public/", "platform/");
 
