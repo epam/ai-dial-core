@@ -91,7 +91,7 @@ When Core checks the limits of a call to a model by a JWT caller, or by an API k
 write, in that model's row, right after
 `project`, a `spending_limits` object with `mode` (`off`, `shadow` or `enforce`). In `shadow` and `enforce` it SHALL
 also carry `cost_object` (the cost object the call is charged to) and `outcome`: `paid` when a budget pays,
-`no_budget` when the budget check refuses with a 403 code, or `exhausted` when the budget that would pay is used up.
+`no_budget` when the check refuses with a 403 code, or `exhausted` when the budget that would pay, or a cap, is used up.
 
 #### Scenario: Enforce mode
 - **WHEN** `spendingLimits.mode` is `enforce`, a caller whose token carries project `projA` has one budget, policy
@@ -621,7 +621,8 @@ it does not depend on the log writer. It SHALL NOT hold arguments, results or er
 When `spending_limits.outcome` is `exhausted`, `spending_limits` SHALL also carry `package`, right after `outcome`: the
 name, without `@`, of the package through which the budget or cap that decided the refusal covers the call. That is the
 budget or cap whose window sets the refusal's `retry-after`. It SHALL be written in `shadow` mode too, where the call
-goes through, and in the error row of a refusal in `enforce` mode.
+goes through, and in the error row of a refusal in `enforce` mode, which Core writes while
+`analytics.collectFailedRequests` is on.
 
 #### Scenario: Budget used up, covered through a package
 - **WHEN** `spendingLimits.mode` is `enforce`, a caller's only budget has `object` `"@engineering"` =

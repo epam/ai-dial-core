@@ -5,9 +5,9 @@
 - [x] 1.1 In `GfLogStoreTest`, add: a `BudgetCheck` exhausted with package `engineering` writes
   `"outcome":"exhausted","package":"engineering"` in that order; no `package` when it is `null`; a package name with
   `"` or `\` still parses as JSON and reads back unchanged. Fails before 1.5.
-- [x] 1.2 In `LogStoreTest`, add: the error row of a `429` refusal keeps the check's `limitPackage`; `exhausted(null)`
-  equals `exhausted()`; `isRefusal` is unchanged. Fails before 1.3.
-- [x] 1.3 In `BudgetCheck`, add the component and `exhausted(String)`, keep the four-argument constructor. Verify: 1.2 passes.
+- [x] 1.2 In `LogStoreTest`, add: the error row of a `429` refusal keeps the check's `limitPackage`; `isRefusal` is the
+  same for an exhausted check with a package. Fails before 1.3.
+- [x] 1.3 In `BudgetCheck`, add the component `limitPackage`, set by `exhausted(package, key)` (2.2 adds the key), and keep the four-argument constructor. Verify: 1.2 passes.
 - [x] 1.4 In `EffectiveBudgets`, add `resolveLimitPackage` (unit test in `EffectiveBudgetsTest` or the existing test of
   that class: `"*"`, listed by name, one package, two packages, no package contains it, alias on the chain). Verify: it passes.
 - [x] 1.5 In `BudgetEnforcer`, keep the deciding instance in `Outcome` and from `checkStandaloneCaps`, and set the
@@ -27,10 +27,10 @@
 
 - [x] 2.1 In `GfLogStoreTest`, add: `"package":"engineering","key":"keys/platform/imf-app"` in that order after `outcome`; no `key`
   when null; a key id with `"` or `\` still parses as JSON and reads back unchanged. In `LogStoreTest`, add: the error row of
-  a `429` keeps `limitKey`; `exhausted(String)` and `exhausted()` carry no key. Fails before 2.2.
-- [x] 2.2 In `BudgetCheck`, add `limitKey` and `exhausted(String, String)`, keeping the existing overloads. Verify: 2.1 passes.
-- [x] 2.3 In `BudgetEnforcer`, pass `boundKey.getId()` to the two `exhausted` checks when `caller.isKey()`, the key is bound and
-  the package is not null; in `GfLogStore`, write `key` after `package`. Verify: 2.1 and the tests of 1.6 pass.
+  a `429` keeps `limitKey`. Fails before 2.2.
+- [x] 2.2 In `BudgetCheck`, add `limitKey` and `exhausted(String, String)`, keeping `exhausted()` and the four-argument constructor. Verify: 2.1 passes.
+- [x] 2.3 In `BudgetEnforcer`, pass `boundKey.getId()` to the `exhausted` check of `pickAndReport` when the key is bound and
+  the package is not null (the standalone-cap check passes no key); in `GfLogStore`, write `key` after `package`. Verify: 2.1 and the tests of 1.6 pass.
 - [x] 2.4 Add to `BudgetPackageAnalyticsLogApiTest` the scenarios of "Key of an exhausted bound budget", one test each, on
   `dial-config/api-key-budgets.json` (the key `imf-secret` bound to `IMF/apps`):
   `testBoundKeyBudgetUsedUpThroughPackage`, `testPerRequestKey`, `testBoundKeyShadowMode`,

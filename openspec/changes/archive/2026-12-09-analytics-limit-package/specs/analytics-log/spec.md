@@ -4,7 +4,8 @@
 When `spending_limits.outcome` is `exhausted`, `spending_limits` SHALL also carry `package`, right after `outcome`: the
 name, without `@`, of the package through which the budget or cap that decided the refusal covers the call. That is the
 budget or cap whose window sets the refusal's `retry-after`. It SHALL be written in `shadow` mode too, where the call
-goes through, and in the error row of a refusal in `enforce` mode.
+goes through, and in the error row of a refusal in `enforce` mode, which Core writes while
+`analytics.collectFailedRequests` is on.
 
 #### Scenario: Budget used up, covered through a package
 - **WHEN** `spendingLimits.mode` is `enforce`, a caller's only budget has `object` `"@engineering"` =
