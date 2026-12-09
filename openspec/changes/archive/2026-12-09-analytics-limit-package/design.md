@@ -21,8 +21,8 @@ None: a paid call does no new work. A refusal looks up the package of one budget
   `exhausted`; only `pickAndReport`, where the key's bound budget decides, also passes `boundKey.getId()`, when
   the key is bound and the package is not null. A standalone cap writes no `key`.
 - `EffectiveBudgets.resolveLimitPackage(instance, chain, packages)` — new, next to `resolveMatchedObject`, which it
-  reuses: `null` for `"*"`, or when the matched object is in the policy's `object` by name; else the first `@name` term,
-  sorted as `PolicyObjectSet.names` sorts, whose `PolicyPackage.getDeployments` has it. Packages from `Config.getPackages`.
+  reuses: `null` for `"*"`, or when the matched object is in the policy's `object` by name; else the first, by name, of
+  `PolicyObjectSet.packageNames` whose `PolicyPackage.getDeployments` has it. Package-private. Packages from `Config.getPackages`.
 - `GfLogStore.append(AnalyticsLogContext, LogEntry)` — `PACKAGE_KEY` after `OUTCOME_KEY` and `KEY_KEY` after it, via `appendField`.
 - `RouterDecisionFlow` — unchanged: it restores the refused candidate's `BudgetCheck` whole.
 - Tests: `GfLogStoreTest`, `LogStoreTest`, `BudgetPackageAnalyticsLogApiTest` (`budget-chain-coverage.json`, `api-key-budgets.json`).
