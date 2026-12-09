@@ -20,7 +20,8 @@ import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerResponse;
 
 /**
- * {@code POST /anthropic/v1/messages/count_tokens} pass-through. Counts tokens only: it does not
+ * {@code POST /anthropic/v1/messages/count_tokens} pass-through, through the deployment's Anthropic interceptors as
+ * {@link MessagesController}. Counts tokens only: it does not
  * generate, so it charges no rate limits (inherits the no-op {@link #verifyLimit()}) and collects
  * no token usage. Always non-streaming.
  */
@@ -42,7 +43,8 @@ public class MessagesCountTokensController extends MessagesBaseController {
                                     description = "The Anthropic API version (e.g., 2023-06-01)")
                     },
                     responses = {
-                            @ApiResponse(code = 200, description = OpenApiDescriptions.RESPONSE_SUCCESS,
+                            @ApiResponse(code = 200, description = OpenApiDescriptions.RESPONSE_SUCCESS + ". With an interceptor in front of "
+                                    + "the model, global interceptors included, the client gets what the interceptor answers, any status",
                                     body = @ApiSchema(schemaRef = "ProxyResponse"),
                                     headers = {
                                             @ApiHeader(name = Proxy.HEADER_UPSTREAM_ATTEMPTS, description = "Number of upstream attempts performed before returning the response")

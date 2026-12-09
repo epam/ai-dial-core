@@ -43,7 +43,7 @@ An object containing parameters for each [application](#applications).
 * `userRoles`: A specific `claim` value provided by a specific IDP in JWT or an [API key role](./keys.md). If not defined, the application is available to all users. Refer to [IDP Configuration](https://docs.dialx.ai/tutorials/devops/auth-and-access-control/configure-idps/overview) to view examples.
 * `descriptionKeywords`: A list of keywords describing the application, e.g. `code-gen`, `text2image`.
 * `maxRetryAttempts`: The number of times DIAL Core will [retry](https://docs.dialx.ai/platform/core/load-balancer#fallbacks) a connection in case of upstream errors.
-* `author`: The application's developer.
+* `author`: The application's developer, listed as `owner` in the deployment listings. An application saved through the API without `author` gets the name of the caller: the display name of the user, or the project of the API key. An update without `author` keeps the stored one, and an empty string means the author is anonymous. The name of whoever first stored the application is not affected: `GET /v1/metadata/` reports it as `author`. An application saved before this field was kept shows that name instead.
 * `createdAt`: The date of the application creation.
 * `updatedAt`: The date of the last application update. 
 * `dependencies`: A list of dependent deployments (applications, AI models) which the application may use. Refer to [Managing Authorization in Complex Application Ecosystems](https://docs.dialx.ai/tutorials/developers/apps-development/auth-matrix) to learn more about dependencies.
@@ -376,6 +376,7 @@ An entry whose `target.url` is `*` stands for everything the calling user can re
 * A list holds at most one star, and the star is never a delegated link.
 * The star is carried in the per request API key as `initiatorAccess` and decided on every request made with the key: a revocation, a narrowed consent and a withdrawn approval reach the next request, also in a running call. Administrative actions stay with the user's own token: a per request API key never approves, publishes or manages anything, whatever its star.
 * A user may consent to the star of any application, whether or not its list declares it, so existing applications reach the user's projects without a change of their stored data.
+* For an application without a list, Core does not read the user's consent when it issues the key: the key carries `pendingStar`, and the star is decided when the application uses the key on a resource the star could add to, with the user's right to call the application checked then. A consent given during a call reaches the running key.
 
 ##### The user's consent
 
@@ -384,6 +385,26 @@ A user consents to an application's entries with `POST /v1/consent/{id}` and `{"
 An entry is covered by the administrator's approval of the list with the declared rights; for what that does not cover, by the user's consent with the rights both declared and consented. A consent covers only while the user may call the application along the path of the call — directly, or through the alias they called; a delegated link never counts — and only for the application at the same creation time: a deleted and re-created application, a moved or a copied one, is asked again.
 
 `GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`; the id is that name URL-encoded as a path segment, and an id with no record answers 200 and removes nothing. Neither touches the deployment consent.
+
+##### Asking before the start
+
+When a user calls an application with their own token and a `required` star is not covered, Core answers before the application starts, so the client can ask the user. The star is the one of the application that serves the call, or of an application it declares in `dependencies`, at any depth. It counts when the user calls the application directly, through an alias, behind its interceptors (global ones included), or when a router in decision mode picks it as its candidate. Core answers `403` with the code `resource_consent_required` and `applications`, the ids to consent to, as the [error codes](../error_codes.md) describe. A dependency's `required` star blocks the call even when this request would not reach that dependency. The deployment consent (`features.consentRequired`) of the called application is checked first, as before.
+
+The plain `403` `Required resource dependencies are not accessible` stays when a consent of the user would not fix the call:
+
+* an explicit entry is `required` and not covered: only the star is asked about, and the entries are consented to through the API;
+* the call is made with an API key, or with a token without a user id, and nobody can consent;
+* the user may not call the application with their own rights;
+* the application is an MCP application with `forwardPerRequestKey: false`, which gets no key to carry the grant;
+* another `required` entry of the same application is not covered;
+* the application is a component the chain does not declare in `dependencies`: it fails when the application calls it, as before.
+* a router in decision mode is called through an alias, and its candidate has interceptors of its own or is an alias.
+
+A dependency that is gone, or that the user cannot see, is skipped, and the call reaches it only at its own step.
+
+A client reads `applications`, shows each application to the user, and gets the details from `GET /v1/consent/{id}`. When the user agrees, it posts the star to each id with `POST /v1/consent/{id}` and `{"resourceConsent": {"entries": [{"url": "*", "access": ["read", "write"]}]}}`, and sends the same request again. When the document has `accepted: false`, the deployment consent is missing too: post `consent` together with `resourceConsent`. A router stops at the candidate that needs the consent and does not try the next one.
+
+The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. An entry in a status has `required: true` when the application declares it `required`, so a client asks only about those.
 
 Things to know before granting the star or consenting to it:
 

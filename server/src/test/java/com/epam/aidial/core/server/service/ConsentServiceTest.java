@@ -1033,7 +1033,11 @@ public class ConsentServiceTest {
     }
 
     private static Config buildConfig(String payload) {
-        return ProxyUtil.convertToObject(payload, Config.class);
+        Config config = ProxyUtil.convertToObject(payload, Config.class);
+        // the config store names every deployment by its key
+        config.getApplications().forEach((name, application) -> application.setName(name));
+        config.getModels().forEach((name, model) -> model.setName(name));
+        return config;
     }
 
 }
