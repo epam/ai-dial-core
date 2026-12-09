@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.data.consent;
 
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 import lombok.experimental.Accessors;
 
@@ -11,6 +12,13 @@ import java.util.Set;
 @Data
 @Accessors(chain = true)
 public class ResourceConsentStatus {
+
+    /**
+     * The application's name, in an entry of {@code dependencyResourceConsentStatus}, where the key may name an alias;
+     * null for the called application's own status.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String application;
 
     /** The administrator's approval of the application's current list holds. */
     private boolean adminConsented;
@@ -33,5 +41,9 @@ public class ResourceConsentStatus {
 
         /** The rights the application gets for the caller. */
         private Set<ResourceAccessType> covered;
+
+        /** True for an entry declared {@code required}; left out otherwise. */
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+        private boolean required;
     }
 }

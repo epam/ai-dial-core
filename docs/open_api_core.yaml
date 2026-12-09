@@ -21612,6 +21612,11 @@ components:
       type: object
       additionalProperties:
         $ref: "#/components/schemas/Plugin"
+    MapStringResourceConsentStatus:
+      type: object
+      description: "What covers the resource entries of each application of the declared chain other than this one and its alias target, that the caller may call with their own rights. Keyed by the id the chain declares the application under, an alias's included: the id to post the consent to. Absent when there is none."
+      additionalProperties:
+        $ref: "#/components/schemas/ResourceConsentStatus"
     MapStringRole:
       type: object
       additionalProperties:
@@ -22528,6 +22533,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceConsentStatusEntry"
+        application:
+          description: "The application's name, in a status of `dependencyResourceConsentStatus`; absent in `resourceConsentStatus`."
+          type: string
     ResourceConsentStatusEntry:
       type: object
       properties:
@@ -22549,6 +22557,9 @@ components:
         url:
           description: "As declared, or `*`."
           type: string
+        required:
+          description: True for an entry the application declares `required`; absent otherwise.
+          type: boolean
     ResourceDependency:
       description: |
         A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
@@ -22863,11 +22874,14 @@ components:
       type: object
       properties:
         accepted:
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"
         resourceConsentStatus:
           $ref: "#/components/schemas/ResourceConsentStatus"
+        dependencyResourceConsentStatus:
+          $ref: "#/components/schemas/MapStringResourceConsentStatus"
     RevokeResourcesRequest:
       type: object
       properties:
