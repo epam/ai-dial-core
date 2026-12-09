@@ -60,6 +60,7 @@ allprojects {
             // absent, it has its own 2.0.x version line.
             force "io.netty:netty-buffer:${netty_version}"
             force "io.netty:netty-codec:${netty_version}"
+            force "io.netty:netty-codec-base:${netty_version}"
             force "io.netty:netty-codec-classes-quic:${netty_version}"
             force "io.netty:netty-codec-dns:${netty_version}"
             force "io.netty:netty-codec-http:${netty_version}"
