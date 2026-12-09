@@ -12,6 +12,7 @@ import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.netty.handler.codec.compression.DecompressionException;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
@@ -24,11 +25,14 @@ import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.streams.ReadStream;
+import lombok.SneakyThrows;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -38,6 +42,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -300,6 +305,71 @@ class EmbeddedProxyRequestTest {
         await(cancelled.get());
     }
 
+    @Test
+    void testCompressedAnswerIsHandedBackDecoded() throws Exception {
+        var headers = MultiMap.caseInsensitiveMultiMap()
+                .add("Content-Type", "text/event-stream").add("content-encoding", "gzip").add("Content-Length", "29");
+        var answer = new Answer(new OneChunkStream(vertx.getOrCreateContext(), true, gzip("answer")), headers);
+
+        var response = await(request((call, host) -> Future.succeededFuture(answer)).send(Buffer.buffer("{}")));
+
+        assertEquals("answer", await(response.body()).toString());
+        assertEquals("text/event-stream", response.getHeader("Content-Type"));
+        assertFalse(response.headers().contains("Content-Encoding"));
+        assertFalse(response.headers().contains("Content-Length"));
+        assertEquals("gzip", headers.get("Content-Encoding"), "the plugin's own headers stay as they were");
+    }
+
+    @Test
+    void testCompressedAnswerStreamsDecoded() throws Exception {
+        var answer = new Answer(new OneChunkStream(vertx.getOrCreateContext(), true, gzip("answer")),
+                MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "x-gzip"));
+        var chunks = new CopyOnWriteArrayList<String>();
+        var ended = new CompletableFuture<Void>();
+        var response = await(request((call, host) -> Future.succeededFuture(answer)).send(Buffer.buffer("{}")));
+
+        onContext(() -> response.handler(chunk -> chunks.add(chunk.toString())).endHandler(ignored -> ended.complete(null)).resume());
+
+        ended.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of("answer"), chunks);
+    }
+
+    @Test
+    void testAnswerWithAnEncodingNotDecodedIsHandedBackAsIs() throws Exception {
+        var headers = MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "br").add("Content-Length", "6");
+        var answer = new Answer(stream(true), headers);
+
+        var response = await(request((call, host) -> Future.succeededFuture(answer)).send(Buffer.buffer("{}")));
+
+        assertEquals("answer", await(response.body()).toString());
+        assertEquals("br", response.getHeader("Content-Encoding"));
+        assertEquals("6", response.getHeader("Content-Length"));
+    }
+
+    @Test
+    void testBrokenCompressedBodyFailsTheRead() {
+        var answer = new Answer(new OneChunkStream(vertx.getOrCreateContext(), true, Buffer.buffer("not gzip at all")),
+                MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "gzip"));
+
+        var error = assertThrows(ExecutionException.class,
+                () -> await(await(request((call, host) -> Future.succeededFuture(answer)).send(Buffer.buffer("{}"))).body()));
+
+        assertInstanceOf(DecompressionException.class, error.getCause());
+    }
+
+    @Test
+    void testResetAfterTheCompressedAnswerCancelsIt() throws Exception {
+        var answer = new Answer(new OneChunkStream(vertx.getOrCreateContext(), true, gzip("answer")),
+                MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "gzip"));
+        var request = request((call, host) -> Future.succeededFuture(answer));
+        await(request.send(Buffer.buffer("{}")));
+
+        request.reset();
+        request.reset();
+
+        assertEquals(1, answer.cancelled.get());
+    }
+
     private void assertSendFails(Plugin plugin, Class<? extends Throwable> cause) {
         ExecutionException error = assertThrows(ExecutionException.class, () -> await(request(plugin).send(Buffer.buffer("{}"))));
         assertInstanceOf(cause, error.getCause());
@@ -355,16 +425,31 @@ class EmbeddedProxyRequestTest {
     }
 
     private static OneChunkStream stream(boolean paused) {
-        return new OneChunkStream(vertx.getOrCreateContext(), paused);
+        return new OneChunkStream(vertx.getOrCreateContext(), paused, Buffer.buffer("answer"));
+    }
+
+    @SneakyThrows
+    private static Buffer gzip(String text) {
+        var compressed = new ByteArrayOutputStream();
+        try (var stream = new GZIPOutputStream(compressed)) {
+            stream.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        return Buffer.buffer(compressed.toByteArray());
     }
 
     private static final class Answer implements Response {
 
         private final ReadStream<Buffer> body;
+        private final MultiMap headers;
         private final AtomicInteger cancelled = new AtomicInteger();
 
         Answer(ReadStream<Buffer> body) {
+            this(body, MultiMap.caseInsensitiveMultiMap());
+        }
+
+        Answer(ReadStream<Buffer> body, MultiMap headers) {
             this.body = body;
+            this.headers = headers;
         }
 
         @Override
@@ -374,7 +459,7 @@ class EmbeddedProxyRequestTest {
 
         @Override
         public MultiMap headers() {
-            return MultiMap.caseInsensitiveMultiMap();
+            return headers;
         }
 
         @Override
@@ -395,14 +480,16 @@ class EmbeddedProxyRequestTest {
     private static final class OneChunkStream implements ReadStream<Buffer> {
 
         private final Context context;
+        private final Buffer chunk;
         private boolean paused;
         private boolean done;
         private Handler<Buffer> handler;
         private Handler<Void> endHandler;
 
-        OneChunkStream(Context context, boolean paused) {
+        OneChunkStream(Context context, boolean paused, Buffer chunk) {
             this.context = context;
             this.paused = paused;
+            this.chunk = chunk;
         }
 
         @Override
@@ -446,7 +533,7 @@ class EmbeddedProxyRequestTest {
                 return;
             }
             done = true;
-            handler.handle(Buffer.buffer("answer"));
+            handler.handle(chunk);
             if (endHandler != null) {
                 endHandler.handle(null);
             }

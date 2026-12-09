@@ -5,7 +5,9 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.streams.ReadStream;
 
 /**
- * A plugin's answer. Core relays it as it relays an HTTP origin's answer: the status, the headers and the body.
+ * A plugin's answer. Core relays it as it relays an HTTP origin's answer: the status, the headers and the body. As for
+ * an HTTP origin, Core decodes a body whose {@code Content-Encoding} is {@code gzip} or {@code deflate} and drops the
+ * {@code Content-Encoding} and {@code Content-Length} headers, so a plugin can hand over an upstream's body as received.
  */
 public interface Response {
 

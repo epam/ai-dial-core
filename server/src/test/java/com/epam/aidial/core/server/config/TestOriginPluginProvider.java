@@ -20,9 +20,13 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
+import lombok.SneakyThrows;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Deque;
 import java.util.EnumSet;
 import java.util.List;
@@ -31,6 +35,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * Origin plugin provider of id {@code test-origin}, registered on the test classpath. It answers like an HTTP
@@ -51,6 +57,9 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@code X-Test-Call-Method: <method>} makes the call with that method, without a body for a method other than
  *   {@code POST} unless {@code X-Test-Call-With-Body} is set;</li>
  *   <li>{@code X-Test-Call-Cancel} cancels the call after its first chunk and answers a chat completion itself;</li>
+ *   <li>{@code X-Test-Encode: gzip|deflate} answers the body compressed with that {@code Content-Encoding}, one chunk
+ *   per event as an upstream's flushes do, {@code gzip-truncated} cuts the gzip stream before its end and
+ *   {@code gzip-invalid} answers bytes that are no gzip;</li>
  *   <li>{@code X-Test-Await-Cancel} answers nothing until the host says the request is cancelled, then counts it in
  *   {@link #TOLD_CANCELLED} and fails the call.</li>
  * </ul>
@@ -177,7 +186,7 @@ public class TestOriginPluginProvider implements PluginProvider {
 
         @Override
         public Future<Response> handle(Request request, HostDelegate host) {
-            return answer(request, host, greeting);
+            return answer(request, host, greeting).map(response -> encoded(request.headers().get("X-Test-Encode"), response));
         }
 
         @Override
@@ -448,6 +457,41 @@ public class TestOriginPluginProvider implements PluginProvider {
 
     private static Buffer event(String data) {
         return Buffer.buffer("data: " + data + "\n\n");
+    }
+
+    private static Response encoded(String encoding, Response response) {
+        if (encoding == null || !(response instanceof Answer plain)) {
+            return response;
+        }
+        var chunks = new ArrayDeque<Buffer>();
+        if (encoding.equals("gzip-invalid")) {
+            chunks.add(Buffer.buffer("this is not a gzip stream"));
+        } else {
+            chunks.addAll(compress(encoding.startsWith("gzip"), plain.body().chunks));
+            if (encoding.equals("gzip-truncated")) {
+                chunks.removeLast();
+            }
+        }
+        var headers = MultiMap.caseInsensitiveMultiMap().addAll(plain.headers())
+                .set("Content-Encoding", encoding.startsWith("gzip") ? "gzip" : "deflate");
+        return new Answer(plain.statusCode(), headers, new ChunkStream(chunks, false));
+    }
+
+    // a chunk of the result for each flush, then the chunk that ends the compressed stream
+    @SneakyThrows
+    private static List<Buffer> compress(boolean gzip, Collection<Buffer> events) {
+        var compressed = new ByteArrayOutputStream();
+        var chunks = new ArrayList<Buffer>();
+        try (var stream = gzip ? new GZIPOutputStream(compressed, true) : new DeflaterOutputStream(compressed, true)) {
+            for (var event : events) {
+                stream.write(event.getBytes());
+                stream.flush();
+                chunks.add(Buffer.buffer(compressed.toByteArray()));
+                compressed.reset();
+            }
+        }
+        chunks.add(Buffer.buffer(compressed.toByteArray()));
+        return chunks;
     }
 
     private static Response json(int status, String body) {
