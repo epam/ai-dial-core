@@ -22,6 +22,7 @@ import org.apache.commons.lang3.Strings;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.RejectedExecutionException;
 import javax.annotation.Nullable;
 
 /**
@@ -134,16 +135,9 @@ public final class VertxHostDelegate implements HostDelegate {
             // fields that close() changes on the request's event loop; when touched from another thread, an answer
             // could escape close() and outlive the request. So run this call again on that loop, and hand its answer
             // back via a promise that completes on the plugin's context.
-            Promise<Response> answer = pluginContext.promise();
-            coreContext.runOnContext(ignored -> {
-                try {
-                    call(call).onComplete(answer);
-                } catch (RuntimeException e) {
-                    answer.tryFail(e);
-                }
-            });
-            return answer.future();
+            return rerouteToCoreContext(call);
         }
+
         if (call == null || call.method() == null || call.uri() == null) {
             return pluginContext.failedFuture(new IllegalArgumentException("A call needs a method and a uri"));
         }
@@ -220,6 +214,25 @@ public final class VertxHostDelegate implements HostDelegate {
             result.onFailure(error -> proxy.handleError(error, request));
         }));
         return response.answer();
+    }
+
+    private Future<Response> rerouteToCoreContext(Call call) {
+        Promise<Response> answer = pluginContext.promise();
+        try {
+            coreContext.runOnContext(ignored -> {
+                try {
+                    call(call).onComplete(answer);
+                } catch (Throwable t) {
+                    // intentionally broad: an Error escaping here would reach the context's exception handler, and the
+                    // plugin's future would never complete
+                    answer.tryFail(t);
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            // handle rejection such that host call always results in future
+            answer.tryFail(e);
+        }
+        return answer.future();
     }
 
     private static boolean isUploadOrWebSocket(@Nullable MultiMap headers) {

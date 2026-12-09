@@ -27,12 +27,15 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -367,6 +370,40 @@ class VertxHostDelegateTest {
         // the answer is the one the pass on the loop gives: closing the attempt cancels it
         host.close();
         assertThrows(ExecutionException.class, () -> await(answer));
+    }
+
+    @Test
+    void testRerouteFailsTheAnswerOnAnError() {
+        // a host of its own, built after the stub: the error fires whether the host reads the key when built or per call
+        ProxyContext failingParent = mock(ProxyContext.class);
+        when(failingParent.getProxyApiKeyData()).thenThrow(new LinkageError("Core class missing"));
+        VertxHostDelegate failingHost = new VertxHostDelegate(proxy, failingParent, pluginContext, pluginContext);
+
+        // this test thread is not the event loop: the call is rerouted to it
+        Future<Response> answer = failingHost.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null));
+
+        // the cause pins the path: only the error thrown by the rerouted call may fail the plugin's future
+        ExecutionException error = assertThrows(ExecutionException.class, () -> await(answer), "the plugin's call future did not fail");
+        assertInstanceOf(LinkageError.class, error.getCause());
+        assertEquals("Core class missing", error.getCause().getMessage());
+    }
+
+    @Test
+    void testRerouteFailsTheAnswerWhenTheLoopIsShutDown() throws Exception {
+        // a Vert.x of its own: closing it leaves the class's instance to the other tests
+        Vertx closing = Vertx.vertx();
+        ContextInternal dead = (ContextInternal) closing.getOrCreateContext();
+        closing.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        VertxHostDelegate deadHost = new VertxHostDelegate(proxy, parent, dead, dead);
+
+        // this test thread is not the event loop: the reroute's runOnContext is rejected, synchronously
+        Future<Response> answer = assertDoesNotThrow(
+                () -> deadHost.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null)),
+                "the rejected reroute threw to the plugin instead of failing its future");
+
+        // read at once, not awaited: the future's listeners would run on the dead loop, but its state is set already
+        assertTrue(answer.failed(), "the plugin's call future did not fail");
+        assertInstanceOf(RejectedExecutionException.class, answer.cause());
     }
 
     private Future<Response> call(String uri, ObjectNode body) {
