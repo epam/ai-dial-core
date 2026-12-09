@@ -3,7 +3,6 @@
 - On a chain continuation `dispatch` keeps the key's interceptor list, so on both paths a router candidate's origin row behind a global interceptor names the router as `parent_deployment`, with no WARN. app-to-model-accounting "Deployment closed to per-request keys" now lists count_tokens, which such a deployment refuses `403` behind an interceptor.
 
 ## After code review
-- An interceptor that called a router from the middle of its chain got a `500` when the router picked the chain's own deployment: the candidate skips the caller's whole chain, which left it no interceptors, and `handleInterceptor(0)` read the empty list. With a decision `ProxyContext.hasNextInterceptor` now reads the candidate's list, not the key's index, so the call goes to the origin, on every route that serves a candidate. Skipping only the interceptors up to the caller was tried and dropped: guards that each ask the same router got `502` "Router re-entered" on every route.
 - On a count, `ApplyDefaultDeploymentSettingsFn` leaves out the message fields Anthropic's token count does not take, such as `max_tokens`, from the interceptor's defaults and the deployment's alike; any other default reaches the count as before.
 - The count_tokens OpenAPI entry says the client gets what an interceptor answers.
 - `countTokensIsIntercepted` checks for exactly one analytics row; the chat-key tests check that each Anthropic interceptor receives the path called back on.
@@ -17,5 +16,5 @@
 - "Effect per request" said each interceptor pass serializes the body twice; it serializes it at most once, only when its chain changed the body. Corrected in place.
 
 ## Not done
-- Follow-up: chat completions, Responses and embeddings lost `parent_deployment` the same way. That is fixed in #2457, in the shared `BaseDeploymentPostController.resolveInterceptors`, which also covers both Anthropic paths; once both are merged, the `dispatch` line here is redundant and can go.
+- A router call from the middle of a chain that picks the chain's own deployment fails with `500` on every route; that fix is its own PR.
 - CI must still run the full suite.

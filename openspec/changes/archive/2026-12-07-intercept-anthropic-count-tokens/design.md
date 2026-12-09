@@ -54,6 +54,18 @@ would run the calling interceptor again: it would receive its own request back.
 **Rejected: send a call on the other path straight to the deployment** - the count would skip the guards behind the
 caller and differ from what the request it sends on meets.
 
+### D3. A count leaves out the message fields Anthropic's token count does not take; every other default reaches it
+Once an interceptor's `defaults` reach a count, a guard that defaults `max_tokens` or `temperature` would make the
+provider refuse every count. The deployment's own `defaults` already reach a count today, with the same problem. Core
+leaves out the fields the Anthropic API reference lists for a message and not for the token count, from both. Any
+other default is still added, an upstream-specific one included, so the count matches what the message sends.
+
+**Rejected: add only the fields the token count takes** - an upstream-specific default, which the count of that
+upstream may need, would be dropped, and the list would need a new entry for each beta field Anthropic adds.
+**Rejected: add no defaults to a count** - a guard's `system` default would be counted on the message and not on the
+count, so the two drift apart, which is the second gap this change closes.
+**Rejected: a separate `defaults` for counts** - a new config field for what a fixed list covers.
+
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -69,7 +81,7 @@ caller and differ from what the request it sends on meets.
 | `count_tokens` with an Anthropic interceptor's key and body `model` naming the chain's deployment | the origin, the rest of the chain skipped | the key's next interceptor, or the origin after the last | Interceptor call back on the Anthropic Messages route |
 | `count_tokens` with a chat or Responses interceptor's key | the origin | the deployment's Anthropic chain from its first interceptor | Key of another chain on the Anthropic Messages route |
 | `count_tokens` for a router whose candidate has Anthropic interceptors | the candidate's origin | the candidate's interceptors that did not run in front of the router, then its origin | Interceptor call back on the Anthropic Messages route |
-| `/anthropic/v1/messages` origin row of a router's candidate behind its own interceptor, after a global interceptor | no `parent_deployment`, and a WARN on each request | restored: `parent_deployment` is the router, as without the global interceptor | One analytics row per Core pass |
+| A generation default (`max_tokens`, `temperature`, ...) in the deployment's `anthropicMessages.defaults`, on a count body | added | left out; every other default is added as before | Defaults on a token count |
 
 ## Effect per request
 
@@ -106,16 +118,17 @@ body it received.
   Remove it and the conditions it guards in `MessagesBaseController.java:dispatch`, `serveCandidate` and
   `setupDeployment`, so both routes take the interceptor branches.
 - `MessagesBaseController.java:isChainContinuation`: compares the key's `initialDeploymentApi` with
-  `anthropicMessages`, not the path (D2); unchanged. On a continuation `dispatch` sets the key's interceptor list
-  before it checks for a next interceptor, so after the last one the list is the key's, not the one `setupDeployment`
-  resolved without the router's filter.
+  `anthropicMessages`, not the path (D2); unchanged. On a continuation `BaseDeploymentPostController.java:resolveInterceptors`
+  returns the key's interceptor list, so after the last interceptor the origin row of a router's candidate finds its
+  parent.
 - `AnalyticsLogContext.java:getParentDeployment`: matches that list against the end of `execution_path` to find the
   origin row's `parent_deployment`.
 - `MessagesBaseController.java:handleInterceptor` → `MessagesInterceptorController.java`: `buildUri` from
   `DeploymentEndpointUtil.java:resolveRequestUri` with the ingress path, whose `findRequestPathMapping` already picks
   `POST_ANTHROPIC_MESSAGES_COUNT_TOKENS`. Unchanged.
 - `ApplyDefaultDeploymentSettingsFn.java:apply`, `shouldApply`: the interceptor's defaults and headers, and the
-  deployment's, applied at the first interceptor pass and skipped at the origin pass. Unchanged.
+  deployment's, applied at the first interceptor pass and skipped at the origin pass. `applyDefaults` leaves the
+  generation fields out of a count body (D3).
 - `BaseInterceptorController.java:handleRequestBody`, `handleProxyResponse`: mints the key, sends, and relays the
   answer as it streams; a plugin interceptor through `DeploymentEndpointUtil.java:resolvePlugin`. Unchanged.
 - `VertxHostDelegate.java:call`: a plugin's call back on `count_tokens` is not one of its create routes, so it goes to
@@ -140,4 +153,6 @@ body it received.
   (a stored per-request key), in place of the private copies in `AliasApiTest`, `AliasPublicApiTest`,
   `DelegatedLinkApiTest` and `RouterDecisionApiTest`.
 - Docs: `docs/dynamic-settings/interceptors.md`, "Interceptors on the Anthropic Messages API", the `overridePaths`
-  keys for interceptors and the plugin section's list of call-back paths.
+  keys for interceptors and the plugin section's list of call-back paths; `docs/dynamic-settings/models.md`, the
+  `anthropicMessages.defaults` paragraph; the `@ApiResponse` of `MessagesCountTokensController.java`, which generates
+  the count_tokens entry of `docs/open_api_core.yaml`.

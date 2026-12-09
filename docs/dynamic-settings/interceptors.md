@@ -279,8 +279,6 @@ When all categories of interceptors are configured, they are triggered in the fo
 
 In other words, **global interceptors** have the most strict rules. They receive original input first and examine the response last.
 
-A guard goes in front of any interceptor of the same chain that calls a [router](routers.md): the deployment the router chooses skips the calling interceptor's whole chain, so a guard after it does not run there.
-
 
 ## Configuration Example
 

@@ -126,7 +126,7 @@
     "claude-router": {
       "mode": "decision",
       "baseUrl": "http://localhost:4848/router",
-      "interfaces": {"anthropicMessages": {}, "openaiChatCompletions": {}}
+      "interfaces": {"anthropicMessages": {}}
     }
   },
   "roles": {

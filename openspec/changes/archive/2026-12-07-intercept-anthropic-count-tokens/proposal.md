@@ -17,6 +17,9 @@ and Claude Code counts often. A guard that rewrites the request also leaves the 
   `/anthropic/v1/messages`. Plugin interceptors receive it too.
 - The interceptor calls Core back on `POST /anthropic/v1/messages/count_tokens` with that key. Core goes on along the
   chain by the body's `model`, as on `/anthropic/v1/messages`, and after the last interceptor to the deployment.
+- On a count, Core leaves out of `anthropicMessages.defaults`, the interceptor's and the deployment's, the message
+  fields Anthropic's token count does not take, such as `max_tokens` and `temperature`. Every other default is added
+  as before.
 - **BREAKING** for an interceptor that serves `anthropicMessages` but answers only `/anthropic/v1/messages`: it now
   gets count requests too, and the client gets whatever it answers to them.
 - What stays the same: `count_tokens` charges no limits and writes one analytics row, for the deployment. That row's
@@ -56,4 +59,5 @@ scenario are removed and added back under new names:
 - Config: no new field. `overridePaths.postAnthropicMessagesCountTokens` under an interceptor's `anthropicMessages`
   entry is accepted today but never used. It now sets the path of the interceptor's count request.
 - Records: no new kind. A count request through `n` interceptors writes `n` more per-request keys.
-- Docs: `docs/dynamic-settings/interceptors.md`.
+- Docs: `docs/dynamic-settings/interceptors.md` and `models.md`; the count_tokens entry of `docs/open_api_core.yaml`.
+- Code PR: #2458, reviewed once this change is approved.
