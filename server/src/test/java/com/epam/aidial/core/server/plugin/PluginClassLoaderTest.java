@@ -159,18 +159,18 @@ class PluginClassLoaderTest {
             assertEquals(entry, SharedPackages.sharedEntry(prefix + "Example"));
             assertTrue(SharedPackages.isSharedClass(prefix + "Example$Inner"));
             assertTrue(SharedPackages.isSharedResource(prefix.replace('.', '/') + "Example.class"));
-            assertEquals(entry, IgnoredSharedClassesReport.sharedEntryOf("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
+            assertEquals(entry, IgnoredJarContentReport.sharedEntryOf("META-INF/versions/25/" + prefix.replace('.', '/') + "Example.class"));
         }
         // a package tree takes its subpackages, a package does not
         assertTrue(SharedPackages.isSharedClass("io.vertx.core.json.JsonObject"));
         assertFalse(SharedPackages.isSharedClass("com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider"));
         assertFalse(SharedPackages.isSharedResource("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("com/epam/aidial/core/pluginx/Example.class"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/ext/Example.class"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/corex/Example.class"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("io/vertx/core/example.txt"));
-        assertNull(IgnoredSharedClassesReport.sharedEntryOf("META-INF/versions/Example.class"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("com/epam/aidial/core/plugin/samples/ForwardOriginPluginProvider.class"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("com/epam/aidial/core/pluginx/Example.class"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("io/vertx/ext/Example.class"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("io/vertx/corex/Example.class"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("io/vertx/core/example.txt"));
+        assertNull(IgnoredJarContentReport.sharedEntryOf("META-INF/versions/Example.class"));
     }
 
     @Test
@@ -185,7 +185,7 @@ class PluginClassLoaderTest {
     }
 
     @Test
-    void testManifestClassPathDoesNotHideListedJar() throws Exception {
+    void testManifestClassPathHidesListedJar() throws Exception {
         URL outside = writeJar("outside", "outside", Map.of());
         URL listed = writeJar("listed", "listed", Map.of());
         Path first = dir.resolve("first.jar");
@@ -197,13 +197,9 @@ class PluginClassLoaderTest {
             out.closeEntry();
         }
         try (PluginClassLoader loader = new PluginClassLoader(new URL[]{first.toUri().toURL(), listed}, getClass().getClassLoader())) {
-            Class<?> loaded = loader.loadClass("com.example.Private");
-            assertEquals("listed", loaded.getMethod("value").invoke(null));
-            assertSame(loader, loaded.getClassLoader());
-            assertEquals(listed, loaded.getProtectionDomain().getCodeSource().getLocation());
-            assertNotNull(loaded.getPackage());
-            assertTrue(loader.getResource("com/example/Private.class").toString().startsWith("jar:" + listed.toExternalForm() + "!/"));
-            assertEquals(1, Collections.list(loader.getResources("com/example/Private.class")).size());
+            // the first copy in search order is the Class-Path jar's: neither it nor the listed jar's copy is used
+            assertThrows(ClassNotFoundException.class, () -> loader.loadClass("com.example.Private"));
+            assertNull(loader.getResource("com/example/Private.class"));
         }
     }
 

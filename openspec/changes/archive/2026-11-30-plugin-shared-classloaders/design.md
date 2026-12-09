@@ -239,7 +239,7 @@ On `development`:
 
 - `server/src/main/java/com/epam/aidial/core/server/plugin/PluginRegistry.java:load`, `addProviders`, `describe`,
   `listJars`, `Entry`: directory loaders, provider discovery and the reading of what a provider declares under the
-  directory's TCCL, the bundled-shared warning (`IgnoredSharedClassesReport`), and the wrapping of each directory provider as it is
+  directory's TCCL, the bundled-shared and manifest Class-Path warnings (`IgnoredJarContentReport`), and the wrapping of each directory provider as it is
   created.
 - `server/src/main/java/com/epam/aidial/core/server/plugin/PluginManager.java:create`, `createOutsideRequest`,
   `closePlugin`: unchanged callers of the wrapped provider and plugin.

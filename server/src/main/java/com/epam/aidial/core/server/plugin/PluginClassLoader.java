@@ -1,17 +1,12 @@
 package com.epam.aidial.core.server.plugin;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.security.CodeSigner;
-import java.security.CodeSource;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
-import java.util.jar.Manifest;
 
 /**
  * Parent first, as any class loader: the parent is a {@link SharedClassLoader}, which answers with the JDK and the
@@ -33,57 +28,32 @@ final class PluginClassLoader extends URLClassLoader {
 
     /**
      * URLClassLoader follows a jar's manifest Class-Path, and searches the jars it names right after that jar. A class
-     * there is never defined; a listed jar further on that holds the same class still supplies it.
+     * whose first copy in search order is in such a jar is not found, even when a later jar of the directory holds it.
      */
     @Override
     protected Class<?> findClass(String name) throws ClassNotFoundException {
         if (SharedPackages.isSharedClass(name)) {
             throw new ClassNotFoundException(name);
         }
-        String path = name.replace('.', '/') + ".class";
-        URL first = super.findResource(path);
-        if (first == null) {
+        URL first = super.findResource(name.replace('.', '/') + ".class");
+        if (first == null || !isDirectoryResource(first)) {
             throw new ClassNotFoundException(name);
         }
-        if (isDirectoryResource(first)) {
-            return super.findClass(name);
-        }
-
-        // a Class-Path jar came first: a root jar further on may still hold the class
-        URL listed = findInDirectoryJars(path);
-        if (listed == null) {
-            throw new ClassNotFoundException(name);
-        }
-        return defineFrom(name, listed);
+        return super.findClass(name);
     }
 
     private boolean isDirectoryResource(URL resource) {
         return jarRoots.stream().anyMatch(resource.toExternalForm()::startsWith);
     }
 
+    /** As {@link #findClass}: the first copy in search order, unless a Class-Path jar holds it. */
     @Override
     public URL findResource(String name) {
         if (SharedPackages.isSharedResource(name)) {
             return null;
         }
         URL first = super.findResource(name);
-        return first == null || isDirectoryResource(first) ? first : findInDirectoryJars(name);
-    }
-
-    /** The first copy in a jar directly in the directory, skipping the jars a manifest Class-Path names. */
-    private URL findInDirectoryJars(String name) {
-        try {
-            Enumeration<URL> copies = super.findResources(name);
-            while (copies.hasMoreElements()) {
-                URL copy = copies.nextElement();
-                if (isDirectoryResource(copy)) {
-                    return copy;
-                }
-            }
-            return null;
-        } catch (IOException e) {
-            return null;
-        }
+        return first == null || isDirectoryResource(first) ? first : null;
     }
 
     @Override
@@ -92,39 +62,5 @@ final class PluginClassLoader extends URLClassLoader {
             return Collections.emptyEnumeration();
         }
         return Collections.enumeration(Collections.list(super.findResources(name)).stream().filter(this::isDirectoryResource).toList());
-    }
-
-    /**
-     * Defines the class from the given jar entry. {@code super.findClass} always defines the first copy in search
-     * order, which here is a Class-Path jar's, and URLClassLoader cannot be told to define another copy.
-     */
-    private Class<?> defineFrom(String name, URL resource) throws ClassNotFoundException {
-        try {
-            JarURLConnection connection = (JarURLConnection) resource.openConnection();
-            byte[] bytes;
-            try (InputStream input = connection.getInputStream()) {
-                bytes = input.readAllBytes();
-            }
-            URL jar = connection.getJarFileURL();
-            int dot = name.lastIndexOf('.');
-            if (dot > 0) {
-                String packageName = name.substring(0, dot);
-                if (getDefinedPackage(packageName) == null) {
-                    Manifest manifest = connection.getManifest();
-                    try {
-                        if (manifest == null) {
-                            definePackage(packageName, null, null, null, null, null, null, null);
-                        } else {
-                            definePackage(packageName, manifest, jar);
-                        }
-                    } catch (IllegalArgumentException e) {
-                        // another thread defined it first
-                    }
-                }
-            }
-            return defineClass(name, bytes, 0, bytes.length, new CodeSource(jar, (CodeSigner[]) null));
-        } catch (IOException | ClassCastException e) {
-            throw new ClassNotFoundException(name, e);
-        }
     }
 }

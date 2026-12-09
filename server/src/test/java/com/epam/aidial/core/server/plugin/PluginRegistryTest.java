@@ -459,7 +459,7 @@ class PluginRegistryTest {
                 }
             }
         }
-        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(IgnoredSharedClassesReport.class);
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(IgnoredJarContentReport.class);
         var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
         appender.start();
         logger.addAppender(appender);
@@ -473,6 +473,39 @@ class PluginRegistryTest {
             assertTrue(warning.contains("io.vertx.core.*=24"));
             assertTrue(warning.contains("lib-09.jar"));
             assertFalse(warning.contains("lib-10.jar"));
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void testManifestClassPathWarningIsBounded() throws IOException {
+        writeJar("custom/echo/provider.jar", JarEchoPluginProvider.class.getName());
+        for (int i = 0; i < 12; i++) {
+            var manifest = new java.util.jar.Manifest();
+            manifest.getMainAttributes().putValue("Manifest-Version", "1.0");
+            manifest.getMainAttributes().putValue("Class-Path", "lib/dependency.jar");
+            try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(dir.resolve("custom/echo/lib-%02d.jar".formatted(i))), manifest)) {
+                out.putNextEntry(new JarEntry("lib.txt"));
+                out.closeEntry();
+            }
+        }
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(IgnoredJarContentReport.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            TestPlugins.load(settings());
+            var warnings = appender.list.stream().filter(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN).toList();
+            assertEquals(1, warnings.size());
+            String warning = warnings.getFirst().getFormattedMessage();
+            assertTrue(warning.contains("custom/echo"));
+            assertTrue(warning.contains("Class-Path"));
+            assertTrue(warning.contains("12 jars"));
+            assertTrue(warning.contains("lib-09.jar"));
+            assertFalse(warning.contains("lib-10.jar"));
+            assertFalse(warning.contains("provider.jar"));
         } finally {
             logger.detachAppender(appender);
             appender.stop();

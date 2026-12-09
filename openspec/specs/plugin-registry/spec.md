@@ -74,7 +74,11 @@ jars carry copies. A `META-INF/services` lookup through a directory's code SHALL
 #### Scenario: Jar named by a manifest Class-Path
 - **WHEN** a plugin directory holds a jar whose manifest `Class-Path` names a jar outside the directory, and that jar
   and a later jar of the directory both hold a class
-- **THEN** the plugin's code gets the class from the directory's jar
+- **THEN** the class is not found
+
+#### Scenario: Manifest Class-Path warned once
+- **WHEN** twelve jars of `<plugins.dir>/custom/echo/` have a manifest `Class-Path`
+- **THEN** Core starts and logs one warning naming `custom/echo`, `Class-Path`, `12 jars` and the first ten jar names
 
 #### Scenario: Shared class is Core's
 - **WHEN** a plugin directory's jars hold a copy of a shared-package class such as `io.vertx.core.Vertx`, and a

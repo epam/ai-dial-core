@@ -389,11 +389,11 @@ public final class PluginRegistry {
         // its new version would win without a word
         Map<String, Path> registeredBy = new HashMap<>();
         Map<String, String> versions = new HashMap<>();
-        IgnoredSharedClassesReport ignoredShared = new IgnoredSharedClassesReport();
+        IgnoredJarContentReport ignored = new IgnoredJarContentReport();
         for (Path jar : listSorted(pluginDir).stream().filter(PluginRegistry::isJar).toList()) {
             // URLClassLoader skips a jar it cannot open without a word: open each one here so a broken jar stops the start
             try (JarFile file = new JarFile(jar.toFile())) {
-                ignoredShared.scan(file, jar.getFileName().toString());
+                ignored.scan(file, jar.getFileName().toString());
                 // The version of what the operator deployed: the jar that registers a provider
                 Manifest manifest = file.getManifest();
                 String version = manifest == null ? null : manifest.getMainAttributes().getValue(Attributes.Name.IMPLEMENTATION_VERSION);
@@ -412,7 +412,7 @@ public final class PluginRegistry {
                 throw new IllegalStateException("Cannot open plugin jar " + jar.toAbsolutePath() + ": " + e.getMessage(), e);
             }
         }
-        ignoredShared.warn(pluginDir);
+        ignored.warn(pluginDir);
         return new PluginJars(jars, registeredBy.keySet(), versions);
     }
 
