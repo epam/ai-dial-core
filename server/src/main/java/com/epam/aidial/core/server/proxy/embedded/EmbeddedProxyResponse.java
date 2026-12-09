@@ -30,8 +30,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
      * @param onDiscard      what else ends with the answer: the in-process calls of the attempt
      */
     EmbeddedProxyResponse(Response answer, ContextInternal requestContext, Runnable onDiscard) {
-        this(answer, requestContext, onDiscard, () -> {
-        });
+        this(answer, requestContext, onDiscard, () -> {});
     }
 
     /**
