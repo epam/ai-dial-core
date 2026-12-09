@@ -76,6 +76,7 @@ tags:
 - name: Code interpreter
 - name: Config
 - name: Conversations
+- name: Dependencies
 - name: Deployment Feature
 - name: Deployment listing
 - name: Deployments
@@ -11454,6 +11455,40 @@ paths:
     - lang: cURL
       label: CURL
       source: "curl -X POST https://chat.<company>.com/v1/ops/resource/copy \\\n  -H \"Api-Key: DIAL_API_KEY\" \\\n  -d '{\n    \"sourceUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/file.txt\",\n    \"destinationUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/folder/file.txt\",\n    \"overwrite\": true\n  }'            \n"
+  /v1/ops/resource/list-dependencies:
+    post:
+      tags:
+      - Dependencies
+      summary: /v1/ops/resource/list-dependencies
+      operationId: listDependencies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DependencyRequestBody"
+        required: true
+      responses:
+        "200":
+          description: "For each selected Application, the flat list of the resources it reaches"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DependencyListResponse"
+        "400":
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default)"
+        "403":
+          description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
+        "404":
+          description: A selected Application does not exist
+        "413":
+          description: The body is larger than 409600 bytes
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/ops/resource/move:
     post:
       tags:
@@ -20656,6 +20691,41 @@ components:
       properties:
         removed:
           type: string
+    DependencyListResponse:
+      type: object
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyRootEntry"
+    DependencyRequestBody:
+      type: object
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceLink"
+    DependencyResource:
+      type: object
+      properties:
+        name:
+          type: string
+        origin:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+          nullable: true
+    DependencyRootEntry:
+      type: object
+      properties:
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyResource"
+        url:
+          type: string
     DeploymentData:
       required:
       - object
@@ -21542,6 +21612,11 @@ components:
       type: object
       additionalProperties:
         $ref: "#/components/schemas/Plugin"
+    MapStringResourceConsentStatus:
+      type: object
+      description: "What covers the resource entries of each application of the declared chain other than this one and its alias target, that the caller may call with their own rights. Keyed by the id the chain declares the application under, an alias's included: the id to post the consent to. Absent when there is none."
+      additionalProperties:
+        $ref: "#/components/schemas/ResourceConsentStatus"
     MapStringRole:
       type: object
       additionalProperties:
@@ -22458,6 +22533,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceConsentStatusEntry"
+        application:
+          description: "The application's name, in a status of `dependencyResourceConsentStatus`; absent in `resourceConsentStatus`."
+          type: string
     ResourceConsentStatusEntry:
       type: object
       properties:
@@ -22479,6 +22557,9 @@ components:
         url:
           description: "As declared, or `*`."
           type: string
+        required:
+          description: True for an entry the application declares `required`; absent otherwise.
+          type: boolean
     ResourceDependency:
       description: |
         A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
@@ -22793,11 +22874,14 @@ components:
       type: object
       properties:
         accepted:
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"
         resourceConsentStatus:
           $ref: "#/components/schemas/ResourceConsentStatus"
+        dependencyResourceConsentStatus:
+          $ref: "#/components/schemas/MapStringResourceConsentStatus"
     RevokeResourcesRequest:
       type: object
       properties:

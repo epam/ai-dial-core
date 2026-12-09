@@ -371,6 +371,68 @@ class MessagesInterceptorApiTest extends ResourceBaseTest {
         }
     }
 
+    // router-deployment "Chosen deployment served as if called directly": a router's candidate skips the caller's whole
+    // chain, which here leaves none; that was a 500
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interceptorCallsRouterThatPicksTheChainsDeployment() {
+        List<RecordedRequest> second = new CopyOnWriteArrayList<>();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/i1" + MESSAGES_PATH, request -> {
+                Response routed = send(HttpMethod.POST, MESSAGES_PATH, null, requestBody("claude-router", false),
+                        "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                return TestWebServer.createResponse(routed.status(), routed.body(), "Content-Type", "application/json");
+            });
+            mapInterceptor(server, "i2", second);
+            server.map(HttpMethod.POST, "/router/decide", 200, "{\"candidates\":[\"claude-chain\"]}", "Content-Type", "application/json");
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, MESSAGE, "Content-Type", "application/json");
+            });
+
+            Response response = postMessages(requestBody("claude-chain", false));
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(List.of(), second);
+            assertEquals(1, origin.get());
+        }
+    }
+
+    // the same on /openai/deployments, where the empty list sent the call back to the chain's deployment again and again
+    @Test
+    @DialConfigLocation(CONFIG)
+    void chatInterceptorCallsRouterThatPicksTheChainsDeployment() {
+        String path = "/openai/deployments/dual-empty-chain/chat/completions";
+        String answer = "{\"id\":\"c1\",\"object\":\"chat.completion\",\"model\":\"dual-empty-chain\",\"choices\":[{\"index\":0,"
+                + "\"message\":{\"role\":\"assistant\",\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}";
+        AtomicInteger chatSecond = new AtomicInteger();
+        AtomicInteger origin = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/chat-only", request -> {
+                Response routed = send(HttpMethod.POST, "/openai/deployments/claude-router/chat/completions", null,
+                        request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "Content-Type", "application/json");
+                return TestWebServer.createResponse(routed.status(), routed.body(), "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/chat-second", request -> {
+                chatSecond.incrementAndGet();
+                return TestWebServer.createResponse(500, "");
+            });
+            server.map(HttpMethod.POST, "/router/decide", 200, "{\"candidates\":[\"dual-empty-chain\"]}", "Content-Type", "application/json");
+            server.map(HttpMethod.POST, path, request -> {
+                origin.incrementAndGet();
+                return TestWebServer.createResponse(200, answer, "Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.POST, path, null, "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                    "Content-Type", "application/json");
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(0, chatSecond.get());
+            assertEquals(1, origin.get());
+        }
+    }
+
     @Test
     @DialConfigLocation(CONFIG)
     void interceptorCallsAnotherDeploymentThenGoesOnAlongTheChain() {

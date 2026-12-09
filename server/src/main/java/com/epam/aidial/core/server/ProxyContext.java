@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
@@ -52,6 +53,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -207,7 +210,14 @@ public class ProxyContext {
     private Set<String> unitsAboveHeldRoles;
 
     // the star rights the covering record still allows, read at most once per request
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
     private Set<ResourceAccessType> starRights;
+
+    // the use of a pending star was written to the audit log, once per request
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private final AtomicBoolean starUseLogged = new AtomicBoolean();
 
     // stands for "nothing to read" in masterApiKeyData, so a miss or a failed read is not repeated
     private static final ApiKeyData NO_MASTER_COPY = new ApiKeyData();
@@ -245,6 +255,19 @@ public class ProxyContext {
         }
         this.spanId = spanId;
         this.traceFlags = traceFlags;
+    }
+
+    /** The star rights, read by {@code reader} on the first call only, also when concurrent checks ask at once. */
+    public synchronized Set<ResourceAccessType> resolveStarRights(Supplier<Set<ResourceAccessType>> reader) {
+        if (starRights == null) {
+            starRights = reader.get();
+        }
+        return starRights;
+    }
+
+    /** Whether this call is the first to write the use of the star to the audit log. */
+    public boolean claimStarUseLog() {
+        return starUseLogged.compareAndSet(false, true);
     }
 
     private void initExtractedClaims(ExtractedClaims extractedClaims, Key originalKey) {
@@ -452,11 +475,27 @@ public class ProxyContext {
         // a name is url form for an application and plain config text for a model, so it is decoded the same
         // lenient way as the source deployment above - a model named "claude-opus-4-8[1m]" is not a valid URI
         String decodedName = UrlUtil.tryDecodePath(deployment.getName());
-        if (apiKeyData.getInterceptors() == null || !decodedName.equals(getInitialDeployment())) {
+        // a router's candidate has its own list, resolved without the interceptors of the chain that called the router
+        if (apiKeyData.getInterceptors() == null || decision != null || !decodedName.equals(getInitialDeployment())) {
             return !interceptors.isEmpty();
         } else { // make sure if a next interceptor is available from the list
             return apiKeyData.getInterceptorIndex() + 1 < apiKeyData.getInterceptors().size();
         }
+    }
+
+    /**
+     * Whether the deployment this pass serves is the initial one of the key's interceptor chain, called on the interface
+     * {@code type}. The chain target is stored decoded, matching {@link #hasNextInterceptor()}. The interface, not the list,
+     * tells the chain: behind a router the key's list lacks the interceptors that ran in front of it.
+     */
+    public boolean isChainContinuation(InterfaceType type) {
+        return isChainContinuation(deployment.getName(), type);
+    }
+
+    /** Whether the deployment {@code deploymentName} is the initial one of the key's interceptor chain, called on {@code type}. */
+    public boolean isChainContinuation(String deploymentName, InterfaceType type) {
+        return UrlUtil.tryDecodePath(deploymentName).equals(apiKeyData.getInitialDeployment())
+                && type.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
 
     public String getInitialDeployment() {

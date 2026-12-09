@@ -1,6 +1,6 @@
 ## What shipped
 - `/anthropic/v1/messages/count_tokens` now runs the deployment's Anthropic interceptors, as `/anthropic/v1/messages` does. The `isIntercepted` switch is gone from `dispatch`, `serveCandidate` and `setupDeployment`. Interceptor override paths, defaults, chains, router candidates and plugin interceptors all apply to count_tokens. `docs/dynamic-settings/interceptors.md` no longer says count_tokens skips interceptors.
-- On a chain continuation `dispatch` keeps the key's interceptor list, so on both paths a router candidate's origin row behind a global interceptor names the router as `parent_deployment`, with no WARN. app-to-model-accounting "Deployment closed to per-request keys" now lists count_tokens, which such a deployment refuses `403` behind an interceptor.
+- A router candidate's origin row behind a global interceptor names the router as `parent_deployment` on both paths; #2457 keeps the key's interceptor list in `resolveInterceptors`. app-to-model-accounting "Deployment closed to per-request keys" now lists count_tokens, which such a deployment refuses `403` behind an interceptor.
 
 ## After code review
 - On a count, `ApplyDefaultDeploymentSettingsFn` leaves out the message fields Anthropic's token count does not take, such as `max_tokens`, from the interceptor's defaults and the deployment's alike; any other default reaches the count as before.
@@ -16,5 +16,5 @@
 - "Effect per request" said each interceptor pass serializes the body twice; it serializes it at most once, only when its chain changed the body. Corrected in place.
 
 ## Not done
-- A router call from the middle of a chain that picks the chain's own deployment fails with `500` on every route; that fix is its own PR.
+- A router call from the middle of a chain that picks the chain's own deployment is fixed in #2472.
 - CI must still run the full suite.

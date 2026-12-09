@@ -26,6 +26,7 @@ import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
@@ -130,6 +131,20 @@ public class BaseDeploymentPostController {
 
     protected void respond(HttpStatus status, Object result) {
         respondWithErrorRow(() -> context.respond(status, result));
+    }
+
+    /** Answers the call that needs the user's consent first in the OpenAI shape; an expected refusal, logged without a stack. */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal) {
+        respondConsentRequired(deploymentId, refusal, answer -> respond(answer));
+    }
+
+    /**
+     * @param clientAnswer answers the call, the route's way
+     */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal,
+                                          Consumer<ResourceConsentRequiredException> clientAnswer) {
+        clientAnswer.accept(refusal);
+        refusal.logRefusal(deploymentId);
     }
 
     // the span ends after the error row has read the trace's record, which the root's endSpan deletes
@@ -707,12 +722,19 @@ public class BaseDeploymentPostController {
 
     /**
      * The deployment's interceptors for this pass, called on {@code hop}. In the pass an interceptor chain hands to a
-     * router, the chosen deployment skips the interceptors that chain already ran, as a direct call runs them once.
+     * router, the chosen deployment skips the interceptors that chain already ran, as a direct call runs them once. In
+     * the pass a chain of this hop hands to the deployment it is in front of, the chain's own list, which the parent
+     * deployment of the pass's row is read past: behind a router it lacks the interceptors that ran before the decision.
      */
     protected List<String> resolveInterceptors(Deployment deployment, InterfaceType hop) {
+        ApiKeyData key = context.getApiKeyData();
+        if (context.getDecision() == null && key.isInterceptor() && hop.getValue().equals(key.getInitialDeploymentApi())
+                && UrlUtil.tryDecodePath(deployment.getName()).equals(context.getInitialDeployment())) {
+            return key.getInterceptors();
+        }
         List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment, hop);
-        if (context.getDecision() != null && context.getApiKeyData().isInterceptor()) {
-            List<String> ran = context.getApiKeyData().getInterceptors();
+        if (context.getDecision() != null && key.isInterceptor()) {
+            List<String> ran = key.getInterceptors();
             return interceptors.stream().filter(interceptor -> !ran.contains(interceptor)).toList();
         }
         return interceptors;

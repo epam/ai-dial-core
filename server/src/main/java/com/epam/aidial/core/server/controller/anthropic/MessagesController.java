@@ -80,7 +80,7 @@ public class MessagesController extends MessagesBaseController {
                 new CollectRequestApplicationFilesFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
     }
 
     /**
@@ -134,7 +134,7 @@ public class MessagesController extends MessagesBaseController {
                                     + "`x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, "
                                     + "global interceptors included, the client gets what the interceptor answers",
                                     body = @ApiSchema(implementation = AnthropicErrorData.class)),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 415),
                             @ApiResponse(code = 429, description = "DIAL limit reached, with an Anthropic-format error body "
