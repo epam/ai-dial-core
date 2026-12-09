@@ -154,6 +154,33 @@ class EmbeddedProxyRequestTest {
     }
 
     @Test
+    void testResetOnTheLoopBeforeAnAnswerQueuedOffTheLoopCancelsIt() throws Exception {
+        Promise<Response> pending = Promise.promise();
+        EmbeddedProxyRequest request = request((call, host) -> pending.future());
+        Future<ProxyResponse> sent = request.send(Buffer.buffer("{}"));
+        Answer answer = new Answer(stream(false));
+
+        onContext(() -> {
+            try {
+                // the plugin completes its future from another thread while the loop is busy: the answer is queued
+                // behind this task
+                Thread emitter = new Thread(() -> pending.complete(answer));
+                emitter.start();
+                emitter.join();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+            // then Core resets the request on the loop: inline, before the queued answer
+            return request.reset();
+        });
+
+        // the send fails only if the answer ran after the reset: had it run first, the send would have succeeded
+        ExecutionException error = assertThrows(ExecutionException.class, () -> await(sent));
+        assertEquals("The request was reset before the plugin answered", error.getCause().getMessage());
+        assertEquals(1, answer.cancelled.get(), "the answer that came after the reset was not cancelled");
+    }
+
+    @Test
     void testResetAfterTheAnswerCancelsItOnce() throws Exception {
         Answer answer = new Answer(stream(false));
         EmbeddedProxyRequest request = request((call, host) -> Future.succeededFuture(answer));
