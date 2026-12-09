@@ -45,6 +45,7 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.BucketBuilder;
@@ -126,7 +127,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                 new ResolveEncryptedContentAffinityFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, InterfaceType.OPENAI_RESPONSES),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.OPENAI_RESPONSES));
     }
 
     @Override
@@ -182,7 +183,7 @@ public class ResponsesController extends BaseDeploymentPostController {
             + "interceptor in front of the model, global interceptors included, the client gets what the interceptor answers",
             body = @ApiSchema(implementation = String.class), contentTypes = {"text/plain"},
             headers = @ApiHeader(name = "x-should-retry", description = "`false` on the no-budget refusal"))
-    @ApiResponse(code = 403)
+    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED)
     @ApiResponse(code = 404)
     @ApiResponse(code = 415)
     @ApiResponse(code = 429, description = "DIAL limit reached. A reached day/week/month spend cap, or with enforced budgets "
@@ -368,6 +369,8 @@ public class ResponsesController extends BaseDeploymentPostController {
         } else if (error instanceof NoBudgetException noBudget) {
             respondNoBudget(noBudget, rejection -> respond(buildNoBudgetTextAnswer(rejection)));
             log.warn("Deployment error {}", deploymentId, error);
+        } else if (error instanceof ResourceConsentRequiredException refusal) {
+            respondConsentRequired(deploymentId, refusal);
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
             log.warn("Deployment error {}", deploymentId, error);

@@ -725,11 +725,6 @@ class AliasApiTest extends ResourceBaseTest {
                 "api-key", apiKey, "Content-Type", "application/json");
     }
 
-    @SneakyThrows
-    private ApiKeyData readKey(String key) {
-        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-    }
-
     private static List<String> ids(Response response) {
         JsonArray data = new JsonObject(response.body()).getJsonArray("data");
         return data.stream().map(item -> ((JsonObject) item).getString("id")).toList();

@@ -107,6 +107,9 @@
   "applications": {
     "includeCustomApps": true
   },
+  "dependencyList": {
+    "maxResources": 1000
+  },
   "access": {
     "admin": {
       "rules": [

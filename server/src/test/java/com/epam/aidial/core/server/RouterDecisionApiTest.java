@@ -1341,8 +1341,12 @@ class RouterDecisionApiTest extends ResourceBaseTest {
      * An interceptor that hands the request on to the next one in its chain, or to the deployment.
      */
     private MockResponse passOn(RecordedRequest request) {
+        return passOn(request, "/openai/deployments/interceptor/chat/completions");
+    }
+
+    private MockResponse passOn(RecordedRequest request, String callbackPath) {
         received.add(request);
-        Response callback = send(HttpMethod.POST, "/openai/deployments/interceptor/chat/completions", null,
+        Response callback = send(HttpMethod.POST, callbackPath, null,
                 request.getBody().readUtf8(), "api-key", request.getHeader("api-key"), "content-type", "application/json");
         return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
     }
@@ -1847,6 +1851,92 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("i1", "r1"), router.getExecutionPath());
         assertNull(router.getParentDeployment());
         assertEquals(router.getSpanId(), row(rows, "gpt-4").getParentSpanId());
+        // app-to-model-accounting "One analytics row per Core pass": the candidate served in the router's pass
+        AnalyticsLogContext model = row(rows, "gpt-4");
+        assertEquals(List.of("i1", "r1", "gpt-4"), model.getExecutionPath());
+        assertEquals("r1", model.getParentDeployment());
+    }
+
+    // app-to-model-accounting "One analytics row per Core pass": the candidate's own interceptor runs in a pass of its
+    // own after the router's, and the candidate's row still has the router as its parent
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void candidateBehindItsOwnInterceptorAfterGlobalInterceptor() {
+        verdict.set("{\"candidates\": [\"m-int\"]}");
+        String callback = "/openai/deployments/interceptor/chat/completions";
+        AnalyticsLogContext row = rowBehindInterceptors("/openai/deployments/r1/chat/completions", CHAT_BODY, callback, "m-int", 2);
+        assertEquals(List.of("/openai/deployments/i1/chat/completions", "/decide", "/openai/deployments/i2/chat/completions",
+                "/openai/deployments/m-int/chat/completions"), received.stream().map(RecordedRequest::getPath).toList());
+        assertEquals(List.of("i1", "r1", "i2", "m-int"), row.getExecutionPath());
+        assertEquals("r1", row.getParentDeployment());
+    }
+
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void candidateBehindItsOwnInterceptorAfterGlobalInterceptorOnTheChatCompletionsApi() {
+        verdict.set("{\"candidates\": [\"m-int\"]}");
+        String api = "/openai/v1/chat/completions";
+        AnalyticsLogContext row = rowBehindInterceptors(api, "{\"model\":\"r1\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+                api, "m-int", 2);
+        assertEquals(List.of("/openai/deployments/i1/chat/completions", "/decide", "/openai/deployments/i2/chat/completions", api),
+                received.stream().map(RecordedRequest::getPath).toList());
+        assertEquals(List.of("i1", "r1", "i2", "m-int"), row.getExecutionPath());
+        assertEquals("r1", row.getParentDeployment());
+    }
+
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void candidateBehindItsOwnInterceptorAfterGlobalInterceptorOnTheResponsesApi() {
+        verdict.set("{\"candidates\": [\"m-int\"]}");
+        String api = "/openai/v1/responses";
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/i1" + api, request -> passOn(request, api));
+            server.map(HttpMethod.POST, "/i2" + api, request -> passOn(request, api));
+            verify(send(HttpMethod.POST, api, null, "{\"model\":\"r1\",\"store\":false,\"input\":\"hi\"}", "content-type", "application/json"), 200);
+        }
+        assertEquals(List.of("/i1" + api, "/decide", "/i2" + api, api), received.stream().map(RecordedRequest::getPath).toList());
+        AnalyticsLogContext row = row(awaitRows(rows, 2), "m-int");
+        assertEquals(List.of("i1", "r1", "i2", "m-int"), row.getExecutionPath());
+        assertEquals("r1", row.getParentDeployment());
+    }
+
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void candidateBehindItsOwnInterceptorAfterGlobalInterceptorOnEmbeddings() {
+        verdict.set("{\"candidates\": [\"e-int\"]}");
+        AnalyticsLogContext row = rowBehindInterceptors("/openai/deployments/r1/embeddings", "{\"input\":\"hi\"}",
+                "/openai/deployments/interceptor/embeddings", "e-int", 2);
+        assertEquals(List.of("/openai/deployments/i1/chat/completions", "/decide", "/openai/deployments/i2/chat/completions",
+                "/openai/deployments/e-int/embeddings"), received.stream().map(RecordedRequest::getPath).toList());
+        assertEquals(List.of("i1", "r1", "i2", "e-int"), row.getExecutionPath());
+        assertEquals("r1", row.getParentDeployment());
+    }
+
+    // app-to-model-accounting "One analytics row per Core pass": a root model behind a global and its own interceptor
+    @Test
+    @DialConfigLocation(INTERCEPTOR_CONFIG)
+    void modelBehindGlobalAndItsOwnInterceptorHasNoParent() {
+        String callback = "/openai/deployments/interceptor/chat/completions";
+        AnalyticsLogContext row = rowBehindInterceptors("/openai/deployments/m-int/chat/completions", CHAT_BODY, callback, "m-int", 1);
+        assertEquals(List.of("/openai/deployments/i1/chat/completions", "/openai/deployments/i2/chat/completions",
+                "/openai/deployments/m-int/chat/completions"), received.stream().map(RecordedRequest::getPath).toList());
+        assertEquals(List.of("i1", "i2", "m-int"), row.getExecutionPath());
+        assertNull(row.getParentDeployment());
+    }
+
+    /**
+     * Sends {@code body} to {@code path} with i1 and i2 handing the request on to {@code callbackPath}, and answers the
+     * row of {@code deployment} once {@code count} rows are written.
+     */
+    private AnalyticsLogContext rowBehindInterceptors(String path, String body, String callbackPath, String deployment, int count) {
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/i1/chat/completions", request -> passOn(request, callbackPath));
+            server.map(HttpMethod.POST, "/openai/deployments/i2/chat/completions", request -> passOn(request, callbackPath));
+            verify(send(HttpMethod.POST, path, null, body, "content-type", "application/json"), 200);
+        }
+        return row(awaitRows(rows, count), deployment);
     }
 
     // ---- router-deployment "Granted candidates" ----
@@ -2515,11 +2605,6 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         List<RecordedRequest> matching = received.stream().filter(filter).toList();
         assertEquals(1, matching.size(), () -> received.stream().map(RecordedRequest::getPath).toList().toString());
         return matching.getFirst();
-    }
-
-    @SneakyThrows
-    private ApiKeyData readKey(String key) {
-        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     @SneakyThrows

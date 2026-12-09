@@ -300,8 +300,10 @@ public class PublicationController {
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor rule = decodeRule(url);
-                    checkRuleAccess(rule);
-                    return taskExecutor.submit(() -> ruleService.listRules(rule));
+                    return taskExecutor.submit(() -> {
+                        checkRuleAccess(rule);
+                        return ruleService.listRules(rule);
+                    });
                 })
                 .onSuccess(rules -> context.respond(HttpStatus.OK, new Rules(rules)))
                 .onFailure(error -> respondError("Can't list rules", error));

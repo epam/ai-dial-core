@@ -25,6 +25,15 @@
     "shared-base-guard": {
       "baseUrl": "http://localhost:4848/shared-base",
       "interfaces": {"anthropicMessages": {}}
+    },
+    "count-path-guard": {
+      "interfaces": {"anthropicMessages": {
+        "base_url": "http://localhost:4848/guard",
+        "overridePaths": {"postAnthropicMessagesCountTokens": "/v1/count"}
+      }}
+    },
+    "defaults-guard": {
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/defaults-guard", "defaults": {"system": "guarded", "temperature": 0.5}}}
     }
   },
   "models": {
@@ -42,6 +51,22 @@
       "type": "chat",
       "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
       "interceptors": ["i1", "chat-only", "i2"]
+    },
+    "claude-closed": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "features": {"accessibleByPerRequestKey": false},
+      "interceptors": ["i1"]
+    },
+    "claude-count-path": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["count-path-guard"]
+    },
+    "claude-defaults": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["defaults-guard"]
     },
     "gpt-guarded": {
       "type": "chat",
@@ -101,7 +126,7 @@
     "claude-router": {
       "mode": "decision",
       "baseUrl": "http://localhost:4848/router",
-      "interfaces": {"anthropicMessages": {}}
+      "interfaces": {"anthropicMessages": {}, "openaiChatCompletions": {}}
     }
   },
   "roles": {
