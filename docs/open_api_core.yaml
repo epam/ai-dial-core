@@ -291,7 +291,7 @@ paths:
         required: true
       responses:
         "200":
-          description: Success
+          description: "Success. With an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers, any status"
           headers:
             X-UPSTREAM-ATTEMPTS:
               description: Number of upstream attempts performed before returning the response
