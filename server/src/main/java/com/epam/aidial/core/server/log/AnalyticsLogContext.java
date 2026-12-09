@@ -349,7 +349,7 @@ public class AnalyticsLogContext {
             JsonNode statistics = null;
             JsonNode systemFingerprint = null;
             JsonNode model = null;
-            JsonNode choices = null;
+            MergeChunks.Merger choicesMerger = new MergeChunks.Merger();
             // each chunk is separated by one or multiple new lines with the prefix: 'data:' (except the first chunk)
             // chunks may contain `data:` inside chunk data, which may lead to incorrect parsing
             scanner.useDelimiter("(^data: *|\n+data: *)");
@@ -371,9 +371,10 @@ public class AnalyticsLogContext {
                     model = tree.get("model");
                 }
                 last = tree;
-                choices = MergeChunks.merge(choices, tree.get("choices"));
+                choicesMerger.add(tree.get("choices"));
             }
 
+            JsonNode choices = choicesMerger.result();
             if (last == null) {
                 log.warn("no chunk is found in streaming response");
                 return "{}";
