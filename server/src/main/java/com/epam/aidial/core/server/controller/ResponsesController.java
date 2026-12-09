@@ -365,7 +365,7 @@ public class ResponsesController extends BaseDeploymentPostController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof NoBudgetException noBudget) {
             respondNoBudget(noBudget, rejection -> respond(buildNoBudgetTextAnswer(rejection)));
             log.info("Deployment error {}: no budget", deploymentId);
