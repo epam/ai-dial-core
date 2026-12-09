@@ -8,7 +8,7 @@ sharing and toolsets SHALL keep the plain `403`.
 
 #### Scenario: Read of the user's file without the star
 - **WHEN** the user calls an application with a list that declares the star, has not consented to it, and the
-  application reads `files/<user bucket>/a.txt` with its key, the user's request having carried a client channel
+  application reads `files/<user bucket>/a.txt` with its key
 - **THEN** Core answers `403` with code `resource_consent_required` and `applications` `["applications/<bucket>/app"]`
 
 #### Scenario: Application without a list
@@ -32,10 +32,10 @@ sharing and toolsets SHALL keep the plain `403`.
 - **THEN** Core answers `200`
 
 ### Requirement: When a refusal asks
-A refusal SHALL ask only when all hold: the initiator is a user's JWT with a user id; the key carries a client channel;
-the key's star is decided on use ("A star no administrator covers is decided on use"); the star could give the right (the declared
-`access`, at most `READ` on applications and toolsets); the user holds it on the resource; the user may call the
-application along the path of the call; no No of the user to it is in force. Otherwise the plain `403`.
+A refusal SHALL ask only when all hold: the initiator is a user's JWT with a user id; the key's star is decided on use
+("A star no administrator covers is decided on use"); the star could give the right (the declared `access`, at most
+`READ` on applications and toolsets); the user holds it on the resource; the user may call the application along the
+path of the call. Otherwise the plain `403`. Whether the application can then ask the user is the application's own.
 
 #### Scenario: The user cannot read the resource either
 - **WHEN** the application reads another user's file that is not shared with the user
@@ -43,7 +43,7 @@ application along the path of the call; no No of the user to it is in force. Oth
 
 #### Scenario: Call without a client channel
 - **WHEN** the user's request carried no `X-DIAL-CLIENT-CHANNEL-ID`, and the application reads the user's file
-- **THEN** Core answers the plain `403`
+- **THEN** Core answers the coded `403` all the same
 
 #### Scenario: API key
 - **WHEN** a project API key calls the application, and it reads `files/<project bucket>/a.txt`
@@ -70,80 +70,6 @@ application along the path of the call; no No of the user to it is in force. Oth
 #### Scenario: Application the user may no longer call
 - **WHEN** the user lost the right to call the application during the call, and it reads the user's file
 - **THEN** Core answers the plain `403`
-
-### Requirement: The root call's client channel
-A per-request key SHALL carry the `X-DIAL-CLIENT-CHANNEL-ID` of the user's request that started the call, and the keys
-of the applications it calls SHALL carry the same channel; a called application's own header SHALL NOT set or replace
-it. A key without one SHALL carry none.
-
-#### Scenario: Nested application
-- **WHEN** the user's request with channel `c1` calls application A, which calls application B with header
-  `X-DIAL-CLIENT-CHANNEL-ID: c2`
-- **THEN** B's key carries `c1`
-
-#### Scenario: No channel at the root
-- **WHEN** the user's request carries no channel and A calls B with header `X-DIAL-CLIENT-CHANNEL-ID: c2`
-- **THEN** B's key carries no channel
-
-### Requirement: Asking through the client channel
-`interact` `resource/consent` with a per-request key SHALL go to the key's channel whatever the header, under an id
-Core sets under the key's application and with params `{"application", "path"}` (the id to consent to, the call path),
-dropping the request's id and params; only from a key a consent could still widen ("When a refusal asks", without the
-resource). A question asked while one of the application waits SHALL share its id; a later one SHALL get a new id.
-
-#### Scenario: The question reaches the root chat
-- **WHEN** application B, called by A in the user's request with channel `c1`, sends `interact` `resource/consent`
-  with id `q-7`, params `{"text": "x"}` and no header
-- **THEN** the subscriber of `c1` gets `{"method": "resource/consent", "id": "<B>/<question id>", "params":
-  {"application": "<B's id>", "path": ["<A>", "<B>"]}}`, and B gets the answer under id `q-7`
-
-#### Scenario: Two questions of one application
-- **WHEN** the application sends `resource/consent` twice with ids `q-1` and `q-2` before the user answers
-- **THEN** every question the subscriber gets has the same id, and one report answers both requests
-
-#### Scenario: A question after an answer
-- **WHEN** the user answered the application's question, and the application sends `resource/consent` again
-- **THEN** the subscriber gets a question with a new id
-
-#### Scenario: Who may ask
-- **WHEN** `resource/consent` is sent with a user's token, with a key whose initiator is an API key, with a key without
-  a channel, with the key of an interceptor or a route, or with a key whose star the user's consent covers with every
-  right it could have
-- **THEN** the answer is a JSON-RPC error and nothing reaches a subscriber
-
-#### Scenario: Without an id
-- **WHEN** `resource/consent` is sent as a notification, with no id
-- **THEN** the answer is a JSON-RPC error and nothing reaches a subscriber
-
-#### Scenario: In a batch
-- **WHEN** `resource/consent` is sent in a batch with other requests
-- **THEN** the answer is a JSON-RPC error and nothing of the batch reaches a subscriber
-
-### Requirement: Saying No
-`POST /v1/consent/{id}` with `{"resourceDecline": true}` SHALL record the user's No to the application, for the users
-and the checks of "Who may give a resource consent", and change no consent. For the period
-`applications.resourceConsentDeclinePeriod` (default 10 minutes) a refusal SHALL NOT ask and `resource/consent` SHALL be
-answered `"denied"` without a question. A resource consent naming `*` SHALL end the No.
-
-#### Scenario: Refusal after a No
-- **WHEN** the user posts `{"resourceDecline": true}` for the application, and it reads the user's file
-- **THEN** Core answers the plain `403`, and `resource/consent` gets `{"result": "denied"}` and reaches no subscriber
-
-#### Scenario: After the period
-- **WHEN** the period has passed and the application reads the user's file
-- **THEN** Core answers the coded `403`
-
-#### Scenario: Consent after a No
-- **WHEN** the user consents to the star within the period, and the application reads the user's file
-- **THEN** Core answers `200`
-
-#### Scenario: Decline with a consent
-- **WHEN** a body carries `resourceDecline` and `resourceConsent`
-- **THEN** Core answers `400` and records nothing
-
-#### Scenario: Per-request key
-- **WHEN** a per-request key posts `{"resourceDecline": true}`
-- **THEN** Core answers `403` with body `User consent is not allowed for per-request keys`
 
 ### Requirement: A star no administrator covers is decided on use
 For a user's call of an application with a list whose star, declared or not, no administrator's approval covers when

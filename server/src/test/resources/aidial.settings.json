@@ -79,8 +79,7 @@
     "connectTimeout": 10000
   },
   "applications": {
-    "includeCustomApps": true,
-    "resourceConsentDeclinePeriod": 600000
+    "includeCustomApps": true
   },
   "access": {
     "admin": {

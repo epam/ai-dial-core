@@ -534,24 +534,14 @@ public class AccessService {
      * reach last.
      */
     public boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
-        if (!isConsentAsker(context) || filterStarCandidates(Set.of(resource), context).isEmpty() || resolveStarRights(context).containsAll(needed)) {
+        if (!isUserWithPendingStar(context) || filterStarCandidates(Set.of(resource), context).isEmpty() || resolveStarRights(context).containsAll(needed)) {
             return false;
         }
         Set<ResourceAccessType> limit = findWideningStarLimit(context);
-        ApiKeyData apiKeyData = context.getApiKeyData();
-        if (limit == null || !ResourceDependencyValidator.starRightsOn(resource.getType(), limit).containsAll(needed)
-                || context.getProxy().getResourceConsentDeclineService().isDeclined(context, apiKeyData.getSourceDeployment())) {
+        if (limit == null || !ResourceDependencyValidator.starRightsOn(resource.getType(), limit).containsAll(needed)) {
             return false;
         }
         return lookupInitiatorPermissions(Set.of(resource), context).getOrDefault(resource, Set.of()).containsAll(needed);
-    }
-
-    /**
-     * Whether a consent of the user can still widen the key's star: the star is pending, the initiator may call the
-     * application, the application's declaration allows some right, and the star does not hold all of them yet.
-     */
-    public boolean isStarWidenableByConsent(ProxyContext context) {
-        return findWideningStarLimit(context) != null;
     }
 
     /** The rights a consent could give the key's star when it can still widen it; null otherwise. */
@@ -566,14 +556,11 @@ public class AccessService {
         return limit == null || limit.isEmpty() || resolveStarRights(context).containsAll(limit) ? null : limit;
     }
 
-    /**
-     * Whether the key is one a user's consent can widen and the user can be asked through: an application called on
-     * behalf of a user in a chat with a client channel, whose star is pending. Reads nothing.
-     */
-    public static boolean isConsentAsker(ProxyContext context) {
+    /** Whether the key is an application's, called on behalf of a user, whose star is pending. Reads nothing. */
+    private static boolean isUserWithPendingStar(ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
         return !context.isOriginalRequest() && context.getExtractedClaims() != null && context.getUserId() != null
-                && apiKeyData.getClientChannelId() != null && apiKeyData.isPendingStar() && apiKeyData.getSourceDeployment() != null;
+                && apiKeyData.isPendingStar() && apiKeyData.getSourceDeployment() != null;
     }
 
     private static boolean hasStarKey(ApiKeyData apiKeyData) {

@@ -14,3 +14,8 @@ rendering.
 
 Verification: checkstyle; the touched test classes; mutation checks of the pending requirement, the republish and the
 application check; `validate --all --strict`.
+
+Review of #2468 (astsiapanay, changes requested): the client channel must stay generic — the application asks with the
+header it received and Core only relays. Removed: the channel field of the key, the Core-written question (id, params,
+who may ask), and the No in Core (API, Redis store, setting); the No is the client's. Kept: the coded refusal (without
+the channel and No conditions), every star no administrator covers decided on use, the audit of the refusal.

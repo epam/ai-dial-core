@@ -73,21 +73,10 @@ public class UserResourceConsentService {
         for (Consent.ResourceEntry entry : entries) {
             checkAgainstDeclaration(entry, requests);
         }
-        checkRecordName(context, application, deploymentId);
-        return new Decision(application.getName(), application.getCreatedAt(), entries);
-    }
-
-    /** The name of the application {@code deploymentId} names, with the caller checks of {@link #checkDecision}: for a No to it. */
-    public String checkDecline(ProxyContext context, String deploymentId) {
-        Application application = consentedApplication(context, deploymentId);
-        checkRecordName(context, application, deploymentId);
-        return application.getName();
-    }
-
-    private static void checkRecordName(ProxyContext context, Application application, String deploymentId) {
         if (findDescriptor(BucketBuilder.buildInitiatorBucket(context), application.getName()) == null) {
             throw new HttpException(BAD_REQUEST, "Id too long for a resource consent record: " + deploymentId);
         }
+        return new Decision(application.getName(), application.getCreatedAt(), entries);
     }
 
     public void applyDecision(ProxyContext context, Decision decision) {

@@ -216,16 +216,6 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testDeclineWithRecordPathTooLong() {
-        String segment = "s".repeat(210);
-        String app = putApp(String.join("/", segment, segment, segment, segment), STAR_RW);
-
-        Response response = send(HttpMethod.POST, "/v1/consent/" + app, null, "{\"resourceDecline\": true}", "authorization", "user");
-
-        verify(response, 400, "Id too long for a resource consent record: " + app);
-    }
-
-    @Test
     void testListConsents() {
         String first = putApp("first-app", STAR_RW);
         String second = putApp("second-app", null);

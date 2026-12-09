@@ -120,13 +120,6 @@ public final class ResourceDependencyAuditLog {
                 sanitizeToken(resource), context.getTraceId());
     }
 
-    /** One event when Core asks the user for the key's application ({@code ASKED}), or answers {@code denied} from the user's No ({@code DENIED}). */
-    public static void consentAsked(ProxyContext context, String applicationId, String outcome) {
-        AUDIT.info("event=resource_dependency_consent_asked outcome={} actor={} user_id={} application_id={} source_deployment={} trace_id={}",
-                outcome, actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
-                sourceDeployment(context), context.getTraceId());
-    }
-
     private static String targetsOf(List<Consent.ResourceEntry> entries) {
         return entries.stream()
                 .map(Consent.ResourceEntry::getUrl)

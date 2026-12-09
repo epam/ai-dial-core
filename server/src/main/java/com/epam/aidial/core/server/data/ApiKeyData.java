@@ -140,11 +140,6 @@ public class ApiKeyData {
     // it sends on. Left out when false, as analyticsSecured
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean pendingStar;
-    // the X-DIAL-CLIENT-CHANNEL-ID of the user's request that started the call: set on a root request and copied into every
-    // key minted below it, a child's own header never counts: the chat where the user is asked for a resource consent during the
-    // call. Left out when null, as rootDeployment
-    @JsonInclude(JsonInclude.Include.NON_NULL)
-    private String clientChannelId;
 
     public ApiKeyData() {
     }
@@ -209,10 +204,6 @@ public class ApiKeyData {
                 proxyApiKeyData.setKeyId(context.getKeyId());
             }
             proxyApiKeyData.setTraceId(context.getTraceId());
-            if (context.getExtractedClaims() != null) {
-                String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
-                proxyApiKeyData.setClientChannelId(channelId == null || channelId.isBlank() ? null : channelId);
-            }
         } else {
             proxyApiKeyData.setOriginalKey(apiKeyData.getOriginalKey());
             proxyApiKeyData.setExtractedClaims(apiKeyData.getExtractedClaims());
@@ -220,7 +211,6 @@ public class ApiKeyData {
             proxyApiKeyData.setHeaderCostObject(apiKeyData.getHeaderCostObject());
             proxyApiKeyData.setKeyId(apiKeyData.getKeyId());
             proxyApiKeyData.setTraceId(apiKeyData.getTraceId());
-            proxyApiKeyData.setClientChannelId(apiKeyData.getClientChannelId());
         }
         String receiver = null;
         if (context.getDeployment() != null) {

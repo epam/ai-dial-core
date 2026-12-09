@@ -19,7 +19,6 @@ import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.OrgUnitApprovals;
 import com.epam.aidial.core.server.service.OrgUnitGrants;
-import com.epam.aidial.core.server.service.ResourceConsentDeclineService;
 import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.service.ShareService;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
@@ -1579,16 +1578,11 @@ public class AccessServiceTest {
     private static final Set<ResourceAccessType> NEED_READ = Set.of(ResourceAccessType.READ);
     private static final Set<ResourceAccessType> NEED_WRITE = Set.of(ResourceAccessType.WRITE);
 
-    private ResourceConsentDeclineService declineService;
-
     /** A hop of a user's call whose pending star nothing covers; the star's consent would give what the application's declaration allows. */
     private void askingHop() {
         pendingStarHop();
-        context.getApiKeyData().setClientChannelId("c1");
         lenient().when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
-        declineService = mock(ResourceConsentDeclineService.class);
         lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
-        lenient().when(proxy.getResourceConsentDeclineService()).thenReturn(declineService);
         lenient().when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(STAR_RW.access());
         lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(null);
     }
@@ -1607,7 +1601,7 @@ public class AccessServiceTest {
         context.getApiKeyData().setPerRequestKey(null);
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1616,7 +1610,7 @@ public class AccessServiceTest {
         when(context.getExtractedClaims()).thenReturn(null);
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1625,16 +1619,7 @@ public class AccessServiceTest {
         when(context.getUserId()).thenReturn(null);
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
-    }
-
-    @Test
-    public void testConsentAskable_NotWithoutChannel() {
-        askingHop();
-        context.getApiKeyData().setClientChannelId(null);
-
-        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1643,7 +1628,7 @@ public class AccessServiceTest {
         context.getApiKeyData().setPendingStar(false);
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1653,7 +1638,7 @@ public class AccessServiceTest {
         context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.ADMIN));
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1663,7 +1648,7 @@ public class AccessServiceTest {
         context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER));
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1672,7 +1657,7 @@ public class AccessServiceTest {
         ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
 
         assertFalse(starAccessService().isConsentAskable(other, NEED_READ, context));
-        verifyNoInteractions(userResourceConsentService, declineService);
+        verifyNoInteractions(userResourceConsentService);
     }
 
     @Test
@@ -1681,8 +1666,6 @@ public class AccessServiceTest {
         when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(null);
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-        assertFalse(starAccessService().isStarWidenableByConsent(context));
-        verifyNoInteractions(declineService);
     }
 
     @Test
@@ -1692,7 +1675,6 @@ public class AccessServiceTest {
 
         assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
-        verify(declineService).isDeclined(context, "app1");
     }
 
     @Test
@@ -1721,53 +1703,5 @@ public class AccessServiceTest {
 
         assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-    }
-
-    @Test
-    public void testConsentWidensTheStarOnlyBelowTheDeclaredRights() {
-        askingHop();
-        assertTrue(starAccessService().isStarWidenableByConsent(context));
-
-        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
-        starRightsCache.set(null);
-        assertFalse(starAccessService().isStarWidenableByConsent(context), "the star holds everything the declaration allows");
-    }
-
-    @Test
-    public void testConsentWidensNothingWhenTheDeclarationAllowsNothing() {
-        askingHop();
-        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of());
-
-        assertFalse(starAccessService().isStarWidenableByConsent(context));
-    }
-
-    @Test
-    public void testConsentWidensNothingForKeyWithoutPendingStar() {
-        askingHop();
-        context.getApiKeyData().setPendingStar(false);
-
-        assertFalse(starAccessService().isStarWidenableByConsent(context));
-        verifyNoInteractions(userResourceConsentService);
-    }
-
-    @Test
-    public void testConsentAskable_NotAfterNo() {
-        askingHop();
-        when(declineService.isDeclined(context, "app1")).thenReturn(true);
-
-        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
-    }
-
-    @Test
-    public void testConsentAsker_NeedsPendingStarAndApplication() {
-        askingHop();
-        assertTrue(AccessService.isConsentAsker(context));
-
-        context.getApiKeyData().setSourceDeployment(null);
-        assertFalse(AccessService.isConsentAsker(context));
-
-        context.getApiKeyData().setSourceDeployment("app1");
-        context.getApiKeyData().setPendingStar(false);
-        assertFalse(AccessService.isConsentAsker(context));
     }
 }

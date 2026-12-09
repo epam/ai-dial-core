@@ -16,11 +16,4 @@ public class AcceptConsentRequest {
 
     /** The user's decision on the application's resource entries. */
     private ResourceConsentDecision resourceConsent;
-
-    /**
-     * True records the user's No to the application, for {@code applications.resourceConsentDeclinePeriod}: during it a
-     * refusal does not ask for the consent and {@code resource/consent} is answered {@code "denied"}. Not allowed with
-     * {@code resourceConsent}; it changes no consent.
-     */
-    private Boolean resourceDecline;
 }

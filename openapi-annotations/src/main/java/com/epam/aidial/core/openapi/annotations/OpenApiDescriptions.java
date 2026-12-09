@@ -24,7 +24,7 @@ public final class OpenApiDescriptions {
 
     /** The 403 of a route that reads or writes one resource. */
     public static final String FORBIDDEN_OR_CONSENT_ASKED =
-            "Forbidden. A read, write or listing with the per-request key of an application, in a user's call that carried a client channel, "
+            "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, "
                     + "that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` "
                     + "and `error.applications`, the id to send to `POST /v1/consent/{id}`";
 
