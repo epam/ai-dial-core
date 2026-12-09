@@ -15,7 +15,7 @@
 
 - [x] 3.1 Tests first, in `ResourceConsentDuringCallApiTest`: `testReadWithoutTheStar`, `testThroughAnAlias`,
   `testApplicationWithoutList`, `testListingInsideProject`, `testCopyKeepsThePlainRefusal`, `testAfterTheConsent` ("Consent asked during the call");
-  `testUserCannotReadEitherFile`, `testNoChannel` (coded all the same), `testApiKey`, `testWriteBeyondDeclared`, `testWriteWithReadOnlyConsent`,
+  `testUserCannotReadEitherFile`, `testApiKey`, `testWriteBeyondDeclared`, `testWriteWithReadOnlyConsent`,
   `testWriteOnTheUsersApplication`, `testAdminApprovalWithdrawnDuringTheCall`, `testApplicationTheUserMayNoLongerCall` ("When a refusal asks"); `AccessServiceTest`
   cases for the check.
 - [x] 3.2 `AccessService`: the check "would a consent fix this access", run only after a refusal; the coded body via

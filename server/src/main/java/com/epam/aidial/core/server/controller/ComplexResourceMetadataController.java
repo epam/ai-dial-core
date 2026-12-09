@@ -225,7 +225,7 @@ public class ComplexResourceMetadataController extends AccessControlBaseControll
 
         return proxy.getTaskExecutor()
                 .submit(() -> proxy.getAccessService().lookupPermissionsAndAskable(
-                        finalItemResource, resourcesToCheck, Set.of(ResourceAccessType.READ), context))
+                        resourcesToCheck, finalItemResource, Set.of(ResourceAccessType.READ), context))
                 .compose(lookup -> {
                     if (lookup.permissions().contains(ResourceAccessType.READ)) {
                         return handle(finalItemResource, lookup.permissions().contains(ResourceAccessType.WRITE));

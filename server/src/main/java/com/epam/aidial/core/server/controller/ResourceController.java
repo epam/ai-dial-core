@@ -115,7 +115,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved application", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 403),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 413),
                             @ApiResponse(code = 500),
@@ -160,7 +160,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success"),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 403),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 500)
@@ -384,7 +384,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved toolset", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 403),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 413),
                             @ApiResponse(code = 500)
@@ -425,7 +425,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success"),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 403),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 500)

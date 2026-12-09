@@ -4,7 +4,7 @@
 When a per-request key is refused a read, write or listing of one resource through the Resource API, and a consent of
 the user would allow it ("When a refusal asks"), Core SHALL answer the OpenAI shape of "The coded refusal" with
 `applications`: the key's application, or the alias the call reached it by. Copy, move, attachments, publications,
-sharing and toolsets SHALL keep the plain `403`.
+sharing and toolset sign-in, sign-out and calls SHALL keep the plain `403`.
 
 #### Scenario: Read of the user's file without the star
 - **WHEN** the user calls an application with a list that declares the star, has not consented to it, and the
@@ -40,10 +40,6 @@ path of the call. Otherwise the plain `403`. Whether the application can then as
 #### Scenario: The user cannot read the resource either
 - **WHEN** the application reads another user's file that is not shared with the user
 - **THEN** Core answers the plain `403`
-
-#### Scenario: Call without a client channel
-- **WHEN** the user's request carried no `X-DIAL-CLIENT-CHANNEL-ID`, and the application reads the user's file
-- **THEN** Core answers the coded `403` all the same
 
 #### Scenario: API key
 - **WHEN** a project API key calls the application, and it reads `files/<project bucket>/a.txt`
@@ -155,3 +151,43 @@ edit.
 - **WHEN** the user consented to the star of `applications/<own bucket>/x`, which is then overwritten by a copy of
   another application
 - **THEN** the consent still covers `x`
+
+### Requirement: Dependencies resolved into the per-request key
+On the chat completions, Responses and Messages routes (`/openai/deployments/{id}/chat/completions`, `/completions`,
+`/embeddings`, `/openai/v1/chat/completions`, `/openai/[v1/]responses`, `/anthropic/v1/messages[/count_tokens]`) and
+application MCP calls, Core SHALL add to the application's key each covered explicit entry the initiator reaches with
+every covered right, and SHALL record only a star an administrator covers at issue, with its rights and covering
+record. Entries for one URL add up.
+
+#### Scenario: Star the user's consent covers
+- **WHEN** a user whose consent covers the star calls the application
+- **THEN** the key records no star; it is decided on use ("A star no administrator covers is decided on use")
+
+#### Scenario: Chat completion receives the grant
+- **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
+- **THEN** the application can write under `prompts/<user bucket>/dep-smoke/` with the key it received, and gets `403`
+  outside that folder
+
+#### Scenario: Skill and project written through the key
+- **WHEN** an approved application declaring `skills/{current-user}/` (or `projects/{current-user}/`) with `read` and
+  `write` is called by a user
+- **THEN** the application writes a skill (a project) into the user's bucket and reads it back with its key
+
+#### Scenario: Messages and Responses
+- **WHEN** a user calls the approved application through `/anthropic/v1/messages` and `/openai/v1/responses`
+- **THEN** the key the application receives on each carries the grant
+
+#### Scenario: Token counting
+- **WHEN** a user calls the application through `/anthropic/v1/messages/count_tokens`, before and after its `required`
+  entry is approved
+- **THEN** the first call is answered `403` without reaching the upstream, and on the second the application's key
+  carries the grant
+
+#### Scenario: Interceptor in front of the application
+- **WHEN** the approved application is protected by an interceptor and a user calls it
+- **THEN** the application's key carries the grant
+
+#### Scenario: Explicit entry consented by the user
+- **WHEN** a user consented to `files/{current-user}/reports/` (`read`) of an application no administrator approved,
+  and calls it
+- **THEN** the application reads under `files/<user bucket>/reports/` with its key

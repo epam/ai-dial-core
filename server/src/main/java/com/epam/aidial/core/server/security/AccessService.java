@@ -3,7 +3,6 @@ package com.epam.aidial.core.server.security;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Rule;
-import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
@@ -445,18 +444,21 @@ public class AccessService {
     }
 
     /**
-     * What the caller of {@code resource} holds on it and on {@code alsoHeldOn}, for a refusal without {@code needed}, and whether
-     * a consent of the user would fix that refusal: both are read off the event loop.
+     * What the caller holds on {@code resourcesToCheck} together, for a refusal without {@code needed}, and whether
+     * a consent of the user would fix that refusal on {@code askableResource}: both are read off the event loop.
      */
-    public PermissionLookup lookupPermissionsAndAskable(ResourceDescriptor resource, Set<ResourceDescriptor> alsoHeldOn, Set<ResourceAccessType> needed,
-                                                        ProxyContext context) {
-        Set<ResourceDescriptor> resources = Sets.union(Set.of(resource), alsoHeldOn).immutableCopy();
-        Map<ResourceDescriptor, Set<ResourceAccessType>> lookup = lookupPermissions(resources, context, ResourceAccessType.ALL, permissionRules, needed);
+    public PermissionLookup lookupPermissionsAndAskable(Set<ResourceDescriptor> resourcesToCheck, ResourceDescriptor askableResource,
+                                                        Set<ResourceAccessType> needed, ProxyContext context) {
+        Map<ResourceDescriptor, Set<ResourceAccessType>> lookup = lookupPermissions(resourcesToCheck, context, ResourceAccessType.ALL, permissionRules, needed);
         Set<ResourceAccessType> permissions = lookup.values().stream().flatMap(Set::stream)
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(ResourceAccessType.class)));
-        return new PermissionLookup(permissions, !permissions.containsAll(needed) && isConsentAskable(resource, needed, context));
+        return new PermissionLookup(permissions, !permissions.containsAll(needed) && isConsentAskable(askableResource, needed, context));
     }
 
+    /**
+     * @param permissions   the rights held on the looked up resources together
+     * @param consentAskable whether a consent of the user would give the rights that are missing
+     */
     public record PermissionLookup(Set<ResourceAccessType> permissions, boolean consentAskable) {
     }
 
@@ -533,27 +535,21 @@ public class AccessService {
      * the check that a refusal may ask the user, run only after a refusal. Checks that read nothing come first, the user's
      * reach last.
      */
-    public boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
-        if (!isUserWithPendingStar(context) || filterStarCandidates(Set.of(resource), context).isEmpty() || resolveStarRights(context).containsAll(needed)) {
+    @VisibleForTesting
+    boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
+        if (!isUserWithPendingStar(context)
+                || !ResourceDependencyValidator.starRightsOn(resource.getType(), ResourceDependencyValidator.STAR_RIGHTS).containsAll(needed)
+                || filterStarCandidates(Set.of(resource), context).isEmpty()
+                || resolveStarRights(context).containsAll(needed)) {
             return false;
         }
-        Set<ResourceAccessType> limit = findWideningStarLimit(context);
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        Set<ResourceAccessType> limit = context.getProxy().getUserResourceConsentService()
+                .findStarLimit(context, apiKeyData.getSourceDeployment(), apiKeyData.getAliasName());
         if (limit == null || !ResourceDependencyValidator.starRightsOn(resource.getType(), limit).containsAll(needed)) {
             return false;
         }
         return lookupInitiatorPermissions(Set.of(resource), context).getOrDefault(resource, Set.of()).containsAll(needed);
-    }
-
-    /** The rights a consent could give the key's star when it can still widen it; null otherwise. */
-    @Nullable
-    private static Set<ResourceAccessType> findWideningStarLimit(ProxyContext context) {
-        ApiKeyData apiKeyData = context.getApiKeyData();
-        if (!apiKeyData.isPendingStar() || apiKeyData.getSourceDeployment() == null) {
-            return null;
-        }
-        Set<ResourceAccessType> limit = context.getProxy().getUserResourceConsentService()
-                .findStarLimit(context, apiKeyData.getSourceDeployment(), apiKeyData.getAliasName());
-        return limit == null || limit.isEmpty() || resolveStarRights(context).containsAll(limit) ? null : limit;
     }
 
     /** Whether the key is an application's, called on behalf of a user, whose star is pending. Reads nothing. */

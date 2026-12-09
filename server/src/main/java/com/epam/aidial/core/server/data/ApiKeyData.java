@@ -135,9 +135,7 @@ public class ApiKeyData {
     // Left out when null, as rootDeployment
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private InitiatorAccess initiatorAccess;
-    // the star of the called application, declared or not, is the user's to give: not covered when the key was issued, or covered by the
-    // user's consent, which may be widened or withdrawn later: decided on each request made with the key, never copied into the keys
-    // it sends on. Left out when false, as analyticsSecured
+    // the star the user's consent decides on each request made with the key, not copied into the keys it sends on; left out when false
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean pendingStar;
 

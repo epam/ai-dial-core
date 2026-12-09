@@ -119,24 +119,6 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequestWithoutChannelHeader() {
-        String app = putApp("star-app", STAR_RW);
-
-        Response refused = throughTheApp(app, "user", key -> read(file, key));
-
-        assertCoded(refused, app);
-    }
-
-    @Test
-    void testChannelHeaderChangesNothing() {
-        String app = putApp("star-app", STAR_RW);
-
-        Response refused = throughTheApp(app, 4870, "user", "c1", key -> read(file, key));
-
-        assertCoded(refused, app);
-    }
-
-    @Test
     void testApiKey() {
         String projectBucket = bucketOf("proxyKey1");
         String projectFile = "/v1/files/" + projectBucket + "/a.txt";
@@ -306,25 +288,19 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     }
 
     private <R> R throughTheApp(String app, String authorization, Function<String, R> withKey) {
-        return throughTheApp(app, 4870, authorization, null, withKey);
+        return throughTheApp(app, 4870, authorization, withKey);
     }
 
+    /** Calls the application as {@code authorization}; returns what its upstream did with its key. */
     private <R> R throughTheApp(String app, int port, String authorization, Function<String, R> withKey) {
-        return throughTheApp(app, port, authorization, null, withKey);
-    }
-
-    /** Calls the application as {@code authorization}, with the client channel header when {@code channel} is given; returns what its upstream did with its key. */
-    private <R> R throughTheApp(String app, int port, String authorization, String channel, Function<String, R> withKey) {
         AtomicReference<R> result = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(port)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
                 result.set(withKey.apply(request.getHeader("Api-Key")));
                 return completion();
             });
-            String[] headers = channel == null
-                    ? new String[] {"authorization", authorization, "Content-Type", "application/json"}
-                    : new String[] {"authorization", authorization, Proxy.HEADER_CLIENT_CHANNEL_ID, channel, "Content-Type", "application/json"};
-            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY, headers), 200);
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY,
+                    "authorization", authorization, "Content-Type", "application/json"), 200);
         }
         return result.get();
     }

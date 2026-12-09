@@ -40,8 +40,7 @@ route answers in its own shape.
 
 ### D2. The code only when a consent would fix the access
 The checks run on the refusal path only, cheapest first: the initiator, a star decided on use (D3: a star covered by
-an administrator at issue would not see a new consent), the star rights already held, the declared `access` and the
-type cap, the call right, and last the user's own reach (`lookupInitiatorPermissions` on the star's candidates).
+an administrator at issue would not see a new consent), the type cap (no read), the star rights already held, the declared `access`, the call right, and last the user's own reach (`lookupInitiatorPermissions` on the star's candidates).
 **Rejected: the code on every refusal of a key with a star** - the application would ask in vain and the retry would
 fail the same way.
 
@@ -49,7 +48,7 @@ fail the same way.
 Without this, a consent given during the call never reaches the running key of an application with a list: the key
 holds neither a covered star nor `pendingStar`. The same holds for a star the user's consent covers with fewer rights
 than it could have: its baked rights cap what a wider consent gives. So every star the user's consent covers is decided
-on use, which also checks the user's right to call the application on each request (the follow-up of #2446 D3); a star
+on use, which also checks the user's right to call the application on each request (a follow-up of #2446); a star
 an administrator's approval covers stays baked. The pending star already reads the current list.
 Such a key now writes both the grant line at issue and `resource_dependency_star_use` on use.
 **Rejected: write the star into the key when the consent is given** - Core does not know the live keys of a user.
@@ -85,7 +84,7 @@ an API and a setting for what a client keeps better.
 | Path | Today | After |
 |---|---|---|
 | A key's access that succeeds | as today | as today |
-| A key's refusal that may ask | the star's read (once per request) | plus: the application read, the user's reach (the initiator rules), the call right (a stored alias or application read when not cached) |
+| A key's refusal that may ask | the star's read (once per request) | plus: the application read (and the alias read for a call through a stored alias), the user's reach (the initiator rules), the call right; when the user's record holds `*`, the application and the alias are read twice (for the star's rights and for the limit) |
 | A key whose star no administrator covers | a covered star: record and application per request; none otherwise | the pending star: record per request, only on a resource it could add to; application and call right when the record holds `*` |
 
 Measured with a spy on `ResourceService` and Redis `INFO commandstats` around one warmed request: a refusal that asks

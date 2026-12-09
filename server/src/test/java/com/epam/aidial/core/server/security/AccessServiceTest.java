@@ -1669,6 +1669,16 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testConsentAskable_NotForRightsTheTypeCapsBeforeAnythingIsRead() {
+        askingHop();
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+
+        assertFalse(starAccessService().isConsentAskable(app, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService);
+        verify(proxy, never()).getDeploymentService();
+    }
+
+    @Test
     public void testConsentAskable_NotWhenTheDeclaredStarCannotGiveTheNeededRights() {
         askingHop();
         when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of(ResourceAccessType.READ));

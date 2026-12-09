@@ -34,7 +34,7 @@ public abstract class AccessControlBaseController {
 
         Set<ResourceAccessType> needed = Set.of(isWriteAccess ? ResourceAccessType.WRITE : ResourceAccessType.READ);
         return proxy.getTaskExecutor()
-                .submit(() -> proxy.getAccessService().lookupPermissionsAndAskable(resource, Set.of(), needed, context))
+                .submit(() -> proxy.getAccessService().lookupPermissionsAndAskable(Set.of(resource), resource, needed, context))
                 .compose(lookup -> {
                     if (lookup.permissions().containsAll(needed)) {
                         return handle(resource, lookup.permissions().contains(ResourceAccessType.WRITE));
@@ -62,7 +62,7 @@ public abstract class AccessControlBaseController {
         ApiKeyData key = context.getApiKeyData();
         ResourceConsentRequiredException refusal = new ResourceConsentRequiredException(List.of(key.resolveConsentApplicationId()));
         context.respond(refusal);
-        ResourceDependencyAuditLog.consentRequiredDuringCall(context, key.getSourceDeployment(), refusal.getApplications(), resourceUrl);
+        ResourceDependencyAuditLog.consentRequired(context, key.getSourceDeployment(), refusal.getApplications(), resourceUrl);
         refusal.logRefusal(key.getSourceDeployment());
     }
 }

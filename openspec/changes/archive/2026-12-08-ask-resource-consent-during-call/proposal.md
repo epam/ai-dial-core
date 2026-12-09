@@ -19,7 +19,7 @@ common case once clients write the star.
   `X-DIAL-CLIENT-CHANNEL-ID` header it received, its own id and params. Core relays the question and the answer, as for
   any method; the client channel does not change.
 
-Out of scope: asking about explicit entries; asking on copy, move, attachments, publications, sharing and toolsets;
+Out of scope: asking about explicit entries; asking on copy, move, attachments, publications, sharing and toolset sign-in, sign-out and calls;
 any change to the client channel; remembering a No (the client's); Chat, QuickApps.
 
 ## Capabilities
@@ -30,8 +30,8 @@ any change to the client channel; remembering a No (the client's); Chat, QuickAp
 
 ## Impact
 
-- Issue: [epam/ai-dial-core#1930](https://github.com/epam/ai-dial-core/issues/1930); design v2 §6.2 (C7 at access).
-  Leaves out C9/C10 (the client channel stays as it is, review of #2468) and "revoke all" (C11).
+- Issue: [epam/ai-dial-core#1930](https://github.com/epam/ai-dial-core/issues/1930); the refusal during the call, as in
+  [#2446](https://github.com/epam/ai-dial-core/pull/2446). The client channel stays as it is (review of #2468); "revoke all" is not part of it.
 - Depends on #2454 (`ask-resource-consent-before-start`): the coded refusal, the pending star.
 - Code: `server` (`AccessControlBaseController`, `ComplexResourceMetadataController`, `AccessService`,
   `UserResourceConsentService`, `ResolveResourceDependenciesFn`, `ApiKeyData`, `ResourceDependencyAuditLog`).

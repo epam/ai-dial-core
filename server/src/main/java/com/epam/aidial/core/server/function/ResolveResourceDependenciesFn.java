@@ -66,18 +66,14 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         boolean hasKeyToBakeInto = context.getProxyApiKeyData() != null;
         try {
             boolean asksUser = hasKeyToBakeInto && proxy.getDeploymentService().isUsersOwnCall(context, type);
-            // an application without a list reads no consent: its star is decided when the key is used, where the star could add
-            if (declaration.isEmpty() && hasKeyToBakeInto && isUserInitiator()) {
-                context.getProxyApiKeyData().setPendingStar(true);
-            }
             // an API-key initiator holds no consent, so its call never reads one
             UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null && !declaration.isEmpty()
                     ? findCoveringConsent(application) : null;
             boolean hasChainToCheck = asksUser && !application.getDependencies().isEmpty();
-            if (declaration.isEmpty() && consent == null && !hasChainToCheck) {
-                return false;
+            if (!declaration.isEmpty() || consent != null || hasChainToCheck) {
+                resolve(application, declaration, consent, hasKeyToBakeInto, asksUser);
             }
-            resolve(application, declaration, consent, hasKeyToBakeInto, asksUser);
+            markStarPending(hasKeyToBakeInto);
         } catch (HttpException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -116,9 +112,20 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
             }
             consentsRequired.addAll(proxy.getConsentService().findDependenciesWithoutStarConsent(context, application));
             if (!consentsRequired.isEmpty()) {
-                ResourceDependencyAuditLog.consentRequired(context, applicationId, consentsRequired);
+                ResourceDependencyAuditLog.consentRequired(context, applicationId, consentsRequired, null);
                 throw new ResourceConsentRequiredException(consentsRequired);
             }
+        }
+    }
+
+    /** A star no administrator covers at issue is decided when the key is used: the user's consent may be widened or withdrawn by then. */
+    private void markStarPending(boolean hasKeyToBakeInto) {
+        if (!hasKeyToBakeInto || !isUserInitiator()) {
+            return;
+        }
+        InitiatorAccess star = context.getProxyApiKeyData().getInitiatorAccess();
+        if (star == null || star.coveredBy() != InitiatorAccess.CoveredBy.ADMIN) {
+            context.getProxyApiKeyData().setPendingStar(true);
         }
     }
 
@@ -156,12 +163,8 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         } else if (declaredStar != null) {
             unresolved.add(declaredStar);
         }
-        // the administrator's approval covers the star as the key is issued; the user's consent, partly or not at all, is decided
-        // when the key is used, as it may be widened or withdrawn during the call
         if (star != null && star.coveredBy() == InitiatorAccess.CoveredBy.ADMIN) {
             context.getProxyApiKeyData().setInitiatorAccess(star);
-        } else if (isUserInitiator()) {
-            context.getProxyApiKeyData().setPendingStar(true);
         }
         Resolution reachable = bakeReachableGrants(resolvedTargets);
         return new Resolution(Stream.concat(granted.stream(), reachable.granted().stream()).toList(),

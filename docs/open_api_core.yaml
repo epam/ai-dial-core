@@ -4699,7 +4699,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          description: Forbidden
           content:
             application/json:
               schema:
@@ -4821,7 +4821,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          description: Forbidden
           content:
             application/json:
               schema:
@@ -16216,7 +16216,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          description: Forbidden
           content:
             application/json:
               schema:
@@ -16280,7 +16280,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          description: Forbidden
           content:
             application/json:
               schema:

@@ -92,7 +92,8 @@ class UniversalFileMetadataControllerTest {
         controller().handle(fileUrl("refs/.dial-resource"));
         assertResponseFailure(HttpStatus.NOT_FOUND);
         verify(accessService).lookupPermissionsAndAskable(
-                ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource")), Set.of(), Set.of(ResourceAccessType.READ), context);
+                Set.of(ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource"))),
+                ResourceDescriptorFactory.fromPublicUrl(fileUrl("refs/.dial-resource")), Set.of(ResourceAccessType.READ), context);
         verify(service, never()).getFileMetadata(any(), anyString(), any(), anyInt(), anyBoolean());
     }
 
@@ -122,7 +123,8 @@ class UniversalFileMetadataControllerTest {
         assertEquals(permissions, nested.getPermissions());
         assertEquals(permissions, file.getPermissions());
         // Once to authorize the read and once for the permissions to report (nothing needed), as in /v1/metadata/files
-        verify(accessService).lookupPermissionsAndAskable(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), Set.of(), Set.of(ResourceAccessType.READ), context);
+        verify(accessService).lookupPermissionsAndAskable(Set.of(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null))),
+                ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), Set.of(ResourceAccessType.READ), context);
         verify(accessService).lookupPermissions(ResourceDescriptorFactory.fromPublicUrl(fileUrl(null)), context, Set.of());
         verify(context).respond(HttpStatus.OK, "application/json", folder);
     }
@@ -171,7 +173,7 @@ class UniversalFileMetadataControllerTest {
 
     private void grant(Set<ResourceAccessType> permissions) {
         when(accessService.lookupPermissions(any(ResourceDescriptor.class), eq(context), any())).thenReturn(permissions);
-        when(accessService.lookupPermissionsAndAskable(any(ResourceDescriptor.class), any(), any(), eq(context)))
+        when(accessService.lookupPermissionsAndAskable(any(), any(ResourceDescriptor.class), any(), eq(context)))
                 .thenReturn(new AccessService.PermissionLookup(permissions, false));
     }
 
