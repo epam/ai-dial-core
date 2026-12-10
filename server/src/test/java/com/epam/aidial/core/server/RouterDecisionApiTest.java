@@ -2608,11 +2608,6 @@ class RouterDecisionApiTest extends ResourceBaseTest {
     }
 
     @SneakyThrows
-    private ApiKeyData readKey(String key) {
-        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
-    }
-
-    @SneakyThrows
     private RedissonClient redis() {
         Field field = AiDial.class.getDeclaredField("redis");
         field.setAccessible(true);

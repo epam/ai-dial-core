@@ -315,8 +315,10 @@ public class ProxyContext {
         GenAiTraceAttributes.setFailureStatus(this, status);
         response.setStatusCode(status).end(body);
 
-        if (status < 200 || status >= 300) {
-            log.warn("Responding with error. Body: {}", body);
+        if (status >= 500) {
+            log.warn("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
+        } else if (status < 200 || status >= 300) {
+            log.debug("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
         }
 
         return Future.succeededFuture();
@@ -475,7 +477,8 @@ public class ProxyContext {
         // a name is url form for an application and plain config text for a model, so it is decoded the same
         // lenient way as the source deployment above - a model named "claude-opus-4-8[1m]" is not a valid URI
         String decodedName = UrlUtil.tryDecodePath(deployment.getName());
-        if (apiKeyData.getInterceptors() == null || !decodedName.equals(getInitialDeployment())) {
+        // a router's candidate has its own list, resolved without the interceptors of the chain that called the router
+        if (apiKeyData.getInterceptors() == null || decision != null || !decodedName.equals(getInitialDeployment())) {
             return !interceptors.isEmpty();
         } else { // make sure if a next interceptor is available from the list
             return apiKeyData.getInterceptorIndex() + 1 < apiKeyData.getInterceptors().size();
