@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
 
     private static final String APP = "applications/public/unit-toolset-app";
+    private static final String INNER_APP = "applications/public/inner-app";
     private static final String TOOLSET_MCP = "/v1/toolset/toolsets/public/Acme/unit-tools/mcp";
     private static final String MCP_REQUEST = """
             {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "get_weather", "arguments": {}}}
@@ -81,6 +82,53 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
                 {"endpoint": "http://localhost:9876/mcp", "transport": "HTTP", "auth_settings": {"authentication_type": "NONE"}}
                 """, "api-key", key).status());
         assertEquals(403, write, "the application acting for an admin only reads");
+
+        AtomicReference<Integer> delete = new AtomicReference<>();
+        int overwrite = throughTheApp("authorization", "admin", key -> {
+            delete.set(send(HttpMethod.DELETE, "/v1/toolsets/public/Acme/unit-tools", null, null, "api-key", key).status());
+            return send(HttpMethod.PUT, "/v1/toolsets/public/Acme/unit-tools", null, """
+                    {"endpoint": "http://localhost:9876/other", "transport": "HTTP", "auth_settings": {"authentication_type": "NONE"}}
+                    """, "api-key", key).status();
+        });
+        assertEquals(403, overwrite, "nor does it change an existing item");
+        assertEquals(403, delete.get(), "nor delete one");
+        verifyNotExact(send(HttpMethod.GET, "/v1/toolsets/public/Acme/unit-tools", null, null, "authorization", "admin"), 200, "localhost:9876/mcp");
+    }
+
+    @Test
+    void testAdminApplicationListsNoUnits() {
+        verifyNotExact(send(HttpMethod.GET, "/v1/org-units/public", null, null, "authorization", "admin"), 200, "Acme");
+        Response[] listing = new Response[1];
+        throughTheApp("authorization", "admin", key -> {
+            listing[0] = send(HttpMethod.GET, "/v1/org-units/public", null, null, "api-key", key);
+            return listing[0].status();
+        });
+        assertEquals(200, listing[0].status(), listing[0].body());
+        assertFalse(listing[0].body().contains("Acme"), "the unit list shows an admin's app no units: " + listing[0].body());
+    }
+
+    @Test
+    void testAdminApplicationReadsChildUnit() {
+        Response created = send(HttpMethod.POST, "/v1/org-units/public/Acme", null, "{\"name\": \"Risk\"}", "authorization", "admin");
+        assertEquals(200, created.status(), created.body());
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/Risk/r.txt", null, "r", "authorization", "admin").status());
+
+        verifyNotExact(listFolderThroughTheApp("authorization", "admin", "files/public/Acme/"), 200, "\"url\":\"files/public/Acme/Risk/\"");
+        int read = throughTheApp("authorization", "admin", key -> send(HttpMethod.GET, "/v1/files/public/Acme/Risk/r.txt", null, null, "api-key", key).status());
+        assertEquals(200, read, "a child unit is read as any other");
+
+        assign("public/Acme", "viewer", "vi");
+        int viewer = throughTheApp("authorization", "azp:vi", key -> send(HttpMethod.GET, "/v1/files/public/Acme/Risk/r.txt", null, null, "api-key", key).status());
+        assertEquals(403, viewer, "control: a role in the parent unit doesn't reach the child unit");
+    }
+
+    @Test
+    void testApplicationCalledByAdminApplicationReadsUnit() {
+        verify(send(HttpMethod.PUT, "/v1/" + INNER_APP, null, """
+                {"endpoint": "http://localhost:4851/chat/completions", "display_name": "Inner App"}
+                """, "authorization", "admin", "If-None-Match", "*"), 200);
+        assertEquals(200, callToolSetThroughTwoApps("authorization", "admin"), "an application the admin's application calls reads the unit too (D1)");
+        assertEquals(403, callToolSetThroughTwoApps("authorization", "azp:nobody"), "control: not for a user with no role");
     }
 
     @Test
@@ -191,6 +239,23 @@ public class OrgUnitToolSetAdminApiTest extends ResourceBaseTest {
             return listing[0].status();
         });
         return listing[0];
+    }
+
+    /** The admin's app calls the inner app with its key; the inner app's upstream calls the toolset with the key it got. */
+    private int callToolSetThroughTwoApps(String header, String credential) {
+        AtomicReference<Integer> status = new AtomicReference<>();
+        try (TestWebServer ignored = mcpServer(); TestWebServer inner = new TestWebServer(4851)) {
+            inner.map(HttpMethod.POST, "/chat/completions", request -> {
+                status.set(callToolSet("api-key", request.getHeader("Api-Key")).status());
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-2\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            int outer = throughTheApp(header, credential, key -> send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(INNER_APP), null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", key, "Content-Type", "application/json").status());
+            assertEquals(200, outer, "the admin's app calls the inner app");
+        }
+        assertNotNull(status.get(), "the inner app's upstream made no call with the key");
+        return status.get();
     }
 
     private int listRules(String folder, String key) {

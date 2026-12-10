@@ -171,7 +171,7 @@ public class AccessService {
      * application acting for an admin reads every unit's folder.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return hasReadAccessBesidesUnitRoles(folder, context, null) || isInitiatorAdmin(context) && isInUnit(folder)
+        return hasReadAccessBesidesUnitRoles(folder, context, null) || (isInitiatorAdmin(context) && isInUnit(folder))
                 || orgUnitGrants.readsWithoutRolesBelow(context, folder)
                 || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }

@@ -47,7 +47,7 @@ the unit folders, which is all a picker needs.
 | What | Today | After | Requirement |
 |---|---|---|---|
 | An admin's application reads unit content | `403` | `200`, read only | Applications acting for an admin read every unit |
-| An admin's application lists a unit folder, or `public/` | units' items left out | every item | same |
+| An admin's application lists a unit folder, or `public/` | units' items left out | every unit-owned item; folders under no unit as the read rules show them | same |
 | An admin's application lists a unit folder's publication rules | `403` | `200` | same |
 | An admin's application attaches a folder spanning units | `403` | accepted when the rules allow its part under no unit | same |
 | An admin's application creates a publication request into a unit | `403` | `200` | same |
