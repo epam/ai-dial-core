@@ -18,10 +18,14 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -232,6 +236,54 @@ class EmbeddedProxyResponseTest {
         assertEquals(2 * chunks, content.length());
         assertEquals(chunks, content.chars().filter(c -> c == 'a').count());
         assertEquals(request, result[1]);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testEmitAfterTheLoopIsShutDownDoesNotThrowIntoThePlugin() throws Exception {
+        // a Vert.x of its own: closed below, as only when Core stops
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        AtomicReference<Handler<Buffer>> data = new AtomicReference<>();
+        when(body.handler(any())).thenAnswer(invocation -> {
+            data.set(invocation.getArgument(0));
+            return body;
+        });
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+        response.handler(chunk -> { });
+        own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> data.get().handle(Buffer.buffer("late")), "the emit threw into the plugin's thread");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testBodyFailsWhenItsEndCannotReachTheShutDownLoop() throws Exception {
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        AtomicReference<Handler<Void>> end = new AtomicReference<>();
+        when(body.endHandler(any())).thenAnswer(invocation -> {
+            end.set(invocation.getArgument(0));
+            return body;
+        });
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+        Future<Buffer> content = response.body();
+        own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        // the plugin ends its body from this thread, not the dead loop: the end is rejected
+        assertDoesNotThrow(() -> end.get().handle(null), "the end threw into the plugin's thread");
+
+        // failed at once, on the emitting thread: nothing waits on a body that can no longer complete
+        assertTrue(content.failed(), "the body did not fail");
+        assertInstanceOf(RejectedExecutionException.class, content.cause());
     }
 
     private static void emit(Handler<Buffer> handler, String chunk, int times) {
