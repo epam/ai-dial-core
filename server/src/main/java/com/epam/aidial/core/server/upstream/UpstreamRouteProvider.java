@@ -71,19 +71,12 @@ public class UpstreamRouteProvider {
         String key = getKey(deployment);
         List<Upstream> upstreams = getUpstreams(deployment, endpointSupplier);
         if (upstreamId != null && !upstreamId.isBlank()) {
-            Upstream selected = null;
-            for (Upstream upstream : upstreams) {
-                String id = Objects.requireNonNullElse(upstream.getId(), upstream.getEndpoint());
-                if (upstreamId.equals(id)) {
-                    selected = upstream;
-                    break;
-                }
-            }
+            Upstream selected = findUpstream(upstreams, upstreamId);
             if (selected == null) {
                 throw new HttpException(HttpStatus.BAD_REQUEST, "Unknown upstream id " + upstreamId);
             }
             upstreams = List.of(selected);
-            key = key + ":upstream:" + upstreamId;
+            key = getPinnedKey(key, upstreamId);
         }
         UpstreamCacheContext context = null;
         if (deployment instanceof Model model && breakpointContext != null) {
@@ -148,12 +141,43 @@ public class UpstreamRouteProvider {
             if (originalUpstream != null) {
                 context.setOriginalUpstream(originalUpstream);
             } else if (cachedId != null || cachedEndpoint != null) {
-                log.warn("cached upstream doesn't exist any longer in config: id={}, endpoint={}", cachedId, cachedEndpoint);
+                log.warn("cached upstream is not among the upstreams of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
             } else {
                 log.debug("no cached upstream found: prefixPath={}", context.getEntry().prefixPath());
             }
         }
         return new UpstreamRoute(taskExecutor, upstreamCacheService, wrapper.balancer, result, context);
+    }
+
+    /**
+     * Whether the model's upstream can take a request now on this Core instance: it is configured with a weight above 0
+     * and is not cooling down, in the model's balancer or in the balancer of requests pinned to it.
+     */
+    public boolean isUpstreamAvailable(Model model, String upstreamId) {
+        Upstream upstream = findUpstream(model.getUpstreams(), upstreamId);
+        if (upstream == null) {
+            return false;
+        }
+        String key = getKey(model);
+        return isAvailable(key, upstream) && isAvailable(getPinnedKey(key, upstreamId), upstream);
+    }
+
+    private static Upstream findUpstream(List<Upstream> upstreams, String upstreamId) {
+        for (Upstream upstream : upstreams) {
+            if (upstreamId.equals(Objects.requireNonNullElse(upstream.getId(), upstream.getEndpoint()))) {
+                return upstream;
+            }
+        }
+        return null;
+    }
+
+    private static String getPinnedKey(String key, String upstreamId) {
+        return key + ":upstream:" + upstreamId;
+    }
+
+    private boolean isAvailable(String key, Upstream upstream) {
+        BalancerWrapper wrapper = balancers.get(key);
+        return wrapper == null ? upstream.getWeight() > 0 : wrapper.balancer.isAvailable(upstream);
     }
 
     private List<Upstream> getUpstreams(Deployment deployment, Function<Deployment, String> endpointSupplier) {

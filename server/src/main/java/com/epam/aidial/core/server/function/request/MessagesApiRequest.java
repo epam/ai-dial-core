@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -15,10 +16,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Anthropic Messages API request. Pure pass-through: the body is forwarded verbatim except for the
- * model-name override applied by {@code EnhanceDeploymentRequestFn}.
+ * model-name override applied by {@code EnhanceDeploymentRequestFn} and the web search stamps, which
+ * {@code ResolveEncryptedContentAffinityFn} restores, removing the blocks the chosen upstream cannot read.
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -28,6 +31,9 @@ public class MessagesApiRequest implements RequestObject {
 
     @Getter
     private final ObjectNode tree;
+
+    @Nullable
+    private String encryptedUpstreamId;
 
     @Override
     public String getModel() {
@@ -164,5 +170,29 @@ public class MessagesApiRequest implements RequestObject {
     @Override
     public byte[] serialize() throws JsonProcessingException {
         return ProxyUtil.MAPPER.writeValueAsBytes(tree);
+    }
+
+    @Nullable
+    @Override
+    public String getEncryptedUpstreamId() {
+        return encryptedUpstreamId;
+    }
+
+    @Override
+    public void setEncryptedUpstreamId(String encryptedUpstreamId) {
+        this.encryptedUpstreamId = encryptedUpstreamId;
+    }
+
+    @Override
+    public List<JsonNode> webSearchRoots() {
+        List<JsonNode> roots = new ArrayList<>();
+        if (tree.get("messages") instanceof ArrayNode messages) {
+            for (JsonNode message : messages) {
+                if (message.get(CONTENT_NODE) instanceof ArrayNode content) {
+                    roots.add(content);
+                }
+            }
+        }
+        return roots;
     }
 }

@@ -746,7 +746,26 @@ public final class ConfigPostProcessor {
                                                List<ValidationWarning> warnings) {
         validatePricing(model, warnings);
         validateUpstreamInterfaces(model, warnings);
+        validateWebSearchAffinity(model, warnings);
         validateDeploymentInterfaces(model, translators, warnings);
+    }
+
+    private static void validateWebSearchAffinity(Model model, List<ValidationWarning> warnings) {
+        if (!model.isWebSearchAffinity()) {
+            return;
+        }
+        List<Upstream> upstreams = model.getUpstreams();
+        Set<String> ids = new HashSet<>();
+        for (int i = 0; i < upstreams.size(); i++) {
+            String id = upstreams.get(i).getId();
+            if (id == null || id.isBlank()) {
+                warnings.add(new ValidationWarning("upstreams[" + i + "].id",
+                        messageWithEntityPrefix("Model", model.getName(), "An upstream of a model with webSearchAffinity requires an id")));
+            } else if (!ids.add(id)) {
+                warnings.add(new ValidationWarning("upstreams[" + i + "].id",
+                        messageWithEntityPrefix("Model", model.getName(), "Upstream ids of a model with webSearchAffinity must be unique: " + id)));
+            }
+        }
     }
 
     /**

@@ -21793,6 +21793,8 @@ components:
           type: string
         analyticsSecured:
           type: boolean
+        webSearchAffinity:
+          type: boolean
     ModelData:
       type: object
       properties:
