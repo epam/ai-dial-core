@@ -77,10 +77,18 @@
 
 ## 6. Provider check and docs
 
-- [ ] 6.1 Before release, on a test deployment with two Vertex AI upstreams in two projects and one Bedrock deployment:
-      a conversation whose search result pair and citations were removed gets `200` on the other project and on
-      Bedrock; record whether a citation alone, with its result removed, is rejected. On a surprise, correct D4 and the
-      spec in place (deferred: needs provider access)
+- [x] 6.1 Vertex AI, two upstreams in two projects (checked by hand through Core and `X-UPSTREAM-ID`):
+      - a result with its `encrypted_content` from one project is rejected by the other project with `400` ("Invalid
+        `encrypted_content` in `search_result` block"), and accepted by the project that made it
+      - a stamped conversation sent without a header, repeatedly, always gets `200` (the stamp pins the upstream)
+      - the same conversation sent to each upstream by header gets `200` on both; on the other project Core removes the
+        result pair and the citations
+      - a citation alone, its result and `server_tool_use` removed and without a stamp, gets `200` on the project that
+        made it and `400` on the other ("Invalid `encrypted_index` in `text` block"), so a citation is bound to its
+        project too and the drop of stamped citations in D4 is needed
+      No surprise: D4 stands; the design text now records the result
+- [x] 6.1a Bedrock (inference profile id as `overrideName`): the stamped Vertex conversation, with its results and
+      citations dropped by Core, gets `200` and an answer
 - [x] 6.2 `docs/dynamic-settings/models.md`: `webSearchAffinity` - what it stamps, that restoring runs for every model,
       the precedence of the pins, setting it on every deployment a router can pick for one conversation, and the
       rollout and rollback rules of the Migration Plan

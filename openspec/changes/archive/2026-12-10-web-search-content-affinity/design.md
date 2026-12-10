@@ -48,8 +48,8 @@ tamper-evident, which protects nothing: a forged `d` can only make Core drop con
 drop a field they do not know when they rebuild a message, and Core would have to remove it before forwarding anyway.
 **Rejected: a wrapper around the whole `custom_content.state`** - it covers only the chat path, it changes the shape of
 a state that an application may read, and on a mismatch Core could only drop the whole state, thinking blocks included.
-**Rejected: stamping only `encrypted_content`** - Core could not tell which citations to remove. The docs do not say
-whether a provider accepts a citation whose result is gone, so the drop must be exact.
+**Rejected: stamping only `encrypted_content`** - Core could not tell which citations to remove. Vertex AI rejects the
+`encrypted_index` of another project even when its result is gone (task 6.1), so the drop must be exact.
 
 ### D2. Core finds web search content by its block types, also inside the chat completion state
 
@@ -187,9 +187,9 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 - [Upstreams without `id`, or with equal ids] → rejected for a model that sets the field (D6), so every stamp of such a
   model carries `h`, and `h` names one upstream.
 - [Undocumented provider rules] → the docs say that both values must be sent back unchanged and that a
-  `server_tool_use` without its result is rejected. They do not say whether removing a result with its
-  `server_tool_use` and its citations is accepted, or whether Vertex checks `encrypted_index` per project. Task 6.1
-  checks this against Vertex AI and Bedrock before release.
+  `server_tool_use` without its result is rejected. Checked on Vertex AI with two projects (task 6.1): both values are
+  bound to the project that made them, and a history without the result pair and without the citations of the other
+  project is accepted. Bedrock accepts the same history after the drop (task 6.1a).
 - [An assistant message of search blocks only] → a turn that paused right after a search can lose all its blocks; the
   provider may reject an empty assistant message in the middle of `messages`. Rare; not handled.
 - [Content sent outside Core] → a client that sends a stamped answer straight to a provider gets the provider's `400`,
