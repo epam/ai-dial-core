@@ -10,7 +10,7 @@ be a top-level property near `user` and `project`.
 
 - `spending_limits.package` is also written with `outcome` `paid`: the package through which the paying budget covers
   the call, by the rule `exhausted` rows already follow. It stays after `outcome`, before `policy`.
-- The key moves out of `spending_limits` to a top-level `key`, right after `user`. Its value stays what it was: the key's
+- The key moves out of `spending_limits` to a top-level `keyId`, right after `user`. Its value stays what it was: the key's
   id as a string. It is written under the same conditions as before: a refusal by an API key's bound budget, with a `package`.
 
 Out of scope:

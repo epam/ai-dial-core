@@ -699,7 +699,7 @@ standalone cap used up in `shadow` mode sets no outcome, so its row has no `pack
 
 ### Requirement: Key of an exhausted bound budget in the analytics row
 When `spending_limits` carries `package` for a refusal by an API key's bound budget (in `shadow` mode, one that would
-refuse), the row SHALL also carry `key`: the key's id, never its secret. It SHALL be a string at the top level, right after `user`,
+refuse), the row SHALL also carry `keyId`: the key's id, never its secret. It SHALL be a string at the top level, right after `user`,
 not inside `spending_limits`. It SHALL be absent for a JWT caller, an unbound key, a standalone cap, a refusal with no
 `package`, and an `outcome` other than `exhausted`. A per-request key SHALL name the key that started the chain.
 
@@ -707,36 +707,36 @@ not inside `spending_limits`. It SHALL be absent for a JWT caller, an unbound ke
 - **WHEN** `spendingLimits.mode` is `enforce`, key `keys/platform/imf-app` is bound to a policy whose `object` is
   `"@engineering"` = `["m"]`, the key's budget is used up, and the key sends a chat completion to `m`
 - **THEN** Core answers 429 with `error.code` `budget_exhausted`, and the error row has `spending_limits` with
-  `outcome` `exhausted` and `package` `engineering`, and `"user":{...},"key":"keys/platform/imf-app"` after it, in that
+  `outcome` `exhausted` and `package` `engineering`, and `"user":{...},"keyId":"keys/platform/imf-app"` after it, in that
   order
 
 #### Scenario: Per-request key
 - **WHEN** a caller's call to an application is made with the key of `keys/platform/imf-app`, and the application's call to
   `m` with its per-request key is refused by that key's used-up budget through a package
-- **THEN** the application's call row has `key` `keys/platform/imf-app`
+- **THEN** the application's call row has `keyId` `keys/platform/imf-app`
 
 #### Scenario: Shadow mode
 - **WHEN** `spendingLimits.mode` is `shadow` and the same key's budget is used up
-- **THEN** the call succeeds and the model's row has `package` and `key`
+- **THEN** the call succeeds and the model's row has `package` and `keyId`
 
 #### Scenario: Bound key with no package
 - **WHEN** the key's used-up bound budget has `object` `"*"`
-- **THEN** the row has `outcome` `exhausted` and no `package` or `key`
+- **THEN** the row has `outcome` `exhausted` and no `package` or `keyId`
 
 #### Scenario: Bound key refused by a standalone cap
 - **WHEN** a standalone cap with `object` `"@opus"` = `["m"]` over the key's cost object is used up, and the key's bound
   budget has room, and the key sends a chat completion to `m`
-- **THEN** Core answers 429 with `error.code` `cap_exhausted`, and the error row has `package` `opus` and no `key`,
+- **THEN** Core answers 429 with `error.code` `cap_exhausted`, and the error row has `package` `opus` and no `keyId`,
   because the cap is not the key's own budget
 
 #### Scenario: JWT caller
 - **WHEN** a JWT caller's budget with `object` `"@engineering"` is used up
-- **THEN** the row has `package` `engineering` and no `key`
+- **THEN** the row has `package` `engineering` and no `keyId`
 
 #### Scenario: Unbound key in shadow mode
 - **WHEN** `spendingLimits.mode` is `shadow` and an unbound key's walked budget with `object` `"@engineering"` is used up
-- **THEN** the row has `outcome` `exhausted` and `package` `engineering`, and no `key`
+- **THEN** the row has `outcome` `exhausted` and `package` `engineering`, and no `keyId`
 
 #### Scenario: Budget pays
 - **WHEN** a key's bound budget pays the call
-- **THEN** the row has `outcome` `paid` and no `key`
+- **THEN** the row has `outcome` `paid` and no `keyId`

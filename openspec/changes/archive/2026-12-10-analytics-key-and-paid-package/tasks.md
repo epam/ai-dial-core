@@ -3,12 +3,12 @@
 ## 1. Move the key to the top level
 
 - [x] 1.1 In `GfLogStoreTest`, change the key tests: `spending_limits` ends with `"package":"engineering"` and has no `key`; the row has
-  `"key":"keys/platform/imf-app"` right after `user`; no `key` when the check has no key id; an id with `"` or `\` still parses as
-  JSON and reads back unchanged; a row with no budget check has no `key`. Fails before 1.2.
-- [x] 1.2 `GfLogStore`: stop writing `key` in `spending_limits`; write `key` after the `user` object when the check has a `keyId`.
+  `"keyId":"keys/platform/imf-app"` right after `user`; no `keyId` when the check has no key id; an id with `"` or `\` still parses as
+  JSON and reads back unchanged; a row with no budget check has no `keyId`. Fails before 1.2.
+- [x] 1.2 `GfLogStore`: stop writing `key` in `spending_limits`; write `keyId` after the `user` object when the check has a `keyId`.
   Rename `limitKey` to `keyId` in `BudgetCheck` and its users. Verify: 1.1 passes.
 - [x] 1.3 Docs: `docs/dynamic-settings/policies.md` loses the `key` row of the `spending_limits` table and says, after the table, that a
-  refusal by a bound key's budget with a `package` also has a top-level `key` after `user`. Verify: the docs agree with the spec.
+  refusal by a bound key's budget with a `package` also has a top-level `keyId` after `user`. Verify: the docs agree with the spec.
 - [x] 1.4 Run `./gradlew checkstyleMain checkstyleTest`, `:server:test --tests` for `GfLogStoreTest`, `LogStoreTest`,
   `BudgetPackageAnalyticsLogApiTest` (on Linux or in CI: its key tests write a blob path with `:`), `ApiKeyBudgetApiTest`, and
   `npx -y @fission-ai/openspec@1.14.3 validate analytics-key-and-paid-package --strict`.

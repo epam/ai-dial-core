@@ -366,7 +366,7 @@ right after `project`:
 ```json
 "project": { "id": "project-a" },
 "spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid",
-                     "policy": "engineering-pro", "assignment": "project-a/42" },
+                     "package": "engineering", "policy": "engineering-pro", "assignment": "project-a/42" },
 ```
 
 | Key           | Value                                                                                                  |
@@ -379,9 +379,9 @@ right after `project`:
 | `assignment`  | With `paid`: the path of the policy assignment that grants the budget, `<costObject>/<id>`; absent for a policy that applies by itself |
 
 When the refusal is by the bound budget of an API key (in `shadow` mode, one that would refuse) and the row has a `package`,
-the row also has a top-level `key`,
-`"key": "keys/platform/imf-app"`, right after `user`: the key's id, never its secret. A per-request key names the key that started the
-chain. A JWT caller, an unbound key, a standalone cap and a refusal with no `package` have no `key`.
+the row also has a top-level `keyId`,
+`"keyId": "keys/platform/imf-app"`, right after `user`: the key's id, never its secret. A per-request key names the key that started the
+chain. A JWT caller, an unbound key, a standalone cap and a refusal with no `package` have no `keyId`.
 
 The paying budget is the one the check before the call resolved: the indicated budget, the default budget, or the
 first budget of the caller's cost object, by priority, that covers the model and has room. The call's cost is charged to it after the call, in `shadow` mode as in
@@ -427,7 +427,7 @@ came from. It follows `spending_limits`, or `project` when the row has none:
 
 ```json
 "project": { "id": "project-a" },
-"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "policy": "engineering-pro" },
+"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "package": "engineering", "policy": "engineering-pro" },
 "cost_object": { "id": "project-a", "source": "claim" },
 ```
 

@@ -1264,9 +1264,9 @@ public class GfLogStoreTest {
 
         assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
                 row.get("spending_limits").toString());
-        assertEquals("keys/platform/imf-app", row.get("key").asText());
+        assertEquals("keys/platform/imf-app", row.get("keyId").asText());
         List<String> fields = fieldNames(row);
-        assertEquals(fields.indexOf("user") + 1, fields.indexOf("key"));
+        assertEquals(fields.indexOf("user") + 1, fields.indexOf("keyId"));
     }
 
     @Test
@@ -1274,8 +1274,8 @@ public class GfLogStoreTest {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", null));
 
-        assertFalse(logOf(context).has("key"));
-        assertFalse(logOf(mock(AnalyticsLogContext.class)).has("key"));
+        assertFalse(logOf(context).has("keyId"));
+        assertFalse(logOf(mock(AnalyticsLogContext.class)).has("keyId"));
     }
 
     @Test
@@ -1283,7 +1283,7 @@ public class GfLogStoreTest {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("p", "k\"e\\y"));
 
-        assertEquals("k\"e\\y", logOf(context).get("key").asText());
+        assertEquals("k\"e\\y", logOf(context).get("keyId").asText());
     }
 
     @Test

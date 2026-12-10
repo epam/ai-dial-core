@@ -59,7 +59,7 @@ public class GfLogStore implements LogStore {
     private static final String COST_OBJECT_KEY = ",\"cost_object\":\"";
     private static final String OUTCOME_KEY = ",\"outcome\":\"";
     private static final String PACKAGE_KEY = ",\"package\":\"";
-    private static final String KEY_KEY = ",\"key\":\"";
+    private static final String KEY_ID_KEY = ",\"keyId\":\"";
     private static final String POLICY_KEY = ",\"policy\":\"";
     private static final String ASSIGNMENT_KEY = ",\"assignment\":\"";
     private static final String SOURCE_KEY = ",\"source\":\"";
@@ -275,7 +275,7 @@ public class GfLogStore implements LogStore {
 
         // the key whose bound budget refused the call, as a caller attribute next to the user
         if (budgetCheck != null) {
-            appendField(entry, KEY_KEY, budgetCheck.keyId());
+            appendField(entry, KEY_ID_KEY, budgetCheck.keyId());
         }
 
         if (settings.claimsEnabled()) {
