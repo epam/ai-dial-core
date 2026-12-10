@@ -476,7 +476,8 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
   `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
   own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
-  billed as if `ttl` were unresolved. In `prompt`, `completion` and `cacheRead`, `ttl` is never
+  billed as if `ttl` were unresolved. The analytics log entry carries this split as
+  `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl` (see [tracing](../tracing.md)). In `prompt`, `completion` and `cacheRead`, `ttl` is never
   resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.
   Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
   all.

@@ -23,6 +23,7 @@ import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
@@ -423,6 +424,8 @@ public class BaseDeploymentPostController {
                 }
                 tokenUsage = new TokenUsage();
             }
+            tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(
+                    interfaceType(), tokenUsage, responseBody, context.getPricingUsageNode()));
             context.setTokenUsage(tokenUsage);
             GenAiTraceAttributes.setUsageAttributes(context, tokenUsage);
             TokenUsage usage = context.getTokenUsage();

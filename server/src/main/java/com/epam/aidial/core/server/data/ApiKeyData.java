@@ -4,7 +4,6 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
-import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
@@ -65,8 +64,8 @@ public class ApiKeyData {
     private String budgetIndication;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String headerCostObject;
-    // the id of the API key that started the chain, which a budget binding names. The root key's own id is never
-    // written; this is set only while spending limits are on, as a Core without the field refuses a key that has it
+    // the id of the API key that started the chain, which a budget binding names and the analytics row carries. The root
+    // key's own id is never written. Left out when null: a Core before 0.51.0 refuses a key that has it
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String keyId;
     // OpenTelemetry trace ID
@@ -193,8 +192,7 @@ public class ApiKeyData {
             proxyApiKeyData.setExtractedClaims(context.getExtractedClaims());
             proxyApiKeyData.setBudgetIndication(context.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(context.getHeaderCostObject());
-            if (context.getExtractedClaims() == null && context.getKeyId() != null
-                    && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF) {
+            if (context.getExtractedClaims() == null) {
                 proxyApiKeyData.setKeyId(context.getKeyId());
             }
             proxyApiKeyData.setTraceId(context.getTraceId());

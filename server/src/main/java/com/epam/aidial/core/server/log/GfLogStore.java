@@ -263,6 +263,12 @@ public class GfLogStore implements LogStore {
             append(entry, "}", false);
         }
 
+        if (logContext.getApiKeyId() != null) {
+            append(entry, ",\"api_key\":{\"id\":\"", false);
+            append(entry, logContext.getApiKeyId(), true);
+            append(entry, "\"}", false);
+        }
+
         append(entry, ",\"user\":{\"id\":\"", false);
         append(entry, logContext.getUserHash(), true);
 
@@ -293,6 +299,11 @@ public class GfLogStore implements LogStore {
                 append(entry, Long.toString(details.getCachedTokens()), true);
                 append(entry, ",\"cache_write_tokens\":", false);
                 append(entry, Long.toString(details.getCacheWriteTokens()), true);
+                Map<String, Long> byTtl = tokenUsage.getCacheWriteTokensByTtl();
+                if (byTtl != null && !byTtl.isEmpty()) {
+                    append(entry, ",\"cache_write_tokens_by_ttl\":", false);
+                    append(entry, ProxyUtil.MAPPER.writeValueAsString(byTtl), false);
+                }
                 append(entry, "}", false);
             }
             if (tokenUsage.getCompletionTokensDetails() != null) {
@@ -321,6 +332,11 @@ public class GfLogStore implements LogStore {
         if (logContext.getDecision() != null) {
             append(entry, ",\"decision\":", false);
             append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getDecision()), false);
+        }
+
+        if (logContext.getSelection() != null) {
+            append(entry, ",\"selection\":", false);
+            append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getSelection()), false);
         }
 
         if (logContext.getDeploymentName() != null) {

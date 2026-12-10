@@ -170,11 +170,32 @@ public class RouterDecision {
     }
 
     /**
+     * The {@code selection} object of the row of the deployment serving the current candidate.
+     */
+    public Selection toSelection() {
+        return new Selection(router.getName(), attempts.size() + 1);
+    }
+
+    /**
      * The {@code decision} object of the analytics row. {@code decisions} only when the request needed more than one.
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record AnalyticsDecision(String router, String api, List<String> candidates, String deployment, long decideMs,
                                     List<Attempt> attempts, @JsonInclude(JsonInclude.Include.NON_NULL) Integer decisions) {
+
+        /**
+         * The {@code selection} object of the row of the deployment this decision names.
+         */
+        public Selection toSelection() {
+            return new Selection(router, (attempts == null ? 0 : attempts.size()) + 1);
+        }
+    }
+
+    /**
+     * The {@code selection} object of the serving row: the router that decided and how many candidates were tried, across
+     * every verdict, up to and including the one that served. 1 is the router's first pick; more is a fallback.
+     */
+    public record Selection(String router, int attempt) {
     }
 
     /**

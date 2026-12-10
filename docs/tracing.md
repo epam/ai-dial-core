@@ -207,6 +207,35 @@ below it, so that sum counts a model call more than once.
 
 DIAL Core carries the value down the chain on the per-request key and in the background job record.
 
+## API key in analytics
+
+Every analytics log entry of a request started with an API key carries `api_key`, after `cost_object`:
+`{"id": "keys/platform/<name>"}`, the key's id. The calls below it, the router's entry and a background Responses job's
+entry carry the same id, whatever `spendingLimits.mode` is. An entry of a request started with a token has none, and
+so has one started with a key from a config file that declares no `id`.
+
+The id is the key's name: a key deleted and created again under the same name has the same id.
+
+DIAL Core carries the id down the chain on the per-request key (a Core before 0.51.0 refuses such a key, so do not run
+it beside a later one) and in the background job record.
+
+## Router pick in analytics
+
+The entry of the deployment that served a request a router in decision mode decided carries `selection`:
+`{"router": "<router>", "attempt": <n>}`. `attempt` counts the candidates tried, across every verdict, up to and
+including the one that served: `1` is the router's first pick, more is a fallback after the earlier candidates were
+skipped or failed. The router's own entry carries `decision` instead, with the candidates and the attempts; the entries
+of calls below the serving one, and the entries under a router in `proxy` mode, carry no `selection`.
+
+## Cache writes per TTL in analytics
+
+A model's entry carries `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl`, an object of cache TTL to
+tokens (`{"1h": 300, "5m": 200}`), when the upstream reports its cache writes split by TTL: Anthropic Messages
+`usage.cache_creation`, or the same in `custom_fields.upstream_usage` of a translated answer. It is the split `pricing`
+applies to `cacheWrite` (see [models](dynamic-settings/models.md)): longest TTL first, each bucket cut to what is left
+of `cache_write_tokens`. Tokens no bucket covers were priced without a TTL. The split is in the analytics log only; a
+client's `statistics.usage_per_model` does not carry it.
+
 ## Storage and rate-limit spans
 
 Core adds child spans for the storage, Redis, identity and key-management work a request does. They are emitted
