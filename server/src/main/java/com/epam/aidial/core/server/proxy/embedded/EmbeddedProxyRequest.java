@@ -218,8 +218,8 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
             throw new IllegalStateException("The plugin answered null");
         }
         return router == null
-                ? new EmbeddedProxyResponse(answer, host::cancel)
-                : new EmbeddedProxyResponse(answer, host::cancel, host::close);
+                ? new EmbeddedProxyResponse(answer, context, host::cancel)
+                : new EmbeddedProxyResponse(answer, context, host::cancel, host::close);
     }
 
     private void fail(Promise<ProxyResponse> promise, Throwable error) {

@@ -16,18 +16,27 @@ import lombok.SneakyThrows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -404,6 +413,107 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
         AnalyticsLogContext row = rows.get(0);
         assertEquals("app", row.getDeploymentName());
         assertEquals("dial-plugin://p1", row.getUpstreamEndpoint());
+    }
+
+    // deployment-origin "Embedded origin answer", a compressed body decoded as an HTTP origin's is
+    @Test
+    @SneakyThrows
+    void testCompressedStreamedAnswerFromPlugin() {
+        modelServedByPlugin();
+
+        var response = rawPost("/openai/deployments/" + MODEL + "/chat/completions", STREAM_BODY, "X-Test-Encode", "gzip");
+
+        assertEquals(200, response.statusCode());
+        assertNull(response.headers().firstValue("Content-Encoding").orElse(null));
+        var body = new String(response.body(), StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"content\":\"ok\""), body);
+        assertTrue(body.contains("\"content\":\"!\""), body);
+        assertTrue(body.contains("[DONE]"), body);
+        awaitAnalyticsRows(1);
+        assertEquals(15, usedMinuteTokens(), "token usage of the compressed stream");
+    }
+
+    @Test
+    @SneakyThrows
+    void testCompressedStreamedAnswerForClientAcceptingGzip() {
+        modelServedByPlugin();
+
+        var response = rawPost("/openai/deployments/" + MODEL + "/chat/completions", STREAM_BODY,
+                "X-Test-Encode", "gzip", "Accept-Encoding", "gzip");
+
+        assertEquals(200, response.statusCode());
+        var body = new String(decoded(response), StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"content\":\"ok\""), body);
+        assertTrue(body.contains("[DONE]"), body);
+        awaitAnalyticsRows(1);
+        assertEquals(15, usedMinuteTokens());
+    }
+
+    @Test
+    @SneakyThrows
+    void testDeflatedStreamedAnswerFromPlugin() {
+        modelServedByPlugin();
+
+        var response = rawPost("/openai/deployments/" + MODEL + "/chat/completions", STREAM_BODY, "X-Test-Encode", "deflate");
+
+        assertEquals(200, response.statusCode());
+        var body = new String(response.body(), StandardCharsets.UTF_8);
+        assertTrue(body.contains("\"content\":\"ok\""), body);
+        assertTrue(body.contains("[DONE]"), body);
+        awaitAnalyticsRows(1);
+        assertEquals(15, usedMinuteTokens());
+    }
+
+    @Test
+    @SneakyThrows
+    void testCompressedAnswerOfAnthropicMessagesAndResponses() {
+        plugin("p1", "{}");
+        verify(adminPut("/v1/applications/platform/app", """
+                {"interfaces": {"openaiResponses": {"base_url": "dial-plugin://p1"},
+                  "anthropicMessages": {"base_url": "dial-plugin://p1"}}}
+                """), 200);
+
+        var messages = rawPost("/anthropic/v1/messages",
+                "{\"model\":\"app\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "X-Test-Encode", "gzip");
+        var responses = rawPost("/openai/v1/responses", "{\"model\":\"app\",\"input\":\"hi\"}", "X-Test-Encode", "gzip");
+
+        assertEquals(200, messages.statusCode());
+        assertTrue(new String(messages.body(), StandardCharsets.UTF_8).contains("\"text\":\"ok\""));
+        assertEquals(200, responses.statusCode());
+        assertTrue(new String(responses.body(), StandardCharsets.UTF_8).contains("\"text\":\"ok\""));
+    }
+
+    @Test
+    @SneakyThrows
+    void testCompressedAnswerOfNonStreamedCompletion() {
+        modelServedByPlugin();
+
+        var plain = rawPost("/openai/deployments/" + MODEL + "/chat/completions", CHAT_BODY, "X-Test-Encode", "gzip");
+        var accepting = rawPost("/openai/deployments/" + MODEL + "/chat/completions", CHAT_BODY,
+                "X-Test-Encode", "gzip", "Accept-Encoding", "gzip");
+
+        assertEquals(200, plain.statusCode());
+        assertNull(plain.headers().firstValue("Content-Encoding").orElse(null));
+        assertTrue(new String(plain.body(), StandardCharsets.UTF_8).contains("\"content\":\"ok\""));
+        assertEquals(200, accepting.statusCode());
+        assertTrue(new String(decoded(accepting), StandardCharsets.UTF_8).contains("\"content\":\"ok\""));
+        awaitAnalyticsRows(2);
+        assertEquals(30, usedMinuteTokens(), "token usage of two compressed answers");
+    }
+
+    // a stream that breaks is cut off for the client, as an HTTP origin's broken stream is, and the plugin's answer is cancelled
+    @Test
+    void testInvalidCompressedStreamFromPlugin() {
+        modelServedByPlugin();
+
+        assertBrokenForClient("gzip-invalid");
+    }
+
+    @Test
+    void testTruncatedCompressedStreamFromPlugin() {
+        modelServedByPlugin();
+
+        assertBrokenForClient("gzip-truncated");
     }
 
     @Test
@@ -813,6 +923,59 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
         InputStream body = response.body();
         assertTrue(body.read(new byte[16]) > 0);
         return body;
+    }
+
+    private void modelServedByPlugin() {
+        plugin("p1", "{}");
+        verify(adminPut("/v1/models/platform/" + MODEL, """
+                {"type": "chat", "interfaces": {"openaiChatCompletions": {"base_url": "dial-plugin://p1"}}}
+                """), 200);
+    }
+
+    private void assertBrokenForClient(String encoding) {
+        var error = assertThrows(IOException.class,
+                () -> rawPost("/openai/deployments/" + MODEL + "/chat/completions", STREAM_BODY, "X-Test-Encode", encoding));
+
+        assertFalse(error instanceof HttpTimeoutException, "Core must end the request: " + error);
+        awaitCondition(() -> TestOriginPluginProvider.CANCELLED.get() > 0);
+    }
+
+    @SneakyThrows
+    private int usedMinuteTokens() {
+        var limits = send(HttpMethod.GET, "/v1/deployments/" + MODEL + "/limits", null, null);
+        verify(limits, 200);
+        return ProxyUtil.MAPPER.readTree(limits.body()).path("minuteTokenStats").path("used").asInt();
+    }
+
+    /**
+     * The client sends exactly the headers given, so no {@code Accept-Encoding} unless a test sets it, and it does not decode.
+     */
+    @SneakyThrows
+    private HttpResponse<byte[]> rawPost(String path, String body, String... headers) {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + serverPort + path))
+                .header("api-key", "proxyKey1")
+                .header("content-type", "application/json")
+                .timeout(Duration.ofSeconds(20))
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        for (var i = 0; i < headers.length; i += 2) {
+            request.header(headers[i], headers[i + 1]);
+        }
+        try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+        }
+    }
+
+    /**
+     * The body as the client reads it: Core's server may compress it for a client that accepts gzip.
+     */
+    @SneakyThrows
+    private static byte[] decoded(HttpResponse<byte[]> response) {
+        if (!"gzip".equals(response.headers().firstValue("Content-Encoding").orElse(null))) {
+            return response.body();
+        }
+        try (var stream = new GZIPInputStream(new ByteArrayInputStream(response.body()))) {
+            return stream.readAllBytes();
+        }
     }
 
     private Response chat(String path, String body) {
