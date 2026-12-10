@@ -97,7 +97,7 @@ class LogStoreTest {
 
         store.saveErrorResponse(exhausted);
 
-        assertEquals("engineering", store.saved.get(0).getBudgetCheck().limitPackage());
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
     }
 
     @Test
@@ -108,8 +108,8 @@ class LogStoreTest {
 
         store.saveErrorResponse(exhausted);
 
-        assertEquals("keys/platform/k", store.saved.get(0).getBudgetCheck().limitKey());
-        assertEquals("engineering", store.saved.get(0).getBudgetCheck().limitPackage());
+        assertEquals("keys/platform/k", store.saved.get(0).getBudgetCheck().keyId());
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
     }
 
     @Test

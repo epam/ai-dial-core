@@ -617,11 +617,11 @@ it does not depend on the log writer. It SHALL NOT hold arguments, results or er
 - **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`, and the row is not
   counted in `dial_analytics_log_bodies_skipped_total`
 
-### Requirement: Package of an exhausted budget in the analytics row
-When `spending_limits.outcome` is `exhausted`, `spending_limits` SHALL also carry `package`, right after `outcome`: the
-name, without `@`, of the package through which the budget or cap that decided the refusal covers the call. That is the
-budget or cap whose window sets the refusal's `retry-after`. It SHALL be written in `shadow` mode too, where the call
-goes through, and in the error row of a refusal in `enforce` mode, which Core writes while
+### Requirement: Package of the budget in the analytics row
+When `spending_limits.outcome` is `paid` or `exhausted`, `spending_limits` SHALL also carry `package`, right after
+`outcome`: the name, without `@`, of the package through which the budget that decided covers the call. For `paid` that
+is the budget that pays; for `exhausted`, the budget or cap whose window sets the refusal's `retry-after`. It SHALL be
+written in `shadow` mode too, and in the error row of an `enforce` refusal, which Core writes while
 `analytics.collectFailedRequests` is on.
 
 #### Scenario: Budget used up, covered through a package
@@ -629,6 +629,12 @@ goes through, and in the error row of a refusal in `enforce` mode, which Core wr
   `["weak", "strong"]` and is used up, and the caller sends a chat completion to `weak`
 - **THEN** Core answers 429 with `error.code` `budget_exhausted`, and the error row has `spending_limits` with
   `outcome` `exhausted` and `package` `engineering`, in that order
+
+#### Scenario: Budget pays through a package
+- **WHEN** `spendingLimits.mode` is `enforce`, a caller's budget has `object` `"@engineering"` = `["m"]` and room, and
+  the caller sends a chat completion to `m`
+- **THEN** the row has `spending_limits` with `outcome` `paid`, `package` `engineering`, `policy` and `assignment`, in
+  that order
 
 #### Scenario: Shadow mode
 - **WHEN** `spendingLimits.mode` is `shadow` and the same budget is used up
@@ -659,11 +665,11 @@ goes through, and in the error row of a refusal in `enforce` mode, which Core wr
 - **WHEN** a router has one candidate left and a used-up budget with `object` `"@engineering"` refuses it
 - **THEN** the row of the refusal answer has `package` `engineering`
 
-### Requirement: No package in the row of an exhausted budget
-`spending_limits` SHALL carry no `package` when the budget or cap that decided the refusal has `object` `"*"`, lists the
-call's matched object (see budget-coverage) by name, or has no package that contains it, and SHALL carry none when
-`outcome` is `paid` or `no_budget`. When several packages of its `object` contain the matched object, `package` SHALL
-be the first by name. A standalone cap used up in `shadow` mode sets no outcome, so its row has no `package`.
+### Requirement: No package in the row of a budget
+`spending_limits` SHALL carry no `package` when the budget that decided has `object` `"*"`, lists the call's matched
+object (see budget-coverage) by name, or has no package that contains it, and SHALL carry none when `outcome` is
+`no_budget`. When several packages of its `object` contain the matched object, `package` SHALL be the first by name. A
+standalone cap used up in `shadow` mode sets no outcome, so its row has no `package`.
 
 #### Scenario: Every deployment
 - **WHEN** the used-up budget has `object` `"*"`
@@ -683,7 +689,7 @@ be the first by name. A standalone cap used up in `shadow` mode sets no outcome,
 - **THEN** the error row has `outcome` `no_budget` and no `package`
 
 #### Scenario: Budget pays
-- **WHEN** a budget with `object` `"@engineering"` pays the call
+- **WHEN** a budget with `object` `"*"` pays the call
 - **THEN** the row has `outcome` `paid`, `policy` and `assignment`, and no `package`
 
 #### Scenario: Standalone cap in shadow mode
@@ -692,17 +698,17 @@ be the first by name. A standalone cap used up in `shadow` mode sets no outcome,
 - **THEN** the call succeeds and the row has `outcome` `paid` and no `package`
 
 ### Requirement: Key of an exhausted bound budget in the analytics row
-When `spending_limits` carries `package` and the call is by an API key whose bound budget decided the
-refusal, `spending_limits` SHALL also carry `key`, right after `package`: the key's id, such as
-`keys/platform/imf-app`, never its secret. It SHALL carry no `key` for a JWT caller, an unbound key, a
-standalone cap, a refusal with no `package`, or an `outcome` other than `exhausted`. A per-request key SHALL
-name the key that started the chain.
+When `spending_limits` carries `package` for a refusal by an API key's bound budget (in `shadow` mode, one that would
+refuse), the row SHALL also carry `key`: the key's id, never its secret. It SHALL be a string at the top level, right after `user`,
+not inside `spending_limits`. It SHALL be absent for a JWT caller, an unbound key, a standalone cap, a refusal with no
+`package`, and an `outcome` other than `exhausted`. A per-request key SHALL name the key that started the chain.
 
 #### Scenario: Bound key's budget used up through a package
 - **WHEN** `spendingLimits.mode` is `enforce`, key `keys/platform/imf-app` is bound to a policy whose `object` is
   `"@engineering"` = `["m"]`, the key's budget is used up, and the key sends a chat completion to `m`
 - **THEN** Core answers 429 with `error.code` `budget_exhausted`, and the error row has `spending_limits` with
-  `outcome` `exhausted`, `package` `engineering` and `key` `keys/platform/imf-app`, in that order
+  `outcome` `exhausted` and `package` `engineering`, and `"user":{...},"key":"keys/platform/imf-app"` after it, in that
+  order
 
 #### Scenario: Per-request key
 - **WHEN** a caller's call to an application is made with the key of `keys/platform/imf-app`, and the application's call to

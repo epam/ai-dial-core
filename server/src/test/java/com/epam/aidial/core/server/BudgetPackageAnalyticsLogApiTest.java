@@ -56,7 +56,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
+            assertEquals("engineering", check.packageName());
             assertEquals("projA", check.costObject());
         }
     }
@@ -72,7 +72,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(200, chat("m").status());
 
-            assertEquals("engineering", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("engineering", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -87,7 +87,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("strong").status());
 
-            assertEquals("tiers", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("tiers", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -105,7 +105,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
-            assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -126,7 +126,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
-            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -144,7 +144,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, refused.status(), refused.body());
             assertEquals("cap_exhausted", errorCode(refused));
-            assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -163,7 +163,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             for (AnalyticsLogContext row : awaitAnalyticsRows(2)) {
                 assertEquals(BudgetCheck.Outcome.PAID, row.getBudgetCheck().outcome());
-                assertNull(row.getBudgetCheck().limitPackage());
+                assertNull(row.getBudgetCheck().packageName());
             }
         }
     }
@@ -184,7 +184,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("m").status());
 
-            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -200,7 +200,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             Response refused = chat("strong");
 
             assertEquals(429, refused.status(), refused.body());
-            assertEquals("engineering", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("engineering", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -214,7 +214,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("m").status());
 
-            assertNull(awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertNull(awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -229,7 +229,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("m").status());
 
-            assertNull(awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertNull(awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -245,7 +245,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("m").status());
 
-            assertEquals("alpha", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+            assertEquals("alpha", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -260,13 +260,13 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(403, refused.status(), refused.body());
             assertEquals("no_budget", errorCode(refused));
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.NO_BUDGET);
-            assertNull(check.limitPackage());
+            assertNull(check.packageName());
         }
     }
 
     @Test
     @DialConfigLocation(CONFIG)
-    void testBudgetPays() {
+    void testBudgetPaysThroughPackage() {
         pack("engineering", "[\"m\"]");
         budget("projA/pool", 10, "\"@engineering\"", "10", "10");
         try (TestWebServer server = upstreams()) {
@@ -274,7 +274,32 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
             assertNotNull(check.payer());
-            assertNull(check.limitPackage());
+            assertEquals("engineering", check.packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBudgetPaysThroughEveryDeployment() {
+        budget("projA/pool", 10, "\"*\"", "10", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+
+            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
+            assertNotNull(check.payer());
+            assertNull(check.packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(SHADOW_CONFIG)
+    void testBudgetPaysThroughPackageInShadowMode() {
+        pack("engineering", "[\"m\"]");
+        budget("projA/pool", 10, "\"@engineering\"", "10", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+
+            assertEquals("engineering", awaitCheck(BudgetCheck.Outcome.PAID).packageName());
         }
     }
 
@@ -290,8 +315,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, chat("m").status());
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
-            assertNull(check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertNull(check.keyId());
         }
     }
 
@@ -309,8 +334,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
-            assertEquals(IMF_KEY_ID, check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertEquals(IMF_KEY_ID, check.keyId());
         }
     }
 
@@ -329,8 +354,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             // the application's own call to m carries a per-request key, and names the key that started the chain
             assertEquals(429, callback.get().status(), callback.get().body());
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
-            assertEquals(IMF_KEY_ID, check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertEquals(IMF_KEY_ID, check.keyId());
         }
     }
 
@@ -347,8 +372,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(200, keyChat("m").status());
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
-            assertEquals(IMF_KEY_ID, check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertEquals(IMF_KEY_ID, check.keyId());
         }
     }
 
@@ -363,8 +388,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, keyChat("m").status());
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertNull(check.limitPackage());
-            assertNull(check.limitKey());
+            assertNull(check.packageName());
+            assertNull(check.keyId());
         }
     }
 
@@ -392,8 +417,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(200, keyChat("m", "edu-secret").status());
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.limitPackage());
-            assertNull(check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertNull(check.keyId());
         }
     }
 
@@ -413,8 +438,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, refused.status(), refused.body());
             assertEquals("cap_exhausted", errorCode(refused));
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("opus", check.limitPackage());
-            assertNull(check.limitKey());
+            assertEquals("opus", check.packageName());
+            assertNull(check.keyId());
         }
     }
 
@@ -428,7 +453,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
             assertNotNull(check.payer());
-            assertNull(check.limitKey());
+            assertEquals("engineering", check.packageName());
+            assertNull(check.keyId());
         }
     }
 

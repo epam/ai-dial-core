@@ -1255,30 +1255,58 @@ public class GfLogStoreTest {
     }
 
     @Test
-    public void testSpendingLimitsKeyIsWrittenAfterPackage() {
+    public void testKeyIsWrittenAfterUserNotInSpendingLimits() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(
                 BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", "keys/platform/imf-app"));
 
-        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\","
-                + "\"package\":\"engineering\",\"key\":\"keys/platform/imf-app\"}",
-                logOf(context).get("spending_limits").toString());
+        JsonNode row = logOf(context);
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                row.get("spending_limits").toString());
+        assertEquals("keys/platform/imf-app", row.get("key").asText());
+        List<String> fields = fieldNames(row);
+        assertEquals(fields.indexOf("user") + 1, fields.indexOf("key"));
     }
 
     @Test
-    public void testSpendingLimitsHaveNoKeyWhenNull() {
+    public void testNoKeyWhenTheCheckHasNone() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", null));
 
-        assertFalse(logOf(context).get("spending_limits").has("key"));
+        assertFalse(logOf(context).has("key"));
+        assertFalse(logOf(mock(AnalyticsLogContext.class)).has("key"));
     }
 
     @Test
-    public void testSpendingLimitsKeyIsEscaped() {
+    public void testKeyIsEscaped() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("p", "k\"e\\y"));
 
-        assertEquals("k\"e\\y", logOf(context).get("spending_limits").get("key").asText());
+        assertEquals("k\"e\\y", logOf(context).get("key").asText());
+    }
+
+    @Test
+    public void testPaidRowHasThePackageAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, "engineering"));
+
+        JsonNode limits = logOf(context).get("spending_limits");
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "package", "policy", "assignment"), fieldNames(limits));
+        assertEquals("engineering", limits.get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, null));
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "policy", "assignment"), fieldNames(logOf(context).get("spending_limits")));
     }
 
     @Test
