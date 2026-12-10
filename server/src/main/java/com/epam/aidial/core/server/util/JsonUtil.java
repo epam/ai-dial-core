@@ -40,7 +40,7 @@ public class JsonUtil {
         } catch (PathNotFoundException e) {
             return null;
         } catch (InvalidPathException e) {
-            log.warn("Invalid JSON path: {}", path, e);
+            log.warn("Invalid JSON path: {}", path);
             return null;
         }
     }
