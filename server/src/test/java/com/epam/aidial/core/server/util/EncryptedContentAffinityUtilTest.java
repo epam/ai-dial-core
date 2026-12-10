@@ -492,6 +492,30 @@ public class EncryptedContentAffinityUtilTest {
         assertEquals(1, removedUpstream.size());
     }
 
+    @Test
+    void webSearchCalledFromCodeExecutionKeepsTheCodeBlocks() {
+        ArrayNode content = (ArrayNode) json("[{\"type\":\"server_tool_use\",\"id\":\"srv_code\",\"name\":\"code_execution\"},"
+                + "{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\","
+                + "\"caller\":{\"type\":\"code_execution_20260120\",\"tool_id\":\"srv_code\"}},"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\","
+                + "\"caller\":{\"type\":\"code_execution_20260120\",\"tool_id\":\"srv_code\"},\"content\":["
+                + "{\"type\":\"web_search_result\",\"url\":\"u\",\"encrypted_content\":\"cipher-1\"}]},"
+                + "{\"type\":\"code_execution_tool_result\",\"tool_use_id\":\"srv_code\","
+                + "\"content\":{\"type\":\"code_execution_result\",\"stdout\":\"ok\"}}]");
+        ArrayNode original = content.deepCopy();
+        EncryptedContentAffinityUtil.stampWebSearch(content, "up-a", "m", HASH);
+
+        resolve(List.of(content), "up-a", id -> true);
+        assertEquals(original, content);
+
+        EncryptedContentAffinityUtil.stampWebSearch(content, "up-a", "m", HASH);
+        resolve(List.of(content), "up-b", id -> true);
+
+        assertEquals(2, content.size());
+        assertEquals("srv_code", content.get(0).path("id").asText());
+        assertEquals("code_execution_tool_result", content.get(1).path("type").asText());
+    }
+
     private static WebSearchResolution resolve(List<? extends JsonNode> roots, String preferred, Predicate<String> available) {
         return EncryptedContentAffinityUtil.resolveWebSearch(roots, SEARCH_MODEL, preferred, available, HASH);
     }

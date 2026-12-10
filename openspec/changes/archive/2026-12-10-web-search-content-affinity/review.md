@@ -40,5 +40,8 @@ None.
 - Low review findings left: no end-to-end test for a drained stamped upstream or for the field turned off later
   (unit tests cover both); `TieredBalancer.isAvailable` repeats a lookup; `StampWebSearchContentFn` copies a
   non-streaming body to a String and handles two protocols.
-- Web search with dynamic filtering (the `caller` field) was not checked.
+- Web search with dynamic filtering (`web_search_20260209` and later, `caller` field) was not checked against a provider:
+  Google-managed Vertex AI and Bedrock do not offer it. A unit test pins that Core restores such a history unchanged
+  and, when it drops the nested search pair, keeps the code execution blocks; whether a provider accepts that is
+  open. `docs/dynamic-settings/models.md` says so.
 - The branch is behind `development`; CI must confirm the full suite after the merge.
