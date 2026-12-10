@@ -445,14 +445,23 @@ public class AccessService {
 
     /**
      * What the caller holds on {@code resourcesToCheck} together, for a refusal without {@code needed}, and whether
-     * a consent of the user would fix that refusal on {@code askableResource}: both are read off the event loop.
+     * a consent of the user would fix that refusal on {@code askableResource}: both are read off the event loop. A failure
+     * of the second read leaves the refusal plain.
      */
     public PermissionLookup lookupPermissionsAndAskable(Set<ResourceDescriptor> resourcesToCheck, ResourceDescriptor askableResource,
                                                         Set<ResourceAccessType> needed, ProxyContext context) {
         Map<ResourceDescriptor, Set<ResourceAccessType>> lookup = lookupPermissions(resourcesToCheck, context, ResourceAccessType.ALL, permissionRules, needed);
         Set<ResourceAccessType> permissions = lookup.values().stream().flatMap(Set::stream)
                 .collect(Collectors.toCollection(() -> EnumSet.noneOf(ResourceAccessType.class)));
-        return new PermissionLookup(permissions, !permissions.containsAll(needed) && isConsentAskable(askableResource, needed, context));
+        boolean consentAskable = false;
+        if (!permissions.containsAll(needed)) {
+            try {
+                consentAskable = isConsentAskable(askableResource, needed, context);
+            } catch (RuntimeException e) {
+                log.warn("Failed to check whether a consent is askable for resource={}", askableResource.getUrl(), e);
+            }
+        }
+        return new PermissionLookup(permissions, consentAskable);
     }
 
     /**
@@ -555,7 +564,7 @@ public class AccessService {
     /** Whether the key is an application's, called on behalf of a user, whose star is pending. Reads nothing. */
     private static boolean isUserWithPendingStar(ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
-        return !context.isOriginalRequest() && context.getExtractedClaims() != null && context.getUserId() != null
+        return !context.isOriginalRequest() && UserResourceConsentService.canHoldConsent(context)
                 && apiKeyData.isPendingStar() && apiKeyData.getSourceDeployment() != null;
     }
 

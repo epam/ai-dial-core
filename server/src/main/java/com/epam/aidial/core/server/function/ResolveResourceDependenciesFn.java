@@ -16,6 +16,7 @@ import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.service.ResourceCover;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -120,18 +121,13 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
     /** A star no administrator covers at issue is decided when the key is used: the user's consent may be widened or withdrawn by then. */
     private void markStarPending(boolean hasKeyToBakeInto) {
-        if (!hasKeyToBakeInto || !isUserInitiator()) {
+        if (!hasKeyToBakeInto || !UserResourceConsentService.canHoldConsent(context)) {
             return;
         }
         InitiatorAccess star = context.getProxyApiKeyData().getInitiatorAccess();
         if (star == null || star.coveredBy() != InitiatorAccess.CoveredBy.ADMIN) {
             context.getProxyApiKeyData().setPendingStar(true);
         }
-    }
-
-    /** An API-key initiator holds no consent, and a token without a user id or project has nobody to hold one. */
-    private boolean isUserInitiator() {
-        return context.getExtractedClaims() != null && (context.getUserId() != null || context.getProject() != null);
     }
 
     private Resolution resolveCovered(List<ResourceDependency> declaration, ResourceCover cover) {

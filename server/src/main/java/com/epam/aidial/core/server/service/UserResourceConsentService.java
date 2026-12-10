@@ -184,13 +184,15 @@ public class UserResourceConsentService {
         return descriptor == null ? null : parse(descriptor, resourceService.getResource(descriptor));
     }
 
-    /**
-     * The initiator's record for the application; null for an initiator with no bucket of their own, who can hold none:
-     * an API key, or a token without a user id or project.
-     */
+    /** Whether the initiator can hold a resource consent: a token with a user id. An API key and a project-only token cannot. */
+    public static boolean canHoldConsent(ProxyContext context) {
+        return context.getExtractedClaims() != null && context.getUserId() != null;
+    }
+
+    /** The initiator's record for the application; null for an initiator that cannot hold one ({@link #canHoldConsent}). */
     @Nullable
     public UserResourceConsent readForInitiator(ProxyContext context, String applicationName) {
-        if (context.getExtractedClaims() == null || context.getUserId() == null && context.getProject() == null) {
+        if (!canHoldConsent(context)) {
             return null;
         }
         return read(BucketBuilder.buildInitiatorBucket(context), applicationName);

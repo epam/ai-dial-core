@@ -793,15 +793,15 @@ public class ResolveResourceDependenciesFnTest {
     }
 
     @Test
-    void testPendingStarOfProjectOnlyInitiator() {
+    void testNoPendingStarForProjectOnlyInitiator() {
         asUser();
         when(context.getUserId()).thenReturn(null);
-        when(context.getProject()).thenReturn("project1");
+        lenient().when(context.getProject()).thenReturn("project1");
         when(context.getDeployment()).thenReturn(application);
 
         assertFalse(fn.apply(request));
 
-        assertTrue(proxyApiKeyData.isPendingStar());
+        assertFalse(proxyApiKeyData.isPendingStar());
         verifyNoInteractions(userResourceConsentService);
     }
 

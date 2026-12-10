@@ -8,7 +8,7 @@ and the id to consent to; audit `resource` on a refusal during the call and `res
 interact header not required in OpenAPI; a decline period of 0 or less refused at start (removed later in 808e85eb5); the No cleared before a
 decision; tests without sleeps or timeouts; access-level assertions instead of key-field ones.
 
-Kept, with the reason: a failure of the askable check propagates as any rule read does (no swallow); the refusal body
+Kept, with the reason: a failure of the askable check propagates as any rule read does (no swallow; reversed in review: it is logged and the refusal stays plain); the refusal body
 turns JSON only where a consent fixes it; the decision path of `BaseDeploymentPostController` keeps its per-route
 rendering.
 

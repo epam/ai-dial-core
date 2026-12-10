@@ -92,6 +92,110 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testMoveKeepsThePlainRefusal() {
+        String app = putApp("star-app", STAR_RW);
+
+        Response refused = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/resource/move", null,
+                "{\"sourceUrl\": \"files/%s/a.txt\", \"destinationUrl\": \"files/%s/b.txt\"}".formatted(userBucket, userBucket),
+                "api-key", key));
+
+        assertPlain(refused);
+    }
+
+    @Test
+    void testSharingKeepsThePlainRefusal() {
+        String app = putApp("star-app", STAR_RW);
+
+        Response refused = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/resource/share/create", null,
+                "{\"invitationType\": \"link\", \"resources\": [{\"url\": \"files/%s/a.txt\"}]}".formatted(userBucket),
+                "api-key", key));
+
+        assertPlain(refused);
+    }
+
+    @Test
+    void testPublicationKeepsThePlainRefusal() {
+        String app = putApp("star-app", STAR_RW);
+
+        Response refused = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"name": "r", "targetFolder": "public/reviewed/", "resources": [{"action": "ADD", "sourceUrl": "files/%s/a.txt", "targetUrl": "files/public/reviewed/a.txt"}]}
+                """.formatted(userBucket), "api-key", key));
+
+        assertPlain(refused);
+    }
+
+    @Test
+    void testToolsetSignInAndOutKeepThePlainRefusal() {
+        String toolset = "toolsets/" + userBucket + "/tools";
+        verify(send(HttpMethod.PUT, "/v1/" + toolset, null, TOOLSET_CREATE_REQEUST_BODY, "authorization", "user"), 200);
+        String signIn = """
+                {"url": "%s", "credentialsLevel": "USER", "authenticationType": "API_KEY", "api_key": "Bearer app-secret"}""".formatted(toolset);
+        String signOut = """
+                {"url": "%s", "credentialsLevel": "USER", "authenticationType": "API_KEY"}""".formatted(toolset);
+        String app = putApp("star-app", STAR_RW);
+
+        List<Response> refused = throughTheApp(app, "user", key -> List.of(
+                send(HttpMethod.POST, "/v1/ops/toolset/signin", null, signIn, "api-key", key),
+                send(HttpMethod.POST, "/v1/ops/toolset/signout", null, signOut, "api-key", key)));
+
+        refused.forEach(ResourceConsentDuringCallApiTest::assertPlain);
+    }
+
+    @Test
+    void testReviewCopyTheUserCannotReadKeepsThePlainRefusal() {
+        String adminBucket = bucketOf("admin");
+        String source = "files/" + adminBucket + "/review.txt";
+        verify(upload(HttpMethod.PUT, "/v1/" + source, null, "r", "authorization", "admin"), 200);
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {"name": "r", "targetFolder": "public/reviewed/", "resources": [{"action": "ADD", "sourceUrl": "%s", "targetUrl": "files/public/reviewed/review.txt"}]}
+                """.formatted(source), "authorization", "admin");
+        verify(created, 200);
+        String reviewUrl = "/v1/" + new JsonObject(created.body()).getJsonArray("resources").getJsonObject(0).getString("reviewUrl");
+        String app = putApp("star-app", STAR_RW);
+
+        Response refused = throughTheApp(app, "user", key -> read(reviewUrl, key));
+
+        assertPlain(refused);
+    }
+
+    @Test
+    void testCodedRefusalThroughConversationsAndPrompts() {
+        String conversation = "/v1/conversations/" + userBucket + "/c1";
+        String prompt = "/v1/prompts/" + userBucket + "/p1";
+        verify(send(HttpMethod.PUT, conversation, null, CONVERSATION_BODY_1, "authorization", "user"), 200);
+        verify(send(HttpMethod.PUT, prompt, null, PROMPT_BODY, "authorization", "user"), 200);
+        String app = putApp("star-app", STAR_RW);
+
+        List<Response> refused = throughTheApp(app, "user", key -> List.of(read(conversation, key), read(prompt, key)));
+
+        refused.forEach(response -> assertCoded(response, app));
+    }
+
+    @Test
+    void testCodedRefusalOnDelete() {
+        String app = putApp("star-app", STAR_RW);
+
+        Response refused = throughTheApp(app, "user", key -> send(HttpMethod.DELETE, file, null, "", "api-key", key));
+
+        assertCoded(refused, app);
+    }
+
+    @Test
+    void testChainNamesTheApplicationOfTheRefusedKey() {
+        String called = "applications/public/called-app";
+        verify(send(HttpMethod.PUT, "/v1/" + called, null, body("called-app", 4871, ""), "authorization", "admin"), 200);
+        String first = "applications/public/chain-app";
+        verify(send(HttpMethod.PUT, "/v1/" + first, null, body("chain-app", 4870, ", \"dependencies\": [\"" + called + "\"]"),
+                "authorization", "admin"), 200);
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/a2", null, """
+                {"userRoles": ["user"], "target": {"path": "%s"}}""".formatted(first), "authorization", "admin"), 200);
+
+        Response refused = throughTheApp("aliases/public/a2", "user", key -> callWithKey(called, 4871, key, inner -> read(file, inner)));
+
+        assertCoded(refused, called);
+    }
+
+    @Test
     void testAfterTheConsent() {
         String app = putApp("star-app", STAR_RW);
 
@@ -214,7 +318,7 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
         assertEquals(1, lines.size(), lines.toString());
         assertTrue(lines.get(0).contains("outcome=CONSENT_REQUIRED"), lines.get(0));
         assertTrue(lines.get(0).contains("application_id=" + app), lines.get(0));
-        assertTrue(lines.get(0).contains("resource=") && lines.get(0).contains("a.txt"), lines.get(0));
+        assertTrue(lines.get(0).contains("resource=files/" + userBucket + "/a.txt"), lines.get(0));
     }
 
     private static List<String> auditLinesOf(String event, Runnable action) {
@@ -301,6 +405,20 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
             });
             verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY,
                     "authorization", authorization, "Content-Type", "application/json"), 200);
+        }
+        return result.get();
+    }
+
+    /** Calls {@code app} with the application's key {@code key}; returns what its upstream did with the key it received. */
+    private <R> R callWithKey(String app, int port, String key, Function<String, R> withKey) {
+        AtomicReference<R> result = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(port)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                result.set(withKey.apply(request.getHeader("Api-Key")));
+                return completion();
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY,
+                    "api-key", key, "Content-Type", "application/json"), 200);
         }
         return result.get();
     }

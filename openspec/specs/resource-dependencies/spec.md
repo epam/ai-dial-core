@@ -1151,7 +1151,7 @@ edit.
 - **THEN** the consent still covers `x`
 
 ### Requirement: When a user's consent covers
-A user's consent SHALL cover only for a user initiator, only while the user may call the application with their own
+A user's consent SHALL cover only for a user initiator (a token with a user id), only while the user may call the application with their own
 rights along the path of the call: the application itself, or the alias the call came through; a grant of a delegated
 link SHALL NOT count. For an API-key initiator Core SHALL not read user consents.
 
@@ -1491,8 +1491,8 @@ path of the call. Otherwise the plain `403`. Whether the application can then as
 - **THEN** Core answers the plain `403`
 
 ### Requirement: A star no administrator covers is decided on use
-For a user's call of an application with a list whose star, declared or not, no administrator's approval covers when
-the key is issued, the key's star SHALL be decided on each request made with it, as for an application without a list,
+For a call of a token with a user id to an application with a list whose star, declared or not, no administrator's
+approval covers when the key is issued, the key's star SHALL be decided on each request made with it, as for an application without a list,
 from the user's record, the creation time, the current list and the user's right to call the application. A consent
 given, or a call right lost, during the call SHALL reach the key.
 

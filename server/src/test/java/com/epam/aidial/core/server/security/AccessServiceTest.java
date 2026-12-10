@@ -1614,9 +1614,10 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testConsentAskable_NotForTokenWithoutUserId() {
+    public void testConsentAskable_NotForProjectOnlyToken() {
         askingHop();
         when(context.getUserId()).thenReturn(null);
+        lenient().when(context.getProject()).thenReturn("project1");
 
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
         verifyNoInteractions(userResourceConsentService);
@@ -1669,6 +1670,14 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testConsentAskable_NotWhenTheDeclaredStarGivesNothing() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of());
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
     public void testConsentAskable_NotForRightsTheTypeCapsBeforeAnythingIsRead() {
         askingHop();
         ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
@@ -1679,7 +1688,7 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testConsentAskable_NotWhenTheDeclaredStarCannotGiveTheNeededRights() {
+    public void testConsentAskable_OnlyForTheRightsTheDeclaredStarCanGive() {
         askingHop();
         when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of(ResourceAccessType.READ));
 
@@ -1713,5 +1722,70 @@ public class AccessServiceTest {
 
         assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
         assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotForResourceTheInitiatorCannotReach() {
+        askingHop();
+        // the star candidates admit a review copy, and every earlier check passes: the initiator's own reach decides
+        ResourceDescriptor ownReviewCopy =
+                new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/user-sub/publications/1/", false);
+        ResourceDescriptor othersReviewCopy =
+                new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/publications/1/", false);
+
+        assertTrue(starAccessService().isConsentAskable(ownReviewCopy, NEED_READ, context));
+        assertFalse(starAccessService().isConsentAskable(othersReviewCopy, NEED_READ, context));
+        verify(userResourceConsentService, times(2)).findStarLimit(eq(context), eq("app1"), any());
+    }
+
+    // ---- lookupPermissionsAndAskable ----
+
+    private static final ResourceDescriptor OTHERS_FILE =
+            new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
+
+    @Test
+    public void testLookupPermissionsAndAskable_NothingIsReadWhenTheNeededRightsAreHeld() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        AccessService.PermissionLookup lookup = starAccessService().lookupPermissionsAndAskable(Set.of(USER_FILE), USER_FILE, NEED_READ, context);
+
+        assertFalse(lookup.consentAskable());
+        assertTrue(lookup.permissions().containsAll(NEED_READ));
+        verify(userResourceConsentService, never()).findStarLimit(any(), any(), any());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_PermissionsAreTheUnionOverTheResourcesToCheck() {
+        askingHop();
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of(), "public", "public/", false);
+        when(ruleService.getAllowedPublicResources(eq(context), any())).thenReturn(Set.of(publicFile));
+
+        AccessService.PermissionLookup lookup =
+                starAccessService().lookupPermissionsAndAskable(Set.of(publicFile, USER_FILE), USER_FILE, NEED_READ, context);
+
+        // the file the user may consent for holds nothing, but the other resource gives the right
+        assertEquals(ResourceAccessType.READ_ONLY, lookup.permissions());
+        assertFalse(lookup.consentAskable());
+        verify(userResourceConsentService, never()).findStarLimit(any(), any(), any());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_AskabilityIsJudgedOnTheAskableResourceOnly() {
+        askingHop();
+        Set<ResourceDescriptor> toCheck = Set.of(USER_FILE, OTHERS_FILE);
+
+        assertTrue(starAccessService().lookupPermissionsAndAskable(toCheck, USER_FILE, NEED_READ, context).consentAskable());
+        assertFalse(starAccessService().lookupPermissionsAndAskable(toCheck, OTHERS_FILE, NEED_READ, context).consentAskable());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_FailureOfTheAskableCheckLeavesTheRefusalPlain() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenThrow(new IllegalStateException("redis is down"));
+
+        AccessService.PermissionLookup lookup = starAccessService().lookupPermissionsAndAskable(Set.of(USER_FILE), USER_FILE, NEED_READ, context);
+
+        assertEquals(new AccessService.PermissionLookup(Set.of(), false), lookup);
     }
 }

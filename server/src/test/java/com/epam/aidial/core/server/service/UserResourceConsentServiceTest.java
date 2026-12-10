@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -190,15 +191,13 @@ class UserResourceConsentServiceTest {
     }
 
     @Test
-    void pendingStarOfProjectOnlyInitiator() {
-        recordOf(STAR_RW_AT_7);
+    void noPendingStarForProjectOnlyInitiator() {
+        when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
         when(context.getUserId()).thenReturn(null);
-        when(context.getProject()).thenReturn("project1");
-        Application application = storedApplication(7);
-        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+        lenient().when(context.getProject()).thenReturn("project1");
 
-        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
-                service.findPendingStar(context, "applications/b/app", null).access());
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+        verify(resources, never()).getResource(any(ResourceDescriptor.class));
     }
 
     @Test
