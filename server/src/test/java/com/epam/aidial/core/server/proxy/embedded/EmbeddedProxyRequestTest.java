@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -47,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -239,6 +241,60 @@ class EmbeddedProxyRequestTest {
         assertInstanceOf(IllegalStateException.class, error.getCause());
         // no attempt, so no host to register or close
         verify(pass, never()).addHostDelegate(any());
+    }
+
+    @Test
+    void testRouterRequestWhosePluginCannotBeTakenFailsTheSend() {
+        // a router request closes its host on failure: here there is none yet
+        context = (ContextInternal) vertx.getOrCreateContext();
+        EmbeddedProxyRequest request = new EmbeddedProxyRequest(context, pass, () -> {
+            throw new IllegalStateException("Core is shutting down");
+        }, HttpMethod.POST, "dial-plugin://p1", "dial-plugin://p1/decide", new EmbeddedProxyRequest.RouterRequest(new ApiKeyData(), null));
+
+        Future<ProxyResponse> sent = assertDoesNotThrow(() -> request.send(Buffer.buffer()), "send() threw instead of returning a failed future");
+
+        assertInstanceOf(IllegalStateException.class, sent.cause());
+    }
+
+    @Test
+    void testHostThatCannotBeRegisteredFailsTheSend() {
+        doThrow(new IllegalStateException("addHostDelegate failed")).when(pass).addHostDelegate(any());
+        EmbeddedProxyRequest request = request((call, host) -> Future.succeededFuture());
+
+        Future<ProxyResponse> sent = assertDoesNotThrow(() -> request.send(Buffer.buffer("{}")), "send() threw instead of returning a failed future");
+
+        assertEquals("addHostDelegate failed", sent.cause().getMessage());
+    }
+
+    @Test
+    void testPluginThrowingAnErrorFailsTheSend() {
+        Plugin plugin = (call, host) -> {
+            throw new AssertionError("plugin defect");
+        };
+
+        Future<ProxyResponse> sent = assertDoesNotThrow(() -> request(plugin).send(Buffer.buffer("{}")), "send() threw instead of returning a failed future");
+
+        assertInstanceOf(AssertionError.class, sent.cause());
+    }
+
+    @Test
+    void testErrorReadingTheAnswerFailsTheSend() {
+        Response broken = mock(Response.class);
+        when(broken.headers()).thenThrow(new AssertionError("headers defect"));
+
+        ExecutionException error = assertThrows(ExecutionException.class,
+                () -> await(request((call, host) -> Future.succeededFuture(broken)).send(Buffer.buffer("{}"))));
+
+        assertInstanceOf(AssertionError.class, error.getCause());
+    }
+
+    @Test
+    void testVirtualMachineErrorIsRethrownBySend() {
+        EmbeddedProxyRequest request = request(() -> {
+            throw new OutOfMemoryError("simulated");
+        }, mock(HttpServerResponse.class));
+
+        assertThrows(OutOfMemoryError.class, () -> request.send(Buffer.buffer("{}")), "an OutOfMemoryError was swallowed into a failed future");
     }
 
     @Test

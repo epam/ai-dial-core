@@ -219,15 +219,11 @@ public final class VertxHostDelegate implements HostDelegate {
     private Future<Response> rerouteToCoreContext(Call call) {
         Promise<Response> answer = pluginContext.promise();
         try {
-            coreContext.runOnContext(ignored -> {
-                try {
-                    call(call).onComplete(answer);
-                } catch (Throwable t) {
-                    // intentionally broad: an Error escaping here would reach the context's exception handler, and the
-                    // plugin's future would never complete
-                    answer.tryFail(t);
-                }
-            });
+            coreContext.runOnContext(ignored -> PromiseUtil.handleOnThrow(
+                    answer,
+                    p -> call(call).onComplete(p),
+                    Promise::tryFail
+            ));
         } catch (RejectedExecutionException e) {
             // handle rejection such that host call always results in future
             answer.tryFail(e);
