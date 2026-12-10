@@ -630,6 +630,11 @@ public class ResourceBaseTest {
         return List.copyOf(analyticsRows);
     }
 
+    @SneakyThrows
+    ApiKeyData readKey(String key) {
+        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+
     /**
      * Waits up to five seconds for {@code condition}, and fails the test when it does not hold by then.
      */

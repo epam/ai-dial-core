@@ -549,45 +549,6 @@ leave out a field that is not set.
 - **WHEN** a model sets none of the three and a caller sends `GET /openai/models`
 - **THEN** the entry has none of `provider`, `deprecation_date` and `end_of_service`
 
-### Requirement: Interceptors on the Anthropic Messages route
-On `POST /anthropic/v1/messages`, Core SHALL run the called deployment's interceptors that serve `anthropicMessages`,
-in chain order, and skip the others. Core SHALL send each one the request body as `POST` to its Anthropic
-URL plus the ingress path, with `X-DIAL-DEPLOYMENT-ID` naming the called deployment, a per-request key as `API-KEY`,
-and the client's `Authorization` only when the interceptor sets `forwardAuthToken`.
-`POST /anthropic/v1/messages/count_tokens` SHALL run no interceptors.
-
-#### Scenario: Interceptor with an Anthropic interface
-- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
-  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
-  `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages` with the client's body,
-  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, and `http://adapter` receives nothing until `i1` calls Core back
-
-#### Scenario: Interceptor without an Anthropic interface
-- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
-  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and `chat-only` receives nothing
-
-#### Scenario: Skipped interceptor in the middle of a chain
-- **WHEN** model `m` has `interceptors: ["i1", "chat-only", "i2"]`, `i1` and `i2` declare pass-through
-  `interfaces.anthropicMessages` with a URL and `chat-only` declares only `endpoint`, and a client sends
-  `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** the request reaches `i1`, then `i2` when `i1` calls Core back, then `m` when `i2` calls Core back
-
-#### Scenario: Client's bearer token stays with Core
-- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` serves `anthropicMessages` and does not set `forwardAuthToken`,
-  and a client sends `POST /anthropic/v1/messages` with body `model: m` and `Authorization: Bearer <DIAL API key>`
-- **THEN** `i1` receives the request with a per-request key as `API-KEY` and no `Authorization` header
-
-#### Scenario: Interceptor that asks for the bearer token
-- **WHEN** the same request is sent for a model whose Anthropic interceptor sets `forwardAuthToken: true`
-- **THEN** that interceptor receives the client's `Authorization` header
-
-#### Scenario: Token counting is not intercepted
-- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages`, and a client sends
-  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
-- **THEN** Core sends the request to `m`'s origin, and `i1` receives nothing
-
 ### Requirement: Interceptors on the other routes
 On chat completions, embeddings and the Responses API, Core SHALL skip the interceptors that do not declare the
 interface Core calls them on there, chat completions for a chat or embeddings request and the Responses API for a
@@ -683,7 +644,7 @@ rejected as "Plugin url with a blank name" states.
 
 ### Requirement: Route rules for a plugin interceptor
 On every route, Core SHALL run or skip an interceptor whose interface resolves to a plugin url by the rules it applies
-to one with an HTTP url ("Interceptors on the Anthropic Messages route", "Interceptors on the other routes",
+to one with an HTTP url ("Interceptors on Anthropic messages and token counting", "Interceptors on the other routes",
 "Anthropic interface of an interceptor"). An interceptor whose plugin url names no `plugins` entry SHALL run, and its
 pass SHALL fail as "Interceptor plugin failure" (deployment-origin) states.
 
@@ -699,6 +660,79 @@ pass SHALL fail as "Interceptor plugin failure" (deployment-origin) states.
   declares `interfaces.anthropicMessages: {"mode": "translator", "translator": {"out": "openaiChatCompletions",
   "baseUrl": "dial-plugin://p1"}}`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
 - **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and the plugin receives nothing
+
+### Requirement: Interceptors on Anthropic messages and token counting
+On `POST /anthropic/v1/messages` and `POST /anthropic/v1/messages/count_tokens`, Core SHALL run the called
+deployment's interceptors that serve `anthropicMessages`, in chain order, and skip the others. Core SHALL send each one
+the request body as `POST` to its Anthropic URL plus the ingress path or its override path, with `X-DIAL-DEPLOYMENT-ID`
+naming the called deployment, a per-request key as `API-KEY`, and the client's `Authorization` only when the interceptor sets
+`forwardAuthToken`.
+
+#### Scenario: Interceptor with an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, and `http://adapter` receives nothing until `i1` calls Core back
+
+#### Scenario: Interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and `chat-only` receives nothing
+
+#### Scenario: Skipped interceptor in the middle of a chain
+- **WHEN** model `m` has `interceptors: ["i1", "chat-only", "i2"]`, `i1` and `i2` declare pass-through
+  `interfaces.anthropicMessages` with a URL and `chat-only` declares only `endpoint`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** the request reaches `i1`, then `i2` when `i1` calls Core back, then `m` when `i2` calls Core back
+
+#### Scenario: Client's bearer token stays with Core
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` serves `anthropicMessages` and does not set `forwardAuthToken`,
+  and a client sends `POST /anthropic/v1/messages` with body `model: m` and `Authorization: Bearer <DIAL API key>`
+- **THEN** `i1` receives the request with a per-request key as `API-KEY` and no `Authorization` header
+
+#### Scenario: Interceptor that asks for the bearer token
+- **WHEN** the same request is sent for a model whose Anthropic interceptor sets `forwardAuthToken: true`
+- **THEN** that interceptor receives the client's `Authorization` header
+
+#### Scenario: Token counting is intercepted
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages/count_tokens` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, `http://adapter` receives nothing until `i1` calls Core back, and
+  the client gets the answer `i1` relays
+
+#### Scenario: Token counting skips an interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages/count_tokens` with body
+  `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages/count_tokens`, and `chat-only` receives
+  nothing
+
+#### Scenario: Interceptor's override path for token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "overridePaths": {"postAnthropicMessagesCountTokens": "/v1/count"}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/v1/count`
+
+#### Scenario: Interceptor's defaults on token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded"}}`, and a client sends `POST /anthropic/v1/messages/count_tokens`
+  with body `model: m` and no `system`
+- **THEN** `i1` receives the body with `system: "guarded"`
+
+### Requirement: Defaults on a token count
+On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add every field of `anthropicMessages.defaults`, the
+interceptor's and the deployment's, except the message fields Anthropic's token count does not take: `max_tokens`,
+`temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo`
+and `diagnostics`.
+
+#### Scenario: A generation default stays out of a count
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded", "temperature": 0.5}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m` and neither `system` nor `temperature`
+- **THEN** `i1` receives the body with `system: "guarded"` and no `temperature`
 
 ### Requirement: Author of an application or toolset on create
 An application or toolset created through the Resource API, the Configuration API, `/v1/admin/apply` or file migration
