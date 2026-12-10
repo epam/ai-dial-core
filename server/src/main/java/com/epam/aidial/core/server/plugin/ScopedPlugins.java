@@ -111,11 +111,12 @@ public final class ScopedPlugins {
 
         @Override
         public Future<Response> handle(Request request, HostDelegate host) {
-            // the call context Core runs this on (callContext), or none outside an embedded request
             ContextInternal current = ContextInternal.current();
-            CallScope scope = current != null && current.classLoader() == runtime.loader()
-                    ? CallScope.ofVertxContext(current)
-                    : runtime.loaderScope();
+            if (current == null || current.classLoader() != runtime.loader()) {
+                // only the call context guarantees the plugin's loader, for its own async work too
+                throw new IllegalStateException("A plugin is called off its call context: dispatch on ScopedPlugins.callContext");
+            }
+            CallScope scope = CallScope.ofVertxContext(current);
             Future<Response> answer = scope.call(() -> delegate.handle(request, host));
             // null stays null, and so does a null response: the embedded request reports both
             return answer == null ? null : answer.map(response -> response == null ? null : new ScopedResponse(response, scope));

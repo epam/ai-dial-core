@@ -17,13 +17,17 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
 import lombok.SneakyThrows;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,13 +40,26 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ScopedPluginsTest {
 
+    private static Vertx vertx;
+
     private final ClassLoader previous = Thread.currentThread().getContextClassLoader();
     private final ClassLoader origin = new ClassLoader(previous) { };
+
+    @BeforeAll
+    static void startVertx() {
+        vertx = Vertx.vertx();
+    }
+
+    @AfterAll
+    static void stopVertx() throws Exception {
+        vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
 
     @Test
     void testProviderCallsRunUnderPluginLoaderAndRestore() {
@@ -74,32 +91,58 @@ class ScopedPluginsTest {
     }
 
     @Test
-    void testNullsStayNull() {
+    void testNullsStayNull() throws Throwable {
         PluginProvider delegate = mock(PluginProvider.class);
         assertNull(new ScopedPlugins.ScopedProvider(delegate, runtime()).create(JsonNodeFactory.instance.objectNode(), null));
         Plugin plugin = mock(Plugin.class);
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null));
+        Plugin scoped = new ScopedPlugins.ScopedPlugin(plugin, runtime());
+        assertNull(onCallContext(scoped, () -> scoped.handle(null, null)));
         when(plugin.handle(any(), any())).thenReturn(Future.succeededFuture());
-        assertNull(new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null).result());
+        assertNull(onCallContext(scoped, () -> scoped.handle(null, null)).result());
     }
 
     @Test
     void testExceptionRestoresLoader() {
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(), any())).thenThrow(new NoClassDefFoundError("private dependency"));
-        assertThrows(NoClassDefFoundError.class, () -> new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(null, null));
-        assertSame(previous, Thread.currentThread().getContextClassLoader());
+        Plugin scoped = new ScopedPlugins.ScopedPlugin(plugin, runtime());
+        // onCallContext fails with an AssertionError instead when the loader is not restored
+        assertThrows(NoClassDefFoundError.class, () -> onCallContext(scoped, () -> scoped.handle(null, null)));
+    }
+
+    @Test
+    @SneakyThrows
+    void testHandleOffTheCallContextFails() {
+        Plugin delegate = mock(Plugin.class);
+        Plugin scoped = new ScopedPlugins.ScopedPlugin(delegate, runtime());
+
+        // no Vert.x context at all
+        assertThrows(IllegalStateException.class, () -> scoped.handle(null, null));
+        // Core's own context: a caller that skipped ScopedPlugins.callContext
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        CompletableFuture<Throwable> onRequest = new CompletableFuture<>();
+        request.runOnContext(ignored -> {
+            try {
+                scoped.handle(null, null);
+                onRequest.complete(null);
+            } catch (Throwable e) {
+                onRequest.complete(e);
+            }
+        });
+
+        assertInstanceOf(IllegalStateException.class, onRequest.get(5, TimeUnit.SECONDS));
+        verify(delegate, never()).handle(any(), any());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void testLoaderRestoredBeforeFutureCompletesAndResponseStaysScoped() {
+    void testLoaderRestoredBeforeFutureCompletesAndResponseStaysScoped() throws Throwable {
         Promise<Response> pending = Promise.promise();
         Plugin plugin = mock(Plugin.class);
         when(plugin.handle(any(Request.class), any(HostDelegate.class))).thenAnswer(ignored -> expectOrigin(pending.future()));
-        Future<Response> answer = new ScopedPlugins.ScopedPlugin(plugin, runtime()).handle(mock(Request.class), mock(HostDelegate.class));
+        Plugin scopedPlugin = new ScopedPlugins.ScopedPlugin(plugin, runtime());
+        Future<Response> answer = onCallContext(scopedPlugin, () -> scopedPlugin.handle(mock(Request.class), mock(HostDelegate.class)));
         assertFalse(answer.isComplete());
-        assertSame(previous, Thread.currentThread().getContextClassLoader());
 
         Response response = mock(Response.class);
         ReadStream<Buffer> body = mock(ReadStream.class);
@@ -227,6 +270,37 @@ class ScopedPluginsTest {
 
     private PluginDirectoryRuntime runtime() {
         return new PluginDirectoryRuntime(origin, TestPlugins.WORKER_POOL);
+    }
+
+    /**
+     * Runs {@code action} as Core calls a plugin: on the request's event loop, dispatched on the plugin's call context.
+     * Fails with an {@link AssertionError} when the request's loader is not back on the thread afterwards.
+     */
+    private static <T> T onCallContext(Plugin plugin, Supplier<T> action) throws Throwable {
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        CompletableFuture<T> result = new CompletableFuture<>();
+        request.runOnContext(ignored -> {
+            T value = null;
+            Throwable error = null;
+            try {
+                value = ContextUtil.dispatch(ScopedPlugins.callContext(plugin, request), action);
+            } catch (Throwable e) {
+                error = e;
+            }
+            if (Thread.currentThread().getContextClassLoader() != request.classLoader()) {
+                error = new AssertionError("the call left the plugin's loader on the request's thread");
+            }
+            if (error == null) {
+                result.complete(value);
+            } else {
+                result.completeExceptionally(error);
+            }
+        });
+        try {
+            return result.get(5, TimeUnit.SECONDS);
+        } catch (ExecutionException e) {
+            throw e.getCause();
+        }
     }
 
     private <T> T expectOrigin(T result) {

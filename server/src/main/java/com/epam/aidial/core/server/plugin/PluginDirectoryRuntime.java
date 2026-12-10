@@ -22,11 +22,12 @@ import javax.annotation.Nullable;
  *   <li>{@code handle} runs on a call context: a duplicate of the base context on the request's event loop, so the
  *   plugin and Core still take turns on one thread. It starts with a copy of the request context's locals (the
  *   request's {@code ProxyContext} for the log layout, the OpenTelemetry context, ...), so the plugin's logs and traces
- *   stay attributed to the request. Core's calls into the answer and its body run there too.</li>
+ *   stay attributed to the request. Core's calls into the answer and its body run there too. {@code handle} called
+ *   off a call context fails: Core never calls it elsewhere.</li>
  *   <li>Core's own code goes back to the request's context, under Core's loader: its handlers on the answer, whichever
  *   context the plugin emits on, and the child passes of the plugin's host calls.</li>
- *   <li>Calls with no Vert.x context to run on (what a provider declares, {@code validate}, {@code close}, a plugin
- *   called outside an embedded request) only set the thread context class loader ({@link #loaderScope}).</li>
+ *   <li>Calls with no Vert.x context to run on (what a provider declares, {@code validate}, {@code close}) only set the
+ *   thread context class loader ({@link #loaderScope}).</li>
  * </ul>
  *
  * <p>The base contexts take Core's worker pool ({@code AsyncTaskExecutor.workerPool()}), so a plugin's
