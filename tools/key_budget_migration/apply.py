@@ -198,7 +198,7 @@ def run(client, args):
             _migrate(client, checked, outcomes)
         _write_keys(client, checked, outcomes)
 
-    unbound = _list_unbound(client, entries, outcomes, file_config)
+    unbound = _list_unbound(client, entries, outcomes, file_config, dry_run)
     report_entries = [_report_row(entry, outcomes.get(id(entry), _default_outcome(entry)))
                       for entry in entries]
     _print_summary(report_entries, unbound)
@@ -443,7 +443,7 @@ def _default_outcome(entry):
     return ("already-bound", None)
 
 
-def _list_unbound(client, entries, outcomes, file_config):
+def _list_unbound(client, entries, outcomes, file_config, dry_run=False):
     """The keys the boot guard would refuse enforce for, each with the source of its entry (D11, D15).
 
     Mirrors ``KeyValidator.findUnboundKeys``: a blob key is unbound when its read's ``budget`` field
@@ -452,6 +452,13 @@ def _list_unbound(client, entries, outcomes, file_config):
     key added to the deployment after the plan is seen — and the file side from the supplied file
     config, so a key added to the file after the plan is seen too (D11). When the listing itself
     cannot be taken, that is reported as unavailable, never as an empty (clean) set (D11, D15).
+
+    ``bound_names`` — the entries the run projects as ``bound``/``already-bound`` — is what the file
+    side already skips on, since a moved-and-bound entry's API key stands for its file key. On a
+    ``dry_run`` no write lands, so the blob side honours the same projection: a listed key the run
+    would bind stays out of the listing, so the closing report agrees with the summary instead of
+    naming a key the summary calls ``already-bound``. A real run needs no such skip — the writes
+    landed, so those keys are bound and their live read no longer reports them.
     """
     try:
         names = client.list_key_names()
@@ -462,6 +469,8 @@ def _list_unbound(client, entries, outcomes, file_config):
                    if outcomes.get(id(entry), _default_outcome(entry))[0] in ("bound", "already-bound")}
     items = {}
     for name in names:
+        if dry_run and name in bound_names:
+            continue  # the run projects this key bound; no write landed to make the live read say so
         try:
             record = client.get_key(name)
         except (api.ApiError, api.NetworkError) as error:

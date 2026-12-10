@@ -469,6 +469,21 @@ class DryRunTest(ApplyTestCase):
         self.assertEqual(0, self._run(path, dry_run=True))
         self.assertEqual([], self._write_calls())
 
+    def test_dry_run_projected_bound_key_is_not_reported_unbound(self):
+        # no write lands on a dry-run, so the closing listing must honour the projection the same way
+        # the file side does: a live key the run would bind projects already-bound in the summary and
+        # is not also named unbound (the two halves of the closing report agree).
+        core = FakeCore(self.stub, keys={"k": {"project": "P", "role": "r"}})
+        entry = self._entry("k", "api", "bind", {"project": "P", "role": "r"}, target=self._target("k", "P"))
+        path = self._plan_file(self._plan([entry]))
+
+        self.assertEqual(0, self._run(path, dry_run=True))
+
+        report = self._read_report(apply_module.report_path_for(path))
+        self.assertEqual("already-bound", report["entries"][0]["outcome"])
+        self.assertEqual("ok", report["unboundKeysStatus"])
+        self.assertNotIn("keys/platform/k", {item["keyId"] for item in report["unboundKeys"]})
+
 
 class RunReportTest(ApplyTestCase):
     def _bind(self, core_keys, copy_counters=False):
