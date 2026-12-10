@@ -323,12 +323,16 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED, body);
                 saveErrorResponse();
             });
-            log.warn("Deployment error {}", deploymentId, error);
+            log.info("Deployment error {}: no budget", deploymentId);
         } else if (error instanceof ResourceConsentRequiredException refusal) {
             respondConsentRequired(deploymentId, refusal, answer -> respond(AnthropicLimitResponses.consentRequired(answer)));
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (httpException.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, httpException.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
