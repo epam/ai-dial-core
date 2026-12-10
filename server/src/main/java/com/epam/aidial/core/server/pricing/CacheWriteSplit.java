@@ -4,10 +4,7 @@ import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.StandardField;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
-import com.epam.aidial.core.server.util.JsonUtil;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.MissingNode;
-import io.vertx.core.buffer.Buffer;
 import lombok.experimental.UtilityClass;
 
 import java.util.ArrayList;
@@ -50,25 +47,26 @@ public class CacheWriteSplit {
     }
 
     /**
+     * Whether the call wrote to the cache, so that its usage may split the writes by TTL.
+     */
+    public static boolean hasCacheWrites(TokenUsage tokenUsage) {
+        PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
+        return details != null && details.getCacheWriteTokens() > 0;
+    }
+
+    /**
      * The split of a model call for its analytics row, TTL to tokens in bucket order, or null when the call wrote nothing
-     * to the cache or its usage reports no split. Reads the usage only when the parsed usage has cache writes.
+     * to the cache or its usage reports no split.
      *
-     * @param liveUsageNode the usage a streamed answer accumulated, as pricing reads it; null to parse {@code responseBody}
+     * @param nativeRoot the usage pricing reads: the usage a streamed answer accumulated, or the parsed response body
      */
     @Nullable
-    public static Map<String, Long> forCall(InterfaceType interfaceType, TokenUsage tokenUsage, @Nullable Buffer responseBody,
-                                            @Nullable JsonNode liveUsageNode) {
-        PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
-        if (details == null || details.getCacheWriteTokens() <= 0) {
-            return null;
-        }
-        JsonNode nativeRoot = liveUsageNode != null ? liveUsageNode
-                : responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
-        if (nativeRoot == null) {
+    public static Map<String, Long> forCall(InterfaceType interfaceType, TokenUsage tokenUsage, JsonNode nativeRoot) {
+        if (!hasCacheWrites(tokenUsage)) {
             return null;
         }
         UsageEvalContext evalContext = UsageEvalContext.build(interfaceType, nativeRoot);
-        List<CacheWriteBucket> buckets = cut(evalContext, total(evalContext, details));
+        List<CacheWriteBucket> buckets = cut(evalContext, total(evalContext, tokenUsage.getPromptTokensDetails()));
         if (buckets.isEmpty()) {
             return null;
         }

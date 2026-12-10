@@ -47,6 +47,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
@@ -424,12 +425,19 @@ public class BaseDeploymentPostController {
                 }
                 tokenUsage = new TokenUsage();
             }
-            tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(
-                    interfaceType(), tokenUsage, responseBody, context.getPricingUsageNode()));
+            // a streamed answer's usage was accumulated live; a buffered one is parsed here only for a split, and pricing
+            // then reads the same node instead of parsing the body again
+            JsonNode usageNode = context.getPricingUsageNode();
+            if (CacheWriteSplit.hasCacheWrites(tokenUsage)) {
+                if (usageNode == null) {
+                    usageNode = responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
+                }
+                tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(interfaceType(), tokenUsage, usageNode));
+            }
             context.setTokenUsage(tokenUsage);
             GenAiTraceAttributes.setUsageAttributes(context, tokenUsage);
             TokenUsage usage = context.getTokenUsage();
-            return increaseLimits(usage)
+            return increaseLimits(usage, usageNode)
                     .transform(result -> {
                         if (result.failed()) {
                             log.warn("Failed to increase limit", result.cause());
@@ -470,15 +478,17 @@ public class BaseDeploymentPostController {
     /**
      * Charges the request's usage to the initiator's token and cost limits. Skipped on the same terms
      * {@link #checkLimits} is, so the two can never disagree about what a mode exempts.
+     *
+     * @param usageNode the usage pricing reads: accumulated from a stream, or the body already parsed; null to parse the body
      */
-    private Future<Void> increaseLimits(TokenUsage usage) {
+    private Future<Void> increaseLimits(TokenUsage usage, @Nullable JsonNode usageNode) {
         Deployment deployment = context.getDeployment();
         if (!isSubjectToLimits(deployment)) {
             return Future.succeededFuture();
         }
         return proxy.getRateLimiter().increase(
                 deployment, BucketBuilder.buildInitiatorBucket(context), usage,
-                context.getRequestBody(), context.getResponseBody(), interfaceType(), context.getPricingUsageNode(),
+                context.getRequestBody(), context.getResponseBody(), interfaceType(), usageNode,
                 context.getBudgetPayer()
         );
     }

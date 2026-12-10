@@ -101,6 +101,10 @@ public class ApiKeyData {
     private String initialDeployment;
     // the interface Core called the interceptor on; the Anthropic route continues only a chain of its own
     private String initialDeploymentApi;
+    // the router's pick of initialDeployment, when a decided pass handed the candidate to its interceptors: the row of the
+    // pass the chain ends in carries it. Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private RouterDecision.Selection selection;
     // Original HTTP headers to be stored during an interceptor invocation chain
     private Map<String, String> httpHeaders = new HashMap<>();
     // Map of receivers whom resources are shared to by per request API key.
@@ -312,6 +316,19 @@ public class ApiKeyData {
                     union.addAll(added.permissions());
                     return new PerRequestSharedData(union);
                 }));
+    }
+
+    /**
+     * The router pick of the pass's row: the decision's on a decided pass; on the pass an interceptor chain ends in, the one
+     * the chain carries; none on an interceptor's own pass or any other.
+     */
+    @Nullable
+    public static RouterDecision.Selection resolveSelection(ProxyContext context) {
+        if (context.getDecision() != null) {
+            return context.getDecision().toSelection();
+        }
+        ApiKeyData key = context.getApiKeyData();
+        return key.isInterceptor() && !(context.getDeployment() instanceof Interceptor) ? key.getSelection() : null;
     }
 
     @JsonIgnore

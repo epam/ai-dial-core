@@ -68,15 +68,17 @@ request, and the router's row already has them.
 | Per-request key of a chain started with an API key, spending limits off | no `keyId` | `keyId` | API key in the analytics row |
 | Background job record | no key id | `keyId` | API key in the analytics row |
 | Row of the deployment that served a decided request | no router pick | `selection` | Router pick in the serving row |
+| Interceptor key, and job record, of a router's candidate behind its own interceptors | no router pick | `selection` | Router pick in the serving row |
 
 ## Effect per request
 
 | | Today | After |
 |---|---|---|
-| Model pass with cache writes > 0, non-streamed, no pricing | no body parse for pricing | one parse of the response body for the split |
-| Model pass with cache writes > 0, otherwise | the body or live usage node read for pricing | the same, read once more for the split |
+| Model pass with cache writes > 0, non-streamed | one parse of the response body, for pricing only | one parse, shared by the split and pricing |
+| Model pass with cache writes > 0, streamed | the live usage node read for pricing | the same node read once more for the split |
 | Every other pass | - | none |
 | Per-request key, spending limits off | no `keyId` | `keyId` string added |
+| Interceptor key of a router's candidate | - | `selection` object added |
 
 Measured by `ModelCostCalculatorTest` and the API tests asserting one row per call; no new Redis or blob round trip.
 
@@ -102,15 +104,19 @@ None for config. The job record ignores unknown fields both ways: a job a pod of
   `forCall` (the row's split, read only when `cache_write_tokens > 0`); used by
   `util/ModelCostCalculator.java:calculate`, `addCacheWriteCost` and by the controller.
 - `server/.../controller/BaseDeploymentPostController.java` (the `Model` branch after `parseTokenUsage`) - set the split
-  on the `TokenUsage` when `cache_write_tokens > 0`, from `context.getPricingUsageNode()` or the parsed response body,
-  with `interfaceType()`.
+  on the `TokenUsage` when `cache_write_tokens > 0`, from `context.getPricingUsageNode()` or the response body parsed
+  there, with `interfaceType()`; pricing (`increaseLimits`) then reads that node instead of parsing the body again.
 - `server/.../token/TokenUsage.java` - `cacheWriteTokensByTtl`, `@JsonIgnore`; `assign` copies it.
 - `server/.../log/GfLogStore.java:append(AnalyticsLogContext, LogEntry)` - write the split inside
   `prompt_tokens_details`, `api_key` after `cost_object`, `selection` where `decision` goes.
 - `server/.../log/AnalyticsLogContext.java:from(ProxyContext, String)`, `from(BackgroundJobRecord, ...)`, `routerRow`
   - add `apiKeyId` and `selection`; `routerRow` clears `selection`.
-- `server/.../data/RouterDecision.java` - `Selection`; `toSelection()` from `router.getName()` and `attempts.size() + 1`,
-  and `AnalyticsDecision.toSelection()` for the job row.
+- `server/.../data/RouterDecision.java` - `Selection`; `toSelection()` from `router.getName()` and the attempts, plus the
+  current candidate unless its failure is already the last attempt (no new verdict replaced it), and
+  `AnalyticsDecision.toSelection()` for a job record an older Core wrote.
+- `server/.../data/ApiKeyData.java` - `selection`, set by `BaseInterceptorController.handle` from the decision or the
+  incoming interceptor key; `resolveSelection` is the row's pick (decision, else the chain's on the pass it ends in).
+- `server/.../data/BackgroundJobRecord.java` - `selection`, from `ApiKeyData.resolveSelection`.
 - `server/.../data/ApiKeyData.java:initFromContext` - drop the `spendingLimits.mode` gate on `keyId`.
 - `server/.../data/BackgroundJobRecord.java:from(ProxyContext, UnaryOperator)` - add `keyId`.
 - `server/.../limiter/budget/BudgetEnforcer.java:isKeyCaller`, `listHeldBudgets` - read `keyId` and check the mode; no

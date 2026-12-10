@@ -157,7 +157,7 @@ public class AnalyticsLogContext {
                         : getParentDeployment(context.getSourceDeployment(), context.getInterceptors(), context.getExecutionPath()))
                 .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .executionPath(context.getExecutionPath())
-                .selection(context.getDecision() == null ? null : context.getDecision().toSelection())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())
@@ -213,7 +213,8 @@ public class AnalyticsLogContext {
                 .parentDeployment(record.parentDeployment())
                 .rootDeployment(record.rootDeployment())
                 .executionPath(record.executionPath())
-                .selection(record.decision() == null ? null : record.decision().toSelection())
+                // a record an older Core wrote has no selection, but its decision names the serving deployment
+                .selection(record.selection() != null ? record.selection() : record.decision() == null ? null : record.decision().toSelection())
                 .requestProtocol(record.requestProtocol())
                 .requestMethod(record.requestMethod())
                 .requestUri(record.requestUri())

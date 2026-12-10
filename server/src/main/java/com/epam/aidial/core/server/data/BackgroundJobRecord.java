@@ -47,6 +47,8 @@ public record BackgroundJobRecord(
         // the router's verdict and the router row's place when a router in decision mode chose the deployment
         RouterDecision.AnalyticsDecision decision,
         RouterDecision.Hop routerHop,
+        // the router pick of the deployment, also behind its own interceptors; absent from a record an older Core wrote
+        RouterDecision.Selection selection,
         String requestProtocol,
         String requestMethod,
         String requestUri,
@@ -93,6 +95,7 @@ public record BackgroundJobRecord(
                 .executionPath(context.getExecutionPath())
                 .decision(context.getDecision() == null ? null : context.getDecision().toAnalyticsDecision())
                 .routerHop(context.getDecision() == null ? null : context.getDecision().getHop())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())

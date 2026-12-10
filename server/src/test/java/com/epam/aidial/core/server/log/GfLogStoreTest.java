@@ -1485,6 +1485,18 @@ public class GfLogStoreTest {
         assertEquals(1, selection.get("attempt").asInt());
     }
 
+    @Test
+    public void testSelectionKeptInBackgroundJobRecordWithoutDecision() {
+        // a job of a candidate behind its own interceptors: the pass that recorded it had no decision, only the chain's pick
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m-int")
+                .selection(new RouterDecision.Selection("r1", 2))
+                .requestBody("{}")
+                .build();
+
+        assertEquals(new RouterDecision.Selection("r1", 2), AnalyticsLogContext.from(record, null, null, false).getSelection());
+    }
+
     private static List<String> fieldNames(JsonNode node) {
         List<String> fields = new ArrayList<>();
         node.fieldNames().forEachRemaining(fields::add);

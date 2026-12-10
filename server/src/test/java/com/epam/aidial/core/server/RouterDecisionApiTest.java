@@ -1296,6 +1296,8 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("private-model", "m-int"), decision.candidates());
         assertEquals("m-int", decision.deployment());
         assertEquals(List.of(new RouterDecision.Attempt("private-model", 403, "forbidden")), decision.attempts());
+        // router-deployment "Router pick in the serving row", scenario "Candidate behind its own interceptors"
+        assertEquals(new RouterDecision.Selection("r1", 2), row.getSelection());
         // analytics-log "Root deployment in the analytics row", scenario "Decided request behind an interceptor"
         assertEquals("r1", row.getRootDeployment());
         assertEquals("r1", routerRow(rows).getRootDeployment());

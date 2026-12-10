@@ -225,7 +225,9 @@ The entry of the deployment that served a request a router in decision mode deci
 `{"router": "<router>", "attempt": <n>}`. `attempt` counts the candidates tried, across every verdict, up to and
 including the one that served: `1` is the router's first pick, more is a fallback after the earlier candidates were
 skipped or failed. The router's own entry carries `decision` instead, with the candidates and the attempts; the entries
-of calls below the serving one, and the entries under a router in `proxy` mode, carry no `selection`.
+of calls below the serving one, and the entries under a router in `proxy` mode, carry no `selection`. A candidate behind
+its own interceptors carries it on the entry of the call its last interceptor makes back to Core; the interceptors'
+entries carry none.
 
 ## Cache writes per TTL in analytics
 
