@@ -96,7 +96,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     void testAttachedCapUsedUp() {
         pack("opus", "[\"strong\"]");
         budget("projA/pool", 10, "\"*\"", "10", "10");
-        attachedCap("projA/opus", "projA/pool", "\"@opus\"", "0.5");
+        attachedCap("projA/opus", "projA/pool", "\"@opus\"", "0.5", "0.5");
         try (TestWebServer server = upstreams()) {
             assertEquals(200, chat("strong").status());
             awaitSpent("projA/budgets/pool/caps/opus/_/costs", "0.5");
@@ -106,6 +106,27 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
             assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBudgetAndItsAttachedCapUsedUp() {
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        // the budget is used up for the month and its cap for the day: the budget resets later, so it decides
+        budget("projA/pool", 10, "\"@pa\"", "10", "0.5");
+        attachedCap("projA/limit", "projA/pool", "\"@pb\"", "0.5", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/pool/_/m/costs", "0.5");
+            awaitSpent("projA/budgets/pool/caps/limit/_/costs", "0.5");
+
+            Response refused = chat("m");
+
+            assertEquals(429, refused.status(), refused.body());
+            assertEquals("budget_exhausted", errorCode(refused));
+            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
         }
     }
 
@@ -124,6 +145,26 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, refused.status(), refused.body());
             assertEquals("cap_exhausted", errorCode(refused));
             assertEquals("opus", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).limitPackage());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(SHADOW_CONFIG)
+    void testStandaloneCapInShadowMode() {
+        pack("opus", "[\"m\"]");
+        budget("projA/own", 10, "\"*\"", "10", "10");
+        standaloneCap("projA/ceiling", "\"@opus\"", "0.5");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/caps/ceiling/_/costs", "0.5");
+
+            // the cap is used up, and shadow mode lets the call go on
+            assertEquals(200, chat("m").status());
+
+            for (AnalyticsLogContext row : awaitAnalyticsRows(2)) {
+                assertEquals(BudgetCheck.Outcome.PAID, row.getBudgetCheck().outcome());
+                assertNull(row.getBudgetCheck().limitPackage());
+            }
         }
     }
 
@@ -486,12 +527,12 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
                 """.formatted(policy, costObject, MANAGER), "authorization", "admin"), 200);
     }
 
-    private void attachedCap(String capId, String hostId, String object, String amount) {
+    private void attachedCap(String capId, String hostId, String object, String day, String month) {
         String costObject = capId.substring(0, capId.indexOf('/'));
         String policy = "cap-policy-" + capId.replace('/', '-');
         verify(send(HttpMethod.PUT, "/v1/policies/platform/" + policy, null, """
                 { "kind": "cap", "quantity": "cost", "object": %s, "per": [], "cost": { "day": %s, "month": %s } }
-                """.formatted(object, amount, amount), "authorization", "admin"), 200);
+                """.formatted(object, day, month), "authorization", "admin"), 200);
         verify(send(HttpMethod.PUT, "/v1/policy_assignments/platform/" + capId, null, """
                 { "policy": "%s", "costObject": "%s", "subject": %s, "attachedTo": "%s" }
                 """.formatted(policy, costObject, MANAGER, hostId), "authorization", "admin"), 200);

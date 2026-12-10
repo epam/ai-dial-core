@@ -141,6 +141,7 @@ public class BudgetEnforcer {
                 RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model,
                         capRefusal.result());
                 if (refused.status() != HttpStatus.OK) {
+                    // a standalone cap is not the key's own budget, so the row names no key
                     context.setBudgetCheck(started.exhausted(resolveLimitPackage(context, capRefusal.cap()), null));
                     return Future.succeededFuture(refused);
                 }

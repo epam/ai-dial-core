@@ -663,7 +663,7 @@ goes through, and in the error row of a refusal in `enforce` mode, which Core wr
 `spending_limits` SHALL carry no `package` when the budget or cap that decided the refusal has `object` `"*"`, lists the
 call's matched object (see budget-coverage) by name, or has no package that contains it, and SHALL carry none when
 `outcome` is `paid` or `no_budget`. When several packages of its `object` contain the matched object, `package` SHALL
-be the first by name.
+be the first by name. A standalone cap used up in `shadow` mode sets no outcome, so its row has no `package`.
 
 #### Scenario: Every deployment
 - **WHEN** the used-up budget has `object` `"*"`
@@ -686,11 +686,17 @@ be the first by name.
 - **WHEN** a budget with `object` `"@engineering"` pays the call
 - **THEN** the row has `outcome` `paid`, `policy` and `assignment`, and no `package`
 
+#### Scenario: Standalone cap in shadow mode
+- **WHEN** `spendingLimits.mode` is `shadow`, a standalone cap with `object` `"@opus"` = `["m"]` is used up, and a
+  budget pays a call to `m`
+- **THEN** the call succeeds and the row has `outcome` `paid` and no `package`
+
 ### Requirement: Key of an exhausted bound budget in the analytics row
-When `spending_limits` carries `package` and the call is by an API key whose bound budget decided
-the refusal, `spending_limits` SHALL also carry `key`, right after `package`: the key's id, such as
-`keys/platform/imf-app`, never its secret. It SHALL carry no `key` for a JWT caller, an unbound key, a standalone cap, a refusal with no
-`package`, or an `outcome` other than `exhausted`. A per-request key SHALL name the key that started the chain.
+When `spending_limits` carries `package` and the call is by an API key whose bound budget decided the
+refusal, `spending_limits` SHALL also carry `key`, right after `package`: the key's id, such as
+`keys/platform/imf-app`, never its secret. It SHALL carry no `key` for a JWT caller, an unbound key, a
+standalone cap, a refusal with no `package`, or an `outcome` other than `exhausted`. A per-request key SHALL
+name the key that started the chain.
 
 #### Scenario: Bound key's budget used up through a package
 - **WHEN** `spendingLimits.mode` is `enforce`, key `keys/platform/imf-app` is bound to a policy whose `object` is
