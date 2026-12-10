@@ -146,16 +146,50 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
 
     private Future<ProxyResponse> send(Buffer body, @Nullable ObjectNode tree) {
         Promise<ProxyResponse> promise = context.promise();
-        Plugin target;
-        try {
-            target = plugin.get();
-        } catch (RuntimeException e) {
+
+        PluginCreation created = setupPlugin();
+        if (!(created instanceof ContextualizedPlugin(Plugin target, ContextInternal pluginContext))) {
             // Core is shutting down, or creating the plugin again failed: no attempt, so no host to close
             settled = true;
-            promise.fail(e);
+            promise.fail(((Failure) created).cause());
             return promise.future();
         }
-        ContextInternal pluginContext = ScopedPlugins.callContext(target, context);
+
+        registerHost(pluginContext);
+
+        if (router == null) {
+            watchClient();
+        }
+
+        try {
+            Request request = new Request(method, absoluteUri.substring(baseUrl.length()), headers, body, tree, caller());
+            // Core goes on on the request's context, whichever context the plugin completed its future on
+            Future<Response> answer = ContextUtil.dispatch(pluginContext, () -> target.handle(request, host));
+            if (answer == null) {
+                throw new IllegalStateException("The plugin returned a null future");
+            }
+            answer.onComplete(ContextUtil.emitOn(context, result -> onAnswer(result, promise)));
+        } catch (RuntimeException | LinkageError e) {
+            // plugin code threw: a jar missing a class throws NoClassDefFoundError on first use
+            fail(promise, e);
+        }
+
+        return promise.future();
+    }
+
+    private PluginCreation setupPlugin() {
+        Plugin target;
+        ContextInternal pluginContext;
+        try {
+            target = plugin.get();
+            pluginContext = ScopedPlugins.callContext(target, context);
+            return new ContextualizedPlugin(target, pluginContext);
+        } catch (Throwable t) {
+            return new Failure(t);
+        }
+    }
+
+    private void registerHost(ContextInternal pluginContext) {
         if (router != null) {
             host = VertxHostDelegate.forRouter(proxyContext.getProxy(), proxyContext, pluginContext, context, router.callKey());
         } else if (aliasHop) {
@@ -165,19 +199,6 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
         }
         // registered for a router request too: the pass's end closes an attempt nothing else closed
         proxyContext.addHostDelegate(host);
-        if (router == null) {
-            watchClient();
-        }
-        try {
-            Request request = new Request(method, absoluteUri.substring(baseUrl.length()), headers, body, tree, caller());
-            // Core goes on on the request's context, whichever context the plugin completed its future on
-            ContextUtil.dispatch(pluginContext, () -> target.handle(request, host))
-                    .onComplete(ContextUtil.emitOn(context, result -> onAnswer(result, promise)));
-        } catch (RuntimeException | LinkageError e) {
-            // plugin code threw: a jar missing a class throws NoClassDefFoundError on first use
-            fail(promise, e);
-        }
-        return promise.future();
     }
 
     /**
@@ -290,4 +311,10 @@ public final class EmbeddedProxyRequest implements ProxyRequest {
     public String absoluteUri() {
         return absoluteUri;
     }
+
+    private sealed interface PluginCreation permits ContextualizedPlugin, Failure {}
+
+    private record ContextualizedPlugin(Plugin plugin, ContextInternal context) implements PluginCreation {}
+
+    private record Failure(Throwable cause) implements PluginCreation {}
 }
