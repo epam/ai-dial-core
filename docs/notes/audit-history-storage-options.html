@@ -1,0 +1,818 @@
+<title>Core Audit History</title>
+<meta name="claude:viewport-fit-sides" content="cover" charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a long reading column of topic sections under a sticky chip nav. Blob storage is blue, database is orange, everywhere. Wide tables and diagrams scroll inside their own boxes. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --fg: #14181f; --muted: #586070; --line: #e2e5eb; --soft: #eef0f4;
+  --a: #257de0; --a-soft: #e4effc; --b: #f47230; --b-soft: #fdebdf;
+  --good: #0b6b1d; --good-bg: #e2f3e5; --warn: #7a5000; --warn-bg: #fcf0d2; --bad: #a82226; --bad-bg: #fbe3e3;
+  --code-bg: #eff1f5; --grid: #e7e9ee; --axis: #c2c6cf; --focus: #1757ac;
+  --head: 'Space Grotesk', system-ui, sans-serif;
+  --body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1218; --surface: #161b23; --fg: #e8ebf0; --muted: #9aa3b2; --line: #272e39; --soft: #1d232d;
+    --a: #338ced; --a-soft: #15263b; --b: #e76624; --b-soft: #3a2316;
+    --good: #53c556; --good-bg: #14301a; --warn: #fbb315; --warn-bg: #36290b; --bad: #f08283; --bad-bg: #3b1819;
+    --code-bg: #1b212b; --grid: #262d38; --axis: #474f5c; --focus: #84b9f3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1218; --surface: #161b23; --fg: #e8ebf0; --muted: #9aa3b2; --line: #272e39; --soft: #1d232d;
+  --a: #338ced; --a-soft: #15263b; --b: #e76624; --b-soft: #3a2316;
+  --good: #53c556; --good-bg: #14301a; --warn: #fbb315; --warn-bg: #36290b; --bad: #f08283; --bad-bg: #3b1819;
+  --code-bg: #1b212b; --grid: #262d38; --axis: #474f5c; --focus: #84b9f3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 15px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
+.wrap { max-width: 1040px; margin: 0 auto; }
+.top {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 9; background: var(--surface);
+  border-bottom: 1px solid var(--line); margin-left: calc(-1 * max(16px, env(safe-area-inset-left, 0px)));
+  margin-right: calc(-1 * max(16px, env(safe-area-inset-right, 0px)));
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+}
+.top nav { max-width: 1040px; margin: 0 auto; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+.top a {
+  flex: none; color: var(--muted); text-decoration: none; font-size: 13px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid transparent; white-space: nowrap;
+}
+.top a:hover { color: var(--fg); border-color: var(--line); }
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+h1, h2, h3 { font-family: var(--head); font-weight: 600; line-height: 1.2; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -0.01em; }
+h2 { font-size: clamp(1.45rem, 3vw, 1.9rem); letter-spacing: -0.005em; }
+h3 { font-size: 1.05rem; }
+p { margin: 0; }
+.hero { padding-block: 40px 28px; display: flex; flex-direction: column; gap: 16px; }
+.lede { max-width: 68ch; color: var(--muted); font-size: 1.05rem; }
+.slide { padding-block: 44px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 20px; }
+.slide > p, .slide .prose { max-width: 72ch; }
+.muted { color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 2px 10px; border-radius: 999px;
+  background: var(--soft); color: var(--fg); border: 1px solid var(--line); white-space: nowrap;
+}
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.dot.a { background: var(--a); } .dot.b { background: var(--b); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+.grid2 > * { min-width: 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.panel h3 { display: flex; align-items: center; gap: 8px; }
+.panel ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13.5px; }
+th, td { padding: 9px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); background: var(--soft); font-weight: 600; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .id { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+code, pre, .mono { font-family: var(--mono); }
+code { font-size: 0.88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code-bg); border-radius: 6px; padding: 12px 14px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; margin: 0; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.badge.a { background: var(--a-soft); color: var(--fg); } .badge.b { background: var(--b-soft); color: var(--fg); }
+.badge.eq { background: var(--soft); color: var(--fg); }
+.badge.good { background: var(--good-bg); color: var(--good); } .badge.warn { background: var(--warn-bg); color: var(--warn); } .badge.bad { background: var(--bad-bg); color: var(--bad); }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+figcaption { font-size: 13px; color: var(--muted); max-width: 72ch; }
+.fig { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.fig svg { display: block; width: 100%; height: auto; min-width: 640px; }
+.fig img { display: block; width: 100%; height: auto; border-radius: 4px; }
+.fig a { display: block; }
+svg text { fill: currentColor; font-family: var(--body); }
+svg .m { font-family: var(--mono); }
+svg .mut { fill: var(--muted); }
+svg .box { fill: var(--surface); stroke: var(--axis); stroke-width: 1.2; }
+svg .boxa { fill: var(--a-soft); stroke: var(--a); stroke-width: 1.4; }
+svg .boxb { fill: var(--b-soft); stroke: var(--b); stroke-width: 1.4; }
+svg .ln { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+svg .lna { stroke: var(--a); stroke-width: 1.6; fill: none; }
+svg .fail { stroke: var(--bad); stroke-width: 1.6; fill: none; stroke-dasharray: 4 3; }
+.ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button.btn {
+  font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--fg); cursor: pointer;
+}
+button.btn:hover { border-color: var(--axis); }
+button.btn[aria-pressed="true"] { background: var(--soft); border-color: var(--axis); }
+.ev { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.ev li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; font-size: 13.5px; padding: 8px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
+.ev li[data-off="1"] { opacity: 0.4; }
+.ev .t { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.wlist { display: flex; flex-direction: column; gap: 10px; }
+.wgrp { display: flex; flex-direction: column; gap: 3px; }
+.wgrp > b { font-size: 12.5px; font-weight: 600; }
+.wl { font-family: var(--mono); font-size: 11.5px; line-height: 1.45; word-break: break-all; display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 2px 0; border-bottom: 1px dashed var(--line); }
+.wl span:last-child { color: var(--muted); white-space: nowrap; }
+.tot { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; padding-top: 6px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.chart svg { display: block; min-width: 680px; width: 100%; height: auto; }
+.chart .gl { stroke: var(--grid); stroke-width: 1; }
+.chart .ax { stroke: var(--axis); stroke-width: 1; }
+.chart .bar-a { fill: var(--a); } .chart .bar-b { fill: var(--b); }
+.chart .tk { font-size: 11.5px; fill: var(--muted); }
+.chart .lb { font-size: 12.5px; fill: var(--fg); }
+.chart .vl { font-size: 11.5px; fill: var(--fg); font-variant-numeric: tabular-nums; }
+.tip { position: fixed; pointer-events: none; z-index: 30; background: var(--fg); color: var(--bg); padding: 6px 9px; border-radius: 6px; font-size: 12px; max-width: 260px; line-height: 1.4; }
+.note { font-size: 13px; color: var(--muted); max-width: 76ch; }
+.callout { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; max-width: 76ch; }
+.callout b { font-weight: 600; }
+.foot { padding-block: 32px 40px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<div class="top"><nav aria-label="Sections">
+  <a href="#cases">Use cases</a><a href="#blob">Blob storage</a><a href="#model">Records</a><a href="#steps">Steps</a><a href="#example">Example</a><a href="#db">Database</a>
+  <a href="#compare">Comparison</a><a href="#speed">Speed</a><a href="#cost">Capacity and cost</a><a href="#tx">Failures</a><a href="#next">Recommendation</a>
+</nav></div>
+
+<div class="wrap">
+
+<header class="hero">
+  <div class="row"><span class="pill">Proposal for discussion</span><span class="pill">All numbers are estimates, not measurements</span></div>
+  <h1>Audit history in Core</h1>
+  <p class="lede">admin-backend is being retired, and with it the audit feed, the revision history and the rollback that its database provided. This deck compares two ways to bring them into Core: keep history in the blob storage Core already uses, or add a database.</p>
+  <div class="legend" aria-label="Colour key">
+    <span><i class="dot a"></i>Blob storage (jclouds)</span><span><i class="dot b"></i>Database (H2, PostgreSQL)</span>
+  </div>
+</header>
+
+<section class="slide" id="cases">
+  <h2>What it has to do</h2>
+  <p>Every use case below comes from a screen of the admin UI that calls admin-backend today, plus one addition: public resources, meaning files, prompts, conversations, skills and projects, not only config entities. History is kept forever, as it is in admin-backend, which has no retention or purge job for its audit tables. That weighs more here, because a public file keeps a full copy for every replacement, so every approach has to stay usable as history grows.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>ID</th><th>Use case</th><th>Admin UI screen</th><th>What the query looks like</th></tr></thead>
+    <tbody>
+      <tr><td class="id">UC1</td><td>Activity feed</td><td>Audit list (figure 1)</td><td>Time window, filters on type, id (equals or contains), author, activity id and parent id, sort by any column, page number and size, total count. The frontend uses only the page count, to know when to stop</td></tr>
+      <tr><td class="id">UC2</td><td>History of one entity</td><td>Audit tab of an entity</td><td>Exact type and id, newest first</td></tr>
+      <tr><td class="id">UC3</td><td>Who changed X on a date</td><td>Audit list, details</td><td>UC2 narrowed to a time range. The API filters on epoch milliseconds, so any resolution works; the UI time picker is day-based</td></tr>
+      <tr><td class="id">UC4</td><td>What changed in one activity</td><td>Details modal (figure 2)</td><td>The state after the change and the state before it, diffed in the browser. admin-backend serves them as two reads by revision number, n and n-1</td></tr>
+      <tr><td class="id">UC5</td><td>State of X at time T</td><td>Details, rollback</td><td>The latest record at or before T. admin-backend answers a timestamp by finding the latest revision at or before it</td></tr>
+      <tr><td class="id">UC6</td><td>All entities of a type at time T</td><td>System rollback screen (figure 3)</td><td>The latest record at or before T for every entity</td></tr>
+      <tr><td class="id">UC7</td><td>Record a change</td><td>Every create, update, delete</td><td>Write path of every resource</td></tr>
+      <tr><td class="id">UC8</td><td>Roll back one entity or the whole system</td><td>Rollback (figures 3 and 4)</td><td>UC5 or UC6, compare with live state, write. admin-backend restores the whole system to one revision: each type deletes what did not exist then and saves what did</td></tr>
+      <tr><td class="id">UC9</td><td>Operations with children (apply, rollback, publication approval, migration)</td><td>Audit list, grouped rows (figure 1)</td><td>A parent record, and child records that carry its id as <code>parentActivityId</code>. admin-backend writes parents for import, which is apply in Core, and for rollback</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The admin-backend database gave all of this through Hibernate Envers: one global revision counter, one table per entity with every historic row, and any filter or sort the UI sent. Entity and history were written in one database transaction. Core has no database, and its entities live in Redis and blob storage, so that transaction does not exist here under either approach. Its Import (Core's apply) and Rollback operations each write a parent activity, with the operation's parameters as JSON, and stamp its id on every child activity of that transaction. Core takes over that shape.</p>
+
+  <h3>The screens behind the use cases</h3>
+  <p>Four screens of the admin UI design show what the API has to serve. Click an image to open it at full size.</p>
+
+  <figure>
+    <div class="fig"><a href="audit-history-images/activity-list.png" target="_blank" rel="noopener"><img src="audit-history-images/activity-list.png" width="1628" height="915" loading="lazy" alt="The Activities list: a grid with columns Activity type, Resource type, Resource identifier, Time, Initiated, Activity ID and Parent ID, a search box under each column, a time period selector, and an expander on rows that have child activities."></a></div>
+    <figcaption><b>Figure 1. The activity list (UC1, UC3, UC9).</b> A search box per column, a time period, sorting by time, and an expander on rows that have children, such as an import. The row menu opens an activity in a new tab. Core has to serve UC1 with these filters, page by page, and <code>parentActivityId</code> so that the expander can load the children.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="fig"><a href="audit-history-images/activity-details-diff.png" target="_blank" rel="noopener"><img src="audit-history-images/activity-details-diff.png" width="800" height="613" loading="lazy" alt="Activity details: the activity id, type, resource type, resource identifier, time and initiator in a header, then the parameters before and after the change side by side, with changed rows outlined, and a switch to JSON."></a></div>
+    <figcaption><b>Figure 2. Activity details with the diff (UC4).</b> The header names the activity, the resource and who initiated it. The state before and the state after sit side by side, changed parameters are outlined, and the view can switch to JSON. Core has to return the state after and the state before one activity, and the browser draws the diff.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="fig"><a href="audit-history-images/system-rollback.png" target="_blank" rel="noopener"><img src="audit-history-images/system-rollback.png" width="1671" height="951" loading="lazy" alt="System Rollback: a revision picker and a System rollback button, one tab per type, and the current state beside the state at the rollback revision, with rows marked Create, Update or Delete."></a></div>
+    <figcaption><b>Figure 3. System rollback (UC6, UC8).</b> One tab per type (Models, Applications, Routes, Roles, Keys, Application Runners, Interceptors), the current state beside the state at the chosen revision, and rows marked Create, Update or Delete between the two. Core has to serve UC6 for each listed type at T and compare it with the live state, which is the plan of UC8. The revision picker would list timestamps, because Core has no global revision counter.</figcaption>
+  </figure>
+
+  <figure>
+    <div class="fig"><a href="audit-history-images/system-rollback-entity-diff.png" target="_blank" rel="noopener"><img src="audit-history-images/system-rollback-entity-diff.png" width="1697" height="577" loading="lazy" alt="Two states of the Activity Details dialog inside System Rollback: collapsed sections Properties, Upstreams, Features, Roles and Interceptors with counts of created, updated and deleted parameters, and the Properties section expanded to show the current state beside the rollback revision."></a></div>
+    <figcaption><b>Figure 4. Diff of one entity in the system rollback (UC4, UC5, UC8).</b> The dialog groups the entity into Properties, Upstreams, Features, Roles and Interceptors, with a count of created, updated and deleted parameters on each group, and expands a group to show the current state beside the rollback revision. Core has to return the state at T and the live state of one entity (UC5), and the browser compares them.</figcaption>
+  </figure>
+</section>
+<section class="slide" id="blob">
+  <h2>Approach A: history in blob storage</h2>
+  <p>Every change writes immutable blobs next to the live resource. Blob storage can only list keys by prefix, in order, a page at a time, so the key layout is the index. There is no extra component, and history has the same durability and backup story as the entities it describes.</p>
+
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 820 230" role="img" aria-label="One update of a resource: step 1 writes the live resource, step 2 copies the new state to resources with the record as its metadata, step 3 puts an empty record under activities.">
+        <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" class="mut"/></marker></defs>
+        <rect class="box" x="20" y="68" width="200" height="80" rx="6"/>
+        <text x="36" y="97" font-size="14" font-weight="600">Core write path</text>
+        <text x="36" y="117" font-size="12" class="mut">resource lock held</text>
+        <text x="36" y="133" font-size="12" class="mut">create, update or delete</text>
+        <path class="ln" d="M220 108 H255 M255 38 V178"/>
+        <path class="ln" d="M255 38 H298 M255 108 H298 M255 178 H298" marker-end="url(#ah)"/>
+        <rect class="box" x="300" y="10" width="510" height="56" rx="6"/>
+        <text x="316" y="34" font-size="13" font-weight="600">1  Write the live resource (Redis, then blob)</text>
+        <text x="316" y="53" font-size="12" class="mut">unchanged behaviour; the change is committed here</text>
+        <rect class="boxa" x="300" y="80" width="510" height="56" rx="6"/>
+        <text x="316" y="104" font-size="13" font-weight="600">2  Copy the new state to resources/&lt;bucket&gt;/&lt;type&gt;/&lt;path&gt;/&lt;activityId&gt;</text>
+        <text x="316" y="123" font-size="12" class="mut">the snapshot is the body, the record is its metadata (a put of the bytes in hand, or a server-side copy for a large file)</text>
+        <rect class="boxa" x="300" y="150" width="510" height="56" rx="6"/>
+        <text x="316" y="174" font-size="13" font-weight="600">3  Put an empty blob in activities/&lt;yyyyMMdd&gt;/&lt;activityId&gt;</text>
+        <text x="316" y="193" font-size="12" class="mut">the same record as metadata; read by the activity feed</text>
+      </svg>
+    </div>
+    <figcaption>One update of one resource. Step 1 is the change itself. Steps 2 and 3 are the history of it, written afterwards and in this order, so a record never describes a change that did not happen, and a snapshot never exists without its record.</figcaption>
+  </figure>
+
+  <div class="grid2">
+    <div class="prose" style="display:flex;flex-direction:column;gap:10px">
+      <h3>The two trees</h3>
+<pre><code>history/
+  resources/&lt;bucket&gt;/&lt;type&gt;/&lt;resource path&gt;/&lt;activityId&gt;
+  activities/&lt;yyyyMMdd&gt;/&lt;activityId&gt;
+
+activityId = &lt;invTs&gt;-&lt;action&gt;-&lt;rand&gt;</code></pre>
+      <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px">
+        <li><b>invTs</b> is the largest long minus the epoch milliseconds, 19 digits. Newer changes sort first, so "latest N" is one listing.</li>
+        <li><b>action</b> is the word <code>Create</code>, <code>Update</code> or <code>Delete</code>, derived from whether the resource existed, never from the HTTP verb. A parent record uses its kind: <code>Apply</code>, <code>Rollback</code>, <code>Publish</code> or <code>Migrate</code>. A word costs a few bytes per key and cannot collide the way a first letter can.</li>
+        <li><b>rand</b> is 8 hex characters. The records of one operation share one timestamp, so keys need something else to stay unique.</li>
+        <li><b>yyyyMMdd</b> lets a query ask for only the days in its window, because a prefix is the only thing a listing can seek by.</li>
+        <li>A snapshot and its record are one blob, so they cannot exist apart.</li>
+        <li>A delete writes an empty blob with action <code>Delete</code> in both trees. The state before it is in the previous snapshot.</li>
+      </ul>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+      <h3>One record is the metadata of a blob</h3>
+<pre><code>history/resources/platform/models/gpt-4/
+        9223370240825275807-Update-5c1d9e02
+  body      the model as stored (gzip)
+  metadata  actor       alice
+            prior_etag  E1
+            new_etag    E2
+            origin      tracked
+            parent_id   (absent)
+
+history/activities/20261130/
+        9223370240825275807-Update-5c1d9e02
+  body      empty
+  metadata  the same, plus bucket, type, path</code></pre>
+      <p class="note">Timestamp and action are in the key, and so is the path under <code>resources/</code>. Metadata names use underscores because Azure rejects hyphens. Secrets stay encrypted exactly as they are at rest. History never stores a validity status or a diff, and not the live blob's audit fields (next section). If a listing returns user metadata, it returns whole records without a read. Whether S3, GCS and Azure do that is the first thing a spike measures.</p>
+    </div>
+  </div>
+
+  <h3>Which prefix answers which question</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Question</th><th>What is read</th></tr></thead>
+    <tbody>
+      <tr><td>Activity feed, filters, sort, count</td><td>List <code>activities/&lt;day&gt;/</code> for each day in the window, filter and sort in memory. The records come with the listing if the provider returns user metadata, and cost one read each if not</td></tr>
+      <tr><td>History of one resource</td><td>List <code>resources/&lt;bucket&gt;/&lt;type&gt;/&lt;path&gt;/</code>, newest first. The records of the page come with the listing under the same condition</td></tr>
+      <tr><td>State of one resource at time T</td><td>The same listing, keys only: the timestamp is in the key, so the newest record at or before T is picked without a read per record. A delete means the resource did not exist. Otherwise one read of that snapshot. A resource with over 1,000 records needs further listing pages</td></tr>
+      <tr><td>One activity, with the state before and after it</td><td>Read <code>activities/&lt;day&gt;/&lt;activityId&gt;</code>, whose day is in the id, for the resource path. The state after is the snapshot at <code>resources/…/&lt;activityId&gt;</code>. The state before is the next key after it in the resource's key listing: one page of keys with this key found in it, or a one-key listing that starts after this key where the provider allows it. Then one read. If that record is a delete, or there is none, the resource did not exist before</td></tr>
+      <tr><td>All resources of a type at time T</td><td>Recursive listing of <code>resources/&lt;bucket&gt;/&lt;type&gt;/</code>; the key minus its last segment is the path; newest record at or before T per path; read the snapshots of those that differ from live</td></tr>
+      <tr><td>Children of an operation</td><td>List <code>activities/&lt;day&gt;/&lt;invTs&gt;-</code> and filter on <code>parent_id</code>. The parent is a direct read of its key</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="slide" id="model">
+  <h2>What is recorded, and what happens around it</h2>
+  <p>Four rules shape the records. They hold for both approaches; only the place where the record lives differs.</p>
+
+  <h3>Audit fields are not history</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Field on the live blob</th><th>What it is</th><th>In history?</th></tr></thead>
+    <tbody>
+      <tr><td><code>created_at</code></td><td>Set on the first write and kept on update</td><td>No. It is the timestamp of the newest <code>Create</code> record of the resource</td></tr>
+      <tr><td><code>updated_at</code></td><td>Set on every write</td><td>No. It is the timestamp of the record</td></tr>
+      <tr><td><code>author</code></td><td>The creator. An update keeps the stored value, so it is never "who changed it"</td><td>No. Every record has its own <code>actor</code></td></tr>
+      <tr><td><code>etag</code></td><td>MD5 of the body</td><td>Only as <code>prior_etag</code> and <code>new_etag</code> of a record, to follow the chain without reading bodies</td></tr>
+      <tr><td><code>resource_type</code></td><td>Repeats the type in the path</td><td>No</td></tr>
+      <tr><td>Content type</td><td>Content metadata of the blob, not user metadata</td><td>Yes. The server-side copy keeps it</td></tr>
+      <tr><td><code>author</code> and <code>displayAuthor</code> inside an application or toolset body</td><td>Business data saved by the client</td><td>Yes. It is part of the body and is restored with it</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The snapshot is a server-side copy that supplies its own user metadata, so the live audit fields are dropped by the copy itself. Rollback does the reverse and supplies fresh audit values.</p>
+
+  <div class="grid2">
+    <div class="panel">
+      <h3>Parent records</h3>
+      <ul>
+        <li>An operation that changes many resources, or has an intent worth keeping, writes one parent record: <code>Rollback</code> and <code>Apply</code>, which admin-backend writes today as Rollback and Import (what it imports, Core takes through <code>/v1/admin/apply</code>), and <code>Publish</code> and <code>Migrate</code>, which are new. A plain write has none.</li>
+        <li>The children are ordinary <code>Create</code>, <code>Update</code> and <code>Delete</code> records with <code>parent_id</code> set. Their action is still derived from state, so a rollback that restores a deleted model writes a <code>Create</code> child.</li>
+        <li>The parent exists only in <code>activities/</code>, because it has no resource: <code>activities/&lt;day&gt;/&lt;invTs&gt;-Rollback-&lt;rand&gt;</code>, with <code>Rollback</code>, <code>Apply</code>, <code>Publish</code> or <code>Migrate</code> as the kind. Its body is the operation's parameters as JSON, such as the rollback target, the apply options and the counts of changed and failed resources.</li>
+        <li>All records of one operation share one timestamp, so the children are one listing of <code>activities/&lt;day&gt;/&lt;invTs&gt;-</code>. A child finds its parent by a direct read, because the id holds the day.</li>
+        <li>An operation leaves one record per resource. If a later write in the same operation hits the same resource, it replaces the earlier record. A publication approval does this for conversations and prompts: it copies the resource, then rewrites its links.</li>
+        <li>The parent is written last. admin-backend writes it first, in the same database transaction, so a failed operation leaves nothing. Core has no such transaction, so a crash leaves children without a parent, shown in the feed as an incomplete operation.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Turning it on for existing resources</h3>
+      <ul>
+        <li>There is no migration job. A resource with no records is its own latest state.</li>
+        <li><b>Read.</b> State at T for a resource with no records answers with the live state when T is at or after its <code>updated_at</code>.</li>
+        <li><b>First write or delete.</b> Under the resource lock, if there is no record, or the newest record's ETag differs from the live one, Core first snapshots the live state as a <code>reconciled</code> baseline, with the live <code>updated_at</code> as its timestamp, and then proceeds.</li>
+        <li>Off, on, off, on works the same way. Untracked changes show up as an ETag mismatch on the next write and cost one baseline. The states between them, and who made those changes, are lost.</li>
+        <li>An eager backfill endpoint is possible but not in v1. For public files it copies every byte at once.</li>
+        <li>System export and import carry history. <code>history/</code> becomes a third root beside <code>public/</code> and <code>platform/</code>, with its own <code>scope</code> value and its own bucket lock. The records travel as the user metadata in each blob's metadata entry. Import writes blobs directly and records nothing. After a <code>replace</code> import of live data and history from one archive, the ETag chain matches again. A <code>merge</code> import overwrites live resources with no record, so the older state shows until the next tracked write takes a baseline. Credentials and encryption keys (the CEK of each bucket) are never recorded: a copy of a key kept for ever beside the data it protects is a leak, and a rollback must never restore an old key. Snapshots keep secrets encrypted as at rest, and they stay readable as long as the live ones are, because the CEK does not change.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>Rollback</h3>
+  <div class="grid2">
+    <div class="panel">
+      <ul>
+        <li>One engine, <code>rollback(scope, T)</code>, where T is a time or "just before activity X". The target is the state at T (UC5, UC6). It is compared with the live resource by ETag, which gives CREATE, UPDATE, DELETE or NONE per resource, and NONE writes nothing. admin-backend's system rollback does the same per type. It replaces the browser's inversion of a single activity, which looks at the activity and not at the current state.</li>
+        <li>It restores through the normal write path, so validation runs. It is strict by default, and <code>softValidation=true</code> restores a state that no longer validates (PR #2355). Hard rules always fail with 422.</li>
+        <li>It writes one <code>Rollback</code> parent and plain children. A system rollback applies in dependency order.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <ul>
+        <li>Audit fields are fresh. An existing resource keeps its <code>created_at</code> and <code>author</code> and gets <code>updated_at</code> now. A deleted resource that is re-created gets <code>created_at</code> now and the person who rolled back as <code>author</code>. A large file is restored by a server-side copy that is given these values.</li>
+        <li>References: admin-backend's rollback silently drops an interceptor that no longer exists and clears a missing adapter. Core follows #2355 instead: restore the state, record it as invalid if a reference dangles, and report in the plan the referrers that would go out of service.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="steps">
+  <h2>Steps in Core, per use case</h2>
+  <p>What Core does for each use case on blob storage, the recommended v1. "Listing metadata" means the records come back with the listing, which a spike has to confirm. If a provider does not return them, each step that reads records costs one read per record, and records are cached after the first read because they never change. The cache has a size limit, so it cannot grow with history.</p>
+  <div class="tbl"><table style="min-width:960px">
+    <thead><tr><th>Use case</th><th>Steps in Core</th><th>Calls, cold</th></tr></thead>
+    <tbody>
+      <tr><td>UC1 Activity feed</td><td><ol style="margin:0;padding-left:18px">
+        <li>Turn the time window into a list of days.</li>
+        <li>List <code>activities/&lt;day&gt;/</code> for each day, in parallel. Keys hold the timestamp, so a window shorter than a day is cut by key before any record is read.</li>
+        <li>Take the records from the listing metadata.</li>
+        <li>Filter in memory: type, id (equals, contains, not), actor, activity id, parent id, compared without case.</li>
+        <li>Sort by the requested column. The default, newest first, is key order.</li>
+        <li>Cut the page. Count the matches only if the caller asks, which needs the whole window.</li>
+      </ol></td><td>One listing per day</td></tr>
+      <tr><td>UC2 History of one entity</td><td><ol style="margin:0;padding-left:18px">
+        <li>Build the prefix <code>history/resources/&lt;bucket&gt;/&lt;type&gt;/&lt;path&gt;/</code> from the type and id.</li>
+        <li>List it. Keys are newest first, so the first page is the latest changes.</li>
+        <li>Take the records from the listing metadata, and return the page with a marker for the next one.</li>
+      </ol></td><td>One listing per 1,000 records</td></tr>
+      <tr><td>UC3 Who changed X in a time range</td><td><ol style="margin:0;padding-left:18px">
+        <li>Do UC2 for the entity.</li>
+        <li>Drop the keys outside the range, using the timestamp in the key, before reading anything.</li>
+        <li>Return actor, action and time of the rest from the metadata.</li>
+      </ol></td><td>One listing</td></tr>
+      <tr><td>UC4 What changed in one activity</td><td><ol style="margin:0;padding-left:18px">
+        <li>Read the day from the activity id and read <code>activities/&lt;day&gt;/&lt;id&gt;</code>, which names the resource.</li>
+        <li>Read the snapshot at <code>resources/…/&lt;id&gt;</code>. That is the state after. For a delete there is none.</li>
+        <li>In the resource's key listing, take the key after this one. That is the previous record.</li>
+        <li>Read its snapshot, which is the state before. If it is a delete, or there is none, the resource did not exist before.</li>
+        <li>Return both. The browser draws the diff.</li>
+      </ol></td><td>Two reads, one listing, one read. The browser could ask UC5 at the activity's timestamp and at that timestamp minus 1 instead: one more listing. It is safe in practice: writes to one resource are serialized by its lock, and each holds it for tens of milliseconds, so two records never share a millisecond</td></tr>
+      <tr><td>UC5 State of X at time T</td><td><ol style="margin:0;padding-left:18px">
+        <li>List the resource's keys, as in UC2.</li>
+        <li>Pick the newest key whose timestamp is at or before T.</li>
+        <li>No such key: if the live resource exists and was last updated at or before T, the live state is the answer. Otherwise it was not tracked or did not exist.</li>
+        <li>A delete means the resource did not exist. Otherwise read that snapshot.</li>
+        <li>If the chosen record is the newest, read the live ETag, one Redis or metadata read, and if it differs from the record's, flag that untracked changes may have come after it. For an older record, compare its <code>new_etag</code> with the next record's <code>prior_etag</code>, which needs no live read.</li>
+      </ol></td><td>One listing, one read, and one live read when the newest record is chosen</td></tr>
+      <tr><td>UC6 All entities of a type at time T</td><td><ol style="margin:0;padding-left:18px">
+        <li>List <code>history/resources/&lt;bucket&gt;/&lt;type&gt;/</code> recursively, page after page, as a stream. Never hold all the keys.</li>
+        <li>The keys of one path sit next to each other, so decide each path when its group ends: keep the newest key at or before T and forget the rest. If that adjacency is not guaranteed, fall back to a map by path.</li>
+        <li>Drop the paths whose pick is a delete.</li>
+        <li>For JSON types, read the snapshots of the remaining paths, 50 in parallel, and send them to the caller in pages by path. For files and other large types, return only the metadata (activity id, ETags) and no bodies.</li>
+        <li>Add the live resources that have no record and were last updated at or before T.</li>
+      </ol></td><td>One listing per 1,000 keys of the whole type, in sequence, then one read per entity active at T. Memory is bounded by a page, not by the type</td></tr>
+      <tr><td>UC7 Record a change</td><td><ol style="margin:0;padding-left:18px">
+        <li>Skip types that are never recorded (<code>credentials</code>, <code>encryption_keys</code>), and writes that do not change the ETag.</li>
+        <li>Under the resource lock, compare the live ETag with the newest record's <code>new_etag</code>, which is cached in Redis. On a miss, list one key. If there is no record or they differ, first snapshot the live state as a <code>reconciled</code> baseline.</li>
+        <li>Write the live resource, unchanged.</li>
+        <li>Derive the action from whether the resource existed before the operation, and build the activity id from the operation's timestamp.</li>
+        <li>Inside an operation, if this resource already has a record from the same operation, replace that record and its snapshot under the same key instead of adding one. A delete after a create removes the record, because the resource never existed outside the operation.</li>
+        <li>Write the new state to <code>resources/…/&lt;id&gt;</code> with the record as metadata. A body Core already holds in memory, up to the Redis cache limit, is put directly. A larger file is copied server-side once its live blob is complete. For a delete, put an empty blob. A server-side copy of a small resource would first flush it from Redis to blob storage and lose the write-behind.</li>
+        <li>Put the empty record in <code>activities/&lt;day&gt;/&lt;id&gt;</code>, and refresh the cached ETag.</li>
+        <li>If step 5 or 6 fails, keep the live write, log it, and let the next write repair the gap.</li>
+      </ol></td><td>Two writes, plus one for a baseline and a listing on a cache miss</td></tr>
+      <tr><td>UC8 Roll back one entity or the system</td><td><ol style="margin:0;padding-left:18px">
+        <li>Create the parent id and one timestamp for the operation.</li>
+        <li>Compute the target: UC5 for one entity, UC6 for the scope, at T or just before an activity.</li>
+        <li>Read the live ETags of the scope and compare them with the target. The result is Create, Update, Delete or None per resource.</li>
+        <li>For a plan, stop here and report the changes and the referrers that would go out of service.</li>
+        <li>Otherwise apply the changes in dependency order through the normal write path. Validation runs, <code>softValidation</code> decides if an invalid state is allowed, and audit fields are fresh.</li>
+        <li>Each write records itself as in UC7, with the parent id.</li>
+        <li>Write the <code>Rollback</code> parent last, with the target, the scope, and the counts of changed and failed resources.</li>
+      </ol></td><td>UC5 or UC6, the live reads, then UC7 for each change and one parent write</td></tr>
+      <tr><td>UC9 Operations with children</td><td><ol style="margin:0;padding-left:18px">
+        <li><b>Write.</b> At the start of an apply, a publication approval or a migration, create the parent id and one timestamp.</li>
+        <li>Each resource write is UC7 with that parent id.</li>
+        <li>At the end, write the parent in <code>activities/&lt;day&gt;/&lt;invTs&gt;-&lt;kind&gt;-&lt;rand&gt;</code>. Its body holds the options, counts and failures. After a crash there is no parent.</li>
+        <li><b>Read.</b> A parent is a direct read of its key. Its children are one listing of <code>activities/&lt;day&gt;/&lt;invTs&gt;-</code>, filtered on <code>parent_id</code>.</li>
+        <li>Children without a parent show in the feed as an incomplete operation.</li>
+      </ol></td><td>One extra write; reading is one read and one listing</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="slide" id="example">
+  <h2>The same changes, written both ways</h2>
+  <p>Five changes: a model is created, updated and deleted, and a public file is published and replaced. Step through them to see exactly what each approach writes. The publication also writes one parent record. Blob keys are the real ones for these timestamps. Sizes are the planning assumptions listed in the appendix.</p>
+  <div class="ctrl" role="group" aria-label="Show changes">
+    <button class="btn" id="ex-prev" type="button">Previous</button>
+    <button class="btn" id="ex-next" type="button">Next</button>
+    <button class="btn" id="ex-all" type="button">Show all</button>
+    <span class="muted" id="ex-pos" aria-live="polite"></span>
+  </div>
+  <ol class="ev" id="ex-events"></ol>
+  <div class="grid2">
+    <div class="panel"><h3><i class="dot a"></i>Blob storage writes</h3><div class="wlist" id="ex-blob"></div><div class="tot" id="ex-blob-tot"></div></div>
+    <div class="panel"><h3><i class="dot b"></i>Database writes (PostgreSQL, bytes of files stay in blob storage)</h3><div class="wlist" id="ex-db"></div><div class="tot" id="ex-db-tot"></div></div>
+  </div>
+  <p class="note">The database column assumes the layout described in the next section: one history row per change with the JSON snapshot inside it, and file or skill bytes copied to blob storage with a pointer in the row.</p>
+</section>
+<section class="slide" id="db">
+  <h2>Approach B: history in a database</h2>
+  <p>History goes into relational tables, as it does in admin-backend. Search, sort and count become SQL over indexes. The rest of Core stays as it is: entities remain in Redis and blob storage.</p>
+  <div class="grid2">
+    <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+      <h3>Schema</h3>
+<pre><code>CREATE TABLE history (
+  activity_id  text PRIMARY KEY,
+  ts           bigint NOT NULL,   -- epoch ms
+  action       text NOT NULL,     -- Create, Update, Delete, or a parent kind
+  actor        text,
+  bucket       text,              -- null for a parent
+  type         text,
+  path         text,
+  prior_etag   text,
+  new_etag     text,
+  origin       text NOT NULL,     -- tracked | reconciled
+  parent_id    text,
+  operation    jsonb,             -- parent records only
+  snapshot     jsonb,             -- JSON resources
+  snapshot_ref text               -- pointer for files, skills
+);
+CREATE INDEX ON history (ts DESC);
+CREATE INDEX ON history (type, path, ts DESC);
+CREATE INDEX ON history (parent_id);
+CREATE INDEX ON history (actor, ts DESC);</code></pre>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+      <h3>The queries</h3>
+<pre><code>-- UC5: state of one model at T
+SELECT * FROM history
+ WHERE type='models' AND path=:p AND ts &lt;= :t
+ ORDER BY ts DESC LIMIT 1;
+
+-- UC6: all models at T (PostgreSQL)
+SELECT DISTINCT ON (path) * FROM history
+ WHERE type='models' AND ts &lt;= :t
+ ORDER BY path, ts DESC;
+
+-- UC1: one page of the feed, plus a count
+SELECT * FROM history
+ WHERE ts BETWEEN :a AND :b
+   AND type = ANY(:types)
+   AND path ILIKE '%' || :q || '%'
+ ORDER BY ts DESC LIMIT 100 OFFSET 0;</code></pre>
+      <p class="note">H2 has no <code>DISTINCT ON</code>; the same result uses <code>ROW_NUMBER()</code>.</p>
+    </div>
+  </div>
+
+  <h3>Two ways to lay it out, two engines to run it on</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Option</th><th>What it means</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>B1 Everything in the database</td><td>File and skill bytes are stored in the database as <code>bytea</code> or large objects</td><td><span class="badge bad">Avoid</span> Every file version inflates the database, its backups and its replication</td></tr>
+      <tr><td>B2 Hybrid</td><td>Records and JSON snapshots in the database. File and skill bytes are copied to blob storage exactly as in approach A, with a pointer in the row</td><td><span class="badge good">Use this shape</span> Keeps the database small and gives it all the queries</td></tr>
+      <tr><td>H2</td><td>Embedded, one file, one process at a time</td><td><span class="badge warn">Dev, tests, single pod</span> Core runs several pods, which cannot share an embedded file. H2 in server mode is a database server again</td></tr>
+      <tr><td>PostgreSQL (or SQL Server)</td><td>Shared by all pods, highly available, <code>jsonb</code>, trigram indexes for "contains"</td><td><span class="badge good">Production choice</span> admin-backend already runs on H2, PostgreSQL or SQL Server through JDBC</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="callout"><b>What Core would have to add.</b> A JDBC connection pool used on the blocking executor, because the Vert.x event loop must not block. Schema migrations at startup with a tool such as Flyway or Liquibase. Settings for URL and credentials, a health check, backups, and a way to include the database in system export and import. Purging one resource's history becomes a <code>DELETE</code>. Part of retiring admin-backend is removing exactly this kind of dependency, and customers who run Core in isolated or self-hosted environments would have to provision a database to get history.</div>
+</section>
+
+<section class="slide" id="compare">
+  <h2>Every use case, both approaches</h2>
+  <p>Times are planning estimates for a cold request against a typical cloud blob store and a small PostgreSQL instance, with the sizes in the appendix. A spike has to replace them with measurements before anything is decided on them.</p>
+  <div class="tbl"><table style="min-width:980px">
+    <thead><tr><th>Use case</th><th>Blob storage</th><th>Database</th><th>Disk per change (A / B)</th><th>Edge</th></tr></thead>
+    <tbody>
+      <tr><td>UC7 Record a model change</td><td>2 writes after the live write, 40 to 120 ms added under the resource lock. The latest ETag is cached in Redis; a miss costs 1 listing, and 1 read if listings carry no metadata</td><td>1 insert, 5 to 15 ms added</td><td class="num">2.8 KB / 2.8 KB</td><td><span class="badge b"><i class="dot b"></i>Database, small gap</span></td></tr>
+      <tr><td>UC7 Record a 5 MB file change</td><td>Server-side copy of 5 MB that carries its record, and 1 put, 150 to 400 ms. Copy time grows with size and has to be measured on each provider</td><td>The same blob copy and 1 insert, about the same</td><td class="num">5 MB / 5 MB</td><td><span class="badge eq">Similar</span></td></tr>
+      <tr><td>UC7 Batch of 500 resources</td><td>1,001 writes (the last is the parent), 50 in parallel, about 1 to 2 s</td><td>One transaction with 501 rows, 0.2 to 0.5 s</td><td class="num">1.4 MB / 1.4 MB</td><td><span class="badge b"><i class="dot b"></i>Database</span></td></tr>
+      <tr><td>UC1 Feed, 7 days, 3,500 records</td><td>7 listings. If they return user metadata that is the whole answer, about 0.3 s. If not, 3,500 reads and about 2 s cold. About 20 ms once cached, because records never change</td><td>One query and one count, 10 to 30 ms</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database</span></td></tr>
+      <tr><td>UC1 Feed, 1 year, id contains</td><td>365 listings, about 1 to 2 s if they return user metadata. If not, 182,500 reads and about 2 minutes cold, which daily rollups would bring to 2 to 4 s</td><td>50 to 300 ms with a trigram index</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database, large gap</span></td></tr>
+      <tr><td>UC2 History of one entity, 50 revisions</td><td>1 listing, 60 to 120 ms with listed metadata. Otherwise 50 more reads, 100 to 200 ms</td><td>1 query, about 5 ms</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database, small gap</span></td></tr>
+      <tr><td>UC3, UC4 Who and what on a date</td><td>1 listing and 3 reads, 100 to 200 ms</td><td>2 queries, about 10 ms</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database, small gap</span></td></tr>
+      <tr><td>UC5 State of one model at T</td><td>1 listing and 1 read, 60 to 120 ms</td><td>1 indexed query, 2 to 5 ms</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database, small gap</span></td></tr>
+      <tr><td>UC6 All models at T, 200 models with 50 revisions each</td><td>About 10 listings of 10,000 keys, from which the newest record at or before T per path is picked without a read, then one read per model that was active at T. 0.5 to 1 s. The listing cost grows with the type's whole history and not with the answer: 300,000 keys are about 300 sequential pages, 25 to 45 s cold, even if one model is left at T</td><td>1 query with a window function, 20 to 80 ms, growing slowly</td><td class="num">read only</td><td><span class="badge b"><i class="dot b"></i>Database</span></td></tr>
+      <tr><td>UC8 Roll back 500 resources</td><td>The 500 live writes dominate. History adds 1,001 writes</td><td>The 500 live writes dominate. History adds 501 rows in one transaction</td><td class="num">as UC7</td><td><span class="badge b"><i class="dot b"></i>Database, small gap</span></td></tr>
+      <tr><td>Size of 500 changes a day, per year</td><td>0.5 GB at about $0.02 per GB-month</td><td>0.5 GB at about $0.12 per GB-month, plus vacuum overhead</td><td class="num">0.5 / 0.5 GB</td><td><span class="badge eq">Similar, both tiny</span></td></tr>
+      <tr><td>Operating it</td><td>Nothing new. Same backup, export and isolated-environment story as the entities</td><td>A component to provision, back up, migrate, upgrade and secure</td><td class="num">n/a</td><td><span class="badge a"><i class="dot a"></i>Blob storage, large gap</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">The database wins every read, as expected from an indexed store. The gaps that matter are the wide feed query and "all entities at T" on a long history. Everything else is tens to hundreds of milliseconds on an admin screen that few people open.</p>
+</section>
+<section class="slide" id="speed">
+  <h2>Speed on one scale</h2>
+  <p>The same use cases as bars, in milliseconds on a logarithmic axis, so a 5 ms query and a 2 minute scan fit on one chart. Each bar is the typical cold estimate from the table above. Hover or focus a bar for its range. The table is the accessible view of this chart.</p>
+  <div class="legend" aria-hidden="true"><span><i class="dot a"></i>Blob storage</span><span><i class="dot b"></i>Database</span></div>
+  <div class="chart" id="speed-chart"></div>
+  <p class="note">The blob bars for the feed assume every record needs a read. If listings return user metadata, which a spike has to confirm, the 7-day feed is about 0.3 s and the one-year feed about 1 to 2 s, with no rollups. If they do not, daily rollups, one compacted blob per closed day, bring the one-year feed from about 2 minutes to 2 to 4 seconds. That is the one change that would move a bar by two orders of magnitude, and it is deferred from v1.</p>
+</section>
+
+<section class="slide" id="cost">
+  <h2>Capacity and cost on blob storage</h2>
+  <p>Cloud blob storage charges for stored bytes and for requests. Both are small for config history. Public files are different: every replacement keeps a full copy for ever, so they set the bill.</p>
+  <h3>Assumptions</h3>
+  <ul style="margin:0;padding-left:18px;max-width:76ch;display:flex;flex-direction:column;gap:4px">
+    <li>A config change writes a snapshot of about 2 KB (gzip) that carries its record of about 0.4 KB as metadata, and an empty <code>activities/</code> record of about 0.4 KB. That is 2.8 KB and 2 write operations.</li>
+    <li>Prices are rounded, approximate list prices for a US region: stored data about $0.02 per GB-month, writes and listings about $0.005 per 1,000, reads about $0.0004 per 1,000. Azure writes cost somewhat more. Check your provider.</li>
+    <li>A file change is a server-side copy of the file, which carries its record, plus the empty <code>activities/</code> record. A skill change copies its current version.</li>
+  </ul>
+  <h3>History growth</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Scenario</th><th class="num">Changes per year</th><th class="num">After 1 year</th><th class="num">After 5 years</th><th class="num">Storage bill at year 5, per month</th><th class="num">Write operations per year</th><th class="num">Request bill per year</th></tr></thead>
+    <tbody>
+      <tr><td>Config entities, small (50 a day)</td><td class="num">18,250</td><td class="num">0.05 GB</td><td class="num">0.26 GB</td><td class="num">$0.01</td><td class="num">36,500</td><td class="num">$0.18</td></tr>
+      <tr><td>Config entities, typical (500 a day)</td><td class="num">182,500</td><td class="num">0.5 GB</td><td class="num">2.6 GB</td><td class="num">$0.05</td><td class="num">365,000</td><td class="num">$1.83</td></tr>
+      <tr><td>Config entities, busy automation (5,000 a day)</td><td class="num">1.8 million</td><td class="num">5.1 GB</td><td class="num">25.6 GB</td><td class="num">$0.51</td><td class="num">3.7 million</td><td class="num">$18</td></tr>
+      <tr><td>Skills (10 a day, 200 KB)</td><td class="num">3,650</td><td class="num">0.7 GB</td><td class="num">3.5 GB</td><td class="num">$0.07</td><td class="num">7,300</td><td class="num">$0.04</td></tr>
+      <tr><td>Public files, light (20 a day, 5 MB)</td><td class="num">7,300</td><td class="num">36 GB</td><td class="num">178 GB</td><td class="num">$3.57</td><td class="num">14,600</td><td class="num">$0.07</td></tr>
+      <tr><td>Public files, heavy (200 a day, 5 MB)</td><td class="num">73,000</td><td class="num">357 GB</td><td class="num">1.8 TB</td><td class="num">$35.65</td><td class="num">146,000</td><td class="num">$0.73</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">A deployment that re-applies its whole config every day writes nothing extra, because a write that does not change the ETag is not recorded.</p>
+
+  <h3>What searching costs</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Query</th><th>Calls</th><th class="num">Cost when cold</th></tr></thead>
+    <tbody>
+      <tr><td>Entity history or state at T</td><td>1 listing and 1 read of the snapshot</td><td class="num">under $0.0001</td></tr>
+      <tr><td>All models at T, 10,000 records of the type</td><td>10 listings and 200 snapshot reads</td><td class="num">$0.00013</td></tr>
+      <tr><td>Feed, 7 days, 3,500 records</td><td>7 listings, plus 3,500 reads if listings carry no metadata</td><td class="num">$0.00004 (about $0.0014 without metadata)</td></tr>
+      <tr><td>Feed, 1 year, 182,500 records</td><td>365 listings, plus 182,500 reads if listings carry no metadata</td><td class="num">$0.002 (about $0.075 without metadata)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Records never change, so each one is read once per pod and then served from memory. Only a wide window on a cold pod costs real time, and only if listings return no user metadata.</p>
+
+  <div class="callout"><b>A cost trap to avoid.</b> Do not apply lifecycle rules that move history to infrequent-access or archive tiers. Some tiers bill every object as at least 128 KB, so a million blobs of 3 KB would be billed like 122 GB instead of 3 GB. Check the minimum billable size of the tier your provider offers.</div>
+
+  <h3>Against a database</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>Typical deployment, 500 changes a day, year 5</th><th>Blob storage</th><th>Database (PostgreSQL)</th></tr></thead>
+    <tbody>
+      <tr><td>History storage</td><td>About 2.6 GB, about $0.05 per month</td><td>About 2.4 GB on managed SSD at roughly $0.12 per GB-month, about $0.29 per month</td></tr>
+      <tr><td>Requests</td><td>About $1.83 per year</td><td>Not charged per request</td></tr>
+      <tr><td>The instance</td><td>None</td><td>Roughly $15 to $60 per month for a small managed instance, about double with high availability. H2 costs nothing but serves one pod</td></tr>
+      <tr><td>File and skill bytes</td><td>Blob storage, as above</td><td>Blob storage as well, in the hybrid layout, so the same</td></tr>
+      <tr><td>People cost</td><td>None beyond the code</td><td>Provisioning, backups, migrations, upgrades, credentials and monitoring for every environment</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">At these sizes the money is not the deciding factor for either approach. The database's fixed instance cost and operating effort are larger than the whole blob bill, and its advantage is query speed.</p>
+</section>
+<section class="slide" id="tx">
+  <h2>What if a step fails?</h2>
+  <p>A model update touches the live resource and then the history. The live resource lives in Redis and blob storage, so the history store cannot share a transaction with it, whichever store holds the history. admin-backend had atomic history only because entity and history shared one database transaction. The design rule that replaces it is that a record is written last, and only after the change it describes has succeeded.</p>
+
+  <figure>
+    <div class="fig">
+      <svg viewBox="0 0 820 250" role="img" aria-label="The three steps of an update left to right. Under each step is what is left behind if that step fails: nothing for step 1, a gap in history for step 2, and a missing feed entry for step 3.">
+        <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="currentColor" class="mut"/></marker><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--bad)"/></marker></defs>
+        <g font-size="13" font-weight="600">
+          <rect class="box" x="20" y="14" width="240" height="52" rx="6"/><text x="34" y="36">1 Write live resource</text><text x="34" y="54" font-size="11.5" font-weight="400" class="mut">the commit</text>
+          <rect class="boxa" x="290" y="14" width="240" height="52" rx="6"/><text x="304" y="36">2 Copy to resources/</text><text x="304" y="54" font-size="11.5" font-weight="400" class="mut">new state, record as its metadata</text>
+          <rect class="boxa" x="560" y="14" width="240" height="52" rx="6"/><text x="574" y="36">3 Put in activities/</text><text x="574" y="54" font-size="11.5" font-weight="400" class="mut">empty blob, same record</text>
+        </g>
+        <path class="ln" d="M260 40 H288 M530 40 H558" marker-end="url(#ah2)"/>
+        <path class="fail" d="M140 66 V122 M410 66 V122 M680 66 V122" marker-end="url(#ah3)"/>
+        <g font-size="12">
+          <rect class="box" x="20" y="124" width="240" height="108" rx="6"/>
+          <text x="32" y="146" font-weight="600">If step 1 fails</text><text x="32" y="166">Nothing changed anywhere.</text><text x="32" y="184">The request fails and no</text><text x="32" y="202">history exists for it.</text>
+          <rect class="box" x="290" y="124" width="240" height="108" rx="6"/>
+          <text x="302" y="146" font-weight="600">If step 2 fails</text><text x="302" y="166">Live resource changed, no</text><text x="302" y="184">history of it. A gap, found</text><text x="302" y="202">by the ETag chain.</text>
+          <rect class="box" x="560" y="124" width="240" height="108" rx="6"/>
+          <text x="572" y="146" font-weight="600">If step 3 fails</text><text x="572" y="166">The resource's own history</text><text x="572" y="184">is complete. Only the feed</text><text x="572" y="202">is missing the entry.</text>
+        </g>
+      </svg>
+    </div>
+    <figcaption>Blob storage, one resource. A crash between any two steps leaves the same state as a failure of the next step.</figcaption>
+  </figure>
+
+  <div class="tbl"><table>
+    <thead><tr><th>Failure</th><th>What users see</th><th>How it is repaired</th></tr></thead>
+    <tbody>
+      <tr><td>Step 1 fails</td><td>The request fails as it does today</td><td>Nothing to repair</td></tr>
+      <tr><td>Step 2 fails</td><td>The change is missing from history, and the resource shows "untracked changes after time t"</td><td>The next write to that resource first compares the live ETag with the newest record's. On a mismatch it snapshots the live state as a <code>reconciled</code> record, then proceeds. The state is kept; only the actor and exact time of that one change are lost</td></tr>
+      <tr><td>Step 3 fails</td><td>The change is missing from the activity feed only</td><td>Rebuild the records of <code>activities/</code> from <code>resources/</code>, which holds every resource record. Parent records exist only in <code>activities/</code>, so a lost parent is not rebuilt; its children still carry <code>parent_id</code> and show as an incomplete operation</td></tr>
+      <tr><td>Two writes at once</td><td>Cannot happen to one resource</td><td>The per-resource lock serializes them, across pods through Redis</td></tr>
+      <tr><td>Two failed history writes in a row, with no write between them</td><td>The state between them is lost</td><td>Documented limit. The chain still shows that something changed</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="grid2">
+    <div class="panel">
+      <h3>Why this order</h3>
+      <ul>
+        <li><b>Record first, change second</b> can leave a record for a change that never happened. Rollback would then restore a state the system never had. The history would lie.</li>
+        <li><b>Copy the old state first, then change, then record</b> (an undo log) has the same gaps. A snapshot of the old state is true, but the record still has to follow the change.</li>
+        <li>With the order above, nothing in history is ever false, and no snapshot can exist without its record.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>Operations with many resources</h3>
+      <ul>
+        <li>An apply, an approval, a migration or a system rollback touches many resources, and there is no transaction across them today either.</li>
+        <li>Each resource goes through the steps independently. Its records carry the operation's <code>parent_id</code> and share its timestamp.</li>
+        <li>The parent record is written last. An operation that fails halfway leaves children without a parent, shown as incomplete, with the failures reported per resource, as apply does now.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h3>With a database</h3>
+  <div class="grid2">
+    <div class="panel"><h3><i class="dot a"></i>Blob storage</h3>
+      <ul><li>History is two writes, so there are two places to stop partway.</li><li>A missing feed entry is possible and repairable.</li><li>If a history write fails, the live write stays and the gap is repaired on the next write.</li></ul></div>
+    <div class="panel"><h3><i class="dot b"></i>Database</h3>
+      <ul><li>The record, its indexes and the JSON snapshot go in one transaction, so steps 2 and 3 become one atomic step. No missing feed entries.</li><li>The live write and the insert are still two systems, so a failed insert leaves the same gap, repaired the same way.</li><li>One new decision: if the database is down, either writes fail (fail closed) or they proceed and leave gaps (fail open). Config writes would then depend on the database being available.</li></ul></div>
+  </div>
+  <p class="note">A third option, undoing the live write when history fails, was rejected for v1. The undo can fail too, and every write path would need its own undo.</p>
+</section>
+
+<section class="slide" id="next">
+  <h2>Recommendation</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3><i class="dot a"></i>Start with blob storage, behind one interface</h3>
+      <ul>
+        <li>v1 is two trees, <code>resources/</code> and <code>activities/</code>. The record is the metadata of a blob, and the snapshot is the body of the <code>resources/</code> blob.</li>
+        <li>Every read goes through one <code>HistoryStore</code> interface: feed, one activity, history of a resource, state at T, all at T. A database becomes a second implementation without touching capture, rollback or the API.</li>
+        <li>Lazy baseline instead of a startup scan. A failed history write keeps the live write.</li>
+        <li>No rollups, purge or libraries in v1.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3><i class="dot b"></i>Move to a database when</h3>
+      <ul>
+        <li>The cold feed takes over about 2 seconds on the windows admins really use.</li>
+        <li>Wide windows or arbitrary sorts are common.</li>
+        <li>One type passes about a million records.</li>
+        <li>A customer already runs PostgreSQL and wants history in it.</li>
+        <li>Before that, cheaper steps exist: an in-memory cache, daily rollups, per-type checkpoints.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="grid2">
+    <div class="panel">
+      <h3>To measure in a spike</h3>
+      <p class="note">A spike is a short, throwaway experiment against real S3, GCS and Azure buckets that answers a question by measuring. Nothing from it ships. Every number in this deck stays an estimate until these are done.</p>
+      <ul>
+        <li>Whether a listing returns user metadata, with and without <code>withDetails()</code>. It decides whether feed queries need reads, and so whether rollups are needed.</li>
+        <li>Whether a server-side copy replaces user metadata, and the metadata size limit at the 900-byte path limit, since a <code>activities/</code> record carries the path.</li>
+        <li>Whether a listing can start after an arbitrary key (S3 does; Azure and GCS may use opaque tokens). It turns "newest record at or before T" into a one-key listing, and the fallback is paging through the keys.</li>
+        <li>Listing, read and copy latency through jclouds.</li>
+        <li>Server-side copy of large files: time, and any size limit.</li>
+        <li>Key length at the 900-byte path limit plus the activity id, which each provider has to accept.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <h3>To decide, or check in the code</h3>
+      <ul>
+        <li><b>Check in the code:</b> whether a resource descriptor can be built for a <code>history/</code> root, and whether Core can copy into it.</li>
+        <li><b>Decide:</b> which identity goes in <code>actor</code>.</li>
+              </ul>
+    </div>
+    <div class="panel">
+      <h3>Questions for the team</h3>
+      <ul>
+        <li>Is blob storage behind an interface the right v1?</li>
+        <li>Is history without a purge acceptable at first? A public file that leaked something stays in history.</li>
+        <li>Should the API keep admin-backend's request shape, with page numbers and totals, or follow Core's cursor style?</li>
+        <li>Should the default system export include history? An export holds its bucket locks for 5 minutes and cannot renew them, and history grows for ever.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer class="foot" id="appendix">
+  <h3 style="margin-bottom:8px">Appendix: assumptions</h3>
+  <p class="note" style="max-width:90ch">Sizes: a record is about 0.4 KB of blob metadata; a model snapshot is 2 KB gzip and carries its record; a database row is 0.4 KB plus 0.4 KB of indexes plus the snapshot as <code>jsonb</code>. Latencies: blob listing 50 to 100 ms per page of up to 1,000 keys, read 10 to 40 ms, write 20 to 50 ms, with 50 requests in parallel; indexed SQL 2 to 5 ms; managed PostgreSQL price about $0.12 per GB-month. None of these were measured. User metadata limits are assumed from memory and have to be checked: about 2 KB per object on S3 and about 8 KB on Azure. Facts about Core come from its code: small resources are written to Redis first and reach blob storage after a delay, <code>copyResource</code> flushes both records and then copies server-side, Core has no JDBC dependency today, and admin-backend supports H2, PostgreSQL and SQL Server.</p>
+</footer>
+
+</div>
+<div class="tip" id="tip" hidden></div>
+<script>
+(function () {
+  var NS = 'http://www.w3.org/2000/svg';
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function sv(tag, attrs) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); return e; }
+  function fmtBytes(n) { if (n < 1024) return n + ' B'; if (n < 1048576) return (n / 1024).toFixed(1) + ' KB'; return (n / 1048576).toFixed(1) + ' MB'; }
+  function inv(ms) { return (BigInt('9223372036854775807') - BigInt(ms)).toString().padStart(19, '0'); }
+  var tip = document.getElementById('tip');
+  function showTip(text, x, y) {
+    tip.textContent = text; tip.hidden = false;
+    var w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(x + 12, window.innerWidth - w - 8)) + 'px';
+    tip.style.top = Math.max(8, Math.min(y + 12, window.innerHeight - h - 8)) + 'px';
+  }
+  function hideTip() { tip.hidden = true; }
+
+  /* ---- Example stepper ---- */
+  var REC = 400, ROWB = 819, JSONROW = 400 + 400 + 2048, PARENT_RAND = 'b1b1b1b1';
+  var T1 = Date.UTC(2026, 10, 30, 9, 0, 0);
+  var NAMES = { C: 'CREATE', U: 'UPDATE', D: 'DELETE' }, KEYW = { C: 'Create', U: 'Update', D: 'Delete' };
+  var EV = [
+    { t: T1, when: '09:00', day: '20261130', who: 'alice', text: 'creates model gpt-4', action: 'C', bucket: 'platform', type: 'models', path: 'gpt-4', rand: '1a2b3c4d', snap: 2048, kind: 'json' },
+    { t: T1 + 300000, when: '09:05', day: '20261130', who: 'alice', text: 'updates the endpoint of model gpt-4', action: 'U', bucket: 'platform', type: 'models', path: 'gpt-4', rand: '5c1d9e02', snap: 2048, kind: 'json' },
+    { t: T1 + 600000, when: '09:10', day: '20261130', who: 'bob', text: 'approves a publication that publishes the 5 MB file reports/q3.pdf', action: 'C', bucket: 'public', type: 'files', path: 'reports/q3.pdf', rand: '7a6b5c4d', snap: 5242880, kind: 'file', batch: 'P1' },
+    { t: T1 + 1800000, when: '09:30', day: '20261130', who: 'bob', text: 'replaces reports/q3.pdf with a 6 MB version', action: 'U', bucket: 'public', type: 'files', path: 'reports/q3.pdf', rand: '8e9f0a1b', snap: 6291456, kind: 'file' },
+    { t: Date.UTC(2026, 11, 1, 10, 0, 0), when: 'Dec 1 10:00', day: '20261201', who: 'bob', text: 'deletes model gpt-4', action: 'D', bucket: 'platform', type: 'models', path: 'gpt-4', rand: '9f8e7d6c', snap: 0, kind: 'none' }
+  ];
+  var shown = EV.length;
+  function totals(node, parts) { node.textContent = ''; parts.forEach(function (p) { node.appendChild(el('span', null, p)); }); }
+  function renderExample() {
+    var evs = document.getElementById('ex-events'); evs.textContent = '';
+    EV.forEach(function (e, i) {
+      var li = document.createElement('li'); if (i >= shown) li.setAttribute('data-off', '1');
+      li.appendChild(el('span', 't', e.when)); li.appendChild(el('span', null, e.who + ' ' + e.text)); evs.appendChild(li);
+    });
+    var b = document.getElementById('ex-blob'); b.textContent = '';
+    var d = document.getElementById('ex-db'); d.textContent = '';
+    var bo = 0, bb = 0, rows = 0, rb = 0, fo = 0, fb = 0;
+    EV.slice(0, shown).forEach(function (e) {
+      var id = inv(e.t) + '-' + KEYW[e.action] + '-' + e.rand;
+      var g = el('div', 'wgrp'); g.appendChild(el('b', null, e.when + ' ' + e.who + ' ' + e.text));
+      var items = [];
+      items.push(['history/resources/' + e.bucket + '/' + e.type + '/' + e.path + '/' + id + (e.snap > 0 ? ' (snapshot, record as metadata)' : ' (empty, record only)'), e.snap + REC]);
+      items.push(['history/activities/' + e.day + '/' + id + ' (empty, record only)', REC]);
+      if (e.batch) items.push(['history/activities/' + e.day + '/' + inv(e.t) + '-Publish-' + PARENT_RAND + ' (parent record, publication ' + e.batch + ', written last)', REC]);
+      items.forEach(function (it) { var r = el('div', 'wl'); r.appendChild(el('span', null, it[0])); r.appendChild(el('span', null, fmtBytes(it[1]))); g.appendChild(r); bo++; bb += it[1]; });
+      b.appendChild(g);
+      var g2 = el('div', 'wgrp'); g2.appendChild(el('b', null, e.when + ' ' + e.who + ' ' + e.text));
+      var rowBytes = e.kind === 'json' ? JSONROW : ROWB;
+      var label = 'row ' + NAMES[e.action] + ' ' + e.bucket + '/' + e.type + '/' + e.path + (e.batch ? ', parent ' + e.batch : '') + (e.kind === 'json' ? ' (snapshot inside)' : e.kind === 'file' ? ' (pointer to blob)' : '');
+      var r1 = el('div', 'wl'); r1.appendChild(el('span', null, label)); r1.appendChild(el('span', null, fmtBytes(rowBytes))); g2.appendChild(r1);
+      rows++; rb += rowBytes;
+      if (e.batch) {
+        var r3 = el('div', 'wl'); r3.appendChild(el('span', null, 'row PUBLISH parent ' + e.batch + ', same transaction')); r3.appendChild(el('span', null, fmtBytes(ROWB))); g2.appendChild(r3);
+        rows++; rb += ROWB;
+      }
+      if (e.kind === 'file') {
+        var r2 = el('div', 'wl'); r2.appendChild(el('span', null, 'blob copy history/data/' + id)); r2.appendChild(el('span', null, fmtBytes(e.snap))); g2.appendChild(r2); fo++; fb += e.snap;
+      }
+      d.appendChild(g2);
+    });
+    totals(document.getElementById('ex-blob-tot'), [bo + ' objects written', fmtBytes(bb) + ' stored', bo + ' write operations']);
+    totals(document.getElementById('ex-db-tot'), [rows + ' rows in ' + shown + ' transactions', fmtBytes(rb) + ' in the database', fo + ' blob copies, ' + fmtBytes(fb)]);
+    document.getElementById('ex-pos').textContent = 'Showing ' + shown + ' of ' + EV.length + ' changes';
+    document.getElementById('ex-prev').disabled = shown <= 1;
+    document.getElementById('ex-next').disabled = shown >= EV.length;
+  }
+  document.getElementById('ex-prev').addEventListener('click', function () { if (shown > 1) { shown--; renderExample(); } });
+  document.getElementById('ex-next').addEventListener('click', function () { if (shown < EV.length) { shown++; renderExample(); } });
+  document.getElementById('ex-all').addEventListener('click', function () { shown = EV.length; renderExample(); });
+  renderExample();
+
+  /* ---- Speed chart (log scale, milliseconds) ---- */
+  var SPEED = [
+    { k: 'Record a model change', a: 80, b: 10, ra: '40 to 120 ms', rb: '5 to 15 ms' },
+    { k: 'Record a 5 MB file change', a: 300, b: 300, ra: '150 to 400 ms', rb: '150 to 400 ms, same blob copy' },
+    { k: 'State of one model at T', a: 90, b: 4, ra: '60 to 120 ms', rb: '2 to 5 ms' },
+    { k: 'History of one entity', a: 150, b: 5, ra: '100 to 200 ms', rb: 'about 5 ms' },
+    { k: 'All models at T', a: 800, b: 50, ra: '0.5 to 1 s', rb: '20 to 80 ms' },
+    { k: 'Feed, 7 days', a: 2000, b: 20, ra: 'about 2 s cold, about 20 ms cached', rb: '10 to 30 ms' },
+    { k: 'Feed, 1 year, id contains', a: 120000, b: 300, ra: 'about 2 min cold', rb: '50 to 300 ms' }
+  ];
+  function fmtMs(v) { if (v < 1000) return v + ' ms'; if (v < 60000) return (v / 1000) + ' s'; return (v / 60000) + ' min'; }
+  function drawChart() {
+    var host = document.getElementById('speed-chart'); if (!host) return;
+    var W = 760, X0 = 205, X1 = 715, ROWH = 56, TOP = 8, BH = 15, MAX = 200000;
+    var H = TOP + SPEED.length * ROWH + 30;
+    var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'group', 'aria-label': 'Estimated cold latency per use case on a logarithmic axis, blob storage against database' });
+    function x(v) { return X0 + (Math.log10(v) / Math.log10(MAX)) * (X1 - X0); }
+    [[1, '1 ms'], [10, '10 ms'], [100, '100 ms'], [1000, '1 s'], [10000, '10 s'], [100000, '100 s']].forEach(function (t) {
+      var px = x(t[0]);
+      svg.appendChild(sv('line', { x1: px, x2: px, y1: TOP, y2: H - 24, class: t[0] === 1 ? 'ax' : 'gl' }));
+      var tx = sv('text', { x: px, y: H - 8, 'text-anchor': 'middle', class: 'tk' }); tx.textContent = t[1]; svg.appendChild(tx);
+    });
+    function bar(px, y, w, cls) {
+      var r = Math.min(4, w / 2, BH / 2);
+      return sv('path', { class: cls, d: 'M' + px + ',' + y + ' H' + (px + w - r) + ' A' + r + ',' + r + ' 0 0 1 ' + (px + w) + ',' + (y + r) + ' V' + (y + BH - r) + ' A' + r + ',' + r + ' 0 0 1 ' + (px + w - r) + ',' + (y + BH) + ' H' + px + ' Z' });
+    }
+    SPEED.forEach(function (row, i) {
+      var y0 = TOP + i * ROWH + 8;
+      var lab = sv('text', { x: 0, y: y0 + BH + 4, class: 'lb' }); lab.textContent = row.k; svg.appendChild(lab);
+      [['a', row.a, row.ra, 'Blob storage', 0], ['b', row.b, row.rb, 'Database', BH + 4]].forEach(function (s) {
+        var y = y0 + s[4], w = x(s[1]) - X0;
+        var g = sv('g', { tabindex: '0', role: 'img', 'aria-label': row.k + ', ' + s[3] + ': ' + s[2] });
+        g.appendChild(bar(X0, y, w, 'bar-' + s[0]));
+        var v = sv('text', { x: X0 + w + 6, y: y + BH - 3, class: 'vl' }); v.textContent = fmtMs(s[1]); g.appendChild(v);
+        var text = row.k + ' - ' + s[3] + ': ' + s[2];
+        g.addEventListener('mousemove', function (ev) { showTip(text, ev.clientX, ev.clientY); });
+        g.addEventListener('mouseleave', hideTip);
+        g.addEventListener('focus', function () { var r = g.getBoundingClientRect(); showTip(text, r.left, r.bottom); });
+        g.addEventListener('blur', hideTip);
+        svg.appendChild(g);
+      });
+    });
+    host.appendChild(svg);
+  }
+  drawChart();
+})();
+</script>
