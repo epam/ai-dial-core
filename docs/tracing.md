@@ -257,9 +257,9 @@ stays at 0 while `analytics.maxPendingBodyHeapPercent` is 0 or below.
 | `dial_lock_queue_size{phase="local_only"}` | gauge | Threads of this pod blocked in `lockLocally()` until another thread of this pod releases the key       |
 | `dial_resource_compute_give_ups_total` | counter | Rate-limit counter updates that failed because other pods changed the counter on each of the 32 attempts  |
 | `dial_lock_hold`                      | timer | Time a lock taken with `lock()` is held                                                                        |
-| `dial_async_tasks_queued`             | gauge | `AsyncTaskExecutor` tasks submitted and not started yet                                                        |
-| `dial_async_task_start_delay`         | timer | Time from `AsyncTaskExecutor.submit()` until the task starts running                                           |
-| `dial_async_task_duration`            | timer | Time an `AsyncTaskExecutor` task runs, from its start until it returns or throws                               |
+| `dial_async_tasks_queued`             | gauge | `AsyncTaskExecutor` tasks submitted and not started yet, plugins' `executeBlocking` tasks included            |
+| `dial_async_task_start_delay`         | timer | Time from `AsyncTaskExecutor.submit()`, or a plugin's `executeBlocking`, until the task starts running        |
+| `dial_async_task_duration`            | timer | Time an `AsyncTaskExecutor` or plugin `executeBlocking` task runs, from its start until it returns or throws  |
 | `netty_eventexecutor_tasks_pending`   | gauge | Tasks queued on each event loop, tagged with the loop thread `name` (Micrometer `NettyEventExecutorMetrics`)   |
 | `netty_eventexecutor_workers`         | gauge | Number of event loops (Micrometer `NettyEventExecutorMetrics`)                                                 |
 | `dial_analytics_log_pending_body_bytes` | gauge | Bytes of request and response bodies held by analytics log rows that wait to be written, with or without `analytics.maxPendingBodyHeapPercent` |
@@ -284,6 +284,9 @@ Async tasks:
 - With virtual threads, `dial_async_tasks_queued` stays near zero unless every carrier thread is busy or pinned.
 - In worker-pool mode (`asyncTaskExecutor.useVirtualThreads=false`) the Vert.x `vertx_pool_*` metrics report the same
   pool as the `dial_async_*` metrics.
+- A plugin's `vertx.executeBlocking` runs on the same threads and counts in the same three metrics, with no tag that
+  tells it from Core's tasks. With `ordered` set to `true`, Vert.x hands the executor one task per batch of a plugin's
+  queued tasks, so a batch counts once.
 
 Event loops:
 

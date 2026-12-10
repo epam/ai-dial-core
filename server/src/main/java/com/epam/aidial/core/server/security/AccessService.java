@@ -951,26 +951,35 @@ public class AccessService {
 
     public void populatePermissions(ProxyContext context, Collection<MetadataBase> metadata) {
         Map<ResourceDescriptor, MetadataBase> allMetadata = new HashMap<>();
+        int failed = 0;
         for (MetadataBase meta : metadata) {
-            expandMetadata(meta, allMetadata);
+            failed += expandMetadata(meta, allMetadata);
+        }
+        if (failed > 0) {
+            log.debug("Unable to expand {} resource metadata item(s)", failed);
         }
 
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = lookupPermissions(allMetadata.keySet(), context);
         allMetadata.forEach((resource, meta) -> meta.setPermissions(permissions.get(resource)));
     }
 
-    private void expandMetadata(MetadataBase metadata, Map<ResourceDescriptor, MetadataBase> result) {
+    /**
+     * @return the number of items that could not be expanded, this one and those below it
+     */
+    private int expandMetadata(MetadataBase metadata, Map<ResourceDescriptor, MetadataBase> result) {
+        int failed = 0;
         try {
             ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(metadata.getUrl(), encryptionService);
             result.put(resource, metadata);
             if (metadata instanceof ResourceFolderMetadata folderMetadata && folderMetadata.getItems() != null) {
                 for (MetadataBase item : folderMetadata.getItems()) {
-                    expandMetadata(item, result);
+                    failed += expandMetadata(item, result);
                 }
             }
         } catch (Exception error) {
-            log.warn("Unable to expand resource metadata {} due to the error: ", metadata.getUrl(), error);
+            failed++;
         }
+        return failed;
     }
 
     private static List<Rule> adminRules(JsonObject settings) {

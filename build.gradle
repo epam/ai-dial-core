@@ -9,27 +9,6 @@ allprojects {
     group = 'com.epam.aidial'
     version = "0.0.0"
 
-    apply plugin: 'java'
-    apply plugin: 'checkstyle'
-    apply plugin: 'application'
-    apply plugin: 'io.freefair.lombok'
-
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(25)
-        }
-    }
-
-    lombok {
-        // the plugin's default Lombok (1.18.34) cannot compile on JDK 25; 1.18.40 is the first that can
-        version.set("1.18.42")
-    }
-
-    checkstyle {
-        toolVersion = "10.24.0"
-        configDirectory = file("$rootProject.projectDir/checkstyle")
-    }
-
     repositories {
         maven {
             url = uri("https://maven.pkg.github.com/epam/jclouds")
@@ -102,20 +81,33 @@ allprojects {
         }
     }
 
+}
+
+// The aidial-core-plugin-bom applies java-platform, which cannot be applied together with the java plugin
+configure(allprojects - project(':aidial-core-plugin-bom')) {
+    apply plugin: 'java'
+    apply plugin: 'checkstyle'
+    apply plugin: 'application'
+    apply plugin: 'io.freefair.lombok'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
+    }
+
+    lombok {
+        version.set("1.18.42")
+    }
+
+    checkstyle {
+        toolVersion = "10.24.0"
+        configDirectory = file("$rootProject.projectDir/checkstyle")
+    }
+
     dependencies {
-        // Gradle 9 no longer puts the JUnit Platform launcher on the test runtime classpath
         testRuntimeOnly platform("org.junit:junit-bom:${junit_version}")
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-
-        components {
-            withModule('org.jetbrains.kotlin:kotlin-stdlib') { stdlib ->
-                stdlib.allVariants {
-                    withDependencies {
-                        add("org.jetbrains.kotlin:kotlin-reflect:${stdlib.id.version}")
-                    }
-                }
-            }
-        }
 
         constraints {
             implementation("org.conscrypt:conscrypt-openjdk-uber:${conscrypt_version}") {

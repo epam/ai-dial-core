@@ -11,6 +11,7 @@ include 'server'
 include 'storage'
 include 'credentials'
 include 'aidial-core-plugin-api'
+include 'aidial-core-plugin-bom'
 include 'plugin-samples'
 include 'openapi-generator'
 
