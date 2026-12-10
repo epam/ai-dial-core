@@ -513,7 +513,7 @@ public class AccessServiceTest {
         lenient().when(context.getApiKeyData()).thenReturn(chained);
         lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getSourceDeployment()).thenReturn("app1");
-        when(context.getUserId()).thenReturn("user-sub");
+        lenient().when(context.getUserId()).thenReturn("user-sub");
     }
 
     private AccessService accessService(ApplicationSchemaService applicationSchemaService) {
