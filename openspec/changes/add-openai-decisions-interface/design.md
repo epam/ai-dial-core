@@ -37,7 +37,7 @@ one digest per item. Entries stay under `upstream_cache:<model>/<hash>`, so no e
 `collectAttachments()` returns an empty set and the chain leaves out the attachment functions. A DIAL URL in `input_image`
 reaches the origin unchanged, and the per-request key holds no grant for it.
 
-**Rejected: JSONPaths for `input_image` in input, tool outputs and `questions`** - nobody sends DIAL files to this API, and a grant to a file is a security surface to add only for a real use.
+**Rejected: JSONPaths for `input_image` in input, tool outputs and `questions`** - the adapter does not resolve DIAL URLs for this API either, so a grant would serve nobody, and a grant to a file is a security surface to add only for a real use.
 
 ### D5. Aliases, applications and routers come from the shared code
 No kind is excluded. `AliasPasses.overridePaths` returns no override for the type (the alias pass calls Core's own
@@ -47,12 +47,15 @@ body as a tree, and `RouterDecisionFlow.requestObject` builds a `DecisionsApiReq
 **Rejected: models only** - the controller is kind-agnostic already, as the Responses and Messages ones are, and a restriction would be a new rule no other interface has.
 
 ### D6. Usage fields are the Responses ones
-`StandardFieldResolver.TABLE` gets an `OPENAI_DECISIONS` row that reuses the Responses lambdas for cached-read,
-cached-write and prompt tokens. Decisions has no `service_tier`, so that field resolves to nothing and a test on it does not match. Token
+`StandardFieldResolver.TABLE` gets an `OPENAI_DECISIONS` row that reads cached-read, cached-write and prompt tokens
+from the paths of the Responses lambdas, and resolves a counter the `usage` lacks to `0` instead of nothing, so a tree
+test on it (`cachedReadTokens < 1`) matches as it does on a present zero. `TokenUsage` already holds `0` for a missing
+count. Decisions has no `service_tier`, so that field resolves to nothing and a test on it does not match. Token
 usage is read by the default `TokenUsageParser`, whose aliases already take `input_tokens` and `input_tokens_details`.
 The cache-write split by TTL (`cache_write_tokens_details`) is left to a later change for both interfaces, so
 `ttl` resolves to nothing for Decisions as it does for Responses.
 
+**Rejected: the Responses lambdas as they are** - a Decisions answer may omit a counter, and an unresolved field makes the tree take `ifFalse`, which is not what a zero gives.
 **Rejected: no row** - the cost would still come out right through the `TokenUsage` fallback, but a decision tree on `cachedReadTokens` would never match.
 **Rejected: TTL buckets for Decisions only** - the Responses answer carries the same split, so Decisions would price by a rule its sibling lacks; one change gives both.
 

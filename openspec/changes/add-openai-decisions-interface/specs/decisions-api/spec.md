@@ -144,6 +144,24 @@ as cache-read and cache-write tokens), charge the caller's token and cost limits
 - **WHEN** `pricing.prompt` is a tree testing `cachedReadTokens` greater than `0` and the same answer arrives
 - **THEN** the tree takes its `ifTrue` branch
 
+#### Scenario: One pricing for every interface
+- **WHEN** model `m` serves both `openaiResponses` and `openaiDecisions` with one `pricing`
+- **THEN** a Decisions answer is priced by that `pricing`, as a Responses answer is
+
+#### Scenario: Error answer charges nothing
+- **WHEN** the origin answers `400`
+- **THEN** no token or cost limit of the caller changes
+
+### Requirement: Missing counters count as zero
+A counter the `usage` object lacks SHALL count as `0` for the limits, the price and the decision-tree fields, so a
+`pricing` tree testing it takes the branch a present zero would take.
+
+#### Scenario: Missing counters count as zero
+- **WHEN** `pricing.prompt` is a tree testing `cachedReadTokens` less than `1` with `ifTrue` `0.000001` and `ifFalse`
+  `0.000002`, and the answer reports `usage: {"input_tokens": 100}`
+- **THEN** the tree takes its `ifTrue` branch, and the analytics row has `token_usage.prompt_tokens: 100`,
+  `token_usage.completion_tokens: 0`, `token_usage.total_tokens: 0` and `token_usage.deployment_price` `0.0001`
+
 ### Requirement: Upstream cache header
 With `autoCachingSupported` true in the features resolved for `openaiDecisions`, Core SHALL send the origin
 `X-DIAL-CACHE-BREAKPOINT-PATH` with the path of the longest prefix of the request's `input` (upstream-cache-affinity), and

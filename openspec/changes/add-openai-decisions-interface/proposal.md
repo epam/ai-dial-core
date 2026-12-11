@@ -18,7 +18,8 @@ upstream caching and prompt logs.
   `defaults` and `defaultHeaders`, the override name, a per-request key, and retries over the model's upstreams.
 - Limits: token, request and cost limits and budgets are checked before the call and charged after it, from the
   answer's `usage` (`input_tokens`, cached and cache-write counts; output tokens are 0). The cost is the model's
-  `pricing` applied to that usage, by the logic Responses uses: the `usage` field has the same schema.
+  `pricing` applied to that usage, by the logic Responses uses: the `usage` field has the same schema. A counter the
+  `usage` lacks counts as 0, also in a pricing decision tree.
 - Upstream cache: with `autoCachingSupported` in the interface's features, Core hashes the items of `input` (a string
   counts as one item) as `prefix.body.input[i]`, looks up the upstream that cached the longest prefix, and sends
   `X-DIAL-CACHE-BREAKPOINT-PATH` to the origin. It stores the pin when the origin answers with
@@ -37,8 +38,9 @@ upstream caching and prompt logs.
 
 **Out of scope**
 
-- DIAL attachments. Core neither collects nor grants access to files in a Decisions request; a DIAL storage URL in
-  `input_image.image_url` is forwarded unchanged.
+- DIAL attachments and auto-sharing of DIAL URLs. Core neither collects nor grants access to files in a Decisions
+  request, and the adapter does not resolve DIAL storage URLs either; a DIAL URL in `input_image.image_url` is forwarded
+  unchanged.
 - Interceptors. None run on this route, not even one that declares `openaiDecisions`.
 - An unversioned `/openai/decisions` route.
 - Client cache markers (`prompt_cache_breakpoint`) on a model with `cacheSupported` only. Explicit cache mode works
@@ -62,6 +64,8 @@ price or limit Decisions on its own, declare an independent model for it, with i
   (`postOpenaiDecisions`, no `{id}`) and the defaults rule (the entry's own `defaults` only); no legacy field serves it;
   it is advertised like the other types.
 - `deployment-origin`: the upstream URL (`X-UPSTREAM-ENDPOINT`) Core sends for `openaiDecisions`.
+- `app-to-model-accounting`: `POST /openai/v1/decisions` joins the routes that refuse a per-request key for a deployment
+  closed to it, as `/openai/v1/responses` does.
 - `request-routing`: `POST /openai/v1/decisions` joins the routed paths.
 - `upstream-cache-affinity`: which request shape counts as the same prefix for `input` of a Decisions request.
 
