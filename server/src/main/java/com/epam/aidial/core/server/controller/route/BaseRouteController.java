@@ -231,7 +231,7 @@ abstract class BaseRouteController implements Controller {
 
         respond(httpException);
         
-        log.warn("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
+        log.info("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
     }
 
     private void handleError(Throwable error) {
