@@ -513,7 +513,7 @@ public class McpProxyController implements Controller {
         }
 
         respond(httpException);
-        log.warn("Rate limit error {}", result.errorMessage());
+        log.info("Rate limit error {}", result.errorMessage());
     }
 
     private void handleError(Throwable error) {

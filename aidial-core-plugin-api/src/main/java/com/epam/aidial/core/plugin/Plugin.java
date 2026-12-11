@@ -7,9 +7,10 @@ import io.vertx.core.Future;
  * deployment interfaces that name the entry, in place of an HTTP origin, and the requests of the interceptors that name
  * it, in place of an interceptor service.
  *
- * <p>Core calls {@link #handle} on the Vert.x event loop of the incoming request. A plugin must not block that loop,
- * and must complete the returned future and emit the body of its answer on that same context: the code that relays
- * the answer to the client is not thread-safe.
+ * <p>Core calls {@link #handle} on the Vert.x event loop of the incoming request. For a plugin loaded from a plugin
+ * directory, it does so on a context of the plugin's own: its class loader is the plugin's, and it holds a copy of the
+ * request's context data. A plugin must not block that loop, and must complete the returned future and emit the body
+ * of its answer on that same context: the code that relays the answer to the client is not thread-safe.
  *
  * <p>The requests in flight on an instance Core closes keep using it: Core still reads or cancels their answers, and
  * one that took the instance just before the close may still call {@link #handle}.

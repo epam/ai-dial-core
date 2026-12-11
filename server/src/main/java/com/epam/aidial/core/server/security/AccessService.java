@@ -167,10 +167,12 @@ public class AccessService {
     }
 
     /**
-     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down.
+     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down; an
+     * application acting for an admin reads every unit's folder.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return hasReadAccessBesidesUnitRoles(folder, context, null) || orgUnitGrants.readsWithoutRolesBelow(context, folder)
+        return hasReadAccessBesidesUnitRoles(folder, context, null) || (isInitiatorAdmin(context) && isInUnit(folder))
+                || orgUnitGrants.readsWithoutRolesBelow(context, folder)
                 || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }
 
@@ -221,7 +223,8 @@ public class AccessService {
     }
 
     private boolean readsEveryPartBelow(ResourceDescriptor folder, ProxyContext context) {
-        return !hasFolderHiddenByRulesBelow(folder, context) && orgUnitGrants.readsEveryUnitUnder(context, folder);
+        return !hasFolderHiddenByRulesBelow(folder, context)
+                && (isInitiatorAdmin(context) || orgUnitGrants.readsEveryUnitUnder(context, folder));
     }
 
     /**
@@ -618,12 +621,17 @@ public class AccessService {
     }
 
     /**
-     * What the caller's roles grant on the shared-space resources units own; admins already hold everything.
+     * What the caller's roles grant on the shared-space resources units own; admins already hold everything, and an
+     * application acting for an admin reads it all, whatever roles the admin holds.
      */
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getUnitRoleAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
         if (!orgUnitGrants.isEnabled() || hasAdminAccess(context)) {
             return Map.of();
+        }
+        if (isInitiatorAdmin(context)) {
+            return orgUnitGrants.insideUnits(resources).stream()
+                    .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.READ_ONLY));
         }
         return orgUnitGrants.access(context, resources);
     }
@@ -936,7 +944,7 @@ public class AccessService {
             }
             Set<ResourceDescriptor> inside = new HashSet<>(all);
             inside.removeAll(outside);
-            allowed.addAll(orgUnitGrants.visibleInListing(context, inside));
+            allowed.addAll(isInitiatorAdmin(context) ? orgUnitGrants.insideUnits(inside) : orgUnitGrants.visibleInListing(context, inside));
             folder.setItems(items.stream().filter(item -> allowed.contains(resources.get(item))).toList());
         }
     }
