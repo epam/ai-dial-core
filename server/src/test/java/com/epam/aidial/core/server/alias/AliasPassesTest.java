@@ -61,6 +61,24 @@ class AliasPassesTest {
     }
 
     @Test
+    void decisionsInterfaceOfTheTargetCallsCoreOwnRouteWithoutOverridePaths() {
+        Model target = new Model();
+        target.setName("m");
+        target.setType(ModelType.CHAT);
+        target.setBaseUrl("http://adapter");
+        target.setInterfaces(Map.of("openaiDecisions", new DeploymentInterface()));
+
+        Deployment pass = AliasPasses.build(alias(AliasPresentation.MODEL), AliasPresentation.MODEL, target, "m", false, List.of(), SELF);
+
+        assertEquals(Set.of("openaiDecisions"), pass.getInterfaces().keySet());
+        DeploymentInterface decisions = pass.getInterfaces().get("openaiDecisions");
+        assertEquals("http://localhost:8080", decisions.getBaseUrl());
+        assertEquals(Map.of(), decisions.getOverridePaths());
+        assertEquals("http://localhost:8080/openai/v1/decisions",
+                DeploymentEndpointUtil.resolveRequestUri(pass, InterfaceType.OPENAI_DECISIONS, Map.of(), "/openai/v1/decisions", null));
+    }
+
+    @Test
     void legacyEndpointTargetGetsTheInterfacesItServes() {
         Model target = new Model();
         target.setType(ModelType.EMBEDDING);
