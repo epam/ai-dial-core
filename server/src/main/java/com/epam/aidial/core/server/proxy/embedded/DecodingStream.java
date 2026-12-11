@@ -26,7 +26,7 @@ import javax.annotation.Nullable;
  * ({@code HttpContentDecompressor}): {@code gzip} and {@code x-gzip}; {@code deflate} and {@code x-deflate}, zlib or
  * raw; {@code snappy}. A chunk of the source gives one decoded chunk at most, so the reader's demand is the source's:
  * pause, resume and fetch go to the source as they are, and a chunk that decodes to nothing, as a gzip header does,
- * asks the source for one more. A body that does not decode fails and never ends; so does a gzip or deflate body that
+ * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a gzip or deflate body that
  * ends before its compressed stream does or goes on after it, which a decoder of one stream tells (a body of several
  * gzip members fails, where the HTTP client decodes it, rather than be cut quietly). The source must emit on
  * {@code context}, where the stream is read too: the stream is not thread-safe.
@@ -43,6 +43,11 @@ final class DecodingStream implements ReadStream<Buffer> {
     private Handler<Void> endHandler;
     private Handler<Throwable> exceptionHandler;
     private boolean listening;
+    // the reader paused: a chunk still on its way from a source emitting off the context asks for no more
+    private boolean paused;
+    // the chunks that gave nothing and are still to be asked for again, and whether that is being done
+    private long owed;
+    private boolean replenishing;
     // a non-empty chunk came: an empty body has no compressed stream to end
     private boolean received;
     private boolean sourceEnded;
@@ -111,18 +116,22 @@ final class DecodingStream implements ReadStream<Buffer> {
 
     @Override
     public DecodingStream pause() {
+        paused = true;
+        owed = 0;
         source.pause();
         return this;
     }
 
     @Override
     public DecodingStream resume() {
+        paused = false;
         source.resume();
         return this;
     }
 
     @Override
     public DecodingStream fetch(long amount) {
+        paused = false;
         source.fetch(amount);
         return this;
     }
@@ -174,10 +183,34 @@ final class DecodingStream implements ReadStream<Buffer> {
             return;
         }
         if (decoded.length() == 0) {
-            // the reader asked for a chunk and this one gave none
-            source.fetch(1);
+            if (!paused) {
+                // the reader asked for a chunk and this one gave none
+                fetchOneMore();
+            }
         } else if (handler != null) {
             handler.handle(decoded);
+        }
+    }
+
+    /**
+     * Asks the source for one more chunk in place of one that gave nothing. A source may emit from within the call,
+     * chunks that give nothing in their turn: those are counted and asked for in a loop here, not from within their
+     * own callbacks, so a long run of them (a gzip header in small pieces) neither grows the stack nor loses the
+     * reader's demand.
+     */
+    private void fetchOneMore() {
+        owed++;
+        if (replenishing) {
+            return;
+        }
+        replenishing = true;
+        try {
+            while (owed > 0 && !paused && !released) {
+                owed--;
+                source.fetch(1);
+            }
+        } finally {
+            replenishing = false;
         }
     }
 

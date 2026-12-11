@@ -25,7 +25,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -36,6 +39,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
+import java.util.zip.CRC32;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -43,6 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -238,6 +246,78 @@ class EmbeddedProxyRequestDecodingTest {
         assertThrows(ExecutionException.class, () -> await(failed.future()));
     }
 
+    // a chunk that decodes to nothing asks the plugin for one more in the reader's name, but not once the reader has
+    // paused: a chunk still on its way then, as from a plugin emitting off the loop, does not restart the plugin
+    @Test
+    @SuppressWarnings("unchecked")
+    void testChunkDecodingToNothingAsksForOneMoreUnlessPaused() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        MultiMap headers = MultiMap.caseInsensitiveMultiMap().add(HttpHeaders.CONTENT_ENCODING, "gzip");
+        DecodingStream stream = DecodingStream.of(headers, source, context);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        stream.handler(chunk -> {
+        });
+        verify(source).handler(emit.capture());
+
+        stream.fetch(1);
+        emit.getValue().handle(Buffer.buffer());
+        verify(source, times(2)).fetch(1);
+
+        stream.pause();
+        emit.getValue().handle(Buffer.buffer());
+        verify(source, times(2)).fetch(1);
+        stream.close();
+    }
+
+    // a source that emits from within fetch, handing over a long gzip header a byte at a time: each byte decodes to
+    // nothing and asks for one more, which must not nest a call per byte
+    @Test
+    void testManyChunksDecodingToNothingDoNotGrowTheStack() throws Exception {
+        Buffer body = Buffer.buffer();
+        gzipWithFileName("n".repeat(20_000), List.of(PLAIN_TEXT)).forEach(body::appendBuffer);
+        InlineStream source = new InlineStream(byteByByte(body));
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        Buffer read = Buffer.buffer();
+        AtomicInteger ends = new AtomicInteger();
+
+        stream.exceptionHandler(error -> {
+            throw new AssertionError(error);
+        }).endHandler(ignored -> ends.incrementAndGet()).handler(read::appendBuffer);
+        while (ends.get() == 0) {
+            stream.fetch(1);
+        }
+
+        assertEquals(PLAIN_TEXT, read.toString());
+        assertEquals(1, ends.get());
+    }
+
+    // fetch(n) hands over n decoded chunks though the source spends its demand on chunks that decode to nothing: each
+    // of those is asked for again, also when several come within one call to the source
+    @Test
+    void testFetchCountsDecodedChunksWhenTheSourceEmitsWithinFetch() throws Exception {
+        List<Buffer> encoded = gzipWithFileName("n".repeat(64), List.of("A", "B", "C"));
+        List<Buffer> chunks = new ArrayList<>(byteByByte(encoded.getFirst()));
+        chunks.addAll(encoded.subList(1, encoded.size()));
+        InlineStream source = new InlineStream(chunks);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        List<String> read = new ArrayList<>();
+        AtomicInteger ends = new AtomicInteger();
+        stream.exceptionHandler(error -> {
+            throw new AssertionError(error);
+        }).endHandler(ignored -> ends.incrementAndGet()).handler(chunk -> read.add(chunk.toString()));
+
+        stream.fetch(3);
+
+        assertEquals(List.of("A", "B", "C"), read);
+        assertEquals(0, source.demand, "the source was asked for more than the reader asked");
+        assertEquals(0, ends.get());
+
+        stream.fetch(1);
+
+        assertEquals(1, ends.get());
+        assertEquals(List.of("A", "B", "C"), read);
+    }
+
     // an answer with an encoding and no bytes at all has no compressed stream to end: it is an empty body
     @ParameterizedTest
     @MethodSource("decoded")
@@ -304,6 +384,56 @@ class EmbeddedProxyRequestDecodingTest {
             return onContext(read);
         } catch (Exception e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static MultiMap gzipHeaders() {
+        return MultiMap.caseInsensitiveMultiMap().add(HttpHeaders.CONTENT_ENCODING, "gzip");
+    }
+
+    private static List<Buffer> byteByByte(Buffer buffer) {
+        return IntStream.range(0, buffer.length()).mapToObj(i -> buffer.getBuffer(i, i + 1)).toList();
+    }
+
+    /**
+     * A gzip body whose header carries a file name, so the header is as long as the name.
+     *
+     * @return the header, then a chunk for each part, flushed so that it decodes to that part, then the trailer
+     */
+    private static List<Buffer> gzipWithFileName(String name, List<String> parts) throws Exception {
+        List<Buffer> chunks = new ArrayList<>();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // magic, deflate, FNAME flag, no time, no extra flags, unknown OS
+        out.write(new byte[] {0x1f, (byte) 0x8b, 8, 8, 0, 0, 0, 0, 0, (byte) 0xff});
+        out.write(name.getBytes(StandardCharsets.ISO_8859_1));
+        out.write(0);
+        chunks.add(Buffer.buffer(out.toByteArray()));
+        out.reset();
+
+        CRC32 crc = new CRC32();
+        int length = 0;
+        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, true);
+        try (DeflaterOutputStream deflated = new DeflaterOutputStream(out, deflater, true)) {
+            for (String part : parts) {
+                byte[] plain = part.getBytes(StandardCharsets.UTF_8);
+                crc.update(plain);
+                length += plain.length;
+                deflated.write(plain);
+                deflated.flush();
+                chunks.add(Buffer.buffer(out.toByteArray()));
+                out.reset();
+            }
+        }
+        deflater.end();
+        writeIntLittleEndian(out, (int) crc.getValue());
+        writeIntLittleEndian(out, length);
+        chunks.add(Buffer.buffer(out.toByteArray()));
+        return chunks;
+    }
+
+    private static void writeIntLittleEndian(ByteArrayOutputStream out, int value) {
+        for (int shift = 0; shift < 32; shift += 8) {
+            out.write(value >>> shift);
         }
     }
 
@@ -452,6 +582,63 @@ class EmbeddedProxyRequestDecodingTest {
             emitted++;
             handler.handle(chunks.poll());
             schedule();
+        }
+    }
+
+    /**
+     * A body that emits from within {@code fetch}, while it has demand, then ends: a source that calls back before
+     * {@code fetch} returns, also from a {@code fetch} made within its own callback, as a plugin's own stream may.
+     */
+    private static final class InlineStream implements ReadStream<Buffer> {
+
+        private final Deque<Buffer> chunks;
+        private Handler<Buffer> handler;
+        private Handler<Void> endHandler;
+        private long demand;
+
+        InlineStream(List<Buffer> chunks) {
+            this.chunks = new ArrayDeque<>(chunks);
+        }
+
+        @Override
+        public ReadStream<Buffer> exceptionHandler(Handler<Throwable> handler) {
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> handler(Handler<Buffer> handler) {
+            this.handler = handler;
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> pause() {
+            demand = 0;
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> resume() {
+            return fetch(Long.MAX_VALUE);
+        }
+
+        @Override
+        public ReadStream<Buffer> fetch(long amount) {
+            demand = demand + amount < 0 ? Long.MAX_VALUE : demand + amount;
+            while (demand > 0 && !chunks.isEmpty()) {
+                demand--;
+                handler.handle(chunks.poll());
+                if (chunks.isEmpty()) {
+                    endHandler.handle(null);
+                }
+            }
+            return this;
+        }
+
+        @Override
+        public ReadStream<Buffer> endHandler(Handler<Void> endHandler) {
+            this.endHandler = endHandler;
+            return this;
         }
     }
 }

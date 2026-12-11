@@ -13,8 +13,8 @@
 - [x] 1.3 Move the hop onto the request's context from `EmbeddedProxyResponse` into `RequestContextStream`, unchanged,
   with `rejectionHandler` for `body()`'s promise; verify every `EmbeddedProxyResponseTest` test of `development` passes
   unchanged.
-- [x] 1.4 Add `DecodingStream` (one compressed stream per D3, bounded queue per D5) and `DecodedAnswer` (encodings per
-  D4, headers dropped, `cancel` releasing the decoder); build plugin body, hop, decoder in the `EmbeddedProxyResponse`
+- [x] 1.4 Add `DecodingStream` (one compressed stream per D3, the reader's demand per D5, encodings per D4), with the
+  headers dropped and `discard` releasing the decoder in `EmbeddedProxyResponse`; build plugin body, hop, decoder in the `EmbeddedProxyResponse`
   constructor, taking the plugin's body once; verify `EmbeddedProxyRequestDecodingTest` passes.
 - [x] 1.5 Add decoded-path tests to `EmbeddedProxyResponseTest`: handlers inline on the loop, request context and class
   loader when the plugin emits on another context or thread, shutdown rejection failing `body()`, the plugin's body

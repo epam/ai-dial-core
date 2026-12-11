@@ -47,10 +47,11 @@ our own for a case upstreams rarely produce.
 ### D5. The reader's demand is the plugin's body's
 Netty decodes one compressed chunk to none or several buffers; `DecodingStream` joins them, so a chunk of the plugin's
 body gives one decoded chunk at most. `pause`, `resume` and `fetch` go to the plugin's body as they are, and a chunk
-that decodes to nothing (a gzip header) asks it for one more, so `fetch(n)` still hands over n chunks.
-**Rejected: a bounded queue of decoded buffers (`InboundBuffer`) between the decoder and the reader** - it holds the
-same bytes, since a chunk is decoded whole either way, and adds demand, drain and end-marker state of its own for an
-exactness no reader of Core needs beyond the above.
+that decodes to nothing (a gzip header) asks it for one more, unless the reader has paused since, so `fetch(n)` still
+hands over n chunks.
+**Rejected: a bounded queue of decoded buffers (`InboundBuffer`) between the decoder and the reader** - it reads up
+to 16 chunks of the plugin's body ahead of the reader, where this holds the current chunk only, does not bound a chunk's
+decoded size either, since a chunk is decoded whole, and adds demand, drain and end-marker state of its own.
 
 ## Differences from today
 
