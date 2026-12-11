@@ -62,7 +62,7 @@ None.
 
 ## Code map
 
-- `BudgetCheck` - components `packageName` and `keyId`; `paidBy(payer, packageName)` and `exhausted(packageName, keyId)` next to `exhausted()`; the four-argument constructor kept.
+- `BudgetCheck` - components `packageName` and `keyId`; `paidBy(payer, packageName)` and `exhausted(packageName, keyId)`; the four-argument constructor kept for `OFF`, `started` and `noBudget`.
 - `BudgetEnforcer.next`, `BudgetEnforcer.Outcome` - keep the `BudgetInstance` that set `reported` (budget or attached cap); `checkStandaloneCaps` keeps the cap that sets `resetAt`.
 - `BudgetEnforcer.checkBudgets`, `pickAndReport` - build the coverage chain once and pass the resolved package to `started.exhausted(...)` and `paidBy(...)`; only `pickAndReport`, where the key's bound budget decides, also passes `boundKey.getId()`, when the package is not null. A standalone cap writes no `keyId`.
 - `EffectiveBudgets.resolveLimitPackage(instance, chain, packages)` - next to `resolveMatchedObject`, which it reuses: `null` for `"*"`, or when the matched object is in the policy's `object` by name; else the first, by name, of `PolicyObjectSet.packageNames` whose `PolicyPackage.getDeployments` has it. Package-private. Packages from `Config.getPackages`.

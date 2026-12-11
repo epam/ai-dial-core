@@ -78,7 +78,7 @@ class LogStoreTest {
         ProxyContext refused = context(400);
         refused.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").noBudget());
         ProxyContext exhausted = context(400);
-        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted());
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted(null, null));
         ProxyContext shadow = context(400);
         shadow.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").noBudget());
 

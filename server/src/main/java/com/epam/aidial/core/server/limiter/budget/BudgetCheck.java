@@ -40,10 +40,6 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
         return new BudgetCheck(mode, costObject, Outcome.NO_BUDGET, null);
     }
 
-    public BudgetCheck exhausted() {
-        return exhausted(null, null);
-    }
-
     public BudgetCheck exhausted(@Nullable String packageName, @Nullable String keyId) {
         return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName, keyId);
     }

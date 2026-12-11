@@ -9,8 +9,8 @@
 - [x] 1.2 In `EffectiveBudgetsTest`, add `resolveLimitPackage`: `"*"`, listed by name, one package, two packages (the first by
   name), a package that does not hold the matched object, a package missing from the config, a package with no deployments,
   an alias on the chain.
-- [x] 1.3 `BudgetCheck`: components `packageName` and `keyId`; `paidBy(payer, packageName)` and `exhausted(packageName, keyId)`
-  next to `exhausted()`. `EffectiveBudgets.resolveLimitPackage`. `BudgetEnforcer`: keep the budget or cap that decided
+- [x] 1.3 `BudgetCheck`: components `packageName` and `keyId`; `paidBy(payer, packageName)` and `exhausted(packageName, keyId)`.
+  `EffectiveBudgets.resolveLimitPackage`. `BudgetEnforcer`: keep the budget or cap that decided
   (`Outcome.decider`, and the cap of `checkStandaloneCaps`); build the coverage chain once; pass the package to the exhausted
   and the paid checks, and `boundKey.getId()` to the exhausted check of `pickAndReport`. `GfLogStore`: `package` after `outcome`,
   `keyId` after the `user` object.
