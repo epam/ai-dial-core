@@ -202,6 +202,9 @@
                 },
                 "openaiResponses": {
                     "base_url": "http://localhost:7005"
+                },
+                "openaiDecisions": {
+                    "base_url": "http://localhost:7005"
                 }
             },
             "userRoles": ["role1"]

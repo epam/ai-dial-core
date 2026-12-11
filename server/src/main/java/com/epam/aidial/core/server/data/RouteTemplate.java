@@ -41,6 +41,10 @@ public enum RouteTemplate {
             "^/+openai/v1/responses$",
             "/openai/v1/responses"
     ),
+    LLM_DECISIONS_API(
+            "^/+openai/v1/decisions$",
+            "/openai/v1/decisions"
+    ),
     LLM_RESPONSES_API_UNVERSIONED(
             "^/+openai/responses$",
             "/openai/responses"

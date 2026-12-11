@@ -10,6 +10,7 @@ import java.util.Map;
 
 import static com.epam.aidial.core.config.InterfaceType.ANTHROPIC_MESSAGES;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_CHAT_COMPLETIONS;
+import static com.epam.aidial.core.config.InterfaceType.OPENAI_DECISIONS;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_EMBEDDINGS;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_RESPONSES;
 import static com.epam.aidial.core.server.util.UpstreamInterfaceUtil.resolveEndpoint;
@@ -31,6 +32,41 @@ public class UpstreamInterfaceUtilTest {
         // the confusion interfaces exists to remove: the untyped endpoint has been serving Anthropic too
         assertEquals(upstream.getEndpoint(), resolveEndpoint(upstream, ANTHROPIC_MESSAGES));
         assertNull(resolveEndpoint(upstream, OPENAI_RESPONSES));
+    }
+
+    @Test
+    void noLegacyFieldServesDecisions() {
+        Upstream upstream = new Upstream();
+        upstream.setEndpoint("http://host/openai/deployments/gpt/chat/completions");
+        upstream.setResponsesEndpoint("http://host/openai/v1/responses");
+
+        assertNull(resolveEndpoint(upstream, OPENAI_DECISIONS));
+    }
+
+    @Test
+    void decisionsEntryIsCompletedFromTheBaseUrlWithoutTheIngressSegment() {
+        Upstream upstream = new Upstream();
+        upstream.setBaseUrl("https://res.openai.azure.com/openai/");
+        upstream.setKey("k1");
+        upstream.setInterfaces(Map.of(OPENAI_DECISIONS.getValue(), new UpstreamInterface()));
+
+        assertEquals("https://res.openai.azure.com/openai/v1/decisions", resolveEndpoint(upstream, OPENAI_DECISIONS));
+        assertEquals("k1", resolveKey(upstream, OPENAI_DECISIONS));
+    }
+
+    @Test
+    void decisionsEntryEndpointAndKeyWin() {
+        Upstream upstream = new Upstream();
+        upstream.setBaseUrl("https://res.openai.azure.com/openai");
+        upstream.setKey("k1");
+        upstream.setExtraData("{\"a\":1}");
+        UpstreamInterface entry = new UpstreamInterface("https://other/decide");
+        entry.setKey("k2");
+        upstream.setInterfaces(Map.of(OPENAI_DECISIONS.getValue(), entry));
+
+        assertEquals("https://other/decide", resolveEndpoint(upstream, OPENAI_DECISIONS));
+        assertEquals("k2", resolveKey(upstream, OPENAI_DECISIONS));
+        assertEquals("{\"a\":1}", resolveExtraData(upstream, OPENAI_DECISIONS));
     }
 
     @Test

@@ -389,6 +389,10 @@ public class ControllerSelector {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;
         });
+        post(RouteTemplate.LLM_DECISIONS_API, (proxy, context, pathMatcher) -> {
+            DecisionsController controller = new DecisionsController(proxy, context);
+            return controller::handle;
+        });
         post(RouteTemplate.LLM_RESPONSES_API_UNVERSIONED, (proxy, context, pathMatcher) -> {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;

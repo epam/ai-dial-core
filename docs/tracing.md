@@ -68,8 +68,8 @@ present — a missing value is omitted, never written as `null` or `""`.
 
 | Attribute                               | Notes                                                                                                                                                    |
 |-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `gen_ai.operation.name`                 | `chat` (Chat Completions, Anthropic Messages), `embeddings`, `generate_content` (Responses create), `fetch_response` (Responses get)                       |
-| `dial.api`                              | `openai_chat_completions`, `anthropic_messages`, `openai_responses`, `openai_embeddings`                                                                   |
+| `gen_ai.operation.name`                 | `chat` (Chat Completions, Anthropic Messages), `embeddings`, `generate_content` (Responses create), `decisions` (Decisions), `fetch_response` (Responses get)                       |
+| `dial.api`                              | `openai_chat_completions`, `anthropic_messages`, `openai_responses`, `openai_decisions`, `openai_embeddings`                                                                   |
 | `gen_ai.provider.name`                  | Always `dial` — the upstream provider is never published                                                                                                  |
 | `gen_ai.request.*`                      | `model`, `stream`, `max_tokens`, `temperature`, `top_p`, `stop_sequences`, `choice.count`, `frequency_penalty`, `presence_penalty`, `seed`, `reasoning.level`, `previous_response.id`, `encoding_formats` |
 | `gen_ai.response.*`                     | `id` (only when DIAL owns the id the client sees — Responses create and fetch; omitted for Chat Completions, Anthropic Messages and Embeddings), `status` (`completed` or `failed`, derived from the status the client receives). `model` and `finish_reasons` are not published |

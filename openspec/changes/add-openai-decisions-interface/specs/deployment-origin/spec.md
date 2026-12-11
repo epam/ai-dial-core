@@ -18,8 +18,8 @@ chosen upstream's `interfaces.openaiDecisions` entry, else the upstream's `baseU
 - **THEN** the origin request carries `X-UPSTREAM-ENDPOINT: https://other/decide`
 
 #### Scenario: Legacy fields serve nothing
-- **WHEN** a model's upstream declares `endpoint`, `responsesEndpoint` and `interfaces: {"openaiResponses": {}}` and the model
-  declares `interfaces.openaiDecisions`
+- **WHEN** a model's upstream declares `endpoint` and `responsesEndpoint` and the model declares
+  `interfaces.openaiDecisions`
 - **THEN** a Decisions request carries no `X-UPSTREAM-ENDPOINT`
 
 ### Requirement: Upstream credentials of a Decisions request

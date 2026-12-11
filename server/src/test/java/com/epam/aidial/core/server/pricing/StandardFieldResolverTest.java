@@ -32,6 +32,30 @@ class StandardFieldResolverTest {
     }
 
     @Test
+    void resolvesDecisionsFieldsAndReadsMissingCounterAsZero() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {
+                  "usage": {
+                    "input_tokens": 150000,
+                    "input_tokens_details": { "cached_tokens": 800, "cache_write_tokens": 50 }
+                  },
+                  "service_tier": "priority"
+                }
+                """);
+        assertEquals(800, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.CACHED_READ_TOKENS, root).asLong());
+        assertEquals(50, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.CACHED_WRITE_TOKENS, root).asLong());
+        assertEquals(150000, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.PROMPT_TOKENS, root).asLong());
+        assertTrue(resolve(InterfaceType.OPENAI_DECISIONS, StandardField.SERVICE_TIER, root).isMissingNode());
+
+        JsonNode bare = tree("{ \"usage\": { \"input_tokens\": 100 } }");
+        assertEquals(100, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.PROMPT_TOKENS, bare).asLong());
+        assertEquals(0, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.CACHED_READ_TOKENS, bare).asLong());
+        assertEquals(0, resolve(InterfaceType.OPENAI_DECISIONS, StandardField.CACHED_WRITE_TOKENS, bare).asLong());
+        // a Responses answer keeps an absent counter unresolved
+        assertTrue(resolve(InterfaceType.OPENAI_RESPONSES, StandardField.CACHED_READ_TOKENS, bare).isMissingNode());
+    }
+
+    @Test
     void resolvesOpenAiResponsesFields() throws JsonProcessingException {
         JsonNode root = tree("""
                 {

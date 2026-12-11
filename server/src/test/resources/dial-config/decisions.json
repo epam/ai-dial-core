@@ -1,0 +1,169 @@
+{
+  "models": {
+    "d-base": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}}
+    },
+    "d-override": {
+      "type": "chat",
+      "overrideName": "real-d",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}}
+    },
+    "d-path": {
+      "type": "chat",
+      "overrideName": "real-d",
+      "interfaces": {"openaiDecisions": {
+        "base_url": "http://localhost:4848",
+        "overridePaths": {"postOpenaiDecisions": "/decide/{overrideName}"}
+      }}
+    },
+    "d-defaults": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "defaults": {"temperature": 1},
+      "interfaces": {"openaiDecisions": {"defaults": {"prompt_cache_key": "k"}}}
+    },
+    "d-responses-only": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}}
+    },
+    "d-legacy": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/chat",
+      "responsesEndpoint": "http://localhost:4848/responses"
+    },
+    "d-closed": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "features": {"accessibleByPerRequestKey": false},
+      "interfaces": {"openaiDecisions": {}}
+    },
+    "d-no-id": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "upstreams": [{"baseUrl": "http://decisions-upstream/openai", "key": "k1"}]
+    },
+    "d-upstream": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "upstreams": [{
+        "id": "az",
+        "baseUrl": "https://res.openai.azure.com/openai/",
+        "key": "k1",
+        "extraData": {"a": 1},
+        "interfaces": {"openaiDecisions": {"key": "k2"}}
+      }]
+    },
+    "d-upstream-endpoint": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "upstreams": [{
+        "id": "az",
+        "baseUrl": "https://res.openai.azure.com/openai/",
+        "interfaces": {"openaiDecisions": {"endpoint": "https://other/decide"}}
+      }]
+    },
+    "d-upstream-legacy": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "upstreams": [{
+        "id": "legacy",
+        "endpoint": "http://legacy/chat",
+        "responsesEndpoint": "http://legacy/responses"
+      }]
+    },
+    "d-priced": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "pricing": {"unit": "token", "prompt": "0.000001", "completion": "0.000002", "cacheRead": "0.0000001"}
+    },
+    "d-tree": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "pricing": {
+        "unit": "token",
+        "prompt": {"test": {"field": "cachedReadTokens", "operator": "<", "value": 1}, "ifTrue": "0.000001", "ifFalse": "0.000002"},
+        "completion": "0.000002"
+      }
+    },
+    "d-both": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}, "openaiDecisions": {}},
+      "pricing": {"unit": "token", "prompt": "0.000001", "completion": "0.000002"}
+    },
+    "d-request-limited": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}}
+    },
+    "d-token-limited": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}}
+    },
+    "d-cache": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {"features": {"autoCachingSupported": true}}, "openaiResponses": {"features": {"autoCachingSupported": true}}},
+      "upstreams": [
+        {"id": "up-a", "baseUrl": "http://upstream-a", "key": "keyA", "tier": 0},
+        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB", "tier": 1}
+      ]
+    },
+    "d-guarded": {
+      "type": "chat",
+      "interfaces": {"openaiDecisions": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["guard"]
+    },
+    "d-cache-off": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "upstreams": [
+        {"id": "up-a", "baseUrl": "http://upstream-a", "key": "keyA", "tier": 0},
+        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB", "tier": 1}
+      ]
+    }
+  },
+  "aliases": {
+    "d-quick": {"presentAs": "model", "target": {"path": "models/d-override"}}
+  },
+  "interceptors": {
+    "guard": {"interfaces": {"openaiDecisions": {"base_url": "http://localhost:4848/guard"}}}
+  },
+  "applications": {
+    "d-app": {
+      "baseUrl": "http://localhost:4848/app",
+      "interfaces": {"openaiDecisions": {}}
+    }
+  },
+  "routers": {
+    "d-router": {
+      "baseUrl": "http://localhost:4848/router",
+      "interfaces": {"openaiDecisions": {}}
+    }
+  },
+  "roles": {
+    "default": {"limits": {}},
+    "limited": {
+      "limits": {
+        "d-request-limited": {"requestHour": "1"},
+        "d-token-limited": {"day": "100"}
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {"project": "test", "role": "default"},
+    "limitedKey": {"project": "limited", "role": "limited"}
+  }
+}

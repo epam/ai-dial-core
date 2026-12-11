@@ -741,6 +741,41 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void testSemanticAbortThrowsOnIdInDecisionsOverridePath() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiDecisions", Map.of("postOpenaiDecisions", "/v1/{id}/decisions")));
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+        assertTrue(error.getMessage().contains("The operation carries no id: {id} cannot render"), error.getMessage());
+    }
+
+    @Test
+    void testSemanticAllowsDecisionsOverridePathWithOverrideName() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiDecisions", Map.of("postOpenaiDecisions", "/v1/{overrideName}/decisions")));
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getApplications().containsKey("app"));
+    }
+
+    @Test
+    void testSemanticRejectsDecisionsKeyUnderAnotherInterface() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiResponses", Map.of("postOpenaiDecisions", "/v1/decisions")));
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+        assertTrue(error.getMessage().contains("Override path key 'postOpenaiDecisions' belongs to interface 'openaiDecisions'"), error.getMessage());
+    }
+
+    @Test
     void testSemanticAbortThrowsOnInterceptorOverridePathTemplate() {
         Config config = newMutableConfig();
         config.getInterceptors().put("interceptor",

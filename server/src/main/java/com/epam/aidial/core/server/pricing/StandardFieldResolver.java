@@ -32,6 +32,11 @@ class StandardFieldResolver {
                     StandardField.CACHED_WRITE_TOKENS, r -> r.path("usage").path("input_tokens_details").path("cache_write_tokens"),
                     StandardField.PROMPT_TOKENS, r -> r.path("usage").path("input_tokens"),
                     StandardField.SERVICE_TIER, r -> r.path("service_tier")),
+            // the Responses paths, but a counter the answer lacks reads as 0, not as unresolved
+            InterfaceType.OPENAI_DECISIONS, Map.of(
+                    StandardField.CACHED_READ_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens_details").path("cached_tokens")),
+                    StandardField.CACHED_WRITE_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens_details").path("cache_write_tokens")),
+                    StandardField.PROMPT_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens"))),
             InterfaceType.ANTHROPIC_MESSAGES, Map.of(
                     StandardField.CACHED_READ_TOKENS, r -> r.path("usage").path("cache_read_input_tokens"),
                     StandardField.CACHED_WRITE_TOKENS, r -> r.path("usage").path("cache_creation_input_tokens"),
@@ -74,6 +79,10 @@ class StandardFieldResolver {
         if (tokens.isNumber() && tokens.asLong() > 0) {
             buckets.add(new CacheWriteBucket(ttl, tokens.asLong()));
         }
+    }
+
+    private static JsonNode counterOrZero(JsonNode counter) {
+        return counter.isMissingNode() || counter.isNull() ? LongNode.valueOf(0) : counter;
     }
 
     private static JsonNode anthropicPromptTokens(JsonNode root) {

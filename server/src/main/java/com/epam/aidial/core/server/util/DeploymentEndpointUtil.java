@@ -294,6 +294,7 @@ public class DeploymentEndpointUtil {
                     : null;
             case OPENAI_EMBEDDINGS -> InterfacePathMapping.POST_AZURE_OPENAI_EMBEDDINGS;
             case OPENAI_RESPONSES -> InterfacePathMapping.POST_OPENAI_RESPONSES;
+            case OPENAI_DECISIONS -> InterfacePathMapping.POST_OPENAI_DECISIONS;
             case ANTHROPIC_MESSAGES -> ingressPath.endsWith("/count_tokens")
                     ? InterfacePathMapping.POST_ANTHROPIC_MESSAGES_COUNT_TOKENS
                     : InterfacePathMapping.POST_ANTHROPIC_MESSAGES;

@@ -198,7 +198,7 @@ public abstract class Deployment extends RoleBasedEntity {
             // an embeddings request is an OpenAI one, and predates the split into typed interfaces
             case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS -> defaults;
             case OPENAI_RESPONSES -> responsesDefaults;
-            case ANTHROPIC_MESSAGES -> Map.of();
+            case ANTHROPIC_MESSAGES, OPENAI_DECISIONS -> Map.of();
         };
     }
 }

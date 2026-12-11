@@ -154,6 +154,7 @@ Applications serve the following interface types:
 
 * `openaiChatCompletions`: the Azure OpenAI ChatCompletions API. Peer of `endpoint`.
 * `openaiResponses`: the OpenAI Responses API. Peer of `responsesEndpoint`.
+* `openaiDecisions`: the OpenAI Decisions API (`POST /openai/v1/decisions`). Refer to [Decisions API](models.md#decisions-api).
 * `anthropicMessages`: the Anthropic Messages API.
 
 `interfaces` is the whitelist of what the application serves: an interface it declares with no base URL or plugin — and that no legacy field serves — is answered with `503`.

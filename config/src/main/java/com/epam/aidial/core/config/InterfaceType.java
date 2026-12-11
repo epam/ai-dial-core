@@ -29,6 +29,11 @@ public enum InterfaceType {
             "/v1/responses",
             List.of("prefix.body.tools", "prefix.body.instructions", "prefix.body.input")
     ),
+    OPENAI_DECISIONS(
+            "openaiDecisions",
+            "/v1/decisions",
+            List.of("prefix.body.input")
+    ),
     ANTHROPIC_MESSAGES(
             "anthropicMessages",
             "/v1/messages",

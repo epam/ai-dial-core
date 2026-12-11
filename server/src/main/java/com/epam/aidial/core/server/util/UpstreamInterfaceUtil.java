@@ -95,6 +95,7 @@ public class UpstreamInterfaceUtil {
         return switch (type) {
             case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS, ANTHROPIC_MESSAGES -> upstream.getEndpoint();
             case OPENAI_RESPONSES -> upstream.getResponsesEndpoint();
+            case OPENAI_DECISIONS -> null;
         };
     }
 }
