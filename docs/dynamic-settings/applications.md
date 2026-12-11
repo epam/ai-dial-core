@@ -374,9 +374,9 @@ An entry whose `target.url` is `*` stands for everything the calling user can re
 * The user's reach is the one listed above: their own bucket, shares with the share's rights, public resources under the folder rules, organization-unit content through their roles, the review copies they may read, and an administrator's rights as read only. Global-reader rights do not count.
 * On `applications` and `toolsets` the star gives no more than read, so an application cannot change where other users' applications and toolsets send their calls. It never gives the right to share.
 * A list holds at most one star, and the star is never a delegated link.
-* The star is carried in the per request API key as `initiatorAccess` and decided on every request made with the key: a revocation, a narrowed consent and a withdrawn approval reach the next request, also in a running call. Administrative actions stay with the user's own token: a per request API key never approves, publishes or manages anything, whatever its star.
+* The star is decided on every request made with the key — carried as `initiatorAccess` when an administrator's approval covers it, as `pendingStar` otherwise: a revocation, a narrowed consent and a withdrawn approval reach the next request, also in a running call. Administrative actions stay with the user's own token: a per request API key never approves, publishes or manages anything, whatever its star.
 * A user may consent to the star of any application, whether or not its list declares it, so existing applications reach the user's projects without a change of their stored data.
-* For an application without a list, Core does not read the user's consent when it issues the key: the key carries `pendingStar`, and the star is decided when the application uses the key on a resource the star could add to, with the user's right to call the application checked then. A consent given during a call reaches the running key.
+* For a user's call of an application without a list, or of one whose star (declared or not) no administrator's approval covers when the key is issued, the key carries `pendingStar`, and the star is decided when the application uses the key on a resource the star could add to, with the user's right to call the application checked then. A consent given during a call reaches the running key.
 
 ##### The user's consent
 
@@ -406,13 +406,22 @@ A client reads `applications`, shows each application to the user, and gets the 
 
 The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. An entry in a status has `required: true` when the application declares it `required`, so a client asks only about those.
 
+##### Asking during the call
+
+An application without the star, or with fewer rights than the star could give, can ask the user when it first needs their data:
+
+1. **Refusal.** When the application's per request API key reads, writes or lists one resource through the Resource API (a file, conversation, prompt, application, toolset, skill or project, its metadata, a listing inside a skill or project) and is refused, Core answers `403` with the code `resource_consent_required` and `applications`, the application's id (or the alias it was called by), when the user's consent to the star would allow the access: the call was made with the user's own token (with a user id); the key's star is decided on use (`pendingStar` above: a star an administrator's approval covered when the key was issued is not asked about); the star the application declares (or the star itself when it declares none) could give the rights, which are at most read on applications and toolsets; the user holds them on the resource; and the user may call the application. Otherwise the answer is the plain `403` of today. Copy, move, attachments, publications, sharing, and toolset sign-in, sign-out and calls never ask.
+2. **Question.** The application asks through the client channel as for any interaction: `POST /v1/ops/client-channel/interact` with the `X-DIAL-CLIENT-CHANNEL-ID` header it received with the call, a method its client understands (for example `resource/consent`), a new id for each question (a client ignores an id it has already answered), and the id from `applications` in its params. Core relays it and prefixes the id with the asking application, so a client can tell who asks without trusting the params. An application it calls has the header only if it passes the header on. Without the header nobody can be asked: the application continues without the data.
+3. **Answer.** The client shows the question with what `GET /v1/consent/{id}` returns, and checks that the id names the asking application (or an alias of it). On Allow it posts the star with the user's token, `POST /v1/consent/{id}` with `{"resourceConsent": {"entries": [{"url": "*", "access": [...]}]}}`, and reports `success`; on No it reports `denied`, and should not ask the user again about that application for a while (for example 10 minutes), answering its questions `denied` itself.
+4. **Retry.** After `success` the application repeats the access with the same key; the consent reaches the running key.
+
 Things to know before granting the star or consenting to it:
 
 * A consent survives edits of the application, including its endpoint: an editor of a shared application can change what it does with its users' consent. Sharing an application for writing shares that trust.
 * An application with the star reads and writes the user's data, other applications' `appdata` and code-app sources in the user's `files` included, and reads what an administrator reads. An administrator should not run an untrusted application.
 * The user's own stored credentials of a toolset are attached when the application calls that toolset.
 * A key with the star can pass what it reaches on to the keys it sends further, through per-request grants or attachments; those last until that call ends and do not follow a revocation.
-* Re-creating an application, losing the right to call it and an administrator's edit of the approved list reach a key already issued only from the next call; a running background job keeps the star until it ends. An explicit entry stays granted on a live key after a revocation.
+* A star the user's consent covers follows the record, the application's creation time, its current list (a narrowed or a widened one, within the consent) and the user's right to call it on every request, also in a running call. For a star an administrator's approval covers, re-creating the application, losing the right to call it and an administrator's edit of the approved list reach a key already issued only from the next call; a running background job keeps that star until it ends. An explicit entry stays granted on a live key after a revocation.
 
 ##### Delegated links
 

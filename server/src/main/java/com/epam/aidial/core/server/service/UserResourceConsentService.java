@@ -122,8 +122,8 @@ public class UserResourceConsentService {
     }
 
     /**
-     * The star of an application that declared no list when the key was issued, as the issue would cover it now. Decided
-     * when the key is used: the initiator's record holds {@code *}, is for the application's current creation time, the
+     * The star the user's consent gives a key, as the issue would cover it now: the application declared no list, or its
+     * declared star was not covered by the administrator. Decided when the key is used: the initiator's record holds {@code *}, is for the application's current creation time, the
      * application's current declaration allows it, and the initiator may call the application ({@link #coversCall})
      * through the alias {@code aliasName} names. Null otherwise, also when that alias no longer exists (deleted or
      * renamed since the key was issued through it); the application is not read without a {@code *} record.
@@ -143,15 +143,31 @@ public class UserResourceConsentService {
         if (star == null) {
             return null;
         }
+        return isCallable(context, application, aliasName) ? star : null;
+    }
+
+    /**
+     * The rights the user's consent could give the star of the application {@code applicationId}, called by an initiator who may
+     * call it (through the alias {@code aliasName}): all of them when it declares no star. Null when the application is gone or
+     * may not be called.
+     */
+    @Nullable
+    public Set<ResourceAccessType> findStarLimit(ProxyContext context, String applicationId, @Nullable String aliasName) {
+        Application application = deploymentService.findApplication(context, applicationId);
+        return application == null || !isCallable(context, application, aliasName) ? null
+                : ResourceDependencyValidator.starLimit(ResourceDependencyValidator.firstStar(ResourceDependencyValidator.requestsOf(application)));
+    }
+
+    private boolean isCallable(ProxyContext context, Application application, @Nullable String aliasName) {
         Alias alias = null;
         if (aliasName != null) {
             alias = deploymentService.findAlias(context, aliasName);
             if (alias == null) {
-                log.info("The alias {} the key was issued through no longer exists, so the star of {} gives nothing", aliasName, applicationId);
-                return null;
+                log.info("The alias {} the key was issued through no longer exists, so the star of {} gives nothing", aliasName, application.getName());
+                return false;
             }
         }
-        return coversCall(context, application, alias) ? star : null;
+        return coversCall(context, application, alias);
     }
 
     /**
@@ -168,13 +184,15 @@ public class UserResourceConsentService {
         return descriptor == null ? null : parse(descriptor, resourceService.getResource(descriptor));
     }
 
-    /**
-     * The initiator's record for the application; null for an initiator with no bucket of their own, who can hold none:
-     * an API key, or a token without a user id or project.
-     */
+    /** Whether the initiator can hold a resource consent: a token with a user id. An API key and a project-only token cannot. */
+    public static boolean canHoldConsent(ProxyContext context) {
+        return context.getExtractedClaims() != null && context.getUserId() != null;
+    }
+
+    /** The initiator's record for the application; null for an initiator that cannot hold one ({@link #canHoldConsent}). */
     @Nullable
     public UserResourceConsent readForInitiator(ProxyContext context, String applicationName) {
-        if (context.getExtractedClaims() == null || context.getUserId() == null && context.getProject() == null) {
+        if (!canHoldConsent(context)) {
             return null;
         }
         return read(BucketBuilder.buildInitiatorBucket(context), applicationName);

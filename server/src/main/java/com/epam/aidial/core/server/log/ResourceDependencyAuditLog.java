@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.actorEvidence;
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.outcomeOf;
@@ -63,8 +64,8 @@ public final class ResourceDependencyAuditLog {
     }
 
     /**
-     * One event per request in which the star of an application that declared no list gave its rights to a check: the
-     * key was issued without a covered star, so it leaves no grant line.
+     * One event per request in which a star decided on use gave its rights to a check: a star the user's consent covers, or
+     * nothing covers, when the key was issued. The key may also have a grant line from the issue.
      */
     public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
         logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));
@@ -100,14 +101,17 @@ public final class ResourceDependencyAuditLog {
                 context.getTraceId(), reason);
     }
 
-    /** One event when the user's own call is refused before the start for want of the user's consent to these applications. */
-    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications) {
+    /**
+     * One event when a call is refused for want of the user's consent to these applications: the user's own call before the
+     * start, or a key's access to {@code resource} during the call, which the application may ask for.
+     */
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications, @Nullable String resource) {
         AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
-                        + "application_id={} source_deployment={} applications={} trace_id={}",
+                        + "application_id={} source_deployment={} applications={}{} trace_id={}",
                 actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
                 sourceDeployment(context),
                 applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
-                context.getTraceId());
+                resource == null ? "" : " resource=" + sanitizeToken(resource), context.getTraceId());
     }
 
     private static String targetsOf(List<Consent.ResourceEntry> entries) {

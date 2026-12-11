@@ -1,8 +1,6 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
-import com.epam.aidial.core.server.data.InitiatorAccess;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -13,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -68,13 +65,13 @@ public class ResourceConsentBeforeStartApiTest extends ResourceBaseTest {
     void testCallAfterTheConsent() {
         String a = putApp("a", 4860, resources(REQUIRED_STAR));
         consentToTheStar(a);
-        AtomicReference<ApiKeyData> keyOfA = new AtomicReference<>();
+        AtomicReference<Integer> readOfA = new AtomicReference<>();
 
-        try (TestWebServer server = upstream(4860, keyOfA)) {
+        try (TestWebServer server = upstreamReadingTheUsersFile(4860, readOfA)) {
             verify(chat(a), 200);
         }
 
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), keyOfA.get().getInitiatorAccess());
+        assertEquals(200, readOfA.get(), "the star the user consented to gives the read");
     }
 
     @Test
@@ -95,15 +92,15 @@ public class ResourceConsentBeforeStartApiTest extends ResourceBaseTest {
         putPublicApp("b", 4861, resources(REQUIRED_STAR));
         String a = putApp("a", 4860, dependencies(B));
         consentToTheStar(B);
-        AtomicReference<ApiKeyData> keyOfB = new AtomicReference<>();
+        AtomicReference<Integer> readOfB = new AtomicReference<>();
         AtomicReference<Response> answerOfB = new AtomicReference<>();
 
-        try (TestWebServer b = upstream(4861, keyOfB); TestWebServer server = callingFrom(4860, "/chat/completions", B, answerOfB)) {
+        try (TestWebServer b = upstreamReadingTheUsersFile(4861, readOfB); TestWebServer server = callingFrom(4860, "/chat/completions", B, answerOfB)) {
             verify(chat(a), 200);
         }
 
         verify(answerOfB.get(), 200);
-        assertEquals(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER), keyOfB.get().getInitiatorAccess());
+        assertEquals(200, readOfB.get(), "the star the user consented to gives the read");
     }
 
     @Test
@@ -499,6 +496,18 @@ public class ResourceConsentBeforeStartApiTest extends ResourceBaseTest {
         TestWebServer server = new TestWebServer(port);
         server.map(HttpMethod.POST, "/chat/completions", request -> {
             key.set(apiKeyStore.getPerRequestKeyDataOnMaster(request.getHeader("Api-Key")));
+            return completion();
+        });
+        return server;
+    }
+
+    /** Reads the user's file with the key it received, and keeps the status. */
+    private TestWebServer upstreamReadingTheUsersFile(int port, AtomicReference<Integer> status) {
+        String file = "/v1/files/" + userBucket + "/a.txt";
+        verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "user"), 200);
+        TestWebServer server = new TestWebServer(port);
+        server.map(HttpMethod.POST, "/chat/completions", request -> {
+            status.set(send(HttpMethod.GET, file, null, "", "api-key", request.getHeader("Api-Key")).status());
             return completion();
         });
         return server;

@@ -28,11 +28,10 @@ public record ResourceCover(boolean adminConsented, @Nullable UserResourceConsen
     @Nullable
     public InitiatorAccess coverStar(@Nullable ResourceDependency declaredStar) {
         if (declaredStar != null && adminConsented) {
-            Set<ResourceAccessType> declared = intersect(declaredRights(declaredStar), ResourceDependencyValidator.STAR_RIGHTS);
+            Set<ResourceAccessType> declared = ResourceDependencyValidator.starLimit(declaredStar);
             return declared.isEmpty() ? null : new InitiatorAccess(declared, InitiatorAccess.CoveredBy.ADMIN);
         }
-        Set<ResourceAccessType> limit = declaredStar == null ? ResourceDependencyValidator.STAR_RIGHTS
-                : intersect(declaredRights(declaredStar), ResourceDependencyValidator.STAR_RIGHTS);
+        Set<ResourceAccessType> limit = ResourceDependencyValidator.starLimit(declaredStar);
         Set<ResourceAccessType> rights = intersect(limit, consented(ResourceDependencyValidator.STAR));
         return rights.isEmpty() ? null : new InitiatorAccess(rights, InitiatorAccess.CoveredBy.USER);
     }

@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import org.junit.jupiter.api.Test;
 
@@ -19,9 +20,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -188,15 +191,13 @@ class UserResourceConsentServiceTest {
     }
 
     @Test
-    void pendingStarOfProjectOnlyInitiator() {
-        recordOf(STAR_RW_AT_7);
+    void noPendingStarForProjectOnlyInitiator() {
+        when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
         when(context.getUserId()).thenReturn(null);
-        when(context.getProject()).thenReturn("project1");
-        Application application = storedApplication(7);
-        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+        lenient().when(context.getProject()).thenReturn("project1");
 
-        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
-                service.findPendingStar(context, "applications/b/app", null).access());
+        assertNull(service.findPendingStar(context, "applications/b/app", null));
+        verify(resources, never()).getResource(any(ResourceDescriptor.class));
     }
 
     @Test
@@ -206,6 +207,50 @@ class UserResourceConsentServiceTest {
         when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
 
         assertEquals(READ, service.findPendingStar(context, "applications/b/app", null).access());
+    }
+
+    // ---- what a consent to the star could give ----
+
+    private static final Set<ResourceAccessType> READ_WRITE = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
+
+    @Test
+    void starLimitIsWhatTheDeclaredStarAllows() {
+        Application application = storedApplication(7, star(ResourceAccessType.READ));
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(READ, service.findStarLimit(context, "applications/b/app", null));
+    }
+
+    @Test
+    void starLimitIsEverythingWhenNoStarIsDeclared() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(true);
+
+        assertEquals(READ_WRITE, service.findStarLimit(context, "applications/b/app", null));
+    }
+
+    @Test
+    void starLimitOfAnApplicationThatIsGone() {
+        assertNull(service.findStarLimit(context, "applications/b/app", null));
+    }
+
+    @Test
+    void starLimitWhenTheUserMayNotCall() {
+        Application application = storedApplication(7);
+        when(deploymentService.mayInitiatorCall(context, application, null)).thenReturn(false);
+
+        assertNull(service.findStarLimit(context, "applications/b/app", null));
+    }
+
+    @Test
+    void starLimitThroughTheAliasTheKeyNamesAndNothingWhenItIsGone() {
+        Application application = storedApplication(7);
+        Alias alias = new Alias();
+        when(deploymentService.findAlias(context, "aliases/public/a1")).thenReturn(alias);
+        when(deploymentService.mayInitiatorCall(context, application, alias)).thenReturn(true);
+
+        assertEquals(READ_WRITE, service.findStarLimit(context, "applications/b/app", "aliases/public/a1"));
+        assertNull(service.findStarLimit(context, "applications/b/app", "aliases/public/gone"));
     }
 
     private static ResourceDependency star(ResourceAccessType... access) {

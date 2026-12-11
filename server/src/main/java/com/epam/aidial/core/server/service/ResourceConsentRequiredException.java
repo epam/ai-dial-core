@@ -12,9 +12,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The user's own call needs the user's consent to the star of these applications before any of them starts. Its message is
- * the answer's body in the OpenAI shape; routes with another error shape build theirs from {@link #getReason()} and
- * {@link #getApplications()}.
+ * A refusal that the user's consent to the star of these applications would fix: the user's own call, before any of them
+ * starts, or a key's single-resource refusal during the call. It is thrown in the first case; in the second the refusal is
+ * built and answered without being thrown. Its message is the answer's body in the OpenAI shape; routes with another
+ * error shape build theirs from {@link #getReason()} and {@link #getApplications()}.
  */
 @Slf4j
 @Getter

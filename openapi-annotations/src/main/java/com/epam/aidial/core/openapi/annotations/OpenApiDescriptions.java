@@ -22,6 +22,12 @@ public final class OpenApiDescriptions {
                     + "declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` "
                     + "and `error.applications`, the ids to send to `POST /v1/consent/{id}`";
 
+    /** The 403 of a route that reads or writes one resource. */
+    public static final String FORBIDDEN_OR_CONSENT_ASKED =
+            "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, "
+                    + "that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` "
+                    + "and `error.applications`, the id to send to `POST /v1/consent/{id}`";
+
     /** Reusable metadata listing query parameters. */
     public static final String QUERY_TOKEN = "Pagination token.";
     public static final String QUERY_LIMIT = "Maximum number of items.";

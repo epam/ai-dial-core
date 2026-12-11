@@ -135,12 +135,16 @@ public class ApiKeyData {
     // Left out when null, as rootDeployment
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private InitiatorAccess initiatorAccess;
-    // the user may have consented to the star of the called application, which declares no list: decided on each request made
-    // with the key, never copied into the keys it sends on. Left out when false, as analyticsSecured
+    // the star the user's consent decides on each request made with the key, not copied into the keys it sends on; left out when false
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean pendingStar;
 
     public ApiKeyData() {
+    }
+
+    /** The id the user's consent to the key's application is given by: the alias the call came by, else the application. */
+    public String resolveConsentApplicationId() {
+        return aliasName != null ? aliasName : sourceDeployment;
     }
 
     public static ApiKeyData createProxyApiKeyData(ProxyContext context) {
