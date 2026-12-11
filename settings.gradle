@@ -1,8 +1,15 @@
-plugins {
-    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0'
+pluginManagement {
+    repositories {
+        // Maven Central mirror by Google first: to avoid 429s from Maven Central, especially in CI/CD
+        // The Plugin Portal serves the rest, including what the mirror doesn't have yet (it may be ~1-1.5 days behind)
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+        gradlePluginPortal()
+    }
 }
 
-apply plugin: 'org.gradle.toolchains.foojay-resolver-convention'
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
 
 rootProject.name = "aidial-core"
 include 'config'
@@ -11,6 +18,7 @@ include 'server'
 include 'storage'
 include 'credentials'
 include 'aidial-core-plugin-api'
+include 'aidial-core-plugin-bom'
 include 'plugin-samples'
 include 'openapi-generator'
 

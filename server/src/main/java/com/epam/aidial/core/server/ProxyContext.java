@@ -315,8 +315,10 @@ public class ProxyContext {
         GenAiTraceAttributes.setFailureStatus(this, status);
         response.setStatusCode(status).end(body);
 
-        if (status < 200 || status >= 300) {
-            log.warn("Responding with error. Body: {}", body);
+        if (status >= 500) {
+            log.warn("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
+        } else if (status < 200 || status >= 300) {
+            log.debug("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
         }
 
         return Future.succeededFuture();

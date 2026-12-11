@@ -225,7 +225,7 @@ public class ChatCompletionsController extends BaseChatCompletionController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof ResourceConsentRequiredException refusal) {
             respondConsentRequired(deploymentId, refusal);
         } else if (error instanceof HttpException httpException) {
