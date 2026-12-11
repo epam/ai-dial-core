@@ -297,7 +297,7 @@ public class BudgetEnforcer {
                 return RateLimitResult.SUCCESS.withSpendCaps(toSpendCaps(outcome.payer.instance(), outcome.payerUsage));
             }
             String packageName = resolveLimitPackage(context, chain, outcome.decider);
-            context.setBudgetCheck(started.exhausted(packageName, packageName == null || boundKey == null ? null : boundKey.getId()));
+            context.setBudgetCheck(started.exhausted(packageName, boundKey == null ? null : boundKey.getId()));
             // with spend caps there is no display message: a client builds it from the cap's period
             RateLimitResult exhausted = buildExhaustedResult(costObject, isWithSpendCaps ? null : "You've exceeded your budget",
                     outcome, timestamp);

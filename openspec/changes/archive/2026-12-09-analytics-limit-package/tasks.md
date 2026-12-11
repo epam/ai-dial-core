@@ -12,7 +12,7 @@
 - [x] 1.3 `BudgetCheck`: components `packageName` and `keyId`; `paidBy(payer, packageName)` and `exhausted(packageName, keyId)`.
   `EffectiveBudgets.resolveLimitPackage`. `BudgetEnforcer`: keep the budget or cap that decided
   (`Outcome.decider`, and the cap of `checkStandaloneCaps`); build the coverage chain once; pass the package to the exhausted
-  and the paid checks, and `boundKey.getId()` to the exhausted check of `pickAndReport`. `GfLogStore`: `package` after `outcome`,
+  and the paid checks, and `boundKey.getId()` to the exhausted check of `pickAndReport` (`BudgetCheck` keeps the key only with a package). `GfLogStore`: `package` after `outcome`,
   `keyId` after the `user` object.
 - [x] 1.4 Add `BudgetPackageAnalyticsLogApiTest` (spec: analytics-log) with the scenarios of the delta: budget used up through a
   package, shadow mode, alias, attached cap, standalone cap, a standalone cap in shadow mode, two used-up budgets, a budget

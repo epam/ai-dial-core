@@ -280,6 +280,24 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testBudgetPaysThroughItsOwnPackageNotThatOfItsCaps() {
+        pack("engineering", "[\"m\"]");
+        pack("opus", "[\"m\"]");
+        pack("other", "[\"m\"]");
+        budget("projA/pool", 10, "\"@engineering\"", "10", "10");
+        attachedCap("projA/limit", "projA/pool", "\"@other\"", "10", "10");
+        standaloneCap("projA/ceiling", "\"@opus\"", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+
+            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
+            assertNotNull(check.payer());
+            assertEquals("engineering", check.packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testBudgetPaysThroughEveryDeployment() {
         budget("projA/pool", 10, "\"*\"", "10", "10");
         try (TestWebServer server = upstreams()) {

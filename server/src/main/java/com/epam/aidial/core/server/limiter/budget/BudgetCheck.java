@@ -40,8 +40,11 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
         return new BudgetCheck(mode, costObject, Outcome.NO_BUDGET, null);
     }
 
+    /**
+     * The key is kept only with a package: a refusal with no package names no key.
+     */
     public BudgetCheck exhausted(@Nullable String packageName, @Nullable String keyId) {
-        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName, keyId);
+        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName, packageName == null ? null : keyId);
     }
 
     /** True when the check refused the call: {@code enforce} mode, and no budget pays. */
