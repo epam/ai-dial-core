@@ -27,6 +27,7 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
+import com.epam.aidial.core.server.token.ResponseEnding;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
@@ -412,13 +413,16 @@ public class BaseDeploymentPostController {
             TokenUsage tokenUsage = parseTokenUsage(responseBody);
             if (tokenUsage == null) {
                 Pricing pricing = model.getPricing();
-                if (pricing == null || "token".equals(pricing.getUnit())) {
+                if ((pricing == null || "token".equals(pricing.getUnit())) && log.isWarnEnabled()) {
                     Upstream currentUpstream = context.getUpstreamRoute().get();
-                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Upstream.extraData: {}",
+                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Streaming: {}. Ending: {}. Upstream.extraData: {}",
                             context.getDeployment().getName(),
                             context.getProxyRequestUri(),
                             currentUpstream == null ? "N/A" : currentUpstream.getEndpoint(),
                             context.getResponseBody().length(),
+                            context.isStreamingRequest(),
+                            ResponseEnding.describe(context.getResponseBody(),
+                                    context.getProxyResponse() != null && isEventStreamResponse(context.getProxyResponse())),
                             currentUpstream == null ? "N/A" : currentUpstream.getExtraData());
                 }
                 tokenUsage = new TokenUsage();
