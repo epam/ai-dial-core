@@ -24,6 +24,8 @@ upstream caching and prompt logs.
   `X-DIAL-CACHE-BREAKPOINT-PATH` to the origin. It stores the pin when the origin answers with
   `X-DIAL-CACHE-BREAKPOINT-PATH` and `X-DIAL-CACHE-EXPIRE-AT`, and honors `X-DIAL-CACHE-POLICY`. `questions` are not
   part of the prefix. A Decisions prefix and a Responses prefix of one model never share a pin.
+- No streaming: the API has none. Core always reads the answer whole and forwards `stream` unchanged, so the origin's
+  `400` for `stream: true` reaches the client.
 - Prompt logs: every call writes an analytics row with `request.body`, `response.body`, token usage and price, under
   the same rules as other rows (secured callers, the 4 MiB cut, the writer-behind limit, error rows).
 - `openaiDecisions` is declared and served as `openaiResponses` is, with no restriction by deployment kind and no extra
@@ -38,8 +40,7 @@ upstream caching and prompt logs.
 - DIAL attachments. Core neither collects nor grants access to files in a Decisions request; a DIAL storage URL in
   `input_image.image_url` is forwarded unchanged.
 - Interceptors. None run on this route, not even one that declares `openaiDecisions`.
-- An unversioned `/openai/decisions` route, and streaming (the upstream rejects `stream: true` and Core relays its
-  answer).
+- An unversioned `/openai/decisions` route.
 - Client cache markers (`prompt_cache_breakpoint`) on a model with `cacheSupported` only. Explicit cache mode works
   with `autoCachingSupported`, where the adapter reports the marked item, which is one of Core's prefix paths.
 - Pricing by cache-write TTL (`input_tokens_details.cache_write_tokens_details`). Both Responses and Decisions answers
