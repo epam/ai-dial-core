@@ -408,7 +408,7 @@ public class BaseDeploymentPostController {
             TokenUsage tokenUsage = parseTokenUsage(responseBody);
             if (tokenUsage == null) {
                 Pricing pricing = model.getPricing();
-                if (pricing == null || "token".equals(pricing.getUnit())) {
+                if ((pricing == null || "token".equals(pricing.getUnit())) && log.isWarnEnabled()) {
                     Upstream currentUpstream = context.getUpstreamRoute().get();
                     log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Streaming: {}. Ending: {}. Upstream.extraData: {}",
                             context.getDeployment().getName(),
