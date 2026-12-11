@@ -1229,6 +1229,87 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSpendingLimitsPackageIsWrittenAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering", null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsHaveNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null, null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsPackageIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g", null));
+
+        assertEquals("e\"n\\g", logOf(context).get("spending_limits").get("package").asText());
+    }
+
+    @Test
+    public void testKeyIsWrittenAfterUserNotInSpendingLimits() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(
+                BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", "keys/platform/imf-app"));
+
+        JsonNode row = logOf(context);
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                row.get("spending_limits").toString());
+        assertEquals("keys/platform/imf-app", row.get("keyId").asText());
+        List<String> fields = fieldNames(row);
+        assertEquals(fields.indexOf("user") + 1, fields.indexOf("keyId"));
+    }
+
+    @Test
+    public void testNoKeyWhenTheCheckHasNone() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", null));
+
+        assertFalse(logOf(context).has("keyId"));
+        assertFalse(logOf(mock(AnalyticsLogContext.class)).has("keyId"));
+    }
+
+    @Test
+    public void testKeyIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("p", "k\"e\\y"));
+
+        assertEquals("k\"e\\y", logOf(context).get("keyId").asText());
+    }
+
+    @Test
+    public void testPaidRowHasThePackageAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, "engineering"));
+
+        JsonNode limits = logOf(context).get("spending_limits");
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "package", "policy", "assignment"), fieldNames(limits));
+        assertEquals("engineering", limits.get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, null));
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "policy", "assignment"), fieldNames(logOf(context).get("spending_limits")));
+    }
+
+    @Test
     public void testSpendingLimitsOffHaveTheModeOnly() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.OFF);

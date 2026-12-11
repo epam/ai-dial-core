@@ -78,7 +78,7 @@ class LogStoreTest {
         ProxyContext refused = context(400);
         refused.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").noBudget());
         ProxyContext exhausted = context(400);
-        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted());
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted(null, null));
         ProxyContext shadow = context(400);
         shadow.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").noBudget());
 
@@ -87,6 +87,35 @@ class LogStoreTest {
         store.saveErrorResponse(shadow);
 
         assertEquals(List.of(true, true, false), store.saved.stream().map(AnalyticsLogContext::isBodiesOmitted).toList());
+    }
+
+    @Test
+    void saveErrorResponseKeepsThePackageOfTheExhaustedBudget() {
+        RecordingStore store = new RecordingStore(true);
+        ProxyContext exhausted = context(429);
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null));
+
+        store.saveErrorResponse(exhausted);
+
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
+    }
+
+    @Test
+    void saveErrorResponseKeepsTheKeyOfTheExhaustedBudget() {
+        RecordingStore store = new RecordingStore(true);
+        ProxyContext exhausted = context(429);
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", "keys/platform/k"));
+
+        store.saveErrorResponse(exhausted);
+
+        assertEquals("keys/platform/k", store.saved.get(0).getBudgetCheck().keyId());
+        assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
+    }
+
+    @Test
+    void exhaustedWithPackageRefusesOnlyInEnforceMode() {
+        assertTrue(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null).isRefusal());
+        assertFalse(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").exhausted("engineering", null).isRefusal());
     }
 
     @Test

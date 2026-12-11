@@ -366,16 +366,22 @@ right after `project`:
 ```json
 "project": { "id": "project-a" },
 "spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid",
-                     "policy": "engineering-pro", "assignment": "project-a/42" },
+                     "package": "engineering", "policy": "engineering-pro", "assignment": "project-a/42" },
 ```
 
 | Key           | Value                                                                                                  |
 |---------------|--------------------------------------------------------------------------------------------------------|
 | `mode`        | `spendingLimits.mode`: `off`, `shadow` or `enforce`. Always present; with `off` it is the only key       |
 | `cost_object` | The cost object the call is charged to: the token's project claim, the cost object the request named where the identity provider sets no `costObjectPath`, or `spendingLimits.defaultCostObject` |
-| `outcome`     | `paid`: a budget pays. `no_budget`: a 403 refusal: no budget covers the caller and the model, the indicated or default budget is not held or does not cover the call, or the walk is off. `exhausted`: the budget that would pay is used up. Absent when a budget counter could not be read |
+| `outcome`     | `paid`: a budget pays. `no_budget`: a 403 refusal: no budget covers the caller and the model, the indicated or default budget is not held or does not cover the call, or the walk is off. `exhausted`: the budget that would pay, or a cap, is used up; a standalone cap sets it only in `enforce`, as in `shadow` the call goes on and the cap is only logged and counted. Absent when a budget counter could not be read |
+| `package`     | With `paid` or `exhausted`: the name, without `@`, of the package through which the budget that decided covers the call, the budget that pays or the budget or cap behind the refusal; absent when its `object` is `*`, lists the covered deployment by name, or has no package holding it. With several packages holding it, the first by name |
 | `policy`      | With `paid`: the path of the budget's policy, as `budgets[].policy` of `GET /v1/user/limits` reports it |
 | `assignment`  | With `paid`: the path of the policy assignment that grants the budget, `<costObject>/<id>`; absent for a policy that applies by itself |
+
+When the refusal is by the bound budget of an API key (in `shadow` mode, one that would refuse) and the row has a `package`,
+the row also has a top-level `keyId`,
+`"keyId": "keys/platform/imf-app"`, right after `user`: the key's id, never its secret. A per-request key names the key that started the
+chain. A JWT caller, an unbound key, a standalone cap and a refusal with no `package` have no `keyId`.
 
 The paying budget is the one the check before the call resolved: the indicated budget, the default budget, or the
 first budget of the caller's cost object, by priority, that covers the model and has room. The call's cost is charged to it after the call, in `shadow` mode as in
@@ -391,8 +397,9 @@ call with `no_budget` with 403 and error code `no_budget`, except on the Message
 - With an interceptor in front of the model, global interceptors included, the refusal is made on the interceptor's
   call, so the client gets what the interceptor answers (see [Codex spend limits](../codex-spend-limits.md)).
 
-Core writes no analytics row for a refused call, so `no_budget` and `exhausted` appear in `shadow` mode only, where
-the call goes through. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
+In `enforce` mode Core answers the refusal itself, so a row is written only when `analytics.collectFailedRequests` is on
+(the default): an error row with `no_budget` or `exhausted` in `spending_limits`. In `shadow` mode the call goes through
+and its row has them. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
 the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, or one of the
 400 codes) and `mode` to `spendingLimits.mode`.
 
@@ -420,7 +427,7 @@ came from. It follows `spending_limits`, or `project` when the row has none:
 
 ```json
 "project": { "id": "project-a" },
-"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "policy": "engineering-pro" },
+"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "package": "engineering", "policy": "engineering-pro" },
 "cost_object": { "id": "project-a", "source": "claim" },
 ```
 
