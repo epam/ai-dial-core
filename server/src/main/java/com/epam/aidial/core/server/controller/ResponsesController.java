@@ -74,6 +74,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_CACHE_POLICY;
@@ -396,6 +397,12 @@ public class ResponsesController extends BaseDeploymentPostController {
         return new HttpException(HttpStatus.BAD_REQUEST, rejection.getReason(), headers);
     }
 
+    @Override
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return () -> context.respond(new HttpException(HttpStatus.BAD_REQUEST, message,
+                Map.of(HttpHeaders.CONTENT_TYPE.toString(), TEXT_PLAIN, X_SHOULD_RETRY, "false")));
+    }
+
     /**
      * Answers the client as a direct call of the target does: the 429's message as a 400 with text, and none of the
      * target pass's other headers.
@@ -495,9 +502,7 @@ public class ResponsesController extends BaseDeploymentPostController {
 
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 
