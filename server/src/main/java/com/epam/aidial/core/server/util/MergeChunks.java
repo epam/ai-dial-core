@@ -112,6 +112,9 @@ public class MergeChunks {
                 JsonNode value = entry.getValue();
                 JsonNode current = target.get(name);
                 if (current != null && isText(current)) {
+                    if (value == null || value.isNull()) {
+                        continue;
+                    }
                     if (isText(value)) {
                         appendText(target, name, current, value);
                         continue;

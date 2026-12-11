@@ -69,6 +69,19 @@ public class MergeChunksTest {
     }
 
     @Test
+    public void testNullDoesNotFlushBufferedText() {
+        ObjectNode target = ProxyUtil.MAPPER.createObjectNode().put("content", "a");
+        MergeChunks.Merger merger = new MergeChunks.Merger(target);
+        merger.add(ProxyUtil.MAPPER.createObjectNode().put("content", "b"));
+        merger.add(ProxyUtil.MAPPER.createObjectNode().putNull("content"));
+
+        // The concatenation remains buffered until result(), even across null chunks.
+        assertEquals("a", target.get("content").asText());
+        merger.add(ProxyUtil.MAPPER.createObjectNode().put("content", "c"));
+        assertEquals("abc", merger.result().get("content").asText());
+    }
+
+    @Test
     public void testMergerKeepsErrorMessageOfTextMergedWithNumber() {
         MergeChunks.Merger merger = new MergeChunks.Merger();
         merger.add(ProxyUtil.MAPPER.createObjectNode().put("a", "x"));
