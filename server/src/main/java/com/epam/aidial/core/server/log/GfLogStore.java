@@ -61,6 +61,7 @@ public class GfLogStore implements LogStore {
     private static final String POLICY_KEY = ",\"policy\":\"";
     private static final String ASSIGNMENT_KEY = ",\"assignment\":\"";
     private static final String SOURCE_KEY = ",\"source\":\"";
+    private static final String UID_KEY = ",\"uid\":\"";
 
     private static final String[] CONTROL_SYMBOLS = new String[0x1F + 1];
 
@@ -266,7 +267,9 @@ public class GfLogStore implements LogStore {
         if (logContext.getApiKeyId() != null) {
             append(entry, ",\"api_key\":{\"id\":\"", false);
             append(entry, logContext.getApiKeyId(), true);
-            append(entry, "\"}", false);
+            append(entry, "\"", false);
+            appendField(entry, UID_KEY, logContext.getApiKeyUid());
+            append(entry, "}", false);
         }
 
         append(entry, ",\"user\":{\"id\":\"", false);

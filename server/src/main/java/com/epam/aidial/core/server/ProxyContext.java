@@ -124,6 +124,9 @@ public class ProxyContext {
      */
     @Setter(AccessLevel.NONE)
     private String keyId;
+    // the uid of that key (see Key.uid), set as keyId is; null for a file key too
+    @Setter(AccessLevel.NONE)
+    private String keyUid;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -241,13 +244,17 @@ public class ProxyContext {
             this.budgetIndication = apiKeyData.getBudgetIndication();
             this.headerCostObject = apiKeyData.getHeaderCostObject();
             this.keyId = apiKeyData.getKeyId();
+            this.keyUid = apiKeyData.getKeyUid();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
-            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
+            // the key starts the chain only when no token came with it
+            Key chainKey = extractedClaims == null ? key : null;
+            this.keyId = chainKey == null ? null : chainKey.getId();
+            this.keyUid = chainKey == null ? null : chainKey.getUid();
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;

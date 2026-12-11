@@ -55,6 +55,8 @@ public class AnalyticsLogContext {
     private final CostObject.Source costObjectSource;
     // the id of the API key that started the chain; null when a token did
     private final String apiKeyId;
+    // the uid of that key, see Key.uid; null when it has none
+    private final String apiKeyUid;
     private final String userHash;
     private final String conversationId;
     private final String sessionId;
@@ -138,6 +140,7 @@ public class AnalyticsLogContext {
                 .costObject(context.getCostObject())
                 .costObjectSource(context.getCostObjectSource())
                 .apiKeyId(context.getKeyId())
+                .apiKeyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
@@ -197,6 +200,7 @@ public class AnalyticsLogContext {
                 .costObject(record.costObject())
                 .costObjectSource(record.costObjectSource())
                 .apiKeyId(record.keyId())
+                .apiKeyUid(record.keyUid())
                 .userHash(record.userHash())
                 .conversationId(record.conversationId())
                 .sessionId(record.sessionId())
