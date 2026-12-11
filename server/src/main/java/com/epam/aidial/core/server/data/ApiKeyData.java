@@ -68,6 +68,9 @@ public class ApiKeyData {
     // key's own id is never written. Left out when null: a Core before 0.51.0 refuses a key that has it
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String keyId;
+    // the uid of that key (see Key.uid), carried beside keyId because originalKey never has it. Left out when null, as keyId
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String keyUid;
     // OpenTelemetry trace ID
     private String traceId;
     // OpenTelemetry span ID created by the Core
@@ -198,6 +201,7 @@ public class ApiKeyData {
             proxyApiKeyData.setHeaderCostObject(context.getHeaderCostObject());
             if (context.getExtractedClaims() == null) {
                 proxyApiKeyData.setKeyId(context.getKeyId());
+                proxyApiKeyData.setKeyUid(context.getKeyUid());
             }
             proxyApiKeyData.setTraceId(context.getTraceId());
         } else {
@@ -206,6 +210,7 @@ public class ApiKeyData {
             proxyApiKeyData.setBudgetIndication(apiKeyData.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(apiKeyData.getHeaderCostObject());
             proxyApiKeyData.setKeyId(apiKeyData.getKeyId());
+            proxyApiKeyData.setKeyUid(apiKeyData.getKeyUid());
             proxyApiKeyData.setTraceId(apiKeyData.getTraceId());
         }
         String receiver = null;

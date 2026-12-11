@@ -30,6 +30,13 @@ public class Key {
      */
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String id;
+    /**
+     * Names an API-managed key for its whole life: derived from its id and its blob's creation time when Core loads or
+     * writes the blob, so an update keeps it and a delete and a new create change it. Null for a file key. Never
+     * serialized: a Core without the field refuses a key body or a per-request key's {@code originalKey} that has it.
+     */
+    @JsonIgnore
+    private String uid;
     private String project;
     private String role;
     private boolean secured;

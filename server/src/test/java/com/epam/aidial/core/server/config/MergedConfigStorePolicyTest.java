@@ -16,6 +16,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -399,7 +400,7 @@ class MergedConfigStorePolicyTest {
 
     private void applyReplica(MergedConfigStore store, ResourceTypes type, String path, ResourceEvent.Action action, String body) {
         ResourceDescriptor descriptor = descriptor(type, path);
-        lenient().when(resourceService.getResource(descriptor)).thenReturn(body);
+        lenient().when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, body));
         store.applyReplicaEvent(descriptor, action, null);
     }
 
@@ -415,5 +416,14 @@ class MergedConfigStorePolicyTest {
         Counter counter = meterRegistry.find("dial_config_skip_events_total")
                 .tag("type", type.urlSegment()).tag("reason", "validation_error").counter();
         return counter == null ? 0 : counter.count();
+    }
+
+    private static Pair<ResourceItemMetadata, String> stored(ResourceDescriptor descriptor, String body) {
+        if (body == null) {
+            return null;
+        }
+        ResourceItemMetadata metadata = new ResourceItemMetadata(descriptor);
+        metadata.setCreatedAt(1_700_000_000_000L);
+        return Pair.of(metadata, body);
     }
 }

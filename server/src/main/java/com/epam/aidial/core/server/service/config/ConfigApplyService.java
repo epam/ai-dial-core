@@ -38,6 +38,7 @@ import com.epam.aidial.core.server.data.config.manifest.AdminSettingsManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminToolSetManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminTranslatorManifest;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.security.KeyUid;
 import com.epam.aidial.core.server.service.AdminManagedFieldsWriteMode;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
@@ -49,6 +50,7 @@ import com.epam.aidial.core.server.service.policy.PolicyService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.util.UpstreamExtraDataMerger;
 import com.epam.aidial.core.server.validation.ValidationUtil;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -372,7 +374,8 @@ public class ConfigApplyService {
         }
         secretFieldProcessor.encryptFields(key, descriptor);
         String blobBody = ConfigEntityCodec.serializeForBlob(key);
-        resourceService.putResource(descriptor, blobBody, EtagHeader.ANY, author);
+        ResourceItemMetadata meta = resourceService.putResource(descriptor, blobBody, EtagHeader.ANY, author);
+        key.setUid(KeyUid.resolve(canonicalId, meta.getCreatedAt()));
         ApiKeyData data = new ApiKeyData();
         data.setOriginalKey(key);
         apiKeyStore.addOrUpdateKey(secret, data);

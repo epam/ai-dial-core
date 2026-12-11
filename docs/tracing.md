@@ -214,10 +214,18 @@ Every analytics log entry of a request started with an API key carries `api_key`
 entry carry the same id, whatever `spendingLimits.mode` is. An entry of a request started with a token has none, and
 so has one started with a key from a config file that declares no `id`.
 
-The id is the key's name: a key deleted and created again under the same name has the same id.
+The id is the key's name: a key deleted and created again under the same name has the same id. To tell such keys
+apart, the entry of a key managed through the API (`PUT /v1/keys/platform/<name>`) also carries `uid`, a UUID, after
+`id`: `{"id": "keys/platform/<name>", "uid": "<uuid>"}`. An update of the key (a new `PUT`, a rotated secret, other
+roles or budget, a manifest apply) keeps the uid; deleting the key and creating it again gives a new one. DIAL Core
+derives it from the key's id and the creation time of its blob, so it is not stored in the key, cannot be set and is not
+returned by key reads; keys created before this version have one too. A system import keeps it, because it restores the
+blob's creation time from the archive; a blob copied into storage by other means without its user metadata gets a new
+one. A key from a config file has no uid until `POST /v1/admin/config/file/migrate` moves it to a blob. Budgets still
+name a key by its id, so a key created again under the same name keeps the old key's budget counters.
 
-DIAL Core carries the id down the chain on the per-request key (a Core before 0.51.0 refuses such a key, so do not run
-it beside a later one) and in the background job record.
+DIAL Core carries the id and the uid down the chain on the per-request key (a Core before 0.51.0 refuses such a key, so
+do not run it beside a later one) and in the background job record.
 
 ## Router pick in analytics
 

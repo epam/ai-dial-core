@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.storage.blobstore.BlobStorage;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
@@ -24,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -85,6 +87,42 @@ public class AdminSystemImportApiTest extends ResourceBaseTest {
         assertFalse(storage.exists("platform/models/stale"), "a blob written after the archive was taken, and absent from it, must be removed");
         assertArrayEquals("alpha".getBytes(StandardCharsets.UTF_8), readBlob(storage, "public/files/user1/a.txt"));
         assertTrue(storage.exists("platform/models/m1"));
+    }
+
+    /**
+     * A key restored by a system import keeps its uid (spec: analytics-log, "API key in the analytics row"): the import
+     * writes the blob's {@code created_at} back from the archive. Stages through the filesystem provider, as above.
+     */
+    @Test
+    void testSystemImportKeepsKeyUid() throws Exception {
+        verify(send(HttpMethod.PUT, "/v1/keys/platform/k1", null, "{\"key\":\"k1-secret\",\"project\":\"P\",\"role\":\"default\"}",
+                "authorization", "admin"), 200);
+        String uid = keyBySecret("k1-secret").getUid();
+        BlobStorage storage = dial.getStorage();
+        // the archive is read from blob storage, which the key reaches at the first sync
+        awaitCondition(() -> hasContent(storage, "platform/project_keys/k1"));
+
+        ImportResponse response = postImport(exportArchive(), "admin", "?mode=replace");
+
+        assertEquals(200, response.status());
+        assertEquals("success", response.lines().getLast().getString("status"));
+        assertNotNull(uid);
+        assertEquals(uid, keyBySecret("k1-secret").getUid());
+    }
+
+    private static boolean hasContent(BlobStorage storage, String path) {
+        try {
+            return storage.exists(path) && readBlob(storage, path).length > 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private Key keyBySecret(String secret) {
+        return dial.getProxy().getConfigStore().get().getKeys().values().stream()
+                .filter(key -> secret.equals(key.getKey()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No key with that secret"));
     }
 
     /**
