@@ -37,7 +37,7 @@ None.
 
 ### Modified Capabilities
 
-- `analytics-log`: "API key in the analytics row" gets `api_key.uid`.
+- `analytics-log`: adds "Uid of an API-managed key in the analytics row", beside "API key in the analytics row".
 
 ## Impact
 

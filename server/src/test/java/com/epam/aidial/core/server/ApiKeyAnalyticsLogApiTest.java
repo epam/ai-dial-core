@@ -16,7 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 /**
  * The API key that started the chain in the analytics row, with spending limits off (spec: analytics-log, "API key in
  * the analytics row"). The file key {@code imf-file-secret} declares {@code keys/platform/imf-app};
- * {@code edu-file-secret} declares none. Keys {@code k1} are managed through the API and carry a uid.
+ * {@code edu-file-secret} declares none. Keys {@code k1} are managed through the API and carry a uid
+ * ("Uid of an API-managed key in the analytics row").
  */
 class ApiKeyAnalyticsLogApiTest extends ResourceBaseTest {
 

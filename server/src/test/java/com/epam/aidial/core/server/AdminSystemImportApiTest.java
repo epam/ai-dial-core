@@ -90,7 +90,7 @@ public class AdminSystemImportApiTest extends ResourceBaseTest {
     }
 
     /**
-     * A key restored by a system import keeps its uid (spec: analytics-log, "API key in the analytics row"): the import
+     * A key restored by a system import keeps its uid (spec: analytics-log, "Uid of an API-managed key in the analytics row"): the import
      * writes the blob's {@code created_at} back from the archive. Stages through the filesystem provider, as above.
      */
     @Test

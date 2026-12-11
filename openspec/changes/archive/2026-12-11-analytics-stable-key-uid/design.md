@@ -70,9 +70,9 @@ spending limits and needs a migration of the existing counters and of `PolicyAss
 
 | What | Today | After | Requirement |
 |------|-------|-------|-------------|
-| Row of a chain started with an API-managed key | `api_key.id` | also `api_key.uid` | API key in the analytics row |
-| Per-request key of a chain started with an API-managed key | `keyId` | also `keyUid` | API key in the analytics row |
-| Background job record of such a chain | `keyId` | also `keyUid` | API key in the analytics row |
+| Row of a chain started with an API-managed key | `api_key.id` | also `api_key.uid` | Uid of an API-managed key in the analytics row |
+| Per-request key of a chain started with an API-managed key | `keyId` | also `keyUid` | Uid of an API-managed key in the analytics row |
+| Background job record of such a chain | `keyId` | also `keyUid` | Uid of an API-managed key in the analytics row |
 
 ## Effect per request
 
