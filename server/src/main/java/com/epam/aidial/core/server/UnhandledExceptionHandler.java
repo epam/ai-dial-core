@@ -10,7 +10,7 @@ import java.io.IOException;
 /**
  * Receives what Vert.x would log as "Unhandled exception": a failure of a connection that no request or response
  * handler took, in practice a peer that closed or reset the connection. That is the peer's doing and not an error of
- * Core, so it is logged at INFO with the request it belongs to; anything else keeps the ERROR it had.
+ * Core, so it is logged at INFO with the request method and deployment when available; anything else keeps the ERROR it had.
  */
 @Slf4j
 public class UnhandledExceptionHandler implements Handler<Throwable> {
@@ -23,10 +23,9 @@ public class UnhandledExceptionHandler implements Handler<Throwable> {
         }
         ProxyContext context = ContextManager.getProxyContext();
         HttpServerRequest request = context == null ? null : context.getRequest();
-        log.info("Connection closed: {}. Request: {} {}. Deployment: {}",
+        log.info("Connection closed: {}. Method: {}. Deployment: {}",
                 error,
                 request == null ? "N/A" : request.method(),
-                request == null ? "N/A" : request.path(),
                 context == null || context.getDeployment() == null ? "N/A" : context.getDeployment().getName());
     }
 
