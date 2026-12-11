@@ -161,9 +161,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 

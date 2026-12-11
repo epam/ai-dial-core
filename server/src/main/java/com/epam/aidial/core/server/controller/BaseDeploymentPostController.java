@@ -83,6 +83,12 @@ public class BaseDeploymentPostController {
     protected final Proxy proxy;
     protected final ProxyContext context;
     protected final RouterDecisionFlow decisions;
+    /**
+     * How to answer the limit refusal an alias's target pass gave while a router decision of this pass could still fall
+     * back: the client gets it, not the alias's own "no upstream left", once no other candidate serves the call.
+     */
+    @Nullable
+    private Supplier<Future<?>> refusalOfTarget;
 
     public BaseDeploymentPostController(Proxy proxy, ProxyContext context) {
         this.proxy = proxy;
@@ -717,12 +723,58 @@ public class BaseDeploymentPostController {
             return true;
         } catch (HttpException e) {
             log.warn("No route. Deployment: {}", context.getDeployment().getName());
-            if (!decisions.retryWithNextCandidate(e.getStatus().getCode(), "upstream", () -> respond(e))) {
-                respond(e);
+            Supplier<Future<?>> refusal = refusalOfTarget;
+            refusalOfTarget = null;
+            Runnable answer = refusal == null ? () -> respond(e) : () -> respondWithErrorRow(refusal);
+            if (!decisions.retryWithNextCandidate(e.getStatus().getCode(), "upstream", answer)) {
+                answer.run();
             }
         }
 
         return false;
+    }
+
+    /**
+     * Drops a retriable answer before the next upstream is tried. An alias's target pass has retried its own upstreams,
+     * so its 429 is a refusal on a limit: it is read and kept for the client, who gets it if no other candidate serves
+     * the call (spend-limit-reporting "No limit check on an alias pass").
+     */
+    protected Future<Void> dropRetriableAnswer(ProxyResponse proxyResponse) {
+        context.getUpstreamRoute().fail(proxyResponse);
+        if (!(context.getDeployment() instanceof AliasPass) || proxyResponse.statusCode() != HttpStatus.TOO_MANY_REQUESTS.getCode()) {
+            proxyResponse.discard();
+            return Future.succeededFuture();
+        }
+        return proxyResponse.body().transform(result -> {
+            if (result.succeeded()) {
+                refusalOfTarget = answerOfTarget(proxyResponse, result.result());
+            } else {
+                log.warn("Failed to read the refusal of the target of alias {}", context.getDeployment().getName(), result.cause());
+            }
+            return Future.succeededFuture();
+        });
+    }
+
+    private Supplier<Future<?>> answerOfTarget(ProxyResponse target, Buffer body) {
+        Supplier<Future<?>> noBudget = isNoBudgetOfTarget(target) ? noBudgetAnswer(readNoBudgetMessage(body)) : null;
+        if (noBudget != null) {
+            return noBudget;
+        }
+        return () -> {
+            HttpServerResponse response = context.getResponse();
+            ProxyUtil.copyResponse(response, target);
+            removeRefusalMark(response.headers());
+            return context.respond(target.statusCode(), body);
+        };
+    }
+
+    /**
+     * The client's answer to a no-budget refusal that the target pass marked, the route's way; null for a route that
+     * relays the refusal as it is.
+     */
+    @Nullable
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return null;
     }
 
     /**

@@ -1476,6 +1476,69 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testBudgetUsedUpThroughAliasAndRouterThatCannotDecideAgain() {
+        budget("projA/a1", 10, "10", null);
+        spend("projA/a1", "m1", "10");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postMessages("strong", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(2, decisions.get());
+            assertEquals(0, upstreamCalls.get());
+            assertEquals("billing_error", parse(response.body()).get("error").get("type").asText());
+            assertEquals("rejected", header(response, UNIFIED + "status"));
+            assertEquals("false", header(response, "x-should-retry"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasAndRouterThatCannotDecideAgain() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postMessages("strong", USER_A);
+
+            assertNoBudgetMessagesAnswer(response, "m1");
+            assertEquals(2, decisions.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasAndRouterThatCannotDecideAgainOnResponses() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postResponses("r1", USER_A);
+
+            assertNoBudgetTextAnswer(response, "m1");
+            assertEquals(2, decisions.get());
+            assertEquals(0, upstreamCalls.get());
+        }
+    }
+
+    /**
+     * Has the router {@code r1} choose {@code candidate} on the first decide request and answer no candidate after it,
+     * as a router that does not offer a refused candidate again.
+     */
+    private static AtomicInteger decideOnceThenNothing(TestWebServer server, String candidate) {
+        AtomicInteger decisions = new AtomicInteger();
+        server.map(HttpMethod.POST, "/decide", request -> decisions.incrementAndGet() == 1
+                ? TestWebServer.createResponse(200, "{\"candidates\": [\"" + candidate + "\"]}", "Content-Type", "application/json")
+                : TestWebServer.createResponse(200, "{\"candidates\": []}", "Content-Type", "application/json"));
+        return decisions;
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testRoleCostLimitReachedBudgetNotThroughAnAlias() {
         roleSpend("Users/user/", "10");
         budget("projA/a1", 10, "10", null);
