@@ -131,7 +131,10 @@ final class DecodingStream implements ReadStream<Buffer> {
 
     @Override
     public DecodingStream fetch(long amount) {
-        paused = false;
+        if (amount > 0) {
+            // asking for nothing leaves a paused reader paused
+            paused = false;
+        }
         source.fetch(amount);
         return this;
     }

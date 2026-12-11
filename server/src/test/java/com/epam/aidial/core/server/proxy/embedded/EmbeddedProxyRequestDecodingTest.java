@@ -266,6 +266,15 @@ class EmbeddedProxyRequestDecodingTest {
         stream.pause();
         emit.getValue().handle(Buffer.buffer());
         verify(source, times(2)).fetch(1);
+
+        // asking for no chunks does not end the pause
+        stream.fetch(0);
+        emit.getValue().handle(Buffer.buffer());
+        verify(source, times(2)).fetch(1);
+
+        stream.fetch(1);
+        emit.getValue().handle(Buffer.buffer());
+        verify(source, times(4)).fetch(1);
         stream.close();
     }
 
