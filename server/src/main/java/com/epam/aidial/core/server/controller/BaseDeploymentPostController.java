@@ -343,8 +343,13 @@ public class BaseDeploymentPostController {
                 decisions.noticeRouter();
             }
         }
+        boolean clientGone = context.getResponse().closed();
         context.getResponse().reset();     // drop connection, so that partial client response won't seem complete
-        log.warn("Can't send response to client. Error:", error);
+        if (clientGone) {
+            log.info("Can't send response to client. Deployment: {}. Error: {}", context.getDeployment().getName(), error.toString());
+        } else {
+            log.warn("Can't send response to client. Deployment: {}. Error:", context.getDeployment().getName(), error);
+        }
         Deployment deployment = context.getDeployment();
         if (deployment instanceof Model) {
             // make sure we collect token usage in case if client accidentally closed the connection

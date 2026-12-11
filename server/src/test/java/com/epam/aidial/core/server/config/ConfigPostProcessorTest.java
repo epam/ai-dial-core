@@ -30,6 +30,7 @@ import com.epam.aidial.core.config.UpstreamAuthType;
 import com.epam.aidial.core.config.UpstreamInterface;
 import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
+import com.epam.aidial.core.server.plugin.TestPlugins;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -70,7 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class ConfigPostProcessorTest {
 
     // test-echo, from the test classpath
-    private static final PluginRegistry PLUGINS = PluginRegistry.load(new JsonObject().put("dir", "no-plugins-dir"));
+    private static final PluginRegistry PLUGINS = TestPlugins.load(new JsonObject().put("dir", "no-plugins-dir"));
 
     @Test
     void testOrgUnitRolesCoreCannotEvaluateFailTheLoad() {

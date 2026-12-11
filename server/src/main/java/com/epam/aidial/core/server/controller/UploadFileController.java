@@ -102,7 +102,11 @@ public class UploadFileController extends AccessControlBaseController {
 
     private void handleError(Throwable error, ResourceDescriptor resource) {
         context.respond(error, "Failed to upload file: " + resource.getUrl());
-        log.warn("Failed to upload file: {}", resource.getUrl(), error);
+        if (error instanceof HttpException e && e.getStatus().is4xx()) {
+            log.info("Failed to upload file: {}. Status: {}", resource.getUrl(), e.getStatus().getCode());
+        } else {
+            log.warn("Failed to upload file: {}", resource.getUrl(), error);
+        }
     }
 
     private EtagHeader validateRequest(HttpServerRequest request, ResourceDescriptor resource) {

@@ -143,7 +143,7 @@ public class EncryptedContentAffinityUtil {
         }
         for (String deploymentName : deploymentNames) {
             if (!deploymentName.equals(model.getName())) {
-                log.warn("Deployment mismatch: encrypted content was produced by '{}' but current deployment is '{}'",
+                log.info("Deployment mismatch: encrypted content was produced by '{}' but current deployment is '{}'",
                         deploymentName, model.getName());
             }
         }
