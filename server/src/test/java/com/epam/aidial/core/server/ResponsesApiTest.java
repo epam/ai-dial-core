@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.server.data.LimitStats;
 import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.http.HttpMethod;
@@ -37,6 +38,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 TestWebServer.Handler handler = request -> {
                     MockResponse response = new MockResponse();
                     response.setResponseCode(200);
+                    response.setHeader("Content-Type", "text/event-stream");
                     response.setChunkedBody(responseBody, 200);
                     return response;
                 };
@@ -45,7 +47,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 String result = client.execute(
                         httpUriRequest,
                         response -> new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8));
-                assertLinesMatch(responseBody.lines(), result.lines());
+                assertLinesMatch(withEncodedResponseId(responseBody).lines(), result.lines());
                 // wait for core to save usage
                 Thread.sleep(1000);
 
@@ -70,6 +72,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 TestWebServer.Handler handler = request -> {
                     MockResponse response = new MockResponse();
                     response.setResponseCode(200);
+                    response.setHeader("Content-Type", "text/event-stream");
                     response.setChunkedBody(responseBody, 200);
                     return response;
                 };
@@ -78,7 +81,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 String result = client.execute(
                         httpUriRequest,
                         response -> new String(response.getEntity().getContent().readAllBytes(), StandardCharsets.UTF_8));
-                assertLinesMatch(responseBody.lines(), result.lines());
+                assertLinesMatch(withEncodedResponseId(responseBody).lines(), result.lines());
             }
         }
     }
@@ -376,5 +379,12 @@ public class ResponsesApiTest extends ResourceBaseTest {
         try (InputStream stream = ResponsesApiTest.class.getClassLoader().getResourceAsStream("responses-sse.txt")) {
             return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
         }
+    }
+
+    private static String withEncodedResponseId(String body) throws IOException {
+        String firstData = body.lines().filter(line -> line.startsWith("data: ")).findFirst().orElseThrow();
+        String original = ProxyUtil.MAPPER.readTree(firstData.substring(6)).path("response").path("id").asText();
+        String encoded = ResponseIdUtil.createResponseId("gpt-3-turbo", original, "responses-upstream");
+        return body.replace("\"id\":\"" + original + "\"", "\"id\":\"" + encoded + "\"");
     }
 }

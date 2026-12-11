@@ -3,10 +3,11 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider;
 import com.epam.aidial.core.server.config.TestOriginPluginProvider.Closed;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -608,9 +610,9 @@ public class EmbeddedOriginApiTest extends ResourceBaseTest {
     void testStoredResponseReadBackFromPlugin() {
         String dialId = createdResponse();
 
-        ResponseMapping mapping = dial.getProxy().getResponseMappingService().getMapping(dialId);
-        assertEquals("plugin-resp-1", mapping.getUpstreamResponseId());
-        assertEquals("dial-plugin://p1", mapping.getUpstreamKey());
+        ResponseMetadata mapping = dial.getProxy().getResponseMetadataService().getMetadata(dialId);
+        assertEquals("plugin-resp-1", ResponseIdUtil.decodeResponseId(dialId).originalId());
+        assertNull(ResponseIdUtil.decodeResponseId(dialId).upstreamId());
 
         verify(send(HttpMethod.GET, "/openai/v1/responses/" + dialId, null, ""), 200);
         assertEquals(HttpMethod.GET, lastRequest().method());

@@ -11,27 +11,34 @@ import com.epam.aidial.core.server.function.CollectRequestStandardAttachmentsFn;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.function.CollectResponsesApiOutputAttachmentsFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
+import com.epam.aidial.core.server.function.SaveResponseMetadataFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
+import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerRequest;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 
 public class ResponsesInterceptorController extends BaseInterceptorController {
 
     private final InterfacePathMapping pathMapping;
     private final String dialResponseId;
+    private final SaveResponseMetadataFn metadataFn;
 
     public ResponsesInterceptorController(Proxy proxy, ProxyContext context, int interceptorIndex) {
         super(proxy, context, interceptorIndex, defaultEnhancementFunctions(proxy, context));
         this.pathMapping = null;
         this.dialResponseId = null;
+        this.metadataFn = new SaveResponseMetadataFn(proxy, context, context.getInitialDeployment(), context.isStoreResponse());
     }
 
     public ResponsesInterceptorController(Proxy proxy, ProxyContext context, String dialResponseId,
@@ -39,6 +46,7 @@ public class ResponsesInterceptorController extends BaseInterceptorController {
         super(proxy, context, interceptorIndex, defaultEnhancementFunctions(proxy, context));
         this.pathMapping = pathMapping;
         this.dialResponseId = dialResponseId;
+        this.metadataFn = null;
     }
 
     private static List<BaseRequestFunction<RequestObject>> defaultEnhancementFunctions(Proxy proxy, ProxyContext context) {
@@ -50,7 +58,19 @@ public class ResponsesInterceptorController extends BaseInterceptorController {
 
     @Override
     protected RequestObject parseRequest(Buffer body) throws IOException {
-        return pathMapping == null ? new ResponsesApiRequest(parseObject(body)) : null;
+        if (pathMapping != null) {
+            return null;
+        }
+        ResponsesApiRequest request = new ResponsesApiRequest(parseObject(body));
+        context.setStoreResponse(request.isStore());
+        context.setBackgroundJob(request.isBackground());
+        return request;
+    }
+
+    @Override
+    protected Duration apiKeyTtl(RequestObject request) {
+        return request != null && request.isBackground()
+                ? Duration.ofMillis(proxy.getBackgroundJobService().getJobTtlMs()) : null;
     }
 
     // an interceptor speaks the DIAL Responses API, so an item hop renders {id} with the dial response id
@@ -73,7 +93,18 @@ public class ResponsesInterceptorController extends BaseInterceptorController {
 
     @Override
     protected BufferingReadStream.BaseEventListener createListener(Proxy proxy, ProxyContext context) {
-        return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(new CollectResponsesApiOutputAttachmentsFn(proxy, context))));
+        return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, metadataFn == null || !metadataFn.isEnabled()
+                ? List.of(new CollectResponsesApiOutputAttachmentsFn(proxy, context))
+                : List.of(metadataFn, new CollectResponsesApiOutputAttachmentsFn(proxy, context))));
+    }
+
+    @Override
+    protected Future<Void> afterResponse(Buffer responseBody) {
+        if (metadataFn == null || !metadataFn.isEnabled() || context.getProxyResponse().statusCode() != 200) {
+            return Future.succeededFuture();
+        }
+        JsonNode tree = JsonUtil.tryParse(responseBody.getBytes());
+        return tree == null ? Future.succeededFuture() : metadataFn.save(tree.path("id").asText(null));
     }
 
     @Override

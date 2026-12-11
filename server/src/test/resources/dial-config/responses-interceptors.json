@@ -1,0 +1,25 @@
+{
+  "interceptors": {
+    "i1": {"interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/i1"}}},
+    "i2": {"interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/i2"}}}
+  },
+  "models": {
+    "model": {
+      "type": "chat",
+      "responsesEndpoint": "http://localhost:4848/origin/openai/v1/responses",
+      "upstreams": [{"responsesEndpoint": "http://localhost:4848/origin/openai/v1/responses", "id": "upstream", "key": "key"}],
+      "interceptors": ["i1", "i2"]
+    }
+  },
+  "applications": {
+    "app": {
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/origin"}},
+      "interceptors": ["i1", "i2"]
+    }
+  },
+  "roles": {"default": {"limits": {}}},
+  "keys": {
+    "proxyKey1": {"project": "test", "role": "default"},
+    "otherKey": {"project": "other", "role": "default"}
+  }
+}

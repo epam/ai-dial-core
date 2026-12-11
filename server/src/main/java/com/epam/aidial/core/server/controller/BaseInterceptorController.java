@@ -26,6 +26,7 @@ import io.vertx.core.http.HttpServerResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 
 @Slf4j
@@ -131,7 +132,12 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
                 context.setStreamingRequest(request.isStreaming());
                 setProcessedRequestBody(request, ProxyUtil.processChain(request, enhancementFunctions), interfaceType());
             }
-            proxy.getApiKeyStore().assignPerRequestApiKey(context.getProxyApiKeyData());
+            Duration ttl = apiKeyTtl(request);
+            if (ttl == null) {
+                proxy.getApiKeyStore().assignPerRequestApiKey(context.getProxyApiKeyData());
+            } else {
+                proxy.getApiKeyStore().assignPerRequestApiKey(context.getProxyApiKeyData(), ttl);
+            }
         } catch (Throwable e) {
             if (e instanceof HttpException httpException) {
                 respond(httpException.getStatus(), httpException.getMessage());
@@ -150,6 +156,10 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         createProxyRequest(uri, plugin)
                 .onSuccess(this::handleProxyRequest)
                 .onFailure(this::handleProxyConnectionError);
+    }
+
+    protected Duration apiKeyTtl(RequestObject request) {
+        return null;
     }
 
     private void handleProxyRequest(ProxyRequest proxyRequest) {
@@ -223,12 +233,18 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
     private void handleResponse(BufferingReadStream responseStream) {
         Buffer responseBody = responseStream.getContent();
-        collectResponseAttachments(responseBody, createAttachmentFn(proxy, context)).onComplete(result -> {
-            if (result.failed()) {
-                log.warn("Failed to collect attachments from response. Error:", result.cause());
-            }
-            completeProxyResponse(responseStream);
-        });
+        afterResponse(responseBody)
+                .onSuccess(ignored -> collectResponseAttachments(responseBody, createAttachmentFn(proxy, context)).onComplete(result -> {
+                    if (result.failed()) {
+                        log.warn("Failed to collect attachments from response. Error:", result.cause());
+                    }
+                    completeProxyResponse(responseStream);
+                }))
+                .onFailure(this::handleResponseError);
+    }
+
+    protected Future<Void> afterResponse(Buffer responseBody) {
+        return Future.succeededFuture();
     }
 
     private void completeProxyResponse(BufferingReadStream responseStream) {

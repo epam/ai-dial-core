@@ -7,6 +7,7 @@ import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
+import com.epam.aidial.core.server.util.BucketBuilder;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Builder;
@@ -15,12 +16,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.UnaryOperator;
 
 @Builder
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record BackgroundJobRecord(
-        String perRequestKey,
+        String encryptedPollingKey,
+        String encryptedPerRequestKey,
+        String initiatorBucket,
         Boolean isRootSpan,
         String traceId,
         String spanId,
@@ -60,9 +62,11 @@ public record BackgroundJobRecord(
         // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
         boolean analyticsSecured) {
 
-    public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
+    public static BackgroundJobRecord from(ProxyContext context, String encryptedPollingKey, String encryptedPerRequestKey) {
         return BackgroundJobRecord.builder()
-                .perRequestKey(keyEncryptor.apply(context.getProxyApiKeyData().getPerRequestKey()))
+                .encryptedPollingKey(encryptedPollingKey)
+                .encryptedPerRequestKey(encryptedPerRequestKey)
+                .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .isRootSpan(context.isOriginalRequest())
                 .traceId(context.getTraceId())
                 .spanId(context.getSpanId())

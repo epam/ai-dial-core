@@ -2,33 +2,62 @@ package com.epam.aidial.core.server.util;
 
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.SneakyThrows;
 import lombok.experimental.UtilityClass;
+
+import java.util.Base64;
 
 @UtilityClass
 public class ResponseIdUtil {
-    public static final String RESPONSE_MAPPINGS_BUCKET = "response_mappings";
-    public static final String RESPONSE_MAPPINGS_BUCKET_LOCATION = RESPONSE_MAPPINGS_BUCKET + "/";
+    public static final String RESPONSE_METADATA_BUCKET = "response_mappings";
+    public static final String RESPONSE_METADATA_BUCKET_LOCATION = RESPONSE_METADATA_BUCKET + "/";
     public static final String BACKGROUND_JOB_BUCKET = "background_jobs";
     public static final String BACKGROUND_JOB_BUCKET_LOCATION = BACKGROUND_JOB_BUCKET + "/";
-    public static final String RESPONSE_ID_PREFIX = "dial_";
+    public static final String RESPONSE_ID_PREFIX = "dialenc_";
+    public static final String METADATA_FILE = "metadata.json";
 
-    public String createResponseId(String deploymentName, String uuid) {
-        return RESPONSE_ID_PREFIX + deploymentName + "_" + uuid;
+    public String createResponseId(String deploymentName, String originalId) {
+        return createResponseId(deploymentName, originalId, null);
     }
 
-    public ResourceDescriptor getResponseMappingDescriptor(String dialResponseId) {
-        if (!dialResponseId.startsWith(RESPONSE_ID_PREFIX)) {
-            throw new IllegalArgumentException("Invalid response id: " + dialResponseId);
+    @SneakyThrows
+    public String createResponseId(String deploymentName, String originalId, String upstreamId) {
+        ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
+        payload.put("d", deploymentName);
+        payload.put("o", originalId);
+        if (upstreamId != null) {
+            payload.put("u", upstreamId);
         }
-        int underscore = dialResponseId.lastIndexOf('_');
-        if (underscore < RESPONSE_ID_PREFIX.length()) {
-            throw new IllegalArgumentException("Invalid response id: " + dialResponseId);
+        return RESPONSE_ID_PREFIX + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload));
+    }
+
+    public record DecodedResponseId(String deploymentName, String originalId, String upstreamId) { }
+
+    public DecodedResponseId decodeResponseId(String responseId) {
+        try {
+            if (responseId == null || !responseId.startsWith(RESPONSE_ID_PREFIX)) {
+                throw new IllegalArgumentException();
+            }
+            JsonNode payload = ProxyUtil.MAPPER.readTree(Base64.getUrlDecoder()
+                    .decode(responseId.substring(RESPONSE_ID_PREFIX.length())));
+            if (!payload.path("d").isTextual() || !payload.path("o").isTextual()
+                    || payload.has("u") && !payload.path("u").isTextual()) {
+                throw new IllegalArgumentException();
+            }
+            return new DecodedResponseId(payload.path("d").asText(), payload.path("o").asText(), payload.path("u").asText(null));
+        } catch (Exception e) {
+            throw new IllegalArgumentException("Invalid response id: " + responseId, e);
         }
-        String deploymentName = dialResponseId.substring(RESPONSE_ID_PREFIX.length(), underscore);
-        String uuid = dialResponseId.substring(underscore + 1);
-        String relativePath = deploymentName + "/" + uuid;
+    }
+
+    public ResourceDescriptor getResponseMetadataDescriptor(String dialResponseId) {
+        decodeResponseId(dialResponseId);
+        String relativePath = dialResponseId + "/" + METADATA_FILE;
         return ResourceDescriptorFactory.fromDecoded(
-                ResourceTypes.RESPONSE_MAPPING, RESPONSE_MAPPINGS_BUCKET, RESPONSE_MAPPINGS_BUCKET_LOCATION, relativePath);
+                ResourceTypes.RESPONSE_METADATA, RESPONSE_METADATA_BUCKET, RESPONSE_METADATA_BUCKET_LOCATION, relativePath);
     }
 
     public ResourceDescriptor getBackgroundJobDescriptor(String jobId) {
