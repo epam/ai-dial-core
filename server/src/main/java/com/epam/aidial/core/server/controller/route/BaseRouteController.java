@@ -58,7 +58,7 @@ abstract class BaseRouteController implements Controller {
     protected Future<?> handleRoute(Route route) {
         if (route == null) {
             respond(HttpStatus.NOT_FOUND, "Route is not found");
-            log.warn("RouteController can't find a route to proceed the request: {}", getRequestUri());
+            log.info("RouteController can't find a route to proceed the request: {}", getRequestUri());
             return Future.succeededFuture();
         }
         context.setRoute(route);
@@ -231,7 +231,7 @@ abstract class BaseRouteController implements Controller {
 
         respond(httpException);
         
-        log.warn("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
+        log.info("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
     }
 
     private void handleError(Throwable error) {
