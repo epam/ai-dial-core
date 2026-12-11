@@ -1526,14 +1526,14 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
     }
 
     /**
-     * Has the router {@code r1} choose {@code candidate} on the first decide request and answer no candidate after it,
-     * as a router that does not offer a refused candidate again.
+     * Has the router {@code r1} choose {@code candidate} on the first decide request and fail every one after it, as a
+     * router that offers no candidate twice and has none left.
      */
     private static AtomicInteger decideOnceThenNothing(TestWebServer server, String candidate) {
         AtomicInteger decisions = new AtomicInteger();
         server.map(HttpMethod.POST, "/decide", request -> decisions.incrementAndGet() == 1
                 ? TestWebServer.createResponse(200, "{\"candidates\": [\"" + candidate + "\"]}", "Content-Type", "application/json")
-                : TestWebServer.createResponse(200, "{\"candidates\": []}", "Content-Type", "application/json"));
+                : TestWebServer.createResponse(503, "{\"error\": \"no untried candidates left\"}", "Content-Type", "application/json"));
         return decisions;
     }
 
