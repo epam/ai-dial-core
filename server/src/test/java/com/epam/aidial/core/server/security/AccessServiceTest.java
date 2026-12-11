@@ -17,6 +17,9 @@ import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.service.ShareService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.storage.data.MetadataBase;
+import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import io.vertx.core.json.JsonObject;
@@ -510,7 +513,7 @@ public class AccessServiceTest {
         lenient().when(context.getApiKeyData()).thenReturn(chained);
         lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getSourceDeployment()).thenReturn("app1");
-        when(context.getUserId()).thenReturn("user-sub");
+        lenient().when(context.getUserId()).thenReturn("user-sub");
     }
 
     private AccessService accessService(ApplicationSchemaService applicationSchemaService) {
@@ -793,6 +796,73 @@ public class AccessServiceTest {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.getGlobalReaderAccess(Set.of(resource), context);
 
         assertTrue(result.isEmpty());
+    }
+
+    @Test
+    public void testApplicationOfAdminReadsUnitContentOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of("Acme"), "public", "public/", false);
+        applicationOfAdminInUnits(unitFile);
+
+        assertFalse(emptyAdminRules().hasReadAccess(unitFile, context), "an empty admin rule set makes no one's application read every unit");
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccess(unitFile, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminListsUnitFolderRulesOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        applicationOfAdminInUnits(unitFolder);
+
+        assertFalse(emptyAdminRules().hasReadAccessBesidesRolesBelow(unitFolder, context));
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccessBesidesRolesBelow(unitFolder, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminPassesOnUnitFolderOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        applicationOfAdminInUnits(unitFolder);
+
+        assertFalse(emptyAdminRules().hasReadAccessToEverythingUnder(unitFolder, context));
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccessToEverythingUnder(unitFolder, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminListsUnitItemsOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        ResourceDescriptor unitFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of("Acme"), "public", "public/", false);
+        applicationOfAdminInUnits(unitFolder, unitFile);
+
+        assertEquals(List.of(), listed(emptyAdminRules(), unitFolder, unitFile), "an empty admin rule set lists no unit item to an application");
+        assertEquals(List.of(unitFile.getUrl()), listed(accessService(mock(ApplicationSchemaService.class)), unitFolder, unitFile));
+    }
+
+    private List<String> listed(AccessService accessService, ResourceDescriptor folder, ResourceDescriptor item) {
+        ResourceFolderMetadata metadata = new ResourceFolderMetadata(folder);
+        metadata.setItems(List.of(new ResourceItemMetadata(item)));
+        accessService.filterForbidden(context, folder, metadata);
+        return metadata.getItems().stream().map(MetadataBase::getUrl).toList();
+    }
+
+    /** A chained hop of an admin's application; units own every resource given and nothing else. */
+    private void applicationOfAdminInUnits(ResourceDescriptor... inUnits) {
+        chainedHop();
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        lenient().when(orgUnitGrants.isEnabled()).thenReturn(true);
+        Set<ResourceDescriptor> owned = Set.of(inUnits);
+        lenient().when(orgUnitGrants.outsideUnits(any())).thenAnswer(invocation -> {
+            Set<ResourceDescriptor> outside = new HashSet<>(invocation.<Set<ResourceDescriptor>>getArgument(0));
+            outside.removeAll(owned);
+            return outside;
+        });
+        lenient().when(orgUnitGrants.insideUnits(any())).thenAnswer(invocation -> {
+            Set<ResourceDescriptor> inside = new HashSet<>(invocation.<Set<ResourceDescriptor>>getArgument(0));
+            inside.retainAll(owned);
+            return inside;
+        });
+    }
+
+    private AccessService emptyAdminRules() {
+        return new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class), new JsonObject("{\"admin\": {\"rules\": []}}"));
     }
 
     // ---- lookupInitiatorPermissions ----

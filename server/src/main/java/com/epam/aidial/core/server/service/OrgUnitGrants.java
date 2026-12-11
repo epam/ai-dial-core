@@ -18,8 +18,9 @@ import java.util.Set;
  * unit's folder with only its child units in it. A caller also lists the folder of each unit above one where they hold a
  * role, with only the child units on the way there. A resource belongs to the nearest unit above it, so a child unit's
  * content needs roles at the child unit. Inside a unit roles are all there is: the read rules decide only what lies
- * under no unit. An application reads through its user's roles and gets nothing else; what its user reaches through
- * them, writes included, decides which resource-dependency entries its key is granted.
+ * under no unit. An application reads through its user's roles and gets nothing else, unless its user is an admin,
+ * when it reads every unit; what its user reaches through the roles, writes included, decides which resource-dependency
+ * entries its key is granted.
  */
 @RequiredArgsConstructor
 public class OrgUnitGrants {
@@ -48,6 +49,15 @@ public class OrgUnitGrants {
     }
 
     /**
+     * The shared-space content units own, which roles decide; none while org units are off.
+     */
+    public Set<ResourceDescriptor> insideUnits(Set<ResourceDescriptor> resources) {
+        Set<ResourceDescriptor> inside = new HashSet<>(candidates(resources));
+        inside.removeAll(outsideUnits(Set.copyOf(inside)));
+        return inside;
+    }
+
+    /**
      * As {@link #access}, with writes also for an application acting for its user.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> initiatorAccess(ProxyContext context, Set<ResourceDescriptor> resources) {
@@ -64,7 +74,7 @@ public class OrgUnitGrants {
     }
 
     private Map<ResourceDescriptor, Set<ResourceAccessType>> access(ProxyContext context, Set<ResourceDescriptor> resources, boolean readOnly) {
-        List<ResourceDescriptor> candidates = candidates(context, resources);
+        List<ResourceDescriptor> candidates = candidates(resources);
         if (candidates.isEmpty()) {
             return Map.of();
         }
@@ -131,7 +141,7 @@ public class OrgUnitGrants {
      * held in units below. False when no unit owns it.
      */
     public boolean readsWithoutRolesBelow(ProxyContext context, ResourceDescriptor resource) {
-        if (candidates(context, Set.of(resource)).isEmpty()) {
+        if (candidates(Set.of(resource)).isEmpty()) {
             return false;
         }
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
@@ -164,7 +174,7 @@ public class OrgUnitGrants {
      * stays when a role reads it.
      */
     public Set<ResourceDescriptor> visibleInListing(ProxyContext context, Set<ResourceDescriptor> items) {
-        List<ResourceDescriptor> candidates = candidates(context, items);
+        List<ResourceDescriptor> candidates = candidates(items);
         if (candidates.isEmpty()) {
             return Set.of();
         }
@@ -191,7 +201,7 @@ public class OrgUnitGrants {
         return resource.isFolder() && OrgUnitService.keyOf(resource).equals(key);
     }
 
-    private List<ResourceDescriptor> candidates(ProxyContext context, Set<ResourceDescriptor> resources) {
+    private List<ResourceDescriptor> candidates(Set<ResourceDescriptor> resources) {
         if (!isEnabled()) {
             return List.of();
         }
