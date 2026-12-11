@@ -11,7 +11,6 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.ConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.BackgroundJobRecord;
-import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
@@ -41,10 +40,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RedissonClient;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -53,7 +52,6 @@ public class BackgroundJobService {
     private final Vertx vertx;
     private final RedissonClient redis;
     private final String prefix;
-    private final ResponseMappingService responseMappingService;
     private final ResourceService resourceService;
     private final AsyncTaskExecutor taskExecutor;
     private final ConfigStore configStore;
@@ -73,7 +71,6 @@ public class BackgroundJobService {
             Vertx vertx,
             RedissonClient redis,
             String prefix,
-            ResponseMappingService responseMappingService,
             ResourceService resourceService,
             AsyncTaskExecutor taskExecutor,
             ConfigStore configStore,
@@ -88,7 +85,6 @@ public class BackgroundJobService {
         this.vertx = vertx;
         this.redis = redis;
         this.prefix = prefix;
-        this.responseMappingService = responseMappingService;
         this.resourceService = resourceService;
         this.taskExecutor = taskExecutor;
         this.configStore = configStore;
@@ -109,8 +105,28 @@ public class BackgroundJobService {
     }
 
     public Future<Void> saveJob(String dialId, ProxyContext context) {
-        return saveJobRecord(dialId, context)
-                .onSuccess(ignore -> scheduler.schedule(dialId, System.currentTimeMillis() + settings.getInitialPollIntervalMs()));
+        ApiKeyData pollingKey = new ApiKeyData();
+        return taskExecutor.submit(() -> {
+                    ApiKeyData.initFromContext(pollingKey, context);
+                    apiKeyStore.assignPerRequestApiKey(pollingKey, Duration.ofMillis(settings.getJobTtlMs()));
+                    ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(dialId);
+                    return BackgroundJobRecord.from(
+                            context,
+                            encryptKey(descriptor, pollingKey.getPerRequestKey()),
+                            encryptKey(descriptor, context.getProxyApiKeyData().getPerRequestKey()));
+                })
+                .compose(record -> saveJobRecord(dialId, record))
+                .recover(error -> pollingKey.getPerRequestKey() == null
+                        ? Future.failedFuture(error)
+                        : apiKeyStore.invalidatePerRequestApiKey(pollingKey)
+                        .transform(ignored -> Future.failedFuture(error)))
+                .onSuccess(ignore -> {
+                    if (context.getDecision() != null) {
+                        // this job's poller writes the router row when the job ends
+                        context.getDecision().takeRow();
+                    }
+                    scheduler.schedule(dialId, System.currentTimeMillis() + settings.getInitialPollIntervalMs());
+                });
     }
 
     public Boolean isJobActive(String dialId) {
@@ -119,21 +135,22 @@ public class BackgroundJobService {
 
     public Future<Boolean> deleteJob(String dialId) {
         return deleteJobRecord(dialId)
-                .compose(deleted -> {
-                    if (!deleted) {
+                .compose(record -> {
+                    if (record == null) {
                         log.info("Streaming job {} record already deleted, skipping completion processing", dialId);
                         return Future.succeededFuture(false);
                     }
-                    return scheduler.cancel(dialId)
-                            .recover(e -> {
-                                log.warn("Failed to remove streaming job {} from Redis schedule", dialId, e);
-                                return Future.succeededFuture();
-                            })
+                    return invalidatePerRequestKey(decryptKey(ResponseIdUtil.getBackgroundJobDescriptor(dialId), record.encryptedPollingKey()))
+                            .compose(ignored -> scheduler.cancel(dialId)
+                                    .recover(e -> {
+                                        log.warn("Failed to remove streaming job {} from Redis schedule", dialId, e);
+                                        return Future.succeededFuture();
+                                    }))
                             .map(true);
                 });
     }
 
-    public Future<Void> tryComplete(String dialId, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+    public Future<Void> tryComplete(String dialId, ResponsesApiClient.TerminalResult result) {
         return taskExecutor.submit(() -> {
             BackgroundJobRecord record = loadJobRecord(dialId);
             if (record == null) {
@@ -146,7 +163,7 @@ public class BackgroundJobService {
                     if (record == null) {
                         return Future.succeededFuture();
                     }
-                    return processResult(dialId, record, mapping, result)
+                    return processResult(dialId, record, result)
                             .eventually(() -> scheduler.cancel(dialId));
                 });
     }
@@ -155,23 +172,20 @@ public class BackgroundJobService {
         return settings.getJobTtlMs();
     }
 
-    private Future<Void> saveJobRecord(String dialId, ProxyContext context) {
+    private Future<Void> saveJobRecord(String dialId, BackgroundJobRecord record) {
         ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(dialId);
-        BackgroundJobRecord record = BackgroundJobRecord.from(context, key -> encryptKey(descriptor, key));
-        String json = ProxyUtil.convertToString(record);
-        return taskExecutor.submit(() -> resourceService.putResource(descriptor, json, EtagHeader.NEW_ONLY))
-                .onSuccess(ignore -> {
-                    if (context.getDecision() != null) {
-                        // this job's poller writes the router row when the job ends
-                        context.getDecision().takeRow();
-                    }
-                })
+        return taskExecutor.submit(() -> resourceService.putResource(descriptor, ProxyUtil.convertToString(record), EtagHeader.NEW_ONLY))
                 .mapEmpty();
     }
 
-    private Future<Boolean> deleteJobRecord(String dialId) {
-        return taskExecutor.submit(() ->
-                resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY));
+    private Future<BackgroundJobRecord> deleteJobRecord(String dialId) {
+        return taskExecutor.submit(() -> {
+            BackgroundJobRecord record = loadJobRecord(dialId);
+            if (record == null || !resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY)) {
+                return null;
+            }
+            return record;
+        });
     }
 
     private BackgroundJobRecord loadJobRecord(String dialId) {
@@ -180,24 +194,8 @@ public class BackgroundJobService {
     }
 
     private Poller jobPoller(String dialId) {
-        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
-        if (pair == null) {
-            return null;
-        }
-        return new Poller(dialId, pair.getKey(), pair.getValue());
-    }
-
-    private Map.Entry<BackgroundJobRecord, ResponseMapping> loadJobData(String dialId) {
         BackgroundJobRecord record = loadJobRecord(dialId);
-        if (record == null) {
-            return null;
-        }
-        ResponseMapping mapping = responseMappingService.getMapping(dialId);
-        if (mapping == null) {
-            log.warn("Missing response mapping for background job {}", dialId);
-            return null;
-        }
-        return Map.entry(record, mapping);
+        return record == null ? null : new Poller(dialId, record);
     }
 
     @VisibleForTesting
@@ -219,19 +217,20 @@ public class BackgroundJobService {
     }
 
     private Future<Void> processResult(
-            String responseId, BackgroundJobRecord jobRecord, ResponseMapping responseMapping, ResponsesApiClient.TerminalResult result) {
-        Config config = configStore.get();
-        Deployment deployment = config.selectDeployment(responseMapping.getDeploymentName());
+            String responseId, BackgroundJobRecord jobRecord, ResponsesApiClient.TerminalResult result) {
         ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(responseId);
-        String perRequestKey = decryptKey(descriptor, jobRecord.perRequestKey());
+        String perRequestKey = decryptKey(descriptor, jobRecord.encryptedPerRequestKey());
         TokenUsage usage = result == null ? null : result.usage();
         boolean hasUsage = usage != null && !usage.isEmpty();
 
-        apiKeyStore.getApiKeyData(perRequestKey, null)
+        String pollingKey = decryptKey(descriptor, jobRecord.encryptedPollingKey());
+        return apiKeyStore.getApiKeyData(perRequestKey, null)
                 .recover(e -> Future.succeededFuture(null))
-                .onSuccess(apiKeyData -> {
-                    String traceId = apiKeyData != null ? apiKeyData.getTraceId() : null;
-                    String spanId = apiKeyData != null ? apiKeyData.getSpanId() : null;
+                .compose(apiKeyData -> {
+                    Config config = configStore.get();
+                    Deployment deployment = config.selectDeployment(jobRecord.deploymentName());
+                    String traceId = apiKeyData != null ? apiKeyData.getTraceId() : jobRecord.traceId();
+                    String spanId = apiKeyData != null ? apiKeyData.getSpanId() : jobRecord.spanId();
 
                     // rate limiting only applies to Models; any deployment may still self-report
                     // usage for the statistics.usage_per_model breakdown
@@ -241,7 +240,7 @@ public class BackgroundJobService {
                         // null liveUsageNode: this poller never streams, result.body() is a single
                         // buffered document, so ModelCostCalculator parses it directly.
                         limitFuture = rateLimiter.increase(
-                                deployment, responseMapping.getInitiatorBucket(), usage, requestBody, result.body(),
+                                deployment, jobRecord.initiatorBucket(), usage, requestBody, result.body(),
                                 InterfaceType.OPENAI_RESPONSES, null)
                                 .transform(limitResult -> {
                                     if (limitResult.failed()) {
@@ -264,8 +263,8 @@ public class BackgroundJobService {
                         }
                         // a job started by a child usually ends after its root, whose endSpan deletes the record
                         boolean rootMayHaveEnded = !Boolean.TRUE.equals(jobRecord.isRootSpan());
-                        return tokenStatsTracker.updateDeploymentStats(traceId, spanId, responseMapping.getDeploymentName(), usage, rootMayHaveEnded)
-                                .compose(stats -> recordAggregatedCosts(stats.aggregatedCosts(), responseMapping.getInitiatorBucket())
+                        return tokenStatsTracker.updateDeploymentStats(traceId, spanId, jobRecord.deploymentName(), usage, rootMayHaveEnded)
+                                .compose(stats -> recordAggregatedCosts(stats.aggregatedCosts(), jobRecord.initiatorBucket())
                                         .map(ignored2 -> stats));
                     });
 
@@ -273,22 +272,21 @@ public class BackgroundJobService {
                         statsFuture = statsFuture.compose(stats -> tokenStatsTracker.endSpan(traceId).map(ignored -> stats));
                     }
 
-                    Future<TokenStatsTracker.UsageStats> finalStatsFuture = statsFuture;
-                    statsFuture.eventually(() -> invalidatePerRequestKey(perRequestKey))
-                            .onComplete(ignored -> {
-                                TokenStatsTracker.UsageStats stats = finalStatsFuture.succeeded()
-                                        ? finalStatsFuture.result() : TokenStatsTracker.UsageStats.EMPTY;
-                                // without usage of its own, the span was only read for the router row and the secured mark
-                                AnalyticsLogContext serving = AnalyticsLogContext.from(jobRecord, result,
-                                        hasUsage ? stats.usagePerModel() : List.of(), stats.securedBelow());
-                                logStore.save(serving);
-                                if (jobRecord.routerHop() != null) {
-                                    logStore.save(AnalyticsLogContext.routerRow(serving, jobRecord.decision(), jobRecord.routerHop(), stats));
-                                }
-                            })
-                            .onFailure(error -> log.error("Failed to finalize background job {}", responseId, error));
-                });
-        return Future.succeededFuture();
+                    return statsFuture;
+                })
+                .eventually(() -> Future.all(invalidatePerRequestKey(perRequestKey), invalidatePerRequestKey(pollingKey)).mapEmpty())
+                .onComplete(completion -> {
+                    TokenStatsTracker.UsageStats stats = completion.succeeded()
+                            ? completion.result() : TokenStatsTracker.UsageStats.EMPTY;
+                    AnalyticsLogContext serving = AnalyticsLogContext.from(jobRecord, result,
+                            hasUsage ? stats.usagePerModel() : List.of(), stats.securedBelow());
+                    logStore.save(serving);
+                    if (jobRecord.routerHop() != null) {
+                        logStore.save(AnalyticsLogContext.routerRow(serving, jobRecord.decision(), jobRecord.routerHop(), stats));
+                    }
+                })
+                .onFailure(error -> log.error("Failed to finalize background job {}", responseId, error))
+                .mapEmpty();
     }
 
     /**
@@ -328,26 +326,27 @@ public class BackgroundJobService {
     }
 
     private Future<Void> completeAndProcess(
-            String dialId, BackgroundJobRecord record, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+            String dialId, BackgroundJobRecord record, ResponsesApiClient.TerminalResult result) {
         return taskExecutor.submit(() ->
                         resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY))
                 .compose(deleted -> {
                     if (deleted) {
-                        return processResult(dialId, record, mapping, result);
+                        return processResult(dialId, record, result);
                     }
                     log.info("Background job {} already completed by another handler, skipping processing", dialId);
                     return Future.succeededFuture();
                 });
     }
 
-    private void expireJob(String dialId) {
-        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
-        if (pair == null) {
+    @VisibleForTesting
+    void expireJob(String dialId) {
+        BackgroundJobRecord record = loadJobRecord(dialId);
+        if (record == null) {
             return;
         }
         boolean deleted = resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY);
         if (deleted) {
-            processResult(dialId, pair.getKey(), pair.getValue(), null)
+            processResult(dialId, record, null)
                     .onFailure(e -> log.warn("BackgroundJobService: failed to finalize expired job {}", dialId, e));
         }
     }
@@ -379,14 +378,13 @@ public class BackgroundJobService {
     public class Poller {
         private final String dialId;
         private final BackgroundJobRecord record;
-        private final ResponseMapping mapping;
 
         public Future<Boolean> poll() {
-            String apiKey = decryptKey(ResponseIdUtil.getBackgroundJobDescriptor(dialId), record.perRequestKey());
+            String apiKey = decryptKey(ResponseIdUtil.getBackgroundJobDescriptor(dialId), record.encryptedPollingKey());
             return BackgroundJobService.this.poll(dialId, apiKey)
                     .compose(result -> {
                                 if (result != null) {
-                                    return completeAndProcess(dialId, record, mapping, result)
+                                    return completeAndProcess(dialId, record, result)
                                             .map(true);
                                 }
 
@@ -396,7 +394,7 @@ public class BackgroundJobService {
         }
 
         public Future<Void> fail() {
-            return completeAndProcess(dialId, record, mapping, null);
+            return completeAndProcess(dialId, record, null);
         }
     }
 }

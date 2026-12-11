@@ -10,9 +10,7 @@ import lombok.NoArgsConstructor;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class ResponseMapping {
-    String upstreamResponseId;
-    String upstreamKey;
+public class ResponseMetadata {
     String deploymentName;
     String initiatorBucket;
     // the name a stored answer read back carries in its model: the router whose decision chose the deployment, or the alias it was called through
