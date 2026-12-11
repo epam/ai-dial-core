@@ -1,10 +1,12 @@
 package com.epam.aidial.core.server.token;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -22,6 +24,12 @@ public class TokenUsage {
 
     private BigDecimal cost;
     private BigDecimal aggCost;
+    /**
+     * A model call's cache-write tokens by cache TTL, as pricing splits them (see {@code CacheWriteSplit}); null when the
+     * usage reports no split. Only the analytics row writes it: it is neither read from a body nor sent to a client.
+     */
+    @JsonIgnore
+    private Map<String, Long> cacheWriteTokensByTtl;
 
     public boolean isEmpty() {
         return completionTokens == 0 && promptTokens == 0 && totalTokens == 0
@@ -62,6 +70,7 @@ public class TokenUsage {
         totalTokens = other.totalTokens;
         promptTokensDetails = other.promptTokensDetails;
         completionTokensDetails = other.completionTokensDetails;
+        cacheWriteTokensByTtl = other.cacheWriteTokensByTtl;
         cost = other.cost;
         increaseAggCost(other.aggCost);
     }
