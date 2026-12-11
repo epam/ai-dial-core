@@ -43,7 +43,7 @@ public final class VertxHostDelegate implements HostDelegate {
 
     private static final List<RouteTemplate> CREATE_ROUTES = List.of(RouteTemplate.POST_DEPLOYMENT,
             RouteTemplate.LLM_CHAT_COMPLETIONS_API, RouteTemplate.LLM_RESPONSES_API, RouteTemplate.LLM_RESPONSES_API_UNVERSIONED,
-            RouteTemplate.LLM_MESSAGES_API);
+            RouteTemplate.LLM_MESSAGES_API, RouteTemplate.LLM_DECISIONS_API);
 
     // a plugin whose calls come back to itself is stopped here: an in-process call has no connection pool or timeout
     // to slow it down, as a deployment calling itself over HTTP has

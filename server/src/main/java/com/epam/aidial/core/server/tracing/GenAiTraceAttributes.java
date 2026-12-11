@@ -218,6 +218,7 @@ public final class GenAiTraceAttributes {
             case OPENAI_CHAT_COMPLETIONS -> "openai_chat_completions";
             case OPENAI_EMBEDDINGS -> "openai_embeddings";
             case OPENAI_RESPONSES -> "openai_responses";
+            case OPENAI_DECISIONS -> "openai_decisions";
             case ANTHROPIC_MESSAGES -> "anthropic_messages";
         });
         set(context, stringKey("gen_ai.provider.name"), "dial");
@@ -228,6 +229,7 @@ public final class GenAiTraceAttributes {
             case OPENAI_CHAT_COMPLETIONS, ANTHROPIC_MESSAGES -> "chat";
             case OPENAI_EMBEDDINGS -> "embeddings";
             case OPENAI_RESPONSES -> "generate_content";
+            case OPENAI_DECISIONS -> "decisions";
         };
     }
 

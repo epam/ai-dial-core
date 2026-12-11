@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.CollectRequestAttachmentsFn;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
+import com.epam.aidial.core.server.function.request.DecisionsApiRequest;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
@@ -179,6 +180,7 @@ public class RouterDecisionFlow {
     private static RequestObject requestObject(InterfaceType type, ObjectNode tree) {
         return switch (type) {
             case OPENAI_RESPONSES -> new ResponsesApiRequest(tree);
+            case OPENAI_DECISIONS -> new DecisionsApiRequest(tree);
             case ANTHROPIC_MESSAGES -> new MessagesApiRequest(tree);
             case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS -> new ChatCompletionRequest(tree);
         };

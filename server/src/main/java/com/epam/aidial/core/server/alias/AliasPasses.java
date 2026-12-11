@@ -119,7 +119,7 @@ public class AliasPasses {
                     "/openai/deployments/" + targetSegment + "/chat/completions");
             case OPENAI_EMBEDDINGS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_EMBEDDINGS.getValue(),
                     "/openai/deployments/" + targetSegment + "/embeddings");
-            case OPENAI_RESPONSES, ANTHROPIC_MESSAGES -> Map.of();
+            case OPENAI_RESPONSES, OPENAI_DECISIONS, ANTHROPIC_MESSAGES -> Map.of();
         };
     }
 

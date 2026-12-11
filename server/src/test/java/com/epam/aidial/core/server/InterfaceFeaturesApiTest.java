@@ -58,6 +58,7 @@ class InterfaceFeaturesApiTest extends ResourceBaseTest {
             case OPENAI_CHAT_COMPLETIONS -> "/openai/deployments/" + model + "/chat/completions";
             case OPENAI_EMBEDDINGS -> "/openai/deployments/" + model + "/embeddings";
             case OPENAI_RESPONSES -> "/openai/v1/responses";
+            case OPENAI_DECISIONS -> "/openai/v1/decisions";
             case ANTHROPIC_MESSAGES -> "/anthropic/v1/messages";
         };
         String body = """

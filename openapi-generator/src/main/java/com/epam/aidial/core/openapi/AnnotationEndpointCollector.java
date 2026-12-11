@@ -25,6 +25,7 @@ import com.epam.aidial.core.server.controller.ConfigFileMigrateController;
 import com.epam.aidial.core.server.controller.ConfigResourceController;
 import com.epam.aidial.core.server.controller.ConfigResourceMetadataController;
 import com.epam.aidial.core.server.controller.ConsentController;
+import com.epam.aidial.core.server.controller.DecisionsController;
 import com.epam.aidial.core.server.controller.DefaultBudgetController;
 import com.epam.aidial.core.server.controller.DependencyListController;
 import com.epam.aidial.core.server.controller.DeploymentController;
@@ -100,6 +101,7 @@ public final class AnnotationEndpointCollector {
             ConfigResourceController.class,
             ConfigResourceMetadataController.class,
             ConsentController.class,
+            DecisionsController.class,
             DefaultBudgetController.class,
             DeploymentController.class,
             DeploymentFeatureController.class,

@@ -179,6 +179,7 @@ Supported interface types for models:
 * `openaiChatCompletions`: the OpenAI deployments POST family (`chat/completions`, `completions`). Peer of `endpoint`.
 * `openaiEmbeddings`: the OpenAI deployments `embeddings` endpoint.
 * `openaiResponses`: the OpenAI Responses API. Peer of `responsesEndpoint`.
+* `openaiDecisions`: the OpenAI Decisions API (`POST /openai/v1/decisions`), pass-through only. No legacy field serves it. Refer to [Decisions API](#decisions-api).
 * `anthropicMessages`: the Anthropic Messages API (`/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`).
 
 The `interfaces` map is strict: chat completions is configured via `openaiChatCompletions` and embeddings via `openaiEmbeddings`, and one never stands in for the other — a model declaring only `openaiChatCompletions` answers `503` to `embeddings`, and a model declaring only `openaiEmbeddings` answers `503` to `chat/completions` and `completions`. The untyped legacy `endpoint` predates the split and keeps serving `embeddings` requests verbatim, so models configured before the split keep working unchanged.
@@ -233,6 +234,42 @@ Each value is an object with the following fields:
 }
 ```
 
+### Decisions API
+
+`openaiDecisions` serves [OpenAI's Decisions API](https://developers.openai.com/api/docs/guides/decisions): `POST /openai/v1/decisions` takes a shared `input` and a list of `questions` and returns typed answers (predicate, choice, score) instead of text. DIAL Core forwards the body to `<base_url>/openai/v1/decisions` and relays the answer. It needs an adapter that serves the route, such as [ai-dial-adapter-openai](https://github.com/epam/ai-dial-adapter-openai/pull/613) or the model provider's `/compat/openai`.
+
+* The call is handled like any other generation call to a model: role access, consent, `defaults` and `defaultHeaders` of the entry, `overrideName`, `overridePaths.postOpenaiDecisions` (no `{id}`), a per-request key, and retries over the model's upstreams. Models, applications, routers and aliases can serve it, and `GET /v1/deployments` lists `openaiDecisions` in `interfaces` and `interface_configs`.
+* Limits and budgets are checked before the call and charged after it from the answer's `usage`, which has the shape of a Responses `usage`; a counter the answer lacks counts as `0`, also in a [pricing decision tree](#modelsmodel_namepricing). Decisions bills input tokens only, so the output tokens are `0`.
+* A model has one `pricing`: Decisions on a model that also serves Responses is charged at that model's rates, in cost limits, budgets and the row's `price`, and token and request limits are per deployment too. To price or limit Decisions on its own, declare an independent model for it, with its own name and the same upstreams. Cache-write tokens are billed at the `prompt` rate unless `cacheWrite` is set; the split by cache TTL is not read.
+* With `features.autoCachingSupported` in the interface entry, DIAL Core caches by the items of `input` (a string is one item) as `prefix.body.input[i]`, pins the upstream that cached the longest prefix and honors `X-DIAL-CACHE-POLICY`, as for Responses. `questions` are not part of the prefix, and a Decisions prefix never shares a pin with a Responses one.
+* Every call writes a prompt-log row with `request.body`, `response.body`, the token usage and the price, under the rules of [analytics](analytics.md).
+* No interceptor runs on this route, and a DIAL file URL in `input_image.image_url` is forwarded unchanged: DIAL Core grants the per-request key no access to it. The API has no streaming: `stream: true` is forwarded and the origin's `400` is relayed. `POST /openai/decisions` is not routed.
+
+An Azure OpenAI upstream serves the route at `/openai/v1/decisions`, and the upstream path of this interface has no `/openai` segment, so the upstream's `baseUrl` ends in `/openai`, or the entry names the whole `endpoint`:
+
+```json
+"models": {
+    "gpt-6-luna": {
+        "type": "chat",
+        "overrideName": "gpt-6-luna",
+        "baseUrl": "http://dial-openai-adapter:5000",
+        "interfaces": {
+            "openaiResponses": {},
+            "openaiDecisions": { "features": { "autoCachingSupported": true } }
+        },
+        "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000002", "cacheRead": "0.0000001" },
+        "upstreams": [
+            {
+                "id": "azure",
+                "baseUrl": "https://my-resource.cognitiveservices.azure.com/openai",
+                "key": "AZURE_KEY",
+                "interfaces": { "openaiResponses": {}, "openaiDecisions": {} }
+            }
+        ]
+    }
+}
+```
+
 ### Override paths per interface
 
 By default an `interfaces` entry forwards each request to its base URL + the exact ingress path.
@@ -250,6 +287,7 @@ and the value is the path applied to the base URL instead of the ingress path:
 | `getOpenaiResponsesById`           | `GET /openai/v1/responses/{id}`                  |
 | `deleteOpenaiResponsesById`        | `DELETE /openai/v1/responses/{id}`               |
 | `postOpenaiResponsesCancel`        | `POST /openai/v1/responses/{id}/cancel`          |
+| `postOpenaiDecisions`              | `POST /openai/v1/decisions`                      |
 | `postAnthropicMessages`            | `POST /anthropic/v1/messages`                    |
 | `postAnthropicMessagesCountTokens` | `POST /anthropic/v1/messages/count_tokens`       |
 
@@ -372,6 +410,7 @@ Unlike `defaultHeaders`, the model-level defaults are **not** shared by every in
 | `openaiChatCompletions` | `defaults` | `interfaces.openaiChatCompletions.defaults` |
 | `openaiEmbeddings` | `defaults` | `interfaces.openaiEmbeddings.defaults` |
 | `openaiResponses` | `responsesDefaults` | `interfaces.openaiResponses.defaults` |
+| `openaiDecisions` | *none* | `interfaces.openaiDecisions.defaults` |
 | `anthropicMessages` | *none* | `interfaces.anthropicMessages.defaults` |
 
 `defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere. On `/anthropic/v1/messages/count_tokens` every default is added except the message fields Anthropic's token count does not take (`max_tokens`, `temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo` and `diagnostics`), so a generation default such as `max_tokens` or `temperature` is left out of a count.
@@ -566,7 +605,7 @@ Some models adapters expose specialized HTTP endpoints for tokenization, rate es
 
 A typed alternative to the flat `endpoint`/`responsesEndpoint` fields, declaring the upstream backend URL per LLM API rather than per field. Both shapes are first-class and fully supported — choose whichever you prefer per upstream. Use `interfaces` when a provider serves several APIs for the same model (for example, Fireworks exposes both the OpenAI and the Anthropic API), so that one model deployment can front all of them instead of one deployment per API.
 
-The interface types are the same as on the [model level](#modelsmodel_nameinterfaces) — `openaiChatCompletions`, `openaiEmbeddings`, `openaiResponses`, `anthropicMessages` — but each value carries a complete `endpoint` rather than a `base_url`, because an upstream is the provider itself and no ingress path is routed into it.
+The interface types are the same as on the [model level](#modelsmodel_nameinterfaces) — `openaiChatCompletions`, `openaiEmbeddings`, `openaiResponses`, `openaiDecisions`, `anthropicMessages` — but each value carries a complete `endpoint` rather than a `base_url`, because an upstream is the provider itself and no ingress path is routed into it.
 
 Each value is an object with the following fields, every one of which overrides its upstream-level namesake for that interface alone:
 
@@ -584,11 +623,12 @@ An entry with no `endpoint` is completed from the upstream's `baseUrl` plus the 
 | `openaiChatCompletions` | `/v1/chat/completions`     |
 | `openaiEmbeddings`      | `/v1/embeddings`           |
 | `openaiResponses`       | `/v1/responses`            |
+| `openaiDecisions`       | `/v1/decisions`            |
 | `anthropicMessages`     | `/v1/messages`             |
 
 This is the one difference from `interfaces.<interface_type>.base_url` on the model level, which is instead concatenated with the ingress path the request reached DIAL Core on (`/openai/v1/responses`, `/openai/deployments/{name}/chat/completions`, `/anthropic/v1/messages`, ...).
 
-`baseUrl` applies only to the interface types the upstream declares: `interfaces` is a whitelist, not a default. An interface type absent from the map falls back to the legacy field serving it — `responsesEndpoint` for `openaiResponses`, `endpoint` for every other type — so upstreams configured before the split keep working unchanged.
+`baseUrl` applies only to the interface types the upstream declares: `interfaces` is a whitelist, not a default. An interface type absent from the map falls back to the legacy field serving it — `responsesEndpoint` for `openaiResponses`, `endpoint` for every other type except `openaiDecisions`, which no legacy field serves — so upstreams configured before the split keep working unchanged. An upstream that is not to be left without an endpoint header therefore names `openaiDecisions` in its `interfaces` (an empty `{}` is enough when `baseUrl` is set).
 
 Two rules are enforced on load, and a model violating either is rejected:
 

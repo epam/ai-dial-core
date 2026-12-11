@@ -269,8 +269,8 @@ alone still refuses it `429` when the initiator's day, week or month cost limit 
 
 ### Requirement: Deployment closed to per-request keys
 Core SHALL answer `403` `Deployment <id> is not accessible by <sourceDeployment>` to a deployments-POST,
-`/openai/v1/chat/completions`, `/openai/v1/responses`, `/anthropic/v1/messages` or
-`/anthropic/v1/messages/count_tokens` request with a per-request key for a deployment whose features resolved for the
+`/openai/v1/chat/completions`, `/openai/v1/responses`, `/openai/v1/decisions`, `/anthropic/v1/messages` or
+`/anthropic/v1/messages/count_tokens` request with a per-request key for a deployment whose features for the
 interface have `accessibleByPerRequestKey: false`. The last interceptor's call and a translator's call back carry such
 a key, so they are refused; an alias's target pass is not.
 
@@ -288,6 +288,11 @@ a key, so they are refused; an alias's target pass is not.
   `POST /anthropic/v1/messages/count_tokens` with body `model: m`
 - **THEN** Core answers `i1`'s call back `403` `Deployment m is not accessible by i1`, and `m`'s origin receives
   nothing
+
+#### Scenario: Decisions call refused
+- **WHEN** `m` declares `features.accessibleByPerRequestKey: false` and `interfaces.openaiDecisions`, and `app` calls
+  `POST /openai/v1/decisions` with body `model: m` and its key
+- **THEN** Core answers `403` with body `Deployment m is not accessible by app`, and `m`'s origin receives nothing
 
 ### Requirement: Consent along the call tree
 For a deployment whose resolved features have `consentRequired: true`, Core SHALL read the consent stored under the

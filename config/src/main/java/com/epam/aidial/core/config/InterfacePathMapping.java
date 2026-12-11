@@ -43,6 +43,12 @@ public enum InterfacePathMapping {
             true
     ),
 
+    POST_OPENAI_DECISIONS(
+            "postOpenaiDecisions",
+            InterfaceType.OPENAI_DECISIONS,
+            false
+    ),
+
     POST_ANTHROPIC_MESSAGES(
             "postAnthropicMessages",
             InterfaceType.ANTHROPIC_MESSAGES,

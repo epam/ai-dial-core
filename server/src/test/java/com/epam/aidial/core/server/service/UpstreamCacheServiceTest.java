@@ -8,6 +8,7 @@ import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.data.cache.CachePolicy;
 import com.epam.aidial.core.server.data.cache.CachedUpstreamEntry;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
+import com.epam.aidial.core.server.function.request.DecisionsApiRequest;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
@@ -37,6 +38,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 public class UpstreamCacheServiceTest {
 
@@ -619,6 +624,64 @@ public class UpstreamCacheServiceTest {
 
         List<String> expectedBreakpoints = List.of("prefix.body.instructions[0]", "prefix.body.input[0]", "prefix.body.input[1]");
         assertEquals(expectedBreakpoints, context.breakpoints());
+    }
+
+    @Test
+    public void testDecisionsBreakpointsAreTheItemsOfInput() throws JsonProcessingException {
+        service = new UpstreamCacheService(redissonClient, lockService, System::currentTimeMillis, null);
+        RequestObject request = new DecisionsApiRequest((ObjectNode) ProxyUtil.MAPPER.readTree(
+                "{\"input\": [\"a\", \"b\"], \"questions\": [{\"name\": \"q\"}]}"));
+
+        CacheBreakpointContext context = service.buildCacheBreakpointContext(
+                request, CachePolicy.AVAILABILITY_PRIORITY, decisionsModel(true), InterfaceType.OPENAI_DECISIONS, null);
+
+        assertEquals(List.of("prefix.body.input[0]", "prefix.body.input[1]"), context.breakpoints());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 64, 65})
+    public void testDecisionsLookupMakesOneBatchPer64Items(int items) throws JsonProcessingException {
+        RedissonClient counting = spy(redissonClient);
+        service = new UpstreamCacheService(counting, lockService, System::currentTimeMillis, null);
+        StringBuilder input = new StringBuilder();
+        for (int i = 0; i < items; i++) {
+            input.append(i == 0 ? "" : ",").append("\"item ").append(i).append(" of ").append(items).append("\"");
+        }
+        RequestObject request = new DecisionsApiRequest((ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [" + input + "]}"));
+        Model model = decisionsModel(true);
+        CacheBreakpointContext context = service.buildCacheBreakpointContext(
+                request, CachePolicy.AVAILABILITY_PRIORITY, model, InterfaceType.OPENAI_DECISIONS, null);
+
+        CachedUpstreamEntry entry = service.getCacheEntry(context, model);
+
+        // nothing is cached, so every batch is read and the last item is the one to ask the upstream to cache
+        verify(counting, times((items + 63) / 64)).createBatch();
+        verify(counting, never()).getMap(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.any(org.redisson.client.codec.Codec.class));
+        assertNull(entry.endpoint());
+        assertEquals("prefix.body.input[" + (items - 1) + "]", entry.prefixPath());
+    }
+
+    @Test
+    public void testDecisionsLookupWithoutTheFeatureMakesNoRedisCall() throws JsonProcessingException {
+        RedissonClient counting = spy(redissonClient);
+        service = new UpstreamCacheService(counting, lockService, System::currentTimeMillis, null);
+        RequestObject request = new DecisionsApiRequest((ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [\"a\", \"b\"]}"));
+        Model model = decisionsModel(false);
+        CacheBreakpointContext context = service.buildCacheBreakpointContext(
+                request, CachePolicy.AVAILABILITY_PRIORITY, model, InterfaceType.OPENAI_DECISIONS, null);
+
+        assertNull(service.getCacheEntry(context, model));
+
+        verify(counting, never()).createBatch();
+    }
+
+    private static Model decisionsModel(boolean autoCaching) {
+        Model model = new Model();
+        model.setName("decisions-model");
+        Features features = new Features();
+        features.setAutoCachingSupported(autoCaching);
+        model.setFeatures(features);
+        return model;
     }
 
     @Test

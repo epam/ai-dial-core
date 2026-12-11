@@ -12,6 +12,7 @@
         "openaiChatCompletions": {"mode": "passthrough"},
         "openaiEmbeddings": {"mode": "passthrough"},
         "openaiResponses": {"mode": "passthrough"},
+        "openaiDecisions": {"mode": "passthrough"},
         "anthropicMessages": {
           "mode": "passthrough",
           "features": {"reasoning_efforts": ["low", "medium", "high", "xhigh", "max"]}
@@ -44,6 +45,7 @@
         "openaiChatCompletions": {"features": {"tools_supported": false, "reasoning_efforts": []}},
         "openaiEmbeddings": {"features": {"tools_supported": false, "reasoning_efforts": []}},
         "openaiResponses": {"features": {"tools_supported": false, "reasoning_efforts": []}},
+        "openaiDecisions": {"features": {"tools_supported": false, "reasoning_efforts": []}},
         "anthropicMessages": {"features": {"tools_supported": false, "reasoning_efforts": []}}
       },
       "upstreams": [{"id": "upstream", "endpoint": "http://provider", "key": "test-key"}]
