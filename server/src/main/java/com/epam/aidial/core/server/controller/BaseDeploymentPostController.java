@@ -416,7 +416,8 @@ public class BaseDeploymentPostController {
                             currentUpstream == null ? "N/A" : currentUpstream.getEndpoint(),
                             context.getResponseBody().length(),
                             context.isStreamingRequest(),
-                            ResponseEnding.describe(context.getResponseBody()),
+                            ResponseEnding.describe(context.getResponseBody(),
+                                    context.getProxyResponse() != null && isEventStreamResponse(context.getProxyResponse())),
                             currentUpstream == null ? "N/A" : currentUpstream.getExtraData());
                 }
                 tokenUsage = new TokenUsage();
