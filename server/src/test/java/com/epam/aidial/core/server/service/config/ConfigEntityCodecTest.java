@@ -39,7 +39,7 @@ class ConfigEntityCodecTest {
         assertEquals(
                 "Failed to parse Translator at \"in\": Cannot deserialize value of type "
                         + "`com.epam.aidial.core.config.InterfaceType` from String \"bogus\": not one of the values "
-                        + "accepted for Enum class: [openaiResponses, openaiChatCompletions, openaiEmbeddings, anthropicMessages]",
+                        + "accepted for Enum class: [openaiResponses, openaiChatCompletions, openaiEmbeddings, anthropicMessages, openaiDecisions]",
                 e.getMessage());
         assertNotNull(e.getCause());
     }
