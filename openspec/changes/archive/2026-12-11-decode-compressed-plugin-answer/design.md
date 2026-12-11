@@ -11,13 +11,15 @@ plugin emits from, so Core's code keeps the request's class loader and context d
 
 ## Decisions
 
-### D1. Decode below the adapter, in wrappers of the plugin's answer and body
-`DecodedAnswer` wraps the plugin's `Response`: same status, headers without `Content-Encoding` and `Content-Length`,
-a decoding body, and a `cancel` that releases the decoder. `DecodingStream` is that body. `EmbeddedProxyResponse` reads
-whichever answer it gets and stays a pass-through, as `HttpProxyResponse` is. Every reader of a `ProxyResponse`, today's
-and later ones, sees a plain body without changing.
-**Rejected: decode inside `EmbeddedProxyResponse`** (the proof of concept) - mixes decoding into the adapter and its
-thread hop, and the two conflicted when the hop landed on `development`.
+### D1. Decode in a wrapper of the plugin's body, below the readers
+`DecodingStream` wraps the plugin's body and decodes it; `DecodingStream.of` picks the decoder from the answer's
+headers. `EmbeddedProxyResponse` reads that stream in place of the plugin's body, answers with the headers without
+`Content-Encoding` and `Content-Length`, and its `discard` releases the decoder. Every reader of a `ProxyResponse`,
+today's and later ones, sees a plain body without changing.
+**Rejected: a `Response` wrapper between the plugin's answer and the adapter** - a class that only carries the
+filtered headers, the decoding body and `cancel` to the adapter, which can hold them itself.
+**Rejected: decode inside `EmbeddedProxyResponse`'s handlers** (the proof of concept) - mixes decoding into the thread
+hop, and the two conflicted when the hop landed on `development`.
 **Rejected: decode in each reader** - a dozen readers, and a new one would forget.
 **Rejected: require plugins to answer uncompressed** - a plugin that forgets gives an empty, unbilled answer with no
 error.
@@ -42,12 +44,13 @@ our own for a case upstreams rarely produce.
 `HttpContentDecompressor` picks them without native libraries, case-insensitive, for a single header value.
 **Rejected: also `br` and `zstd`** - native libraries Core does not carry, and HTTP origins would still not decode them.
 
-### D5. Back-pressure through a bounded queue
-One compressed chunk decodes to none or several buffers. Decoded buffers wait in an `InboundBuffer` of 16 for the
-reader's demand; the plugin's body is paused while it is full and resumed when it drains. The plugin's body starts
-flowing once Core reads the answer.
-**Rejected: pass the reader's demand straight to the plugin's body** - `fetch(n)` would hand over the decoded output of
-n compressed chunks, not n buffers, and a gzip header chunk decodes to nothing.
+### D5. The reader's demand is the plugin's body's
+Netty decodes one compressed chunk to none or several buffers; `DecodingStream` joins them, so a chunk of the plugin's
+body gives one decoded chunk at most. `pause`, `resume` and `fetch` go to the plugin's body as they are, and a chunk
+that decodes to nothing (a gzip header) asks it for one more, so `fetch(n)` still hands over n chunks.
+**Rejected: a bounded queue of decoded buffers (`InboundBuffer`) between the decoder and the reader** - it holds the
+same bytes, since a chunk is decoded whole either way, and adds demand, drain and end-marker state of its own for an
+exactness no reader of Core needs beyond the above.
 
 ## Differences from today
 
@@ -81,17 +84,17 @@ None.
 
 - `server/.../proxy/embedded/EmbeddedProxyRequest.java:toProxyResponse` - where the plugin's answer becomes a
   `ProxyResponse`; unchanged.
-- `server/.../proxy/embedded/EmbeddedProxyResponse.java` constructor and `body` - builds plugin body, hop, decoder;
+- `server/.../proxy/embedded/EmbeddedProxyResponse.java` constructor and `body` - builds plugin body, hop, decoder,
+  filters the headers;
   takes the plugin's body once (`ScopedPlugins.ScopedResponse.body` wraps it anew on each call).
 - `server/.../proxy/embedded/RequestContextStream.java` (new) - the hop from `EmbeddedProxyResponse.java:onRequestContext`
   on `development`, with `rejectionHandler` for `body()`'s promise.
-- `server/.../proxy/embedded/DecodedAnswer.java:of` (new) - picks the decoder, filters the headers.
-- `server/.../proxy/embedded/DecodingStream.java` (new) - decoding, queue, end-of-stream checks.
+- `server/.../proxy/embedded/DecodingStream.java` (new) - `of` picks the decoder; decoding, end-of-stream checks.
 - `server/.../plugin/ScopedPlugins.java:ScopedResponse`, `ScopedReadStream` - the plugin's scope on Core's calls into
   its answer; relied on, unchanged.
 - Netty `HttpContentDecompressor.java:newContentDecoder` - the encoding set and decoders mirrored;
   `JdkZlibDecoder(ZlibWrapper, int)`, `SnappyFrameDecoder`.
-- Vert.x `InboundBuffer`, `ContextInternal.emit`, `ContextImpl.runOnContext` - delivery on the request's context with
+- Vert.x `ContextInternal.emit`, `ContextImpl.runOnContext` - delivery on the request's context with
   its class loader.
 - `aidial-core-plugin-api/.../Response.java` - the contract's javadoc.
 - Tests: `EmbeddedProxyRequestDecodingTest` (the `ProxyResponse` contract per encoding), `EmbeddedProxyResponseTest`

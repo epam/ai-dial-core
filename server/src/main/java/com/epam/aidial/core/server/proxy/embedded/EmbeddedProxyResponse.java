@@ -7,6 +7,7 @@ import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
 
@@ -14,16 +15,18 @@ import io.vertx.core.streams.ReadStream;
  * A plugin's answer as a {@link ProxyResponse}, read as an HTTP origin's answer is: the handlers Core sets on it run on
  * the request's context, whichever context the plugin emits on ({@link RequestContextStream}), and an answer with a
  * {@code Content-Encoding} Core decodes reads decoded, its headers without {@code Content-Encoding} and
- * {@code Content-Length} ({@link DecodedAnswer}).
+ * {@code Content-Length}, which describe the encoded body ({@link DecodingStream}).
  */
 final class EmbeddedProxyResponse implements ProxyResponse {
 
     private final Response answer;
-    private final RequestContextStream pluginBody;
+    private final MultiMap headers;
+    private final RequestContextStream rawBody;
+    private final DecodingStream decodedBody;
     private final ReadStream<Buffer> body;
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
-    private boolean cancelled;
+    private boolean discarded;
 
     /**
      * @param requestContext the context of the request the answer is relayed to
@@ -41,18 +44,29 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         if (answer.headers() == null) {
             throw new IllegalStateException("The plugin answered without headers");
         }
+        this.rawBody = rawBodyOnRequestContext(answer, requestContext);
+        this.answer = answer;
+        this.decodedBody = DecodingStream.of(answer.headers(), rawBody, requestContext);
+        this.headers = decodedBody == null ? answer.headers() : decodedHeaders(answer);
+        this.body = decodedBody == null ? rawBody : decodedBody;
+        this.onDiscard = onDiscard;
+        this.onBodyRead = onBodyRead;
+    }
+
+    private static RequestContextStream rawBodyOnRequestContext(Response answer, ContextInternal requestContext) {
         // taken once: a scoped plugin answer wraps its body anew on each call
-        ReadStream<Buffer> raw = answer.body();
-        if (raw == null) {
+        ReadStream<Buffer> rawBody = answer.body();
+        if (rawBody == null) {
             throw new IllegalStateException("The plugin answered without a body");
         }
         // on the request's context first: the decoder then runs there too, where Core reads and pauses it
-        this.pluginBody = new RequestContextStream(raw, requestContext);
-        DecodedAnswer decoded = DecodedAnswer.of(answer, pluginBody, requestContext);
-        this.answer = decoded == null ? answer : decoded;
-        this.body = decoded == null ? pluginBody : decoded.body();
-        this.onDiscard = onDiscard;
-        this.onBodyRead = onBodyRead;
+        return new RequestContextStream(rawBody, requestContext);
+    }
+
+    private static MultiMap decodedHeaders(Response answer) {
+        return MultiMap.caseInsensitiveMultiMap().addAll(answer.headers())
+            .remove(HttpHeaders.CONTENT_ENCODING)
+            .remove(HttpHeaders.CONTENT_LENGTH);
     }
 
     @Override
@@ -62,12 +76,12 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public MultiMap headers() {
-        return answer.headers();
+        return headers;
     }
 
     @Override
     public String getHeader(CharSequence name) {
-        return answer.headers().get(name);
+        return headers.get(name);
     }
 
     @Override
@@ -76,7 +90,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         Buffer content = Buffer.buffer();
         // completed with the request's context current: its listeners are Core's. The chunks go there too, so a plugin
         // emitting from another thread neither races the end handler on the buffer nor has its chunks overtaken by the end
-        pluginBody.rejectionHandler(promise::tryFail);
+        rawBody.rejectionHandler(promise::tryFail);
         body.exceptionHandler(promise::tryFail);
         body.endHandler(ignored -> promise.tryComplete(content));
         body.handler(content::appendBuffer);
@@ -86,8 +100,11 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public void discard() {
-        if (!cancelled) {
-            cancelled = true;
+        if (!discarded) {
+            discarded = true;
+            if (decodedBody != null) {
+                decodedBody.close();
+            }
             answer.cancel();
             onDiscard.run();
         }

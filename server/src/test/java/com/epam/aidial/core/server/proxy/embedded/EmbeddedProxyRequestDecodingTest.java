@@ -228,8 +228,8 @@ class EmbeddedProxyRequestDecodingTest {
     @Test
     void testFailureReportedToLateExceptionHandler() throws Exception {
         ProxyResponse response = send(new Answer(TestEncodings.encode("gzip-invalid", PLAIN), context));
-        onContext(() -> response.pause().handler(chunk -> {
-        }));
+        onContext(() -> response.handler(chunk -> {
+        }).resume());
         Thread.sleep(200);
         Promise<Void> failed = Promise.promise();
 
