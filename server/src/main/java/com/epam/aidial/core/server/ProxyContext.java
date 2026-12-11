@@ -251,8 +251,10 @@ public class ProxyContext {
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
-            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
-            this.keyUid = extractedClaims == null && key != null ? key.getUid() : null;
+            // the key starts the chain only when no token came with it
+            Key chainKey = extractedClaims == null ? key : null;
+            this.keyId = chainKey == null ? null : chainKey.getId();
+            this.keyUid = chainKey == null ? null : chainKey.getUid();
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;
