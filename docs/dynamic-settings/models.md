@@ -51,7 +51,7 @@ An object containing parameters for each [model](#models).
   * `DELETE /openai/v1/responses/{id}` — delete a response and remove its stored ID mapping.
   * `POST /openai/v1/responses/{id}/cancel` — cancel an in-progress background response.
 
-  DIAL Core rewrites upstream response IDs to stable `resp_dial_*` identifiers and uses sticky routing to ensure follow-up requests are forwarded to the same upstream instance that handled the original request. `previous_response_id`, conversations, prompts, and files are not supported.
+  DIAL Core encodes response IDs as `dialenc_<base64url JSON>`, with `d` identifying the deployment, `o` containing the original response ID, and optional `u` identifying an explicitly configured model upstream. Applications and models without configured upstreams omit `u`. Stored-response metadata is saved once outside the interceptor chain and checked before invoking interceptors for response-item operations. `previous_response_id`, conversations, prompts, and files are not supported.
 * `responsesDefaults`: Default parameters applied if a request doesn't contain them in an OpenAI Responses API call. Works the same way as `defaults` for the chat completions API, and is used only where `interfaces.openaiResponses` declares no `defaults` of its own.
 * `defaultHeaders`: HTTP headers DIAL Core adds to a request that doesn't already carry them, for every interface the model serves. Refer to [models.<model_name>.defaultHeaders](#modelsmodel_namedefaultheaders).
 * `baseUrl`: The root URL shared by every `interfaces` entry that declares no `base_url` of its own. Refer to [models.<model_name>.interfaces](#modelsmodel_nameinterfaces).

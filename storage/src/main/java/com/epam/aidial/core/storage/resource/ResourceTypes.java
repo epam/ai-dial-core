@@ -43,7 +43,7 @@ public enum ResourceTypes implements ResourceType {
     PACKAGE("packages", true, TimeUnit.DAYS.toMillis(30)),
     ROUTE("routes", true, TimeUnit.DAYS.toMillis(30)),
     GLOBAL_SETTINGS("settings", true, TimeUnit.DAYS.toMillis(30)),
-    RESPONSE_MAPPING("response_mappings", true, TimeUnit.MINUTES.toMillis(5)),
+    RESPONSE_METADATA("response_mappings", true, TimeUnit.MINUTES.toMillis(5)),
     SKILL("skills", false, TimeUnit.MINUTES.toMillis(5)),
     BACKGROUND_JOB("background_jobs", true, TimeUnit.MINUTES.toMillis(5)),
     PROJECT("projects", false, TimeUnit.MINUTES.toMillis(5)),
@@ -103,7 +103,7 @@ public enum ResourceTypes implements ResourceType {
             case "packages" -> PACKAGE;
             case "routes" -> ROUTE;
             case "settings" -> GLOBAL_SETTINGS;
-            case "response_mappings" -> RESPONSE_MAPPING;
+            case "response_mappings" -> RESPONSE_METADATA;
             case "skills" -> SKILL;
             case "projects" -> PROJECT;
             case "aliases" -> ALIAS;

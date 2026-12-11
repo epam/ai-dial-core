@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.NodeType;
 import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
@@ -21,7 +22,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.function.Supplier;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -33,12 +33,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
-public class ResponseMappingServiceTest {
+public class ResponseMetadataServiceTest {
 
     private static final long DEFAULT_TTL = 30L * 24 * 60 * 60 * 1000;
-
-    @Mock
-    private Supplier<String> generator;
 
     @Mock
     private ResourceService resourceService;
@@ -49,11 +46,11 @@ public class ResponseMappingServiceTest {
     @Mock
     private AsyncTaskExecutor taskExecutor;
 
-    private ResponseMappingService service;
+    private ResponseMetadataService service;
 
     @BeforeEach
     void setUp() {
-        service = new ResponseMappingService(vertx, generator, resourceService);
+        service = new ResponseMetadataService(vertx, resourceService);
     }
 
     private void triggerCleanup() {
@@ -75,7 +72,7 @@ public class ResponseMappingServiceTest {
 
         ResourceItemMetadata folderItem = new ResourceItemMetadata();
         folderItem.setNodeType(NodeType.FOLDER);
-        folderItem.setName("deploy1");
+        folderItem.setName(ResponseIdUtil.createResponseId("deploy1", "uuid-abc"));
 
         ResourceFolderMetadata rootFolder = new ResourceFolderMetadata();
         rootFolder.setItems(List.of(folderItem));
@@ -95,7 +92,7 @@ public class ResponseMappingServiceTest {
         triggerCleanup();
 
         ResourceDescriptor expected = ResourceDescriptorFactory.fromDecoded(
-                ResourceTypes.RESPONSE_MAPPING, "response_mappings", "response_mappings/", "deploy1/uuid-abc");
+                ResourceTypes.RESPONSE_METADATA, "response_mappings", "response_mappings/", ResponseIdUtil.createResponseId("deploy1", "uuid-abc") + "/metadata.json");
         verify(resourceService).deleteResource(eq(expected), eq(EtagHeader.ANY));
     }
 
@@ -105,7 +102,7 @@ public class ResponseMappingServiceTest {
 
         ResourceItemMetadata folderItem = new ResourceItemMetadata();
         folderItem.setNodeType(NodeType.FOLDER);
-        folderItem.setName("deploy1");
+        folderItem.setName(ResponseIdUtil.createResponseId("deploy1", "uuid-abc"));
 
         ResourceFolderMetadata rootFolder = new ResourceFolderMetadata();
         rootFolder.setItems(List.of(folderItem));
@@ -161,7 +158,7 @@ public class ResponseMappingServiceTest {
 
         ResourceItemMetadata folderItem = new ResourceItemMetadata();
         folderItem.setNodeType(NodeType.FOLDER);
-        folderItem.setName("deploy1");
+        folderItem.setName(ResponseIdUtil.createResponseId("deploy1", "uuid-abc"));
 
         ResourceFolderMetadata rootFolder = new ResourceFolderMetadata();
         rootFolder.setItems(List.of(folderItem));
@@ -188,7 +185,7 @@ public class ResponseMappingServiceTest {
 
         ResourceItemMetadata folderItem = new ResourceItemMetadata();
         folderItem.setNodeType(NodeType.FOLDER);
-        folderItem.setName("deploy1");
+        folderItem.setName(ResponseIdUtil.createResponseId("deploy1", "uuid-abc"));
 
         ResourceFolderMetadata rootFolder = new ResourceFolderMetadata();
         rootFolder.setItems(List.of(folderItem));
@@ -218,7 +215,8 @@ public class ResponseMappingServiceTest {
         triggerCleanup();
 
         ResourceDescriptor expected = ResourceDescriptorFactory.fromDecoded(
-                ResourceTypes.RESPONSE_MAPPING, "response_mappings", "response_mappings/", "deploy1/uuid-old");
+                ResourceTypes.RESPONSE_METADATA, "response_mappings", "response_mappings/",
+                ResponseIdUtil.createResponseId("deploy1", "uuid-abc") + "/metadata.json");
         verify(resourceService).deleteResource(eq(expected), eq(EtagHeader.ANY));
     }
 }

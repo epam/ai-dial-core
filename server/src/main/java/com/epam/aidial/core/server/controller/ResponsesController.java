@@ -18,7 +18,6 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
-import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.BuildUpstreamCacheFn;
 import com.epam.aidial.core.server.function.CollectDeploymentsFn;
@@ -27,9 +26,9 @@ import com.epam.aidial.core.server.function.CollectRequestStandardAttachmentsFn;
 import com.epam.aidial.core.server.function.CollectResponsesApiOutputAttachmentsFn;
 import com.epam.aidial.core.server.function.EncryptedContentWrapFn;
 import com.epam.aidial.core.server.function.ExtractTerminalResponseFn;
-import com.epam.aidial.core.server.function.ReplaceResponseIdFn;
 import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
+import com.epam.aidial.core.server.function.SaveResponseMetadataFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
 import com.epam.aidial.core.server.function.enhancement.ResolveEncryptedContentAffinityFn;
@@ -210,6 +209,8 @@ public class ResponsesController extends BaseDeploymentPostController {
     }
 
     private Future<Void> dispatch(ResponsesApiRequest request) {
+        context.setStoreResponse(request.isStore());
+        context.setBackgroundJob(request.isBackground());
         ApiKeyData apiKeyData = context.getApiKeyData();
         String deploymentName;
         if (apiKeyData.isInterceptor()) {
@@ -403,6 +404,7 @@ public class ResponsesController extends BaseDeploymentPostController {
         response.putHeader(HttpHeaders.CONTENT_TYPE, TEXT_PLAIN);
         response.putHeader(X_SHOULD_RETRY, "false");
         response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(text.length()));
+        GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, null);
         return collectTokenUsage(text)
                 .transform(result -> {
                     if (result.failed()) {
@@ -513,7 +515,7 @@ public class ResponsesController extends BaseDeploymentPostController {
             return;
         }
 
-        if (!context.isStreamingRequest()) {
+        if (!isEventStreamResponse(proxyResponse)) {
             // Read the entire response to replace the response ID with the DIAL ID
             proxyResponse.body()
                     .onSuccess(ignore -> context.setUpstreamBodyReceived(true))
@@ -523,11 +525,10 @@ public class ResponsesController extends BaseDeploymentPostController {
         }
 
         ExtractTerminalResponseFn extractFn = new ExtractTerminalResponseFn(proxy, context);
-        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context);
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context);
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, currentUpstream.getId(), this::onStreamingResponseIdAvailable);
         BufferingReadStream responseStream = createResponseStream(proxyResponse, () -> {
             CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
-            return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(wrapFn, attachmentsFn, replaceIdFn, extractFn)));
+            return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(wrapFn, attachmentsFn, extractFn)));
         });
 
         HttpServerResponse response = context.getResponse();
@@ -539,7 +540,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                 .endOnFailure(false)
                 .endOnSuccess(false)
                 .to(response)
-                .onSuccess(ignored -> handleStreamingResponse(responseStream, replaceIdFn.getDialId(), extractFn.getAssembledStreamingResponse()))
+                .onSuccess(ignored -> handleStreamingResponse(responseStream, wrapFn.getDialResponseId(), extractFn.getAssembledStreamingResponse()))
                 .onFailure(error -> handleResponseError(error, responseStream));
     }
 
@@ -553,6 +554,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                     HttpServerResponse response = context.getResponse();
                     ProxyUtil.copyResponse(response, proxyResponse);
                     putLimitHeaders(response, proxyResponse);
+                    GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, dialId);
                     response.setChunked(false);
                     response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(rewritten.length()));
                     putUpstreamAttempts(response, context.getUpstreamRoute().getAttemptCount());
@@ -570,7 +572,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                                     return Future.<Void>succeededFuture();
                                 });
                     } else {
-                        return collectTokenUsage(rewritten, dialId)
+                        return collectTokenUsage(rewritten)
                                 .transform(result -> {
                                     if (result.failed()) {
                                         log.warn("Failed to collect token usage", result.cause());
@@ -589,12 +591,21 @@ public class ResponsesController extends BaseDeploymentPostController {
                 });
     }
 
+    private Future<Void> onStreamingResponseIdAvailable(String dialId) {
+        GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, dialId);
+        context.setBackgroundJobRecorded(context.isBackgroundJob());
+        return new SaveResponseMetadataFn(proxy, context, context.getDeployment().getName(), context.isStoreResponse()).save(dialId)
+                .compose(ignored -> context.isBackgroundJob()
+                        ? proxy.getBackgroundJobService().saveJob(dialId, context) : Future.succeededFuture())
+                .onFailure(ignored -> context.setBackgroundJobRecorded(false));
+    }
+
     private Future<Pair<String, Buffer>> rewriteResponseId(ProxyResponse proxyResponse, Buffer body) {
         if (proxyResponse.statusCode() != 200) {
             return Future.succeededFuture(Pair.of(null, body));
         }
         JsonNode tree = JsonUtil.tryParse(body.getBytes());
-        if (!tree.isObject() || !(tree instanceof ObjectNode object)) {
+        if (!(tree instanceof ObjectNode object)) {
             log.warn("Response body is not a JSON object, skipping rewrite. Deployment: {}. Endpoint: {}",
                     context.getDeployment().getName(),
                     context.getProxyRequestUri());
@@ -616,24 +627,11 @@ public class ResponsesController extends BaseDeploymentPostController {
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
             EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), upstream.getId(), context.getDeployment().getName());
         }
-        if (!context.isStoreResponse()) {
-            String dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), proxy.getGenerator().get());
-            object.put("id", dialId);
-            return Future.succeededFuture(Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object))));
-        }
-        ResponseMapping mapping = ResponseMapping.builder()
-                .upstreamResponseId(upstreamId)
-                .upstreamKey(upstream.getId())
-                .deploymentName(context.getDeployment().getName())
-                .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
-                .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
-                .build();
-        return proxy.getTaskExecutor()
-                .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
-                .map(dialId -> {
-                    object.put("id", dialId);
-                    return Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object)));
-                });
+        String dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), upstreamId,
+                EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment()) ? upstream.getId() : null);
+        object.put("id", dialId);
+        return new SaveResponseMetadataFn(proxy, context, context.getDeployment().getName(), context.isStoreResponse()).save(dialId)
+                .map(Pair.of(dialId, Buffer.buffer(JsonUtil.serialize(object))));
     }
 
     private void handleStreamingResponse(BufferingReadStream responseStream, String dialId, String assembledStreamingResponse) {
@@ -641,6 +639,7 @@ public class ResponsesController extends BaseDeploymentPostController {
         context.setResponseBody(responseBody);
         context.setResponseBodyTimestamp(System.currentTimeMillis());
         context.setAssembledStreamingResponse(assembledStreamingResponse);
+        GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, dialId);
 
         Future<Void> completionFuture;
         if (context.isBackgroundJob() && dialId != null) {
@@ -653,11 +652,11 @@ public class ResponsesController extends BaseDeploymentPostController {
                             // the stream ended the job, so no poller writes the router row: this pass does
                             context.getDecision().releaseRow();
                         }
-                        return collectTokenUsage(responseBody, dialId);
+                        return collectTokenUsage(responseBody);
                     });
         } else {
             // the buffered bytes are the raw upstream frames, so the id has to come from us
-            completionFuture = collectTokenUsage(responseBody, dialId);
+            completionFuture = collectTokenUsage(responseBody);
         }
 
         completionFuture.onComplete(result -> {

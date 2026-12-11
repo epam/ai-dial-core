@@ -92,7 +92,7 @@ public class BaseDeploymentPostController {
     protected BufferingReadStream createResponseStream(ProxyResponse proxyResponse,
                                                        Supplier<BufferingReadStream.BaseEventListener> listenerSupplier) {
         BufferingReadStream.BaseEventListener eventListener = null;
-        if (isEventStreamResponse(proxyResponse)) {
+        if (proxyResponse.statusCode() == 200 && isEventStreamResponse(proxyResponse)) {
             eventListener = listenerSupplier.get();
         }
         return new BufferingReadStream(proxyResponse, ProxyUtil.contentLength(proxyResponse, 1024), eventListener);
@@ -104,7 +104,7 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<Void> collectResponseAttachments(Buffer responseBody, CollectResponseAttachmentsFn fn) {
-        if (isEventStreamResponse(context.getProxyResponse())) {
+        if (context.getProxyResponse().statusCode() != 200 || isEventStreamResponse(context.getProxyResponse())) {
             return Future.succeededFuture();
         }
         try (InputStream stream = new ByteBufInputStream(responseBody.getByteBuf())) {
@@ -369,18 +369,14 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
-        return collectTokenUsage(responseBody, null);
-    }
-
-    /**
-     * @param responseId DIAL's own response id when the caller knows it, null to publish none.
-     */
-    protected Future<Void> collectTokenUsage(Buffer responseBody, String responseId) {
         if (GenAiTraceAttributes.isEnabled(context)) {
             try {
                 // interfaceType() reads the request path, which not every deployment kind reaching here has,
                 // and this runs before the client response is completed - tracing must not fail the request
-                GenAiTraceAttributes.setResponseAttributes(context, interfaceType(), responseId);
+                InterfaceType type = interfaceType();
+                if (type != InterfaceType.OPENAI_RESPONSES) {
+                    GenAiTraceAttributes.setResponseAttributes(context, type, null);
+                }
             } catch (Throwable e) {
                 log.warn("Failed to set GenAI response trace attributes", e);
             }
