@@ -95,7 +95,10 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         body.endHandler(ignored -> promise.tryComplete(content));
         body.handler(content::appendBuffer);
         body.resume();
-        return promise.future().onComplete(ignored -> onBodyRead.run());
+        return promise.future()
+            // a body that failed is read no more: the plugin is told, as a failed HTTP origin's connection is closed
+            .onFailure(ignored -> discard())
+            .onComplete(ignored -> onBodyRead.run());
     }
 
     @Override

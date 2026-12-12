@@ -33,7 +33,8 @@ pauses it from the loop.
 
 ### D3. A gzip or deflate body is one whole compressed stream
 The zlib decoder decodes one stream (`decompressConcatenated` false). At the end of the body, a stream that has not
-ended fails the body; data after the stream's end fails it too. An empty body (no bytes at all) ends normally.
+ended fails the body; data after the stream's end fails it too. An empty body (no bytes at all) ends normally. A snappy
+body has no end to tell, but one that ends within a frame fails too, where Netty's decoder drops the part it has.
 **Rejected: decode concatenated gzip members, as the HTTP client does** - its end then cannot tell a whole stream from
 a cut one, and a plugin whose upstream broke off would be relayed and charged as complete.
 **Rejected: track gzip member boundaries around the decoder** - full detection, but a gzip header and footer parser of

@@ -17,6 +17,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.streams.ReadStream;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import javax.annotation.Nullable;
@@ -26,10 +27,11 @@ import javax.annotation.Nullable;
  * ({@code HttpContentDecompressor}): {@code gzip} and {@code x-gzip}; {@code deflate} and {@code x-deflate}, zlib or
  * raw; {@code snappy}. A chunk of the source gives one decoded chunk at most, so the reader's demand is the source's:
  * pause, resume and fetch go to the source as they are, and a chunk that decodes to nothing, as a gzip header does,
- * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a gzip or deflate body that
- * ends before its compressed stream does or goes on after it, which a decoder of one stream tells (a body of several
- * gzip members fails, where the HTTP client decodes it, rather than be cut quietly). The source must emit on
- * {@code context}, where the stream is read too: the stream is not thread-safe.
+ * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a
+ * gzip or deflate body that ends before its compressed stream does or goes on after it, which a decoder of one stream
+ * tells (a body of several gzip members fails, where the HTTP client decodes it, rather than be cut quietly), and a
+ * snappy body that ends within a frame. The source must emit on {@code context}, where the stream is read too: the
+ * stream is not thread-safe.
  */
 final class DecodingStream implements ReadStream<Buffer> {
 
@@ -79,7 +81,7 @@ final class DecodingStream implements ReadStream<Buffer> {
             case "gzip", "x-gzip" -> zlib(body, ZlibWrapper.GZIP, context);
             // 'deflate' means zlib, but some servers send raw deflate: the HTTP client accepts both
             case "deflate", "x-deflate" -> zlib(body, ZlibWrapper.ZLIB_OR_NONE, context);
-            case "snappy" -> new DecodingStream(body, new EmbeddedChannel(new SnappyFrameDecoder()), null, context);
+            case "snappy" -> new DecodingStream(body, new EmbeddedChannel(new WholeFrameSnappyDecoder()), null, context);
             default -> null;
         };
     }
@@ -181,8 +183,9 @@ final class DecodingStream implements ReadStream<Buffer> {
         try {
             decoder.writeInbound(Unpooled.wrappedBuffer(chunk.getBytes()));
             decoded = readDecoded();
-        } catch (RuntimeException e) {
-            fail(e);
+        } catch (Throwable e) {
+            // an Error too, as when the body inflates beyond the memory there is: the reader is told, not left waiting
+            failOn(e);
             return;
         }
         if (decoded.length() == 0) {
@@ -210,7 +213,16 @@ final class DecodingStream implements ReadStream<Buffer> {
         try {
             while (owed > 0 && !paused && !released) {
                 owed--;
-                source.fetch(1);
+                try {
+                    source.fetch(1);
+                } catch (Throwable e) {
+                    if (released) {
+                        // not the fetch's own: thrown through it, by a source emitting within the call, once the body was over
+                        throw e;
+                    }
+                    // nothing else would ask for the chunk: the body cannot go on
+                    failOn(e);
+                }
             }
         } finally {
             replenishing = false;
@@ -229,16 +241,20 @@ final class DecodingStream implements ReadStream<Buffer> {
             if (received && completion != null && !completion.isClosed()) {
                 throw new DecompressionException("The compressed body ended before its compressed stream did");
             }
-        } catch (RuntimeException e) {
-            fail(e);
+        } catch (Throwable e) {
+            failOn(e);
             return;
         }
-        close();
-        if (decoded.length() > 0 && handler != null) {
-            handler.handle(decoded);
-        }
-        if (endHandler != null) {
-            endHandler.handle(null);
+        try {
+            close();
+            if (decoded.length() > 0 && handler != null) {
+                handler.handle(decoded);
+            }
+        } finally {
+            // the body ends for the reader whatever its chunk handler threw, as after any other chunk
+            if (endHandler != null) {
+                endHandler.handle(null);
+            }
         }
     }
 
@@ -246,15 +262,20 @@ final class DecodingStream implements ReadStream<Buffer> {
      * @return what the decoder has decoded since the last call, as one chunk; empty when nothing
      */
     private Buffer readDecoded() {
-        Buffer decoded = Buffer.buffer();
-        for (ByteBuf out = decoder.readInbound(); out != null; out = decoder.readInbound()) {
-            try {
-                decoded.appendBytes(ByteBufUtil.getBytes(out));
-            } finally {
-                out.release();
+        List<ByteBuf> pieces = new ArrayList<>();
+        try {
+            int length = 0;
+            for (ByteBuf piece = decoder.readInbound(); piece != null; piece = decoder.readInbound()) {
+                pieces.add(piece);
+                length += piece.readableBytes();
             }
+            // of its whole size at once: a chunk may inflate a thousandfold, and a buffer grown piece by piece copies it over and over
+            Buffer decoded = Buffer.buffer(length);
+            pieces.forEach(piece -> decoded.appendBytes(ByteBufUtil.getBytes(piece)));
+            return decoded;
+        } finally {
+            pieces.forEach(ByteBuf::release);
         }
-        return decoded;
     }
 
     private void onSourceFailure(Throwable error) {
@@ -264,16 +285,34 @@ final class DecodingStream implements ReadStream<Buffer> {
         }
     }
 
+    /**
+     * Fails the body with what its decoding threw; an error the JVM does not go on from is thrown on once the reader is
+     * told, for the context to report.
+     */
+    private void failOn(Throwable thrown) {
+        fail(thrown);
+        if (thrown instanceof VirtualMachineError fatal) {
+            throw fatal;
+        }
+    }
+
     private void fail(Throwable error) {
         if (released) {
             return;
         }
-        close();
-        source.pause();
-        if (exceptionHandler != null) {
-            exceptionHandler.handle(error);
-        } else {
-            unreported = error;
+        // each step is taken whatever the one before threw: the decoder released, the source stopped, the reader told
+        try {
+            try {
+                close();
+            } finally {
+                source.pause();
+            }
+        } finally {
+            if (exceptionHandler != null) {
+                exceptionHandler.handle(error);
+            } else {
+                unreported = error;
+            }
         }
     }
 
@@ -297,6 +336,20 @@ final class DecodingStream implements ReadStream<Buffer> {
         private void failOnTrailingData(ByteBuf in) {
             if (isClosed() && in.isReadable()) {
                 throw new DecompressionException("The compressed stream is followed by more data");
+            }
+        }
+    }
+
+    /**
+     * A snappy decoder that fails on a body that ends within a frame: {@link SnappyFrameDecoder} drops the part it has.
+     */
+    private static final class WholeFrameSnappyDecoder extends SnappyFrameDecoder {
+
+        @Override
+        protected void decodeLast(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) throws Exception {
+            super.decodeLast(ctx, in, out);
+            if (in.isReadable()) {
+                throw new DecompressionException("The compressed body ended within a frame");
             }
         }
     }

@@ -5,8 +5,8 @@
 ### Requirement: Embedded origin answer encoding
 Core SHALL decode a plugin's answer whose one `Content-Encoding` value is `gzip`, `x-gzip`, `deflate`, `x-deflate`
 (zlib or raw deflate) or `snappy`, in any case, and read it without `Content-Encoding` and `Content-Length`, under
-every requirement of this capability. A gzip or deflate body SHALL be one whole compressed stream: one cut short, or
-followed by more data such as a second gzip member, fails as a broken body. Any other encoding SHALL be relayed as is.
+every requirement of this capability. A gzip or deflate body cut short or followed by more data, such as a second
+gzip member, and a snappy body cut within a frame SHALL fail as a broken body. Any other encoding SHALL be relayed as is.
 
 #### Scenario: Compressed streamed answer from a plugin
 - **WHEN** the `test-origin` plugin serving model `m` answers a streamed chat completion `200` gzip-compressed, with

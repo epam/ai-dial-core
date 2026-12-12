@@ -38,8 +38,10 @@ public final class TestEncodings {
      * end, {@code gzip-invalid} is bytes that are no gzip and {@code gzip-concatenated} is two gzip members of the
      * body, all as {@code gzip}; {@code gzip-concatenated-joined} is two gzip members in one chunk, as {@code gzip};
      * {@code deflate-truncated} cuts a zlib stream before its end, and {@code deflate-trailing} has bytes after its end in
-     * its last chunk, as {@code deflate}. Any
-     * other value leaves the body as it is, under that value.
+     * its last chunk, as {@code deflate}. {@code gzip-cut-in-header}, {@code gzip-cut-in-data} and
+     * {@code gzip-cut-in-trailer} cut a gzip stream within that part of it, as {@code gzip}; {@code deflate-raw-truncated}
+     * cuts a raw deflate stream before its end, as {@code deflate}; {@code snappy-truncated} cuts a snappy body within
+     * its last frame, as {@code snappy}. Any other value leaves the body as it is, under that value.
      */
     public static Encoded encode(String encoding, List<Buffer> plain) {
         return switch (encoding.toLowerCase(Locale.ROOT)) {
@@ -73,6 +75,14 @@ public final class TestEncodings {
                 List<Buffer> whole = compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(), true));
                 yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
             }
+            case "gzip-cut-in-header" -> new Encoded("gzip", List.of(compressed(plain, out -> new GZIPOutputStream(out, true)).getFirst().getBuffer(0, 5)));
+            case "gzip-cut-in-data" -> new Encoded("gzip", withoutLastBytes(compressed(plain, out -> new GZIPOutputStream(out, true)).subList(0, 1), 1));
+            case "gzip-cut-in-trailer" -> new Encoded("gzip", withoutLastBytes(compressed(plain, out -> new GZIPOutputStream(out, true)), 2));
+            case "deflate-raw-truncated" -> {
+                List<Buffer> whole = compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(Deflater.DEFAULT_COMPRESSION, true), true));
+                yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
+            }
+            case "snappy-truncated" -> new Encoded("snappy", withoutLastBytes(snappy(plain), 1));
             default -> new Encoded(encoding, plain);
         };
     }
@@ -105,6 +115,13 @@ public final class TestEncodings {
         }
         chunks.add(Buffer.buffer(out.toByteArray()));
         return chunks;
+    }
+
+    private static List<Buffer> withoutLastBytes(List<Buffer> chunks, int count) {
+        List<Buffer> cut = new ArrayList<>(chunks);
+        Buffer last = cut.getLast();
+        cut.set(cut.size() - 1, last.getBuffer(0, last.length() - count));
+        return cut;
     }
 
     private static List<Buffer> snappy(List<Buffer> plain) {

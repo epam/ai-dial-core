@@ -77,7 +77,8 @@ class EmbeddedProxyRequestDecodingTest {
 
     static List<String> undecodable() {
         return List.of("gzip-invalid", "gzip-truncated", "deflate-truncated", "gzip-concatenated", "gzip-concatenated-joined",
-                "deflate-trailing");
+                "deflate-trailing", "gzip-cut-in-header", "gzip-cut-in-data", "gzip-cut-in-trailer", "deflate-raw-truncated",
+                "snappy-truncated");
     }
 
     @BeforeAll
@@ -199,9 +200,12 @@ class EmbeddedProxyRequestDecodingTest {
     @ParameterizedTest
     @MethodSource("undecodable")
     void testUndecodableBodyFailsTheRead(String encoding) throws Exception {
-        ProxyResponse whole = send(new Answer(TestEncodings.encode(encoding, PLAIN), context));
+        Answer answer = new Answer(TestEncodings.encode(encoding, PLAIN), context);
+        ProxyResponse whole = send(answer);
 
         assertThrows(ExecutionException.class, () -> await(onContext(whole::body)));
+        // the plugin is told its body is read no more
+        assertEquals(1, onContextValue(answer.cancelled::get));
     }
 
     @ParameterizedTest
@@ -244,6 +248,90 @@ class EmbeddedProxyRequestDecodingTest {
         onContext(() -> response.exceptionHandler(failed::fail));
 
         assertThrows(ExecutionException.class, () -> await(failed.future()));
+    }
+
+    // an Error out of decoding, as of a body inflating beyond the memory there is, fails the body as any other failure
+    @Test
+    @SuppressWarnings("unchecked")
+    void testErrorWhileDecodingFailsTheBody() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        List<Throwable> failures = new ArrayList<>();
+        stream.exceptionHandler(failures::add).handler(chunk -> {
+        });
+        verify(source).handler(emit.capture());
+        Error error = new LinkageError("no decoder");
+        Buffer chunk = mock(Buffer.class);
+        when(chunk.getBytes()).thenThrow(error);
+
+        emit.getValue().handle(chunk);
+
+        assertEquals(List.of(error), failures);
+        verify(source).pause();
+    }
+
+    // an error the JVM does not go on from fails the body too, and is then thrown on to the context
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFatalErrorWhileDecodingFailsTheBodyAndIsThrownOn() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        List<Throwable> failures = new ArrayList<>();
+        stream.exceptionHandler(failures::add).handler(chunk -> {
+        });
+        verify(source).handler(emit.capture());
+        Error error = new OutOfMemoryError("no memory to inflate into");
+        Buffer chunk = mock(Buffer.class);
+        when(chunk.getBytes()).thenThrow(error);
+
+        assertEquals(error, assertThrows(OutOfMemoryError.class, () -> emit.getValue().handle(chunk)));
+
+        assertEquals(List.of(error), failures);
+        verify(source).pause();
+    }
+
+    // the reader learns of a body that does not decode though the plugin's body throws on being paused
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFailureReportedThoughTheSourceThrowsOnPause() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        IllegalStateException thrown = new IllegalStateException("the plugin's body failed to pause");
+        when(source.pause()).thenThrow(thrown);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        List<Throwable> failures = new ArrayList<>();
+        stream.exceptionHandler(failures::add).handler(chunk -> {
+        });
+        verify(source).handler(emit.capture());
+
+        assertEquals(thrown, assertThrows(IllegalStateException.class, () -> emit.getValue().handle(Buffer.buffer("this is not a gzip stream"))));
+
+        assertEquals(1, failures.size());
+    }
+
+    // a chunk that decodes to nothing is asked for again by the stream itself: when the plugin's body throws on that, no
+    // reader's call is there to see it, so the body fails
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFailureToAskForOneMoreFailsTheBody() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        IllegalStateException thrown = new IllegalStateException("the plugin's body failed to fetch");
+        when(source.fetch(1)).thenThrow(thrown);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        List<Throwable> failures = new ArrayList<>();
+        stream.exceptionHandler(failures::add).handler(chunk -> {
+        });
+        verify(source).handler(emit.capture());
+
+        emit.getValue().handle(Buffer.buffer());
+        emit.getValue().handle(Buffer.buffer());
+
+        assertEquals(List.of(thrown), failures);
+        verify(source).fetch(1);
+        verify(source).pause();
     }
 
     // a chunk that decodes to nothing asks the plugin for one more in the reader's name, but not once the reader has
@@ -355,7 +443,7 @@ class EmbeddedProxyRequestDecodingTest {
 
     // as for an HTTP origin, an encoding Core does not decode reaches Core's code as the plugin gave it
     @ParameterizedTest
-    @ValueSource(strings = {"br", "zstd", "compress", "identity-ish"})
+    @ValueSource(strings = {"br", "zstd", "compress", "identity", "identity-ish", "gzip, gzip"})
     void testOtherEncodingReadAsGiven(String encoding) throws Exception {
         List<Buffer> opaque = List.of(Buffer.buffer(new byte[] {(byte) 0x8b, 0x00, 0x7f}), Buffer.buffer("rest"));
         TestEncodings.Encoded encoded = TestEncodings.encode(encoding, opaque);
@@ -366,6 +454,22 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(Integer.toString(encoded.length()), response.getHeader(HttpHeaders.CONTENT_LENGTH));
         Buffer expected = Buffer.buffer();
         opaque.forEach(expected::appendBuffer);
+        assertEquals(expected, await(onContext(response::body)));
+    }
+
+    // several Content-Encoding headers are not one encoding Core decodes: the answer is read as the plugin gave it
+    @Test
+    void testSeveralEncodingHeadersReadAsGiven() throws Exception {
+        TestEncodings.Encoded encoded = TestEncodings.encode("gzip", PLAIN);
+        Answer answer = new Answer(encoded, context);
+        answer.headers.add(HttpHeaders.CONTENT_ENCODING, "gzip");
+
+        ProxyResponse response = send(answer);
+
+        assertEquals(List.of("gzip", "gzip"), response.headers().getAll(HttpHeaders.CONTENT_ENCODING));
+        assertEquals(Integer.toString(encoded.length()), response.getHeader(HttpHeaders.CONTENT_LENGTH));
+        Buffer expected = Buffer.buffer();
+        encoded.chunks().forEach(expected::appendBuffer);
         assertEquals(expected, await(onContext(response::body)));
     }
 
