@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
 import com.epam.aidial.core.plugin.Response;
+import com.epam.aidial.core.server.util.TestEncodings;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
@@ -15,6 +16,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -22,12 +24,17 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class EmbeddedProxyResponseTest {
@@ -42,6 +49,29 @@ class EmbeddedProxyResponseTest {
     @AfterAll
     static void stopVertx() throws Exception {
         vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
+    // a fatal error out of the plugin's cancel is not lost when ending the attempt fails after it, as on a loop that is
+    // shut down: the read under way still ends, and the fatal error goes on up carrying the other
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFatalCancellationPreservedWhenDiscardCallbackFails() {
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        OutOfMemoryError fatal = new OutOfMemoryError("cancel failed");
+        RejectedExecutionException rejected = new RejectedExecutionException("loop stopped");
+        doThrow(fatal).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, (ContextInternal) vertx.getOrCreateContext(), () -> {
+            throw rejected;
+        });
+        Future<Buffer> content = response.body();
+
+        assertEquals(fatal, assertThrows(OutOfMemoryError.class, response::discard));
+        assertArrayEquals(new Throwable[] {rejected}, fatal.getSuppressed());
+        assertTrue(content.failed(), "discard left the body read pending");
+        assertDoesNotThrow(response::discard);
     }
 
     @Test
@@ -284,6 +314,188 @@ class EmbeddedProxyResponseTest {
         // failed at once, on the emitting thread: nothing waits on a body that can no longer complete
         assertTrue(content.failed(), "the body did not fail");
         assertInstanceOf(RejectedExecutionException.class, content.cause());
+    }
+
+    // the plugin's cancel throwing on that failure is not thrown at the plugin's emit either: it goes with the failure
+    @Test
+    @SuppressWarnings("unchecked")
+    void testRejectedEndDoesNotThrowWhatCancelThrowsAtThePlugin() throws Exception {
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        AtomicReference<Handler<Void>> end = new AtomicReference<>();
+        when(body.endHandler(any())).thenAnswer(invocation -> {
+            end.set(invocation.getArgument(0));
+            return body;
+        });
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        IllegalStateException cancelFailure = new IllegalStateException("the plugin failed to cancel");
+        doThrow(cancelFailure).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+        Future<Buffer> content = response.body();
+        own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> end.get().handle(null), "the end threw into the plugin's thread");
+
+        assertInstanceOf(RejectedExecutionException.class, content.cause());
+        assertArrayEquals(new Throwable[] {cancelFailure}, content.cause().getSuppressed());
+    }
+
+    // a compressed answer: the decoder sits between the plugin's body and Core's handlers, and changes none of the above
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testDecodedHandlersRunInlineWhenThePluginEmitsOnTheLoop() throws Exception {
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        PluginBody plugin = new PluginBody();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(gzipAnswer(plugin.body), request, () -> { });
+        List<String> seen = new CopyOnWriteArrayList<>();
+        response.handler(chunk -> seen.add(chunk + (Vertx.currentContext() == request ? "@request" : "@other")));
+        response.endHandler(ignored -> seen.add("end" + (Vertx.currentContext() == request ? "@request" : "@other")));
+        List<Buffer> gzip = gzip("a", "b");
+
+        CompletableFuture<List<String>> afterChunk = new CompletableFuture<>();
+        CompletableFuture<List<String>> afterEnd = new CompletableFuture<>();
+        request.runOnContext(ignored -> {
+            plugin.data.join().handle(gzip.get(0));
+            afterChunk.complete(List.copyOf(seen));
+            gzip.subList(1, gzip.size()).forEach(plugin.data.join()::handle);
+            plugin.end.join().handle(null);
+            afterEnd.complete(List.copyOf(seen));
+        });
+
+        assertEquals(List.of("a@request"), afterChunk.get(5, TimeUnit.SECONDS), "the decoded chunk did not reach Core inside the emit");
+        assertEquals(List.of("a@request", "b@request", "end@request"), afterEnd.get(5, TimeUnit.SECONDS), "the end did not reach Core inside the emit");
+    }
+
+    @Test
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    void testDecodedCoreHandlersRunOnTheRequestContextWhicheverContextThePluginEmitsOn() {
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        ContextInternal pluginContext = ((VertxInternal) vertx).createEventLoopContext(request.nettyEventLoop(), null,
+                new ClassLoader(getClass().getClassLoader()) { });
+        PluginBody plugin = new PluginBody();
+        List<Object> seen = new CopyOnWriteArrayList<>();
+        List<String> chunks = new CopyOnWriteArrayList<>();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(gzipAnswer(plugin.body), request, () -> { });
+        response.handler(chunk -> {
+            chunks.add(chunk.toString());
+            seen.add(contextAndLoader());
+        });
+        response.endHandler(ignored -> seen.add(contextAndLoader()));
+        List<Buffer> gzip = gzip("chunk");
+
+        CompletableFuture<Void> emitted = new CompletableFuture<>();
+        pluginContext.runOnContext(ignored -> {
+            gzip.forEach(plugin.data.join()::handle);
+            plugin.end.join().handle(null);
+            emitted.complete(null);
+        });
+        emitted.get(5, TimeUnit.SECONDS);
+
+        List<Object> expected = List.of(request, request.classLoader());
+        awaitSize(seen, 2);
+        assertEquals(List.of(expected, expected), seen);
+        assertEquals(List.of("chunk"), chunks);
+    }
+
+    @Test
+    @SneakyThrows
+    @SuppressWarnings("unchecked")
+    void testDecodedBodyReadFromAnotherThreadCompletesOnTheRequestContext() {
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        PluginBody plugin = new PluginBody();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(gzipAnswer(plugin.body), request, () -> { });
+        CompletableFuture<Object[]> read = new CompletableFuture<>();
+        request.runOnContext(ignored -> response.body()
+                .onComplete(result -> read.complete(new Object[] {result.succeeded() ? result.result().toString() : result.cause(),
+                    Vertx.currentContext(), Thread.currentThread().getContextClassLoader()})));
+        String[] events = new String[2_000];
+        Arrays.fill(events, "event;");
+        List<Buffer> gzip = gzip(events);
+
+        // a plugin breaking the contract: its compressed body comes from a thread of its own, not an event loop
+        Thread emitter = Thread.ofPlatform().start(() -> {
+            gzip.forEach(plugin.data.join()::handle);
+            plugin.end.join().handle(null);
+        });
+        emitter.join(10_000);
+
+        Object[] result = read.get(10, TimeUnit.SECONDS);
+        assertEquals("event;".repeat(events.length), result[0]);
+        assertEquals(request, result[1]);
+        assertEquals(request.classLoader(), result[2]);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testDecodedBodyFailsWhenItsEndCannotReachTheShutDownLoop() throws Exception {
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        PluginBody plugin = new PluginBody();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(gzipAnswer(plugin.body), request, () -> { });
+        Future<Buffer> content = response.body();
+        own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> plugin.end.join().handle(null), "the end threw into the plugin's thread");
+
+        assertTrue(content.failed(), "the body did not fail");
+        assertInstanceOf(RejectedExecutionException.class, content.cause());
+    }
+
+    // the plugin's body is taken once: a scoped answer wraps it anew on each call
+    @Test
+    @SuppressWarnings("unchecked")
+    void testPluginBodyTakenOnce() {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        Response answer = gzipAnswer(new PluginBody().body);
+
+        new EmbeddedProxyResponse(answer, request, () -> { });
+
+        verify(answer, times(1)).body();
+    }
+
+    private static Response gzipAnswer(ReadStream<Buffer> body) {
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "gzip"));
+        when(answer.body()).thenReturn(body);
+        return answer;
+    }
+
+    private static List<Buffer> gzip(String... chunks) {
+        return TestEncodings.encode("gzip", Arrays.stream(chunks).map(Buffer::buffer).toList()).chunks();
+    }
+
+    private static void awaitSize(List<?> list, int size) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (list.size() < size && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+    }
+
+    /**
+     * A plugin's body as a mock: the handlers Core registers on it, for the test to call as the plugin would.
+     */
+    @SuppressWarnings("unchecked")
+    private static final class PluginBody {
+
+        private final ReadStream<Buffer> body = mock(ReadStream.class);
+        private final CompletableFuture<Handler<Buffer>> data = new CompletableFuture<>();
+        private final CompletableFuture<Handler<Void>> end = new CompletableFuture<>();
+
+        PluginBody() {
+            when(body.handler(any())).thenAnswer(invocation -> {
+                data.complete(invocation.getArgument(0));
+                return body;
+            });
+            when(body.endHandler(any())).thenAnswer(invocation -> {
+                end.complete(invocation.getArgument(0));
+                return body;
+            });
+        }
     }
 
     private static void emit(Handler<Buffer> handler, String chunk, int times) {

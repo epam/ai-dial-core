@@ -7,6 +7,7 @@ import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.plugin.PluginTarget;
 import com.epam.aidial.core.plugin.Request;
 import com.epam.aidial.core.plugin.Response;
+import com.epam.aidial.core.server.util.TestEncodings;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -51,6 +52,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *   <li>{@code X-Test-Call-Method: <method>} makes the call with that method, without a body for a method other than
  *   {@code POST} unless {@code X-Test-Call-With-Body} is set;</li>
  *   <li>{@code X-Test-Call-Cancel} cancels the call after its first chunk and answers a chat completion itself;</li>
+ *   <li>{@code X-Test-Encode: <encoding>} answers its own body in that encoding, as {@link TestEncodings#encode} gives
+ *   it; a relayed call's answer is not encoded again;</li>
  *   <li>{@code X-Test-Await-Cancel} answers nothing until the host says the request is cancelled, then counts it in
  *   {@link #TOLD_CANCELLED} and fails the call.</li>
  * </ul>
@@ -177,7 +180,7 @@ public class TestOriginPluginProvider implements PluginProvider {
 
         @Override
         public Future<Response> handle(Request request, HostDelegate host) {
-            return answer(request, host, greeting);
+            return answer(request, host, greeting).map(response -> encoded(request.headers().get("X-Test-Encode"), response));
         }
 
         @Override
@@ -448,6 +451,15 @@ public class TestOriginPluginProvider implements PluginProvider {
 
     private static Buffer event(String data) {
         return Buffer.buffer("data: " + data + "\n\n");
+    }
+
+    private static Response encoded(String encoding, Response response) {
+        if (encoding == null || !(response instanceof Answer plain)) {
+            return response;
+        }
+        TestEncodings.Encoded encoded = TestEncodings.encode(encoding, List.copyOf(plain.body().chunks));
+        MultiMap headers = MultiMap.caseInsensitiveMultiMap().addAll(plain.headers()).set("Content-Encoding", encoded.header());
+        return new Answer(plain.statusCode(), headers, new ChunkStream(new ArrayDeque<>(encoded.chunks()), false));
     }
 
     private static Response json(int status, String body) {
