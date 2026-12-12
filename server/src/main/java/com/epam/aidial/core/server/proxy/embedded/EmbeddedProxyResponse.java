@@ -90,10 +90,9 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         Promise<Buffer> promise = Promise.promise();
         bodyPromise = promise;
         Future<Buffer> bodyFuture = promise.future().onComplete(ignored -> onBodyRead.run());
-        // a plugin's body that throws on being read fails the read as one that fails later does. The caller gets the
-        // failed read whatever discarding the answer throws then: that goes with the failure, as suppressed
-        PromiseUtil.handleOnThrow(promise, this::readWhole, (ignored, error) ->
-                ThrowableHandlingPolicy.run(() -> failBody(error), error::addSuppressed));
+        // a plugin's body that throws on being read fails the read as one that fails later does, and the caller gets
+        // the failed read whatever discarding the answer throws then
+        PromiseUtil.handleOnThrow(promise, this::readWhole, (ignored, error) -> failBodyKeepingDiscardFailure(error));
         return bodyFuture;
     }
 
@@ -113,11 +112,19 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         );
     }
 
+    /**
+     * Fails the read where what discarding the answer throws has nowhere to go: that goes with the failure, as suppressed.
+     */
+    private void failBodyKeepingDiscardFailure(Throwable error) {
+        ThrowableHandlingPolicy.run(() -> failBody(error), error::addSuppressed);
+    }
+
     private void readWhole(Promise<Buffer> promise) {
         Buffer content = Buffer.buffer();
         // completed with the request's context current: its listeners are Core's. The chunks go there too, so a plugin
         // emitting from another thread neither races the end handler on the buffer nor has its chunks overtaken by the end
-        rawBody.rejectionHandler(this::failBody);
+        // an event the shut-down loop rejected is never thrown at the plugin, nor is what its cancel throws then
+        rawBody.rejectionHandler(this::failBodyKeepingDiscardFailure);
         body.exceptionHandler(this::failBody);
         body.endHandler(ignored -> promise.tryComplete(content));
         body.handler(content::appendBuffer);

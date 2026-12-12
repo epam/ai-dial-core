@@ -316,6 +316,33 @@ class EmbeddedProxyResponseTest {
         assertInstanceOf(RejectedExecutionException.class, content.cause());
     }
 
+    // the plugin's cancel throwing on that failure is not thrown at the plugin's emit either: it goes with the failure
+    @Test
+    @SuppressWarnings("unchecked")
+    void testRejectedEndDoesNotThrowWhatCancelThrowsAtThePlugin() throws Exception {
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        AtomicReference<Handler<Void>> end = new AtomicReference<>();
+        when(body.endHandler(any())).thenAnswer(invocation -> {
+            end.set(invocation.getArgument(0));
+            return body;
+        });
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        IllegalStateException cancelFailure = new IllegalStateException("the plugin failed to cancel");
+        doThrow(cancelFailure).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+        Future<Buffer> content = response.body();
+        own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+        assertDoesNotThrow(() -> end.get().handle(null), "the end threw into the plugin's thread");
+
+        assertInstanceOf(RejectedExecutionException.class, content.cause());
+        assertArrayEquals(new Throwable[] {cancelFailure}, content.cause().getSuppressed());
+    }
+
     // a compressed answer: the decoder sits between the plugin's body and Core's handlers, and changes none of the above
 
     @Test
