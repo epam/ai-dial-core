@@ -26,7 +26,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     private final ReadStream<Buffer> body;
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
-    private boolean discarded;
+†    private boolean cancelled;
 
     /**
      * @param requestContext the context of the request the answer is relayed to
@@ -103,8 +103,8 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public void discard() {
-        if (!discarded) {
-            discarded = true;
+        if (!cancelled) {
+            cancelled = true;
             if (decodedBody != null) {
                 decodedBody.close();
             }
