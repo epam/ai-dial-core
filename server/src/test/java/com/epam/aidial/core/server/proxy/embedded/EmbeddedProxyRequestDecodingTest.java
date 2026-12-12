@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -564,6 +565,26 @@ class EmbeddedProxyRequestDecodingTest {
         Future<Buffer> read = onContext(response::body);
 
         assertThrows(ExecutionException.class, () -> await(read));
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    // the caller gets the failed read though the plugin's cancel throws too: what cancel threw goes with the failure
+    @Test
+    void testBodyThatThrowsOnBeingReadFailsTheReadThoughCancelThrows() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip", PLAIN), context);
+        IllegalStateException resumeFailure = new IllegalStateException("the plugin's body failed to resume");
+        IllegalStateException cancelFailure = new IllegalStateException("the plugin failed to cancel");
+        answer.body.resumeFailure = resumeFailure;
+        answer.onCancel = () -> {
+            throw cancelFailure;
+        };
+        ProxyResponse response = send(answer);
+
+        Future<Buffer> read = onContext(response::body);
+
+        ExecutionException failure = assertThrows(ExecutionException.class, () -> await(read));
+        assertSame(resumeFailure, failure.getCause());
+        assertArrayEquals(new Throwable[] {cancelFailure}, resumeFailure.getSuppressed());
         assertEquals(1, onContextValue(answer.cancelled::get));
     }
 
