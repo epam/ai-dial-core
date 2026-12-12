@@ -26,7 +26,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     private final ReadStream<Buffer> body;
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
-†    private boolean cancelled;
+    private boolean cancelled;
 
     /**
      * @param requestContext the context of the request the answer is relayed to
