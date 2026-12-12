@@ -116,7 +116,12 @@ final class EmbeddedProxyResponse implements ProxyResponse {
      * Fails the read where what discarding the answer throws has nowhere to go: that goes with the failure, as suppressed.
      */
     private void failBodyKeepingDiscardFailure(Throwable error) {
-        ThrowableHandlingPolicy.run(() -> failBody(error), error::addSuppressed);
+        ThrowableHandlingPolicy.run(() -> failBody(error), discardFailure -> {
+            // a plugin's cancel may throw the very failure of its body: a throwable cannot suppress itself
+            if (discardFailure != error) {
+                error.addSuppressed(discardFailure);
+            }
+        });
     }
 
     private void readWhole(Promise<Buffer> promise) {

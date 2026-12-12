@@ -588,6 +588,23 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(1, onContextValue(answer.cancelled::get));
     }
 
+    // a plugin's cancel that throws the very failure of its body changes nothing: the caller gets the failed read
+    @Test
+    void testBodyThatThrowsOnBeingReadFailsTheReadThoughCancelThrowsTheSameFailure() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip", PLAIN), context);
+        IllegalStateException failure = new IllegalStateException("the plugin's body failed to resume");
+        answer.body.resumeFailure = failure;
+        answer.onCancel = () -> {
+            throw failure;
+        };
+        ProxyResponse response = send(answer);
+
+        Future<Buffer> read = onContext(response::body);
+
+        assertSame(failure, assertThrows(ExecutionException.class, () -> await(read)).getCause());
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
     // as for an HTTP origin, an encoding Core does not decode reaches Core's code as the plugin gave it
     @ParameterizedTest
     @ValueSource(strings = {"br", "zstd", "compress", "identity", "identity-ish", "gzip, gzip"})
