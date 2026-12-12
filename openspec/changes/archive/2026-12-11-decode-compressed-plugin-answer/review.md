@@ -24,18 +24,9 @@
   late exception handler test was not run there.
 - `npx -y @fission-ai/openspec@1.14.3 validate decode-compressed-plugin-answer --strict`: valid.
 
-- Code review fixes: data after the end of a gzip or deflate stream in the same chunk was dropped quietly (Netty's
-  `JdkZlibDecoder` skips it), now it fails (`gzip-concatenated-joined`, `deflate-trailing`); an exception thrown by the
-  reader's handler was dropped, now it is reported on the request's context as on other streams
-  (`testReaderFailureReportedToTheContext`). Both tests fail without their fix. A review point not taken: data emitted
-  while the stream flows without a handler is dropped, as on every Vert.x stream; no Core reader does that.
-
 ## Drift from design.md
 
-None from the design as it stands. After the first review of the PR, D1 and D5 were rewritten and the code with them:
-the `DecodedAnswer` wrapper was folded into `EmbeddedProxyResponse`, and the bounded queue of decoded chunks gave way to
-passing the reader's demand to the plugin's body. A paused answer no longer decodes ahead, so a broken body fails once
-it is read; `testFailureReportedToLateExceptionHandler` reads the answer to match.
+None.
 
 ## Not done
 

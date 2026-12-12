@@ -27,6 +27,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
     private boolean cancelled;
+    private Promise<Buffer> bodyPromise;
 
     /**
      * @param requestContext the context of the request the answer is relayed to
@@ -87,29 +88,66 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     @Override
     public Future<Buffer> body() {
         Promise<Buffer> promise = Promise.promise();
+        bodyPromise = promise;
+        Future<Buffer> bodyFuture = promise.future().onComplete(ignored -> onBodyRead.run());
+        // a plugin's body that throws on being read fails the read as one that fails later does
+        PromiseUtil.handleOnThrow(promise, this::readWhole, (ignored, error) -> failBody(error));
+        return bodyFuture;
+    }
+
+    /**
+     * Fails the read of the whole body, then discards the answer: a body that failed is read no more, and the plugin is
+     * told, as a failed HTTP origin's connection is closed. The read's listeners come first, so whatever the plugin's
+     * cancel throws, Core's code waiting on the body has learnt of its failure.
+     */
+    private void failBody(Throwable error) {
+        try {
+            bodyPromise.tryFail(error);
+        } finally {
+            if (bodyPromise.future().failed()) {
+                discard();
+            }
+        }
+    }
+
+    private void readWhole(Promise<Buffer> promise) {
         Buffer content = Buffer.buffer();
         // completed with the request's context current: its listeners are Core's. The chunks go there too, so a plugin
         // emitting from another thread neither races the end handler on the buffer nor has its chunks overtaken by the end
-        rawBody.rejectionHandler(promise::tryFail);
-        body.exceptionHandler(promise::tryFail);
+        rawBody.rejectionHandler(this::failBody);
+        body.exceptionHandler(this::failBody);
         body.endHandler(ignored -> promise.tryComplete(content));
         body.handler(content::appendBuffer);
         body.resume();
-        return promise.future()
-            // a body that failed is read no more: the plugin is told, as a failed HTTP origin's connection is closed
-            .onFailure(ignored -> discard())
-            .onComplete(ignored -> onBodyRead.run());
     }
 
     @Override
     public void discard() {
         if (!cancelled) {
             cancelled = true;
-            if (decodedBody != null) {
-                decodedBody.close();
+            // each step is taken whatever the one before threw
+            try {
+                if (decodedBody != null) {
+                    decodedBody.close();
+                }
+            } finally {
+                cancelAnswer();
             }
+        }
+    }
+
+    private void cancelAnswer() {
+        try {
             answer.cancel();
-            onDiscard.run();
+        } finally {
+            try {
+                onDiscard.run();
+            } finally {
+                if (bodyPromise != null) {
+                    // a read under way ends here, whether or not the plugin fails its body on being cancelled
+                    bodyPromise.tryFail(new IllegalStateException("The plugin's answer was discarded while its body was read"));
+                }
+            }
         }
     }
 

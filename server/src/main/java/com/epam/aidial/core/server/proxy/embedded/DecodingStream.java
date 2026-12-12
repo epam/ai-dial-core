@@ -30,7 +30,7 @@ import javax.annotation.Nullable;
  * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a
  * gzip or deflate body that ends before its compressed stream does or goes on after it, which a decoder of one stream
  * tells (a body of several gzip members fails, where the HTTP client decodes it, rather than be cut quietly), and a
- * snappy body that ends within a frame. The source must emit on {@code context}, where the stream is read too: the
+ * snappy body that ends within a frame of data. The source must emit on {@code context}, where the stream is read too: the
  * stream is not thread-safe.
  */
 final class DecodingStream implements ReadStream<Buffer> {
@@ -179,13 +179,12 @@ final class DecodingStream implements ReadStream<Buffer> {
             return;
         }
         received |= chunk.length() > 0;
-        Buffer decoded;
-        try {
+        // an Error too, as when the body inflates beyond the memory there is: the reader is told, not left waiting
+        Buffer decoded = ThrowableHandlingPolicy.call(() -> {
             decoder.writeInbound(Unpooled.wrappedBuffer(chunk.getBytes()));
-            decoded = readDecoded();
-        } catch (Throwable e) {
-            // an Error too, as when the body inflates beyond the memory there is: the reader is told, not left waiting
-            failOn(e);
+            return readDecoded();
+        }, this::fail);
+        if (decoded == null) {
             return;
         }
         if (decoded.length() == 0) {
@@ -213,16 +212,8 @@ final class DecodingStream implements ReadStream<Buffer> {
         try {
             while (owed > 0 && !paused && !released) {
                 owed--;
-                try {
-                    source.fetch(1);
-                } catch (Throwable e) {
-                    if (released) {
-                        // not the fetch's own: thrown through it, by a source emitting within the call, once the body was over
-                        throw e;
-                    }
-                    // nothing else would ask for the chunk: the body cannot go on
-                    failOn(e);
-                }
+                // nothing else would ask for the chunk: when the source throws on being asked, the body cannot go on
+                ThrowableHandlingPolicy.run(() -> source.fetch(1), this::fail);
             }
         } finally {
             replenishing = false;
@@ -234,15 +225,15 @@ final class DecodingStream implements ReadStream<Buffer> {
             return;
         }
         sourceEnded = true;
-        Buffer decoded;
-        try {
+        Buffer decoded = ThrowableHandlingPolicy.call(() -> {
             decoder.finish();
-            decoded = readDecoded();
+            Buffer last = readDecoded();
             if (received && completion != null && !completion.isClosed()) {
                 throw new DecompressionException("The compressed body ended before its compressed stream did");
             }
-        } catch (Throwable e) {
-            failOn(e);
+            return last;
+        }, this::fail);
+        if (decoded == null) {
             return;
         }
         try {
@@ -282,17 +273,6 @@ final class DecodingStream implements ReadStream<Buffer> {
         // the body ended whole: a later failure of the source is not the body's
         if (!sourceEnded) {
             fail(error);
-        }
-    }
-
-    /**
-     * Fails the body with what its decoding threw; an error the JVM does not go on from is thrown on once the reader is
-     * told, for the context to report.
-     */
-    private void failOn(Throwable thrown) {
-        fail(thrown);
-        if (thrown instanceof VirtualMachineError fatal) {
-            throw fatal;
         }
     }
 
@@ -341,7 +321,9 @@ final class DecodingStream implements ReadStream<Buffer> {
     }
 
     /**
-     * A snappy decoder that fails on a body that ends within a frame: {@link SnappyFrameDecoder} drops the part it has.
+     * A snappy decoder that fails on a body that ends within a frame of data: {@link SnappyFrameDecoder} drops the part
+     * it has. A body cut between frames, or within a frame to skip, which carries no data, ends as a whole one: the
+     * format has no end to tell.
      */
     private static final class WholeFrameSnappyDecoder extends SnappyFrameDecoder {
 

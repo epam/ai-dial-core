@@ -441,6 +441,107 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(1, answer.cancelled.get());
     }
 
+    // a discard ends a read of the whole body under way, though the plugin does not fail its body on being cancelled
+    @ParameterizedTest
+    @MethodSource("decoded")
+    void testDiscardFailsTheReadUnderWay(String encoding) throws Exception {
+        Answer answer = new Answer(TestEncodings.encode(encoding, PLAIN), context);
+        answer.body.holdAfter(1);
+        ProxyResponse response = send(answer);
+        Future<Buffer> read = onContext(response::body);
+
+        onContext(() -> {
+            response.discard();
+            return null;
+        });
+
+        assertThrows(ExecutionException.class, () -> await(read));
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    // a plugin whose cancel throws still has the read under way ended
+    @Test
+    void testDiscardFailsTheReadUnderWayThoughCancelThrows() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip", PLAIN), context);
+        answer.body.holdAfter(1);
+        answer.onCancel = () -> {
+            throw new IllegalStateException("the plugin failed to cancel");
+        };
+        ProxyResponse response = send(answer);
+        Future<Buffer> read = onContext(response::body);
+
+        assertThrows(ExecutionException.class, () -> onContext(() -> {
+            response.discard();
+            return null;
+        }));
+
+        assertThrows(ExecutionException.class, () -> await(read));
+    }
+
+    // what else ends with the answer may throw too, as its calls' end when Core stops: the read under way still ends
+    @Test
+    void testDiscardFailsTheReadUnderWayThoughEndingTheAttemptThrows() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip", PLAIN), context);
+        answer.body.holdAfter(1);
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, context, () -> {
+            throw new IllegalStateException("the attempt failed to end");
+        });
+        Future<Buffer> read = onContext(response::body);
+
+        assertThrows(ExecutionException.class, () -> onContext(() -> {
+            response.discard();
+            return null;
+        }));
+
+        assertThrows(ExecutionException.class, () -> await(read));
+    }
+
+    // a body that fails reaches Core's code waiting on it though the plugin's cancel throws: the listeners set on the
+    // read after Core's own are still told
+    @Test
+    void testFailedBodyReachesItsReaderThoughCancelThrows() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip-invalid", PLAIN), context);
+        answer.onCancel = () -> {
+            throw new IllegalStateException("the plugin failed to cancel");
+        };
+        ProxyResponse response = send(answer);
+        Promise<Void> failed = Promise.promise();
+
+        onContext(() -> response.body().onFailure(error -> failed.complete()));
+
+        await(failed.future());
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    // nor does a cancel that fails with an error the JVM does not go on from keep the body's failure from its reader
+    @Test
+    void testFailedBodyReachesItsReaderThoughCancelFailsFatally() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip-invalid", PLAIN), context);
+        answer.onCancel = () -> {
+            throw new OutOfMemoryError("no memory to cancel with");
+        };
+        ProxyResponse response = send(answer);
+        Promise<Void> failed = Promise.promise();
+
+        onContext(() -> response.body().onFailure(error -> failed.complete()));
+
+        await(failed.future());
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    // a plugin's body that throws on being read fails the read, and the plugin is told its body is read no more
+    @Test
+    void testBodyThatThrowsOnBeingReadFailsTheRead() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("gzip", PLAIN), context);
+        answer.body.resumeFailure = new IllegalStateException("the plugin's body failed to resume");
+        ProxyResponse response = send(answer);
+
+        Future<Buffer> read = onContext(response::body);
+
+        assertThrows(ExecutionException.class, () -> await(read));
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
     // as for an HTTP origin, an encoding Core does not decode reaches Core's code as the plugin gave it
     @ParameterizedTest
     @ValueSource(strings = {"br", "zstd", "compress", "identity", "identity-ish", "gzip, gzip"})
@@ -571,6 +672,8 @@ class EmbeddedProxyRequestDecodingTest {
         private final MultiMap headers = MultiMap.caseInsensitiveMultiMap();
         private final ChunkStream body;
         private final AtomicInteger cancelled = new AtomicInteger();
+        private Runnable onCancel = () -> {
+        };
 
         Answer(TestEncodings.Encoded encoded, Context context) {
             headers.add(HttpHeaders.CONTENT_TYPE, "text/event-stream")
@@ -598,6 +701,7 @@ class EmbeddedProxyRequestDecodingTest {
         @Override
         public void cancel() {
             cancelled.incrementAndGet();
+            onCancel.run();
         }
     }
 
@@ -617,6 +721,7 @@ class EmbeddedProxyRequestDecodingTest {
         private int emitted;
         private boolean ended;
         private boolean scheduled;
+        private RuntimeException resumeFailure;
 
         ChunkStream(List<Buffer> chunks, Context context) {
             this.chunks = new ArrayDeque<>(new ArrayList<>(chunks));
@@ -652,6 +757,9 @@ class EmbeddedProxyRequestDecodingTest {
 
         @Override
         public ReadStream<Buffer> resume() {
+            if (resumeFailure != null) {
+                throw resumeFailure;
+            }
             return fetch(Long.MAX_VALUE);
         }
 

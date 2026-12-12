@@ -46,9 +46,8 @@ public final class TestEncodings {
     public static Encoded encode(String encoding, List<Buffer> plain) {
         return switch (encoding.toLowerCase(Locale.ROOT)) {
             case "gzip", "x-gzip" -> new Encoded(encoding, compressed(plain, out -> new GZIPOutputStream(out, true)));
-            case "deflate", "x-deflate" -> new Encoded(encoding, compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(), true)));
-            case "deflate-raw" -> new Encoded("deflate",
-                    compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(Deflater.DEFAULT_COMPRESSION, true), true)));
+            case "deflate", "x-deflate" -> new Encoded(encoding, deflated(plain, false));
+            case "deflate-raw" -> new Encoded("deflate", deflated(plain, true));
             case "snappy" -> new Encoded(encoding, snappy(plain));
             case "gzip-truncated" -> {
                 List<Buffer> whole = compressed(plain, out -> new GZIPOutputStream(out, true));
@@ -67,19 +66,19 @@ public final class TestEncodings {
                 yield new Encoded("gzip", List.of(joined));
             }
             case "deflate-trailing" -> {
-                List<Buffer> chunks = new ArrayList<>(compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(), true)));
+                List<Buffer> chunks = new ArrayList<>(deflated(plain, false));
                 chunks.set(chunks.size() - 1, chunks.getLast().copy().appendString("trailing"));
                 yield new Encoded("deflate", chunks);
             }
             case "deflate-truncated" -> {
-                List<Buffer> whole = compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(), true));
+                List<Buffer> whole = deflated(plain, false);
                 yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
             }
             case "gzip-cut-in-header" -> new Encoded("gzip", List.of(compressed(plain, out -> new GZIPOutputStream(out, true)).getFirst().getBuffer(0, 5)));
             case "gzip-cut-in-data" -> new Encoded("gzip", withoutLastBytes(compressed(plain, out -> new GZIPOutputStream(out, true)).subList(0, 1), 1));
             case "gzip-cut-in-trailer" -> new Encoded("gzip", withoutLastBytes(compressed(plain, out -> new GZIPOutputStream(out, true)), 2));
             case "deflate-raw-truncated" -> {
-                List<Buffer> whole = compressed(plain, out -> new DeflaterOutputStream(out, new Deflater(Deflater.DEFAULT_COMPRESSION, true), true));
+                List<Buffer> whole = deflated(plain, true);
                 yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
             }
             case "snappy-truncated" -> new Encoded("snappy", withoutLastBytes(snappy(plain), 1));
@@ -115,6 +114,19 @@ public final class TestEncodings {
         }
         chunks.add(Buffer.buffer(out.toByteArray()));
         return chunks;
+    }
+
+    /**
+     * @param raw raw deflate, not zlib
+     */
+    private static List<Buffer> deflated(List<Buffer> plain, boolean raw) {
+        // ended here: a stream does not end a deflater it was given
+        Deflater deflater = new Deflater(Deflater.DEFAULT_COMPRESSION, raw);
+        try {
+            return compressed(plain, out -> new DeflaterOutputStream(out, deflater, true));
+        } finally {
+            deflater.end();
+        }
     }
 
     private static List<Buffer> withoutLastBytes(List<Buffer> chunks, int count) {
