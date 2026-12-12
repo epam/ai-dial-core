@@ -43,6 +43,7 @@ import java.util.zip.CRC32;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -309,6 +310,30 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(thrown, assertThrows(IllegalStateException.class, () -> emit.getValue().handle(Buffer.buffer("this is not a gzip stream"))));
 
         assertEquals(1, failures.size());
+    }
+
+    // a fatal error out of stopping the plugin's body is not lost when the reader's exception handler throws after it:
+    // the reader is still told, and the fatal error goes on up carrying the handler's
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFatalPauseFailurePreservedWhenFailureHandlerThrows() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        OutOfMemoryError fatal = new OutOfMemoryError("pause failed");
+        IllegalStateException notification = new IllegalStateException("notification failed");
+        IllegalStateException original = new IllegalStateException("source failed");
+        when(source.pause()).thenThrow(fatal);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        List<Throwable> failures = new ArrayList<>();
+        stream.exceptionHandler(error -> {
+            failures.add(error);
+            throw notification;
+        });
+        ArgumentCaptor<Handler<Throwable>> fail = ArgumentCaptor.forClass(Handler.class);
+        verify(source).exceptionHandler(fail.capture());
+
+        assertEquals(fatal, assertThrows(OutOfMemoryError.class, () -> fail.getValue().handle(original)));
+        assertArrayEquals(new Throwable[] {notification}, fatal.getSuppressed());
+        assertEquals(List.of(original), failures);
     }
 
     // a chunk that decodes to nothing is asked for again by the stream itself: when the plugin's body throws on that, no

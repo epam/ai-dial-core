@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
+import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.function.Consumer;
@@ -11,6 +12,10 @@ import javax.annotation.Nullable;
  * Logs an Error, and rethrows a {@link VirtualMachineError} after the handler has run. Nothing is lost when the
  * handler throws too: its failure goes on up carrying the original as suppressed, or, for an Error, is attached to it,
  * unless the handler's failure is the fatal one of the two, which then goes on up carrying the Error.
+ *
+ * <p>{@link #runAll} is for clean-up, where no step may be skipped: it runs every step, hands nothing to a handler and
+ * logs nothing, and rethrows the first failure, a {@link VirtualMachineError} before any other, carrying the rest as
+ * suppressed.
  */
 @Slf4j
 final class ThrowableHandlingPolicy {
@@ -23,6 +28,32 @@ final class ThrowableHandlingPolicy {
             action.run();
             return null;
         }, onThrow);
+    }
+
+    /**
+     * Runs every cleanup step, then rethrows the first failure, preferring the first {@link VirtualMachineError}.
+     * Other failures are retained as suppressed, including a checked exception thrown sneakily by a step.
+     */
+    @SneakyThrows
+    static void runAll(Runnable... steps) {
+        Throwable failure = null;
+        for (Runnable step : steps) {
+            try {
+                step.run();
+            } catch (Throwable t) {
+                if (failure == null) {
+                    failure = t;
+                } else if (t instanceof VirtualMachineError && !(failure instanceof VirtualMachineError)) {
+                    addSuppressed(t, failure);
+                    failure = t;
+                } else {
+                    addSuppressed(failure, t);
+                }
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
     }
 
     /**

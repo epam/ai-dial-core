@@ -17,7 +17,6 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.streams.ReadStream;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import javax.annotation.Nullable;
@@ -236,37 +235,37 @@ final class DecodingStream implements ReadStream<Buffer> {
         if (decoded == null) {
             return;
         }
-        try {
-            close();
+        ThrowableHandlingPolicy.runAll(this::close, () -> {
             if (decoded.length() > 0 && handler != null) {
                 handler.handle(decoded);
             }
-        } finally {
+        }, () -> {
             // the body ends for the reader whatever its chunk handler threw, as after any other chunk
             if (endHandler != null) {
                 endHandler.handle(null);
             }
-        }
+        });
     }
 
     /**
      * @return what the decoder has decoded since the last call, as one chunk; empty when nothing
      */
     private Buffer readDecoded() {
-        List<ByteBuf> pieces = new ArrayList<>();
-        try {
-            int length = 0;
-            for (ByteBuf piece = decoder.readInbound(); piece != null; piece = decoder.readInbound()) {
-                pieces.add(piece);
-                length += piece.readableBytes();
-            }
-            // of its whole size at once: a chunk may inflate a thousandfold, and a buffer grown piece by piece copies it over and over
-            Buffer decoded = Buffer.buffer(length);
-            pieces.forEach(piece -> decoded.appendBytes(ByteBufUtil.getBytes(piece)));
-            return decoded;
-        } finally {
-            pieces.forEach(ByteBuf::release);
+        // of its whole size at once: a chunk may inflate a thousandfold, and a buffer grown piece by piece copies it over
+        // and over. The pieces are the decoder's until each is taken, so that it releases those a failure leaves behind
+        int length = 0;
+        for (Object piece : decoder.inboundMessages()) {
+            length += ((ByteBuf) piece).readableBytes();
         }
+        Buffer decoded = Buffer.buffer(length);
+        for (ByteBuf piece = decoder.readInbound(); piece != null; piece = decoder.readInbound()) {
+            try {
+                decoded.appendBytes(ByteBufUtil.getBytes(piece));
+            } finally {
+                piece.release();
+            }
+        }
+        return decoded;
     }
 
     private void onSourceFailure(Throwable error) {
@@ -280,20 +279,13 @@ final class DecodingStream implements ReadStream<Buffer> {
         if (released) {
             return;
         }
-        // each step is taken whatever the one before threw: the decoder released, the source stopped, the reader told
-        try {
-            try {
-                close();
-            } finally {
-                source.pause();
-            }
-        } finally {
+        ThrowableHandlingPolicy.runAll(this::close, source::pause, () -> {
             if (exceptionHandler != null) {
                 exceptionHandler.handle(error);
             } else {
                 unreported = error;
             }
-        }
+        });
     }
 
     /**

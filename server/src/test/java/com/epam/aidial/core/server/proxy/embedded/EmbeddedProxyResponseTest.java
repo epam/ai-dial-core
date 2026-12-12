@@ -24,11 +24,14 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -46,6 +49,29 @@ class EmbeddedProxyResponseTest {
     @AfterAll
     static void stopVertx() throws Exception {
         vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    }
+
+    // a fatal error out of the plugin's cancel is not lost when ending the attempt fails after it, as on a loop that is
+    // shut down: the read under way still ends, and the fatal error goes on up carrying the other
+    @Test
+    @SuppressWarnings("unchecked")
+    void testFatalCancellationPreservedWhenDiscardCallbackFails() {
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        OutOfMemoryError fatal = new OutOfMemoryError("cancel failed");
+        RejectedExecutionException rejected = new RejectedExecutionException("loop stopped");
+        doThrow(fatal).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, (ContextInternal) vertx.getOrCreateContext(), () -> {
+            throw rejected;
+        });
+        Future<Buffer> content = response.body();
+
+        assertEquals(fatal, assertThrows(OutOfMemoryError.class, response::discard));
+        assertArrayEquals(new Throwable[] {rejected}, fatal.getSuppressed());
+        assertTrue(content.failed(), "discard left the body read pending");
+        assertDoesNotThrow(response::discard);
     }
 
     @Test

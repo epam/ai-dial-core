@@ -101,13 +101,11 @@ final class EmbeddedProxyResponse implements ProxyResponse {
      * cancel throws, Core's code waiting on the body has learnt of its failure.
      */
     private void failBody(Throwable error) {
-        try {
-            bodyPromise.tryFail(error);
-        } finally {
+        ThrowableHandlingPolicy.runAll(() -> bodyPromise.tryFail(error), () -> {
             if (bodyPromise.future().failed()) {
                 discard();
             }
-        }
+        });
     }
 
     private void readWhole(Promise<Buffer> promise) {
@@ -125,29 +123,16 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     public void discard() {
         if (!cancelled) {
             cancelled = true;
-            // each step is taken whatever the one before threw
-            try {
+            ThrowableHandlingPolicy.runAll(() -> {
                 if (decodedBody != null) {
                     decodedBody.close();
                 }
-            } finally {
-                cancelAnswer();
-            }
-        }
-    }
-
-    private void cancelAnswer() {
-        try {
-            answer.cancel();
-        } finally {
-            try {
-                onDiscard.run();
-            } finally {
+            }, answer::cancel, onDiscard, () -> {
                 if (bodyPromise != null) {
                     // a read under way ends here, whether or not the plugin fails its body on being cancelled
                     bodyPromise.tryFail(new IllegalStateException("The plugin's answer was discarded while its body was read"));
                 }
-            }
+            });
         }
     }
 
