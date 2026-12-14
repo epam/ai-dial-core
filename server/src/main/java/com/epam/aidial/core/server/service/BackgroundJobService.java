@@ -107,26 +107,26 @@ public class BackgroundJobService {
     public Future<Void> saveJob(String dialId, ProxyContext context) {
         ApiKeyData pollingKey = new ApiKeyData();
         return taskExecutor.submit(() -> {
-                    ApiKeyData.initFromContext(pollingKey, context);
-                    apiKeyStore.assignPerRequestApiKey(pollingKey, Duration.ofMillis(settings.getJobTtlMs()));
-                    ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(dialId);
-                    return BackgroundJobRecord.from(
-                            context,
-                            encryptKey(descriptor, pollingKey.getPerRequestKey()),
-                            encryptKey(descriptor, context.getProxyApiKeyData().getPerRequestKey()));
-                })
-                .compose(record -> saveJobRecord(dialId, record))
-                .recover(error -> pollingKey.getPerRequestKey() == null
-                        ? Future.failedFuture(error)
-                        : apiKeyStore.invalidatePerRequestApiKey(pollingKey)
-                        .transform(ignored -> Future.failedFuture(error)))
-                .onSuccess(ignore -> {
-                    if (context.getDecision() != null) {
-                        // this job's poller writes the router row when the job ends
-                        context.getDecision().takeRow();
-                    }
-                    scheduler.schedule(dialId, System.currentTimeMillis() + settings.getInitialPollIntervalMs());
-                });
+            ApiKeyData.initFromContext(pollingKey, context);
+            apiKeyStore.assignPerRequestApiKey(pollingKey, Duration.ofMillis(settings.getJobTtlMs()));
+            ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(dialId);
+            return BackgroundJobRecord.from(
+                    context,
+                    encryptKey(descriptor, pollingKey.getPerRequestKey()),
+                    encryptKey(descriptor, context.getProxyApiKeyData().getPerRequestKey()));
+        })
+        .compose(record -> saveJobRecord(dialId, record))
+        .recover(error -> pollingKey.getPerRequestKey() == null
+                ? Future.failedFuture(error)
+                : apiKeyStore.invalidatePerRequestApiKey(pollingKey)
+                .transform(ignored -> Future.failedFuture(error)))
+        .onSuccess(ignore -> {
+            if (context.getDecision() != null) {
+                // this job's poller writes the router row when the job ends
+                context.getDecision().takeRow();
+            }
+            scheduler.schedule(dialId, System.currentTimeMillis() + settings.getInitialPollIntervalMs());
+        });
     }
 
     public Boolean isJobActive(String dialId) {

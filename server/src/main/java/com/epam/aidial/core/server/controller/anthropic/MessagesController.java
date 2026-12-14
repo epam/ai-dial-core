@@ -296,6 +296,7 @@ public class MessagesController extends MessagesBaseController {
     }
 
     private void completeProxyResponse(Runnable endResponse) {
+        GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.ANTHROPIC_MESSAGES, null);
         endResponse.run();
         proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
         Upstream currentUpstream = context.getUpstreamRoute().get();

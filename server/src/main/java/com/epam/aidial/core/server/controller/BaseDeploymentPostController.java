@@ -392,18 +392,6 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
-        if (GenAiTraceAttributes.isEnabled(context)) {
-            try {
-                // interfaceType() reads the request path, which not every deployment kind reaching here has,
-                // and this runs before the client response is completed - tracing must not fail the request
-                InterfaceType type = interfaceType();
-                if (type != InterfaceType.OPENAI_RESPONSES) {
-                    GenAiTraceAttributes.setResponseAttributes(context, type, null);
-                }
-            } catch (Throwable e) {
-                log.warn("Failed to set GenAI response trace attributes", e);
-            }
-        }
         if (context.getDeployment() instanceof Model model) {
             if (context.getResponse().getStatusCode() != HttpStatus.OK.getCode()) {
                 return Future.succeededFuture();

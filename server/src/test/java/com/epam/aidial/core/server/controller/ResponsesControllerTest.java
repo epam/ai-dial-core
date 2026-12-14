@@ -561,7 +561,7 @@ public class ResponsesControllerTest {
     }
 
     @Test
-    public void testResponseIdMappingCreated(Vertx vertx, VertxTestContext textContext) throws Throwable {
+    public void testResponseMetadataCreated(Vertx vertx, VertxTestContext textContext) throws Throwable {
         Application deployment = new Application();
         deployment.setName("test");
         deployment.setResponsesEndpoint("http://adapter/responses");
@@ -576,7 +576,7 @@ public class ResponsesControllerTest {
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
         String expectedDialId = ResponseIdUtil.createResponseId("test", "upstream-resp-id");
-        ResponseMetadata expectedMapping = ResponseMetadata.builder()
+        ResponseMetadata expectedMetadata = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
                 .build();
@@ -640,7 +640,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMapping));
+        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMetadata));
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
@@ -844,6 +844,7 @@ public class ResponsesControllerTest {
         stubBackgroundJobRequest(vertx, apiKeyStore);
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
         when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenReturn(Future.failedFuture("blob store down"));
+        doCallRealMethod().when(context).getProxyResponse();
         // no job means no poller to end the pass, so this pass ends it: its key is invalidated
         doAnswer(invocation -> {
             textContext.completeNow();
@@ -911,6 +912,8 @@ public class ResponsesControllerTest {
         doCallRealMethod().when(context).isStoreResponse();
         doCallRealMethod().when(context).setBackgroundJob(anyBoolean());
         doCallRealMethod().when(context).isBackgroundJob();
+        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
     }
 
     @Test
