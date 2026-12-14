@@ -697,46 +697,41 @@ standalone cap used up in `shadow` mode sets no outcome, so its row has no `pack
   budget pays a call to `m`
 - **THEN** the call succeeds and the row has `outcome` `paid` and no `package`
 
-### Requirement: Key of an exhausted bound budget in the analytics row
-When `spending_limits` carries `package` for a refusal by an API key's bound budget (in `shadow` mode, one that would
-refuse), the row SHALL also carry `keyId`: the key's id, never its secret. It SHALL be a string at the top level, right after `user`,
-not inside `spending_limits`. It SHALL be absent for a JWT caller, an unbound key, a standalone cap, a refusal with no
-`package`, and an `outcome` other than `exhausted`. A per-request key SHALL name the key that started the chain.
+### Requirement: API key in the analytics row
+When a call is made by an API key that has an `id`, its row SHALL carry `keyId`: the key's id, such as
+`keys/platform/imf-app`, never its secret. It SHALL be a string at the top level, right after `user`, in every
+`spendingLimits.mode` and in error rows. A per-request key SHALL name the key that started the chain, and the row of a
+background job the key of the request that started it. The row of a JWT caller and of a key with no `id` SHALL have no `keyId`.
 
-#### Scenario: Bound key's budget used up through a package
-- **WHEN** `spendingLimits.mode` is `enforce`, key `keys/platform/imf-app` is bound to a policy whose `object` is
-  `"@engineering"` = `["m"]`, the key's budget is used up, and the key sends a chat completion to `m`
-- **THEN** Core answers 429 with `error.code` `budget_exhausted`, and the error row has `spending_limits` with
-  `outcome` `exhausted` and `package` `engineering`, and `"user":{...},"keyId":"keys/platform/imf-app"` after it, in that
-  order
+#### Scenario: Bound key
+- **WHEN** key `keys/platform/imf-app`, bound to a budget, sends a chat completion to `m` and the budget pays
+- **THEN** the model's row has `"user":{...},"keyId":"keys/platform/imf-app"`, in that order, and its `spending_limits`
+  has no key
+
+#### Scenario: Unbound key
+- **WHEN** `spendingLimits.mode` is `shadow` and an unbound key `keys/platform/edu-app` sends a chat completion
+- **THEN** the row has `keyId` `keys/platform/edu-app`
 
 #### Scenario: Per-request key
-- **WHEN** a caller's call to an application is made with the key of `keys/platform/imf-app`, and the application's call to
-  `m` with its per-request key is refused by that key's used-up budget through a package
-- **THEN** the application's call row has `keyId` `keys/platform/imf-app`
+- **WHEN** key `keys/platform/imf-app` calls application `app`, and `app` calls model `m` with its per-request key
+- **THEN** the rows of both passes have `keyId` `keys/platform/imf-app`
 
-#### Scenario: Shadow mode
-- **WHEN** `spendingLimits.mode` is `shadow` and the same key's budget is used up
-- **THEN** the call succeeds and the model's row has `package` and `keyId`
+#### Scenario: Refused call
+- **WHEN** the budget of key `keys/platform/imf-app` is used up and the key sends a chat completion
+- **THEN** Core answers 429, and the error row has `keyId` `keys/platform/imf-app`
 
-#### Scenario: Bound key with no package
-- **WHEN** the key's used-up bound budget has `object` `"*"`
-- **THEN** the row has `outcome` `exhausted` and no `package` or `keyId`
+#### Scenario: Spending limits off
+- **WHEN** `spendingLimits.mode` is `off` and key `keys/platform/imf-app` sends a chat completion
+- **THEN** the row has `keyId` `keys/platform/imf-app`
 
-#### Scenario: Bound key refused by a standalone cap
-- **WHEN** a standalone cap with `object` `"@opus"` = `["m"]` over the key's cost object is used up, and the key's bound
-  budget has room, and the key sends a chat completion to `m`
-- **THEN** Core answers 429 with `error.code` `cap_exhausted`, and the error row has `package` `opus` and no `keyId`,
-  because the cap is not the key's own budget
+#### Scenario: Background job
+- **WHEN** key `keys/platform/imf-app` starts a background Responses job and the job ends
+- **THEN** the job's row has `keyId` `keys/platform/imf-app`
 
 #### Scenario: JWT caller
-- **WHEN** a JWT caller's budget with `object` `"@engineering"` is used up
-- **THEN** the row has `package` `engineering` and no `keyId`
+- **WHEN** a caller signed in with a JWT sends a chat completion
+- **THEN** the row has no `keyId`
 
-#### Scenario: Unbound key in shadow mode
-- **WHEN** `spendingLimits.mode` is `shadow` and an unbound key's walked budget with `object` `"@engineering"` is used up
-- **THEN** the row has `outcome` `exhausted` and `package` `engineering`, and no `keyId`
-
-#### Scenario: Budget pays
-- **WHEN** a key's bound budget pays the call
-- **THEN** the row has `outcome` `paid` and no `keyId`
+#### Scenario: Key with no id
+- **WHEN** a key defined with no `id` sends a chat completion
+- **THEN** the row has no `keyId`

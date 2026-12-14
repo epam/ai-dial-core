@@ -143,7 +143,7 @@ public class BudgetEnforcer {
                         capRefusal.result());
                 if (refused.status() != HttpStatus.OK) {
                     // a standalone cap is not the key's own budget, so the row names no key
-                    context.setBudgetCheck(started.exhausted(resolveLimitPackage(context, chain, capRefusal.cap()), null));
+                    context.setBudgetCheck(started.exhausted(resolveLimitPackage(context, chain, capRefusal.cap())));
                     return Future.succeededFuture(refused);
                 }
             }
@@ -164,7 +164,7 @@ public class BudgetEnforcer {
                     return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), caller, costObject, model,
                             isWithSpendCaps));
                 }
-                return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, boundKey, started, timestamp,
+                return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, started, timestamp,
                         schedule, isWithSpendCaps);
             });
         });
@@ -274,11 +274,8 @@ public class BudgetEnforcer {
         return new Candidates(candidates, null, null);
     }
 
-    /**
-     * @param boundKey the key whose binding is the only candidate, null for any other caller and for an unbound key
-     */
     private Future<RateLimitResult> pickAndReport(ProxyContext context, BudgetCaller caller, Model model, List<BudgetInstance> candidates,
-                                                  List<EffectiveCap> standaloneCaps, String costObject, @Nullable Key boundKey,
+                                                  List<EffectiveCap> standaloneCaps, String costObject,
                                                   BudgetCheck started, long timestamp, RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         List<String> chain = resolveCoverageChain(context);
@@ -297,7 +294,7 @@ public class BudgetEnforcer {
                 return RateLimitResult.SUCCESS.withSpendCaps(toSpendCaps(outcome.payer.instance(), outcome.payerUsage));
             }
             String packageName = resolveLimitPackage(context, chain, outcome.decider);
-            context.setBudgetCheck(started.exhausted(packageName, boundKey == null ? null : boundKey.getId()));
+            context.setBudgetCheck(started.exhausted(packageName));
             // with spend caps there is no display message: a client builds it from the cap's period
             RateLimitResult exhausted = buildExhaustedResult(costObject, isWithSpendCaps ? null : "You've exceeded your budget",
                     outcome, timestamp);

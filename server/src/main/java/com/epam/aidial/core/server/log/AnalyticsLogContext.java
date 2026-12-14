@@ -67,6 +67,8 @@ public class AnalyticsLogContext {
     private final List<String> userRoles;
     // what an email rule of analytics.securedSubject matches; not written to the row
     private final String userEmail;
+    // the id of the API key of the call, null for a JWT caller and for a key with no id
+    private final String keyId;
     private final String userDisplayName;
     // the whole claim payload as the identity provider returned it; filtered by analytics.claimsAllowlist on write
     private final ObjectNode userClaims;
@@ -143,6 +145,7 @@ public class AnalyticsLogContext {
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
                 .userEmail(context.getUserEmail())
+                .keyId(context.getKeyId())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(toHeadersMap(context.getRequest().headers()))
@@ -199,6 +202,7 @@ public class AnalyticsLogContext {
                 .userId(record.userId())
                 .userRoles(record.userRoles())
                 .userEmail(record.userEmail())
+                .keyId(record.keyId())
                 .userDisplayName(record.userDisplayName())
                 .userClaims(record.userClaims())
                 .requestHeaders(record.requestHeaders())

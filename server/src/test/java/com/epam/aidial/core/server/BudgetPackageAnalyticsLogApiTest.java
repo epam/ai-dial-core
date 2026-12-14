@@ -332,9 +332,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, chat("m").status());
 
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.packageName());
-            assertNull(check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertNull(row.getKeyId());
         }
     }
 
@@ -351,9 +351,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, refused.status(), refused.body());
             assertEquals("budget_exhausted", errorCode(refused));
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.packageName());
-            assertEquals(IMF_KEY_ID, check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -371,9 +371,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             // the application's own call to m carries a per-request key, and names the key that started the chain
             assertEquals(429, callback.get().status(), callback.get().body());
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.packageName());
-            assertEquals(IMF_KEY_ID, check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -389,9 +389,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(200, keyChat("m").status());
 
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.packageName());
-            assertEquals(IMF_KEY_ID, check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -405,9 +405,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, keyChat("m").status());
 
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertNull(check.packageName());
-            assertNull(check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertNull(row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -434,9 +434,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(200, keyChat("m", "edu-secret").status());
 
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", check.packageName());
-            assertNull(check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertEquals("keys/platform/edu-app", row.getKeyId());
         }
     }
 
@@ -455,9 +455,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             assertEquals(429, refused.status(), refused.body());
             assertEquals("cap_exhausted", errorCode(refused));
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("opus", check.packageName());
-            assertNull(check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
+            assertEquals("opus", row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -469,10 +469,22 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
         try (TestWebServer server = keyUpstreams(new AtomicReference<>())) {
             assertEquals(200, keyChat("m").status());
 
-            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
-            assertNotNull(check.payer());
-            assertEquals("engineering", check.packageName());
-            assertNull(check.keyId());
+            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.PAID);
+            assertNotNull(row.getBudgetCheck().payer());
+            assertEquals("engineering", row.getBudgetCheck().packageName());
+            assertEquals(IMF_KEY_ID, row.getKeyId());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(KEY_CONFIG)
+    void testKeyIdWithSpendingLimitsOff() {
+        setMode("off");
+        try (TestWebServer server = keyUpstreams(new AtomicReference<>())) {
+            assertEquals(200, keyChat("m").status());
+
+            AnalyticsLogContext row = awaitAnalyticsRows(1).get(0);
+            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -480,16 +492,20 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
      * The check of the last row that has the outcome, once a row has it.
      */
     private BudgetCheck awaitCheck(BudgetCheck.Outcome outcome) {
-        awaitCondition(() -> findCheck(outcome) != null);
-        return findCheck(outcome);
+        return awaitRow(outcome).getBudgetCheck();
     }
 
-    private BudgetCheck findCheck(BudgetCheck.Outcome outcome) {
+    private AnalyticsLogContext awaitRow(BudgetCheck.Outcome outcome) {
+        awaitCondition(() -> findRow(outcome) != null);
+        return findRow(outcome);
+    }
+
+    private AnalyticsLogContext findRow(BudgetCheck.Outcome outcome) {
         List<AnalyticsLogContext> rows = List.copyOf(analyticsRows);
         for (int i = rows.size() - 1; i >= 0; i--) {
             BudgetCheck check = rows.get(i).getBudgetCheck();
             if (check != null && check.outcome() == outcome) {
-                return check;
+                return rows.get(i);
             }
         }
         return null;

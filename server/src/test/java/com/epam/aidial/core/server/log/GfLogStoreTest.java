@@ -1231,7 +1231,7 @@ public class GfLogStoreTest {
     @Test
     public void testSpendingLimitsPackageIsWrittenAfterOutcome() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering", null));
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering"));
 
         assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
                 logOf(context).get("spending_limits").toString());
@@ -1240,7 +1240,7 @@ public class GfLogStoreTest {
     @Test
     public void testSpendingLimitsHaveNoPackageWhenNull() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null, null));
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null));
 
         assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\"}",
                 logOf(context).get("spending_limits").toString());
@@ -1249,39 +1249,45 @@ public class GfLogStoreTest {
     @Test
     public void testSpendingLimitsPackageIsEscaped() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g", null));
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g"));
 
         assertEquals("e\"n\\g", logOf(context).get("spending_limits").get("package").asText());
     }
 
     @Test
-    public void testKeyIsWrittenAfterUserNotInSpendingLimits() {
+    public void testKeyIdIsWrittenAfterUserWhateverTheBudgetCheck() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(
-                BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", "keys/platform/imf-app"));
+        when(context.getKeyId()).thenReturn("keys/platform/imf-app");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.OFF);
 
         JsonNode row = logOf(context);
 
-        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"IMF\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
-                row.get("spending_limits").toString());
         assertEquals("keys/platform/imf-app", row.get("keyId").asText());
+        assertEquals("{\"mode\":\"off\"}", row.get("spending_limits").toString());
         List<String> fields = fieldNames(row);
         assertEquals(fields.indexOf("user") + 1, fields.indexOf("keyId"));
     }
 
     @Test
-    public void testNoKeyWhenTheCheckHasNone() {
+    public void testKeyIdIsWrittenWithoutBudgetCheck() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("engineering", null));
+        when(context.getKeyId()).thenReturn("keys/platform/imf-app");
 
-        assertFalse(logOf(context).has("keyId"));
+        JsonNode row = logOf(context);
+
+        assertEquals("keys/platform/imf-app", row.get("keyId").asText());
+        assertFalse(row.has("spending_limits"));
+    }
+
+    @Test
+    public void testNoKeyIdWhenTheCallerIsNotAnApiKeyWithAnId() {
         assertFalse(logOf(mock(AnalyticsLogContext.class)).has("keyId"));
     }
 
     @Test
-    public void testKeyIsEscaped() {
+    public void testKeyIdIsEscaped() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
-        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "IMF").exhausted("p", "k\"e\\y"));
+        when(context.getKeyId()).thenReturn("k\"e\\y");
 
         assertEquals("k\"e\\y", logOf(context).get("keyId").asText());
     }
@@ -1447,6 +1453,25 @@ public class GfLogStoreTest {
                 .build();
 
         assertEquals("a", logOf(AnalyticsLogContext.from(record, null, null, false)).get("response").get("upstream_id").asText());
+    }
+
+    @Test
+    public void testKeyIdFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/imf-app")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("keys/platform/imf-app", logOf(AnalyticsLogContext.from(record, null, null, false)).get("keyId").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyIdLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\"}", BackgroundJobRecord.class);
+
+        assertNull(record.keyId());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("keyId"));
     }
 
     @Test

@@ -378,10 +378,7 @@ right after `project`:
 | `policy`      | With `paid`: the path of the budget's policy, as `budgets[].policy` of `GET /v1/user/limits` reports it |
 | `assignment`  | With `paid`: the path of the policy assignment that grants the budget, `<costObject>/<id>`; absent for a policy that applies by itself |
 
-When the refusal is by the bound budget of an API key (in `shadow` mode, one that would refuse) and the row has a `package`,
-the row also has a top-level `keyId`,
-`"keyId": "keys/platform/imf-app"`, right after `user`: the key's id, never its secret. A per-request key names the key that started the
-chain. A JWT caller, an unbound key, a standalone cap and a refusal with no `package` have no `keyId`.
+The row of a call made by an API key also has a top-level `keyId`, whatever the outcome, see [API key in analytics](../tracing.md#api-key-in-analytics).
 
 The paying budget is the one the check before the call resolved: the indicated budget, the default budget, or the
 first budget of the caller's cost object, by priority, that covers the model and has room. The call's cost is charged to it after the call, in `shadow` mode as in

@@ -189,6 +189,23 @@ upstream that answered: it is the child entry, whose `trace.core_parent_span_id`
 
 This field puts the upstream id in the analytics log only; spans do not carry it.
 
+## API key in analytics
+
+The analytics log entry of a call made by an API key carries `keyId`, a string, right after `user`:
+
+```json
+"user": { "id": "", "title": "" },
+"keyId": "keys/platform/imf-app",
+```
+
+It is the key's `id`, never its secret, and it is written for every call of the key: in every `spendingLimits.mode`, in
+the entry of an error answer, and in the entry of a background Responses job, which names the key of the request that
+started it. A call with a per-request key, made by an application the key called, names the key that started the chain.
+The entry of a call by a JWT caller, and of a key defined with no `id`, has no `keyId`; give each key an `id` to tell its
+calls apart.
+
+A job started before this field existed has no key in its stored record, so its entry has none.
+
 ## Root deployment in analytics
 
 Every analytics log entry of a request carries `root_deployment`, after `deployment` and `parent_deployment` and

@@ -15,6 +15,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
@@ -78,7 +79,7 @@ class LogStoreTest {
         ProxyContext refused = context(400);
         refused.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").noBudget());
         ProxyContext exhausted = context(400);
-        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted(null, null));
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted(null));
         ProxyContext shadow = context(400);
         shadow.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").noBudget());
 
@@ -93,7 +94,7 @@ class LogStoreTest {
     void saveErrorResponseKeepsThePackageOfTheExhaustedBudget() {
         RecordingStore store = new RecordingStore(true);
         ProxyContext exhausted = context(429);
-        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null));
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering"));
 
         store.saveErrorResponse(exhausted);
 
@@ -101,21 +102,20 @@ class LogStoreTest {
     }
 
     @Test
-    void saveErrorResponseKeepsTheKeyOfTheExhaustedBudget() {
+    void saveErrorResponseKeepsTheKeyIdOfTheApiKey() {
         RecordingStore store = new RecordingStore(true);
-        ProxyContext exhausted = context(429);
-        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", "keys/platform/k"));
 
-        store.saveErrorResponse(exhausted);
+        store.saveErrorResponse(context(403, HttpMethod.POST, "keys/platform/k"));
+        store.saveErrorResponse(context(403));
 
-        assertEquals("keys/platform/k", store.saved.get(0).getBudgetCheck().keyId());
-        assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
+        assertEquals("keys/platform/k", store.saved.get(0).getKeyId());
+        assertNull(store.saved.get(1).getKeyId());
     }
 
     @Test
     void exhaustedWithPackageRefusesOnlyInEnforceMode() {
-        assertTrue(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering", null).isRefusal());
-        assertFalse(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").exhausted("engineering", null).isRefusal());
+        assertTrue(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering").isRefusal());
+        assertFalse(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").exhausted("engineering").isRefusal());
     }
 
     @Test
@@ -183,8 +183,13 @@ class LogStoreTest {
     }
 
     private static ProxyContext context(int responseStatus, HttpMethod method) {
+        return context(responseStatus, method, null);
+    }
+
+    private static ProxyContext context(int responseStatus, HttpMethod method, String keyId) {
         ApiKeyData apiKeyData = new ApiKeyData();
         Key key = new Key();
+        key.setId(keyId);
         // a key with a project names the cost object, so building the row needs no config
         key.setProject("p");
         apiKeyData.setOriginalKey(key);

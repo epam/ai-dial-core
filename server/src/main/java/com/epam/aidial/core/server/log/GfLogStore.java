@@ -273,10 +273,8 @@ public class GfLogStore implements LogStore {
         append(entry, logContext.getJobTitle(), true);
         append(entry, "\"}", false);
 
-        // the key whose bound budget refused the call, as a caller attribute next to the user
-        if (budgetCheck != null) {
-            appendField(entry, KEY_ID_KEY, budgetCheck.keyId());
-        }
+        // the API key of the call, as a caller attribute next to the user
+        appendField(entry, KEY_ID_KEY, logContext.getKeyId());
 
         if (settings.claimsEnabled()) {
             appendClaims(logContext, entry);

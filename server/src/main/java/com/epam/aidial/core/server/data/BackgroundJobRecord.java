@@ -57,6 +57,8 @@ public record BackgroundJobRecord(
         String rootDeployment,
         // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
         String userEmail,
+        // the id of the API key that started the job, null for a JWT caller; absent from a record an older Core wrote
+        String keyId,
         // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
         boolean analyticsSecured) {
 
@@ -79,6 +81,7 @@ public record BackgroundJobRecord(
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
                 .userEmail(context.getUserEmail())
+                .keyId(context.getKeyId())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(AnalyticsLogContext.toHeadersMap(context.getRequest().headers()))

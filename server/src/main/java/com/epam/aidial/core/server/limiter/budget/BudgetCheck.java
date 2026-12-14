@@ -13,16 +13,14 @@ import javax.annotation.Nullable;
  * @param packageName the name, without {@code @}, of the package through which the budget that decided covers the call: the
  *                    payer of a {@link Outcome#PAID} outcome, the budget or cap behind an {@link Outcome#EXHAUSTED} one; null
  *                    when no package does
- * @param keyId       with an exhausted outcome and a package, the id of the API key whose bound budget decided the refusal;
- *                    null otherwise
  */
 public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer,
-                          @Nullable String packageName, @Nullable String keyId) {
+                          @Nullable String packageName) {
 
     public static final BudgetCheck OFF = new BudgetCheck(SpendingLimitMode.OFF, null, null, null);
 
     public BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer) {
-        this(mode, costObject, outcome, payer, null, null);
+        this(mode, costObject, outcome, payer, null);
     }
 
     /**
@@ -33,18 +31,15 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
     }
 
     public BudgetCheck paidBy(BudgetPayer payer, @Nullable String packageName) {
-        return new BudgetCheck(mode, costObject, Outcome.PAID, payer, packageName, null);
+        return new BudgetCheck(mode, costObject, Outcome.PAID, payer, packageName);
     }
 
     public BudgetCheck noBudget() {
         return new BudgetCheck(mode, costObject, Outcome.NO_BUDGET, null);
     }
 
-    /**
-     * The key is kept only with a package: a refusal with no package names no key.
-     */
-    public BudgetCheck exhausted(@Nullable String packageName, @Nullable String keyId) {
-        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName, packageName == null ? null : keyId);
+    public BudgetCheck exhausted(@Nullable String packageName) {
+        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName);
     }
 
     /** True when the check refused the call: {@code enforce} mode, and no budget pays. */
