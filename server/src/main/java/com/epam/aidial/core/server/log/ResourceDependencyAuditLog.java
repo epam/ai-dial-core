@@ -9,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
-import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.actorEvidence;
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.outcomeOf;
@@ -102,16 +101,16 @@ public final class ResourceDependencyAuditLog {
     }
 
     /**
-     * One event when a call is refused for want of the user's consent to these applications: the user's own call before the
-     * start, or a key's access to {@code resource} during the call, which the application may ask for.
+     * One event when a key's access to {@code resource} is refused during the call for want of the user's consent to these
+     * applications, which the application may ask for.
      */
-    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications, @Nullable String resource) {
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications, String resource) {
         AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
-                        + "application_id={} source_deployment={} applications={}{} trace_id={}",
+                        + "application_id={} source_deployment={} applications={} resource={} trace_id={}",
                 actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
                 sourceDeployment(context),
                 applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
-                resource == null ? "" : " resource=" + sanitizeToken(resource), context.getTraceId());
+                sanitizeToken(resource), context.getTraceId());
     }
 
     private static String targetsOf(List<Consent.ResourceEntry> entries) {

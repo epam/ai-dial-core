@@ -33,8 +33,8 @@ public class ConsentApiTest extends ResourceBaseTest {
              }
             """;
 
-    private static final String REQUIRED_STAR = """
-            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read"], "required": true}""";
+    private static final String STAR = """
+            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read"]}""";
     private static final String B = "applications/public/b";
 
     private String userBucket;
@@ -147,7 +147,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testChainResourceConsentStatus() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         String a = putApp("a", "\"dependencies\": [\"" + B + "\", \"chat-gpt-35-turbo\"]");
 
         JsonObject answer = consentOf(a);
@@ -156,7 +156,7 @@ public class ConsentApiTest extends ResourceBaseTest {
         assertEquals(Set.of(B), chain.fieldNames(), answer::encode);
         assertEquals(new JsonObject("""
                 {"adminConsented": false, "application": "%s",
-                 "entries": [{"url": "*", "access": ["READ"], "consented": [], "covered": [], "required": true}]}""".formatted(B)),
+                 "entries": [{"url": "*", "access": ["READ"], "consented": [], "covered": []}]}""".formatted(B)),
                 chain.getJsonObject(B));
         assertFalse(answer.getJsonObject("resourceConsentStatus").containsKey("application"), answer::encode);
         assertEquals(Set.of(a, B, "chat-gpt-35-turbo"), answer.getJsonObject("consent").getJsonObject("deployments").fieldNames());
@@ -164,7 +164,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testDependencyThroughAnAlias() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}",
                 "authorization", "admin"), 200);
         String a = putApp("a", "\"dependencies\": [\"aliases/public/bx\"]");
@@ -177,7 +177,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testDependencyDeclaredByItsNameAndThroughAnAlias() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}",
                 "authorization", "admin"), 200);
         String a = putApp("a", "\"dependencies\": [\"aliases/public/bx\", \"" + B + "\"]");
@@ -189,7 +189,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testDependencyDeclaredByItsNameThenThroughAnAlias() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}",
                 "authorization", "admin"), 200);
         String a = putApp("a", "\"dependencies\": [\"" + B + "\", \"aliases/public/bx\"]");
@@ -201,7 +201,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testDeletedDependency() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         String a = putApp("a", "\"dependencies\": [\"" + B + "\"]");
         verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
 
@@ -211,7 +211,7 @@ public class ConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation("dial-config/consent-before-start.json")
+    @DialConfigLocation("dial-config/required-star.json")
     public void testDependencyTheCallerCannotSee() {
         Response response = send(HttpMethod.GET, "/v1/consent/holder", null, null, "authorization", "roles:default-user");
 
@@ -220,7 +220,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testDependencyAliasWithoutTarget() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}", "authorization", "admin"), 200);
         String a = putApp("a", "\"dependencies\": [\"aliases/public/bx\"]");
         verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
@@ -232,7 +232,7 @@ public class ConsentApiTest extends ResourceBaseTest {
 
     @Test
     public void testAliasWithoutTarget() {
-        putPublicApp("b", REQUIRED_STAR);
+        putPublicApp("b", STAR);
         verify(send(HttpMethod.PUT, "/v1/aliases/public/bx", null, "{\"target\": {\"path\": \"" + B + "\"}}", "authorization", "admin"), 200);
         verify(send(HttpMethod.DELETE, "/v1/" + B, null, "", "authorization", "admin"), 200);
 

@@ -23,7 +23,6 @@ import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
-import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -74,7 +73,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionResponse"), contentTypes = {"application/json"}),
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionStreamResponse"), contentTypes = {"text/event-stream"}),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
+                    @ApiResponse(code = 403),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -105,7 +104,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionResponse")),
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionStreamResponse"), contentTypes = {"text/event-stream"}),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
+                    @ApiResponse(code = 403),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -130,7 +129,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
             responses = {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "EmbeddingResponse")),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
+                    @ApiResponse(code = 403),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -354,10 +353,6 @@ public class DeploymentPostController extends BaseChatCompletionController {
             GenAiTraceAttributes.setRequestAttributes(context, requestedInterface(), requestTree);
             processChatCompletionsRequestBody(request, false);
         } catch (Throwable e) {
-            if (e instanceof ResourceConsentRequiredException refusal) {
-                respondConsentRequired(context.getDeployment().getName(), refusal);
-                return;
-            }
             if (e instanceof HttpException httpException) {
                 respond(httpException.getStatus(), httpException.getMessage());
             } else {

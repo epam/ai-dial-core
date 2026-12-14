@@ -339,7 +339,7 @@ Each entry is an object with the following fields:
 * `link_id`: The entry identifier, unique within the application.
 * `target.url`: The resource or folder: `<type>/{current-user}/<path>` for one in the bucket of whoever calls the application, `<type>/<bucket>/<path>` for a fixed location, or `*`, [the star](#the-star). `<type>` is one of `applications`, `conversations`, `files`, `projects`, `prompts`, `skills`, `toolsets`. A URL ending with `/` is a folder and covers everything inside it. A URL with leading or trailing whitespace is rejected.
 * `access`: A non-empty list of `read` and `write`. `write` is not allowed on `applications` and `toolsets`: with it the application could change where the user's applications and toolsets send later calls and stored credentials.
-* `required`: If `true`, a call fails with `403` when the entry cannot be granted. Default is `false`: the call goes on without the entry.
+* `required`: If `true`, a call fails with `403` when the entry cannot be granted. Default is `false`: the call goes on without the entry. `required` is not allowed on the star: a write of an application whose star has it answers `400`, and in a config file it is ignored, so the star never fails a call. A stored application that already has it keeps working, and a write that sends its `resource_dependencies` again answers `400` until `required` is removed from the star; a write without that field keeps the stored list, and the administrator's approval stays. Admin config apply, validate and file migrate fail such an application with the same message.
 * `delegate`: If `true`, the entry is a [delegated link](#delegated-links), not a request. Default is `false`.
 
 An application may declare up to 100 entries, delegated links included. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
@@ -386,25 +386,9 @@ An entry is covered by the administrator's approval of the list with the declare
 
 `GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`; the id is that name URL-encoded as a path segment, and an id with no record answers 200 and removes nothing. Neither touches the deployment consent.
 
-##### Asking before the start
+##### The status of the chain
 
-When a user calls an application with their own token and a `required` star is not covered, Core answers before the application starts, so the client can ask the user. The star is the one of the application that serves the call, or of an application it declares in `dependencies`, at any depth. It counts when the user calls the application directly, through an alias, behind its interceptors (global ones included), or when a router in decision mode picks it as its candidate. Core answers `403` with the code `resource_consent_required` and `applications`, the ids to consent to, as the [error codes](../error_codes.md) describe. A dependency's `required` star blocks the call even when this request would not reach that dependency. The deployment consent (`features.consentRequired`) of the called application is checked first, as before.
-
-The plain `403` `Required resource dependencies are not accessible` stays when a consent of the user would not fix the call:
-
-* an explicit entry is `required` and not covered: only the star is asked about, and the entries are consented to through the API;
-* the call is made with an API key, or with a token without a user id, and nobody can consent;
-* the user may not call the application with their own rights;
-* the application is an MCP application with `forwardPerRequestKey: false`, which gets no key to carry the grant;
-* another `required` entry of the same application is not covered;
-* the application is a component the chain does not declare in `dependencies`: it fails when the application calls it, as before.
-* a router in decision mode is called through an alias, and its candidate has interceptors of its own or is an alias.
-
-A dependency that is gone, or that the user cannot see, is skipped, and the call reaches it only at its own step.
-
-A client reads `applications`, shows each application to the user, and gets the details from `GET /v1/consent/{id}`. When the user agrees, it posts the star to each id with `POST /v1/consent/{id}` and `{"resourceConsent": {"entries": [{"url": "*", "access": ["read", "write"]}]}}`, and sends the same request again. When the document has `accepted: false`, the deployment consent is missing too: post `consent` together with `resourceConsent`. A router stops at the candidate that needs the consent and does not try the next one.
-
-The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. An entry in a status has `required: true` when the application declares it `required`, so a client asks only about those.
+The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. An entry other than the star has `required: true` when the application declares it `required`. A client can show the status and let the user consent in advance where nobody can be asked during the call, such as a scheduled task.
 
 ##### Asking during the call
 

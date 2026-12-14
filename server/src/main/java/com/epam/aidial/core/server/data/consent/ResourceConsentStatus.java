@@ -42,7 +42,7 @@ public class ResourceConsentStatus {
         /** The rights the application gets for the caller. */
         private Set<ResourceAccessType> covered;
 
-        /** True for an entry declared {@code required}; left out otherwise. */
+        /** True for an entry other than the star declared {@code required}; left out otherwise. */
         @JsonInclude(JsonInclude.Include.NON_DEFAULT)
         private boolean required;
     }

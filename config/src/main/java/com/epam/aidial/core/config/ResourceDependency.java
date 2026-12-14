@@ -36,7 +36,7 @@ public class ResourceDependency {
 
     /**
      * When {@code true}, an unresolvable or unconsented dependency fails the call with an explicit
-     * 403 instead of degrading silently.
+     * 403 instead of degrading silently. Not allowed on the star ({@code *}): a write answers 400; a config file ignores it.
      */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean required;

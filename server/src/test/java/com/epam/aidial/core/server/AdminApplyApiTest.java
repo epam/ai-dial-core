@@ -534,6 +534,22 @@ public class AdminApplyApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
+    void applicationManifestWithRequiredStarFails() {
+        String body = """
+                {"precheck": true, "manifests": [{"kind": "Application", "name": "applications/platform/apply-required-star",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "*"}, "access": ["read"], "required": true}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 422);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), response::body);
+        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
+                result.get("error").asText(), response::body);
+    }
+
+    @Test
+    @SneakyThrows
     void applicationManifestWithBrokenLinkFails() {
         String body = """
                 {"precheck": true, "manifests": [{"kind": "Application", "name": "applications/platform/apply-broken-link",

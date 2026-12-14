@@ -4,8 +4,6 @@ import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasService;
-import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
-import com.epam.aidial.core.storage.http.HttpException;
 import lombok.experimental.UtilityClass;
 
 import java.util.ArrayDeque;
@@ -36,46 +34,16 @@ public class DependencyChainWalker {
      */
     public void walk(DeploymentService deploymentService, ProxyContext context, Deployment root,
                      Collection<String> rootIds, Visitor visitor) {
-        walkChain(deploymentService, context, root, rootIds, visitor, false);
-    }
-
-    /**
-     * {@link #walk} that skips a dependency that is gone, that the caller cannot see or whose id names no deployment, and what
-     * it declares, instead of failing.
-     */
-    public void walkSkippingUnseen(DeploymentService deploymentService, ProxyContext context, Deployment root,
-                                   Collection<String> rootIds, Visitor visitor) {
-        walkChain(deploymentService, context, root, rootIds, visitor, true);
-    }
-
-    private void walkChain(DeploymentService deploymentService, ProxyContext context, Deployment root,
-                           Collection<String> rootIds, Visitor visitor, boolean skipUnseen) {
         Set<String> seen = new HashSet<>(rootIds);
         ArrayDeque<String> queue = new ArrayDeque<>();
         enqueueUnseen(root, seen, queue);
         while (!queue.isEmpty()) {
             String id = queue.poll();
             Alias alias = null;
-            Deployment deployment;
-            try {
-                deployment = deploymentService.findDeployment(context, id);
-            } catch (PermissionDeniedException | ResourceNotFoundException | IllegalArgumentException e) {
-                if (skipUnseen) {
-                    continue;
-                }
-                throw e;
-            }
+            Deployment deployment = deploymentService.findDeployment(context, id);
             if (deployment instanceof Alias found) {
                 alias = found;
-                try {
-                    deployment = deploymentService.getAliasService().findTarget(context, found);
-                } catch (HttpException e) {
-                    // an alias whose target is missing or not usable by the caller answers 503 or 403
-                    if (skipUnseen) {
-                        continue;
-                    }
-                    throw e;
-                }
+                deployment = deploymentService.getAliasService().findTarget(context, found);
                 seen.add(deployment.getName());
             }
             visitor.visit(id, deployment, alias);

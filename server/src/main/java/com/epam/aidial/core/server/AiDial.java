@@ -412,8 +412,7 @@ public class AiDial {
 
             AdminConsentService adminConsentService = new AdminConsentService(deploymentService, resourceService, clock);
             UserResourceConsentService userResourceConsentService = new UserResourceConsentService(resourceService, deploymentService);
-            ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService,
-                    applicationSchemaService);
+            ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService);
             applicationService.setAdminConsentService(adminConsentService);
 
             HealthCheckController healthCheckController = new HealthCheckController(redis, taskExecutor);

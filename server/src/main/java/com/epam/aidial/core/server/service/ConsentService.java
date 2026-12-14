@@ -20,7 +20,6 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
-import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -29,10 +28,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
-@Slf4j
 public class ConsentService {
 
     private static final ReviewConsentResponse ACCEPTED_CONSENT_RESPONSE = new ReviewConsentResponse(null, true, null, null);
@@ -45,15 +42,12 @@ public class ConsentService {
 
     private final AdminConsentService adminConsentService;
 
-    private final ApplicationSchemaService applicationSchemaService;
-
     public ConsentService(DeploymentService deploymentService, ResourceService resourceService, UserResourceConsentService resourceConsents,
-                          AdminConsentService adminConsentService, ApplicationSchemaService applicationSchemaService) {
+                          AdminConsentService adminConsentService) {
         this.deploymentService = deploymentService;
         this.resourceService = resourceService;
         this.resourceConsents = resourceConsents;
         this.adminConsentService = adminConsentService;
-        this.applicationSchemaService = applicationSchemaService;
     }
 
     public ReviewConsentResponse buildConsent(ProxyContext context, String deploymentId) {
@@ -124,8 +118,7 @@ public class ConsentService {
             }
             if (ResourceDependencyValidator.isStar(dependency)) {
                 declaredStar = dependency;
-                entries.add(starEntry(dependency.getAccess(), cover.coverStar(dependency), userOnly.coverStar(dependency))
-                        .setRequired(dependency.isRequired()));
+                entries.add(starEntry(dependency.getAccess(), cover.coverStar(dependency), userOnly.coverStar(dependency)));
                 continue;
             }
             entries.add(new ResourceConsentStatus.Entry().setUrl(url).setAccess(dependency.getAccess())
@@ -145,64 +138,6 @@ public class ConsentService {
     private ResourceCover coverOf(ProxyContext context, Application application, List<ResourceDependency> requests) {
         boolean adminConsented = !requests.isEmpty() && adminConsentService.isAdminConsented(application.getName(), requests);
         return new ResourceCover(adminConsented, resourceConsents.findCurrentConsent(context, application));
-    }
-
-    /**
-     * The ids, as the chain declares them, of the applications the application declares in {@code dependencies} at any depth
-     * whose required star nothing covers and a consent of the user would. One that is gone or that the caller cannot see is
-     * skipped: its own pass answers for it. Any other failure propagates.
-     */
-    public List<String> findDependenciesWithoutStarConsent(ProxyContext context, Application application) {
-        Alias callingAlias = context.getCallingAlias();
-        Set<String> calledIds = callingAlias == null ? Set.of(application.getName()) : Set.of(application.getName(), callingAlias.getName());
-        List<String> ids = new ArrayList<>();
-        // an application declared by its name and through an alias is named once, under the id met first
-        Set<String> named = new HashSet<>();
-        DependencyChainWalker.walkSkippingUnseen(deploymentService, context, application, calledIds, (id, deployment, alias) -> {
-            if (deployment instanceof Application dependency && !named.contains(dependency.getName())
-                    && isStarConsentMissing(context, dependency, alias, () -> coverOf(context, dependency, ResourceDependencyValidator.requestsOf(dependency)))
-                    && !isUndeliverable(dependency)) {
-                named.add(dependency.getName());
-                ids.add(id);
-            }
-        });
-        return ids;
-    }
-
-    /**
-     * Whether a consent of the user to the star is all that keeps the user from calling the application, by its declaration:
-     * one {@code required} star that nothing covers, every other {@code required} entry covered, and the user may call the
-     * application with their own rights. Whether the application can take the grants is {@link #isUndeliverable}'s to say.
-     * The cover is read only when the first checks pass.
-     */
-    public boolean isStarConsentMissing(ProxyContext context, Application application, @Nullable Alias alias,
-                                        Supplier<ResourceCover> cover) {
-        List<ResourceDependency> requests = ResourceDependencyValidator.requestsOf(application);
-        List<ResourceDependency> stars = requests.stream().filter(ResourceDependencyValidator::isStar).toList();
-        // a second star is a required failure of its own, which a consent would not fix
-        if (stars.size() != 1 || !stars.getFirst().isRequired() || !resourceConsents.coversCall(context, application, alias)) {
-            return false;
-        }
-        ResourceCover current = cover.get();
-        return current.coverStar(stars.getFirst()) == null
-                && requests.stream().filter(entry -> entry != null && entry.isRequired() && !ResourceDependencyValidator.isStar(entry))
-                .allMatch(entry -> ResourceDependencyValidator.readTargetUrl(entry) != null && !current.coverEntry(entry).isEmpty());
-    }
-
-    /**
-     * Whether the application is an MCP application that does not take the per-request key: no consent reaches it. A schema
-     * that cannot be read counts as undeliverable, so the dependency is left to its own pass, as before this check, rather
-     * than failing the caller's call.
-     */
-    private boolean isUndeliverable(Application application) {
-        Application.Mcp mcp;
-        try {
-            mcp = applicationSchemaService.resolveMcp(application);
-        } catch (Exception e) {
-            log.warn("Cannot read the MCP settings of dependency {}; it is not asked about", application.getName(), e);
-            return true;
-        }
-        return mcp != null && !mcp.isForwardPerRequestKey();
     }
 
     private static ResourceConsentStatus.Entry starEntry(Set<ResourceAccessType> access, @Nullable InitiatorAccess covered,
