@@ -2,6 +2,9 @@ name: Slash Command Dispatch
 on:
   issue_comment:
     types: [created]
+
+permissions: {} # ACTIONS_BOT_TOKEN is used instead of GITHUB_TOKEN
+
 jobs:
   slashCommandDispatch:
     runs-on: ubuntu-latest

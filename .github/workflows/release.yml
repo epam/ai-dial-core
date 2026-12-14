@@ -14,6 +14,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write # version commit, tag, GitHub release, dependency graph
+  packages: write # image push, package publish
+  security-events: write # Trivy SARIF upload
+
 jobs:
   release:
     uses: epam/ai-dial-ci/.github/workflows/java_release.yml@6.0.1
