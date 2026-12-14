@@ -29,4 +29,5 @@ jobs:
       trivy-severity: "CRITICAL,HIGH,MEDIUM,LOW"
       trivy-severity-for-sarif: "CRITICAL,HIGH,MEDIUM,LOW"
       publish-enabled: true
+      dockerhub-enabled: true
     secrets: inherit
