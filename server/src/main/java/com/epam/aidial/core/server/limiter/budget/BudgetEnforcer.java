@@ -142,7 +142,6 @@ public class BudgetEnforcer {
                 RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model,
                         capRefusal.result());
                 if (refused.status() != HttpStatus.OK) {
-                    // a standalone cap is not the key's own budget, so the row names no key
                     context.setBudgetCheck(started.exhausted(resolveLimitPackage(context, chain, capRefusal.cap())));
                     return Future.succeededFuture(refused);
                 }
@@ -164,8 +163,8 @@ public class BudgetEnforcer {
                     return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), caller, costObject, model,
                             isWithSpendCaps));
                 }
-                return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, started, timestamp,
-                        schedule, isWithSpendCaps);
+                return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, started, timestamp, schedule,
+                        isWithSpendCaps);
             });
         });
     }
@@ -275,8 +274,8 @@ public class BudgetEnforcer {
     }
 
     private Future<RateLimitResult> pickAndReport(ProxyContext context, BudgetCaller caller, Model model, List<BudgetInstance> candidates,
-                                                  List<EffectiveCap> standaloneCaps, String costObject,
-                                                  BudgetCheck started, long timestamp, RateLimitSchedule schedule, boolean isWithSpendCaps) {
+                                                  List<EffectiveCap> standaloneCaps, String costObject, BudgetCheck started, long timestamp,
+                                                  RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         List<String> chain = resolveCoverageChain(context);
         Future<Outcome> picked = pickPayer(context, caller, candidates, standaloneCaps, chain, costObject,
