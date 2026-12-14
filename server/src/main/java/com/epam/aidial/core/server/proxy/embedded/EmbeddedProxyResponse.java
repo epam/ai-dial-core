@@ -141,20 +141,24 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         if (!cancelled) {
             cancelled = true;
             ThrowableHandlingPolicy.runAll(
-                    () -> {
-                        if (decodedBody != null) {
-                            decodedBody.close();
-                        }
-                    },
+                    this::closeDecodedBody,
                     answer::cancel,
                     onDiscard,
-                    () -> {
-                        if (bodyPromise != null) {
-                            // a read under way ends here, whether or not the plugin fails its body on being cancelled
-                            bodyPromise.tryFail(new IllegalStateException("The plugin's answer was discarded while its body was read"));
-                        }
-                    }
+                    this::tryFailPromise
             );
+        }
+    }
+
+    private void closeDecodedBody() {
+        if (decodedBody != null) {
+            decodedBody.close();
+        }
+    }
+
+    private void tryFailPromise() {
+        if (bodyPromise != null) {
+            // a read under way ends here, whether or not the plugin fails its body on being cancelled
+            bodyPromise.tryFail(new IllegalStateException("The plugin's answer was discarded while its body was read"));
         }
     }
 
