@@ -84,12 +84,23 @@ The archived design said the answer holds no references between resources, so a 
 
 **Rejected: hiding an edge that starts in a platform deployment** - it removes most edges of a non-admin's answer, and the nodes already tell the user the Model and the Interceptor are used.
 
-### D13. The number of pointers is not capped
-The limit counts distinct resources, not references. The pointers of one edge grow with the stored body, which Core already reads and binds in full. No new bound is added in this change, because a cap that drops pointers would contradict D7, and a setting is a larger decision than this change. The risk is recorded and measured (tasks), and a cap is a follow-up if the measurement asks for one.
+### D13. A walk is limited to 50,000 references, a setting, and refused with 400
+The limit on resources counts distinct resources, not references, and the pointers of an edge grow with the stored body. Nothing bounds the number of `dependencies` or of marked values of a body on write (the `resource_dependencies` field has its own validation, and this one is not read here), and the only bound is the size of a stored body, `resources.maxSize`, 64 MiB by default, which is some 1.6 million references. A user can store such a body in their own bucket and name it as a root, so one request would allocate gigabytes (measured: 1.1 GB for 200,000 references). The walk therefore counts references, the ones that are followed and the ones that are not, a resource named twice counting twice, and ends with a `400` when the count passes `dependencyList.maxReferences`. The entries of `interceptors` and `dependencies` of a resource are counted before any of them is classified, so a body with a huge list costs no more than reading it; marked values are counted when they are found, because they are found by evaluating the properties against their schema. The default of 50,000 is five times the busiest shape that was measured (1000 resources with 10 references each), and bounds the walk at about 0.3 GB allocated and an answer of about 1 MB (the last row of the measurement below). It is a setting like `maxResources`, because what a reference costs differs between deployments.
 
-**Rejected: a cap on pointers per edge** - it hides references without saying so.
+**Rejected: no cap** - the first version of this change had none, and a review showed that a user can make one request allocate gigabytes, with an answer that no other limit bounds.
 
-**Rejected: a new setting for the size of the answer** - the archived design rejected a cap on the answer because the other limits bounded it; this change is what moves that, so the decision belongs in a review of the measurement.
+**Rejected: a cap on the pointers of an edge** - it hides references without saying so (D7), and the work is in discovery, which it does not bound.
+
+**Rejected: counting only the references that are followed** - discovery classifies every reference, followed or not, and that is where the allocation is.
+
+**Rejected: a constant** - the same reason as the limit on resources: one number does not suit every deployment, and a test would need 50,000 references to reach it.
+
+### D14. A pointer addresses the entity in its normalized form
+Core binds a stored body to its entity before it finds references, and the entity reads several fields under a camel-case alias as well (`iconUrl` for `icon_url`). The pointers come from the entity, so they use the normalized names, and an entity of the file configuration is addressed as the entity (`/dependencies/0`), not as a place in `aidial.config.json`. The spec and the docs say so, and a client that resolves a pointer against a stored body normalizes the names it reads; there are seven (`application_type_schema_id`, `icon_url`, `catalog_schema_id`, `application_properties`, `catalog_properties`, `interceptors`, `dependencies`).
+
+**Rejected: the key that the body uses** - discovery works on the bound entity, which no longer knows the spelling, so finding it takes a second pass over the raw tree of every resource.
+
+**Rejected: a pointer into the file for an entity of the file configuration** - the walk does not know where in the file the entity is, and a client cannot read that file as a resource.
 
 ## Differences from today
 
@@ -104,6 +115,8 @@ The limit counts distinct resources, not references. The pointers of one edge gr
 | Reference to itself | The root has an empty list | An edge from the node to itself | An edge records every place where a resource names another |
 | Per-root order of items | Breadth first per root | One order for all roots, roots first | A resource is one node, in the order reached |
 | Pointer in the log for a control character | `{U+000A}` | `{U+000A}`, written when the record is written | A reference that is not followed never changes the answer |
+| References of a walk | Not counted | At most `dependencyList.maxReferences` (50000 by default), or `400` | A walk that holds more references than the limit is refused with 400 |
+| Names in a pointer | Not in the answer | The normalized names of the entity, also for a body that spells a field in camel case | A pointer addresses the entity in its normalized form |
 
 ## Effect per request
 
@@ -112,13 +125,27 @@ The limit counts distinct resources, not references. The pointers of one edge gr
 | Storage reads and existence checks | One read per examined resource, one check per leaf | The same | The `ResourceService` counts in `DependencyWalkerTest`, unchanged |
 | Permission lookups | One batch per level | The same | The counting policy in `DependencyWalkerTest`, unchanged |
 | Building the answer | One pass over the structure for every root: roots times resources | One pass over the structure | Not measured: it is in memory and small next to the reads |
-| Memory of the walk | A set of targets per resource | A map from target to pointers per resource | The size task in `tasks.md` |
-| Size of the answer | At most roots times resources, each an object with a URL | Nodes, plus edges with their pointers | The size task in `tasks.md`; expected smaller for roots that share resources and larger where a body names one resource many times |
+| Memory of the walk | A set of targets per resource, not bounded by the references of a body | A map from target to pointers per resource, bounded by `maxReferences` | The measurement below |
+| Size of the answer | At most roots times resources, each an object with a URL | Nodes, plus edges with their pointers, at most `maxReferences` of them | The measurement below |
+
+Measured on 2026-12-11, Windows 11, Java 25.0.4, with the walker over a mocked `ResourceService` (so no storage latency), one warm-up walk and one measured walk per case. The size of today's shape is computed from the same graph (the flat list of each root, a URL per item), not by running the previous code. "Allocated" is what the walking thread allocated (`getCurrentThreadAllocatedBytes`); "kept" is the heap in use after a garbage collection with the answer held, less the heap before. The harness was a throwaway test and is not kept in the repository, so these numbers are a record and cannot be reproduced from the code.
+
+| Case | Nodes / edges / pointers | Answer today's shape | Answer graph | Allocated by the walk | Answer kept |
+|---|---|---|---|---|---|
+| 1000 resources, each named once | 1000 / 999 / 999 | 36.9 KB | 153 KB | 14 MB | 0.9 MB |
+| 1000 resources, 10 references each | 1000 / 10,000 / 10,000 | 36.9 KB | 629 KB | 75 MB | 2.1 MB |
+| 100 roots naming the same 90 resources | 190 / 9000 / 9000 | 328 KB | 494 KB | 63 MB | 1.3 MB |
+| 100 roots reaching the same 90 resources through one hub | 191 / 190 / 190 | 332 KB | 29 KB | 2.7 MB | 0.15 MB |
+| One resource named 10,000 times | 2 / 1 / 10,000 | 108 B | 209 KB | 60 MB | 0.7 MB |
+| One resource named 50,000 times (the default limit) | 2 / 1 / 50,000 | 108 B | 1.1 MB | 299 MB | 3.4 MB |
+
+What the numbers say: the graph is smaller when roots share resources through an intermediate (the hub case, 11 times) and larger when a body holds many references, because each reference is a pointer in the answer and each node carries `type`, `name` and `origin`. The answer is about 22 bytes per pointer and the kept answer about 70 bytes per pointer. At the default limit of references (D13) the busiest case allocates about 0.3 GB for an answer of about 1.1 MB. The allocation includes the discovery of every reference (reading and classifying it), which the previous code did as well; how much of it is new was not measured, because the previous code was not run. Time is not claimed: 0.6 s for the last case on this machine, with a mocked storage.
 
 ## Risks / Trade-offs
 
 - **An edge shows which deployment pulled a resource in (D12)** → only edges between resources the caller may see are returned, and the policy that decides is the one that exists; the spec has a scenario for it.
-- **Pointers are unbounded by the limit (D13)** → measured in the size task; a cap is a follow-up if needed. Not yet measured: whether the stored body of an Application is bounded in the number of `dependencies` before it reaches the walk.
+- **Marked values are counted after they are found (D13)** → a body with a huge `application_properties` is evaluated against its schema before the count sees it. That work exists before this change and this change does not bound it.
+- **A pointer is in the normalized form (D14)** → stated in the spec and the docs, and tested with a body that spells a field in camel case.
 - **Pointers name properties of platform deployments** → marked property names come from the application type schema or the catalog schema, which the caller can read. Property names under `additionalProperties` are free text and are written as they are in the stored body.
 - **A client that read the flat list breaks (D1)** → the endpoint is `x-preview`; the proposal says so, and the owners of outside consumers must confirm.
 - **Per-root membership is no longer a field (D2)** → a client follows edges from the node of a root. The spec scenarios show the case of two roots that share resources.
@@ -126,7 +153,7 @@ The limit counts distinct resources, not references. The pointers of one edge gr
 
 ## Migration Plan
 
-None for stored data. The shape of an `x-preview` answer changes in one release; a consumer outside this repository moves at the same time. There is no rollback other than reverting the change.
+None for stored data. One setting is added, `dependencyList.maxReferences`, with a code default and a value in the built-in settings, so an existing deployment needs no change. The shape of an `x-preview` answer changes in one release; a consumer outside this repository moves at the same time. There is no rollback other than reverting the change.
 
 ## Code map
 
@@ -138,7 +165,8 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 - `service/dependency/DependencyResourceNames.java:resolveOrigin` and `DependencyTypePolicy.resolveTypeName` give `origin` and `type` of every node; a helper that writes a pointer for the log (the `{U+XXXX}` form) lives next to `buildKey`.
 - `service/dependency/DeploymentEdgeDiscovery.java:discover` and `DiscoveredEdge`: the pointer stays exact; `validation/MarkerRecorder.java:toPointer` and `validation/MarkerCollection.java:MarkerReference` stop writing `{U+XXXX}` and keep the exact pointer; `MarkerCollection.collect` and the issue pointers follow.
 - `controller/DependencyListController.java:buildList` and its `@ApiOperation` response type; `docs/dependency-list.md`.
-- Tests: `DependencyWalkerTest`, `DependencyListApiTest`, `DependencyListAccessApiTest`, `DependencyListLimitApiTest`, `DeploymentEdgeDiscoveryTest`, and the tests of `MarkerRecorder` and `MarkerCollection` in the validation package.
+- `service/dependency/DependencyListSettings.java` gets `maxReferences` (default 50000, at least 1); `DependencyWalker.java:Exploration.checkReferences` and `listTargets` count the references; `resources/aidial.settings.json`, `README.md` and `docs/error_codes.md` carry the setting. `Proxy` and `AiDial` already hold and build the settings record.
+- Tests: `DependencyWalkerTest`, `DependencyListApiTest`, `DependencyListAccessApiTest`, `DependencyListLimitApiTest`, `DependencyListControllerSelectionTest`, `PlatformBlobReachedByUrlWalkTest`, `DependencyNamesTest` (the log form of a pointer), `MarkerRecorderTest` (the exact pointer).
 
 **Relied on unchanged**
 - `service/dependency/DependencyWalker.java:Exploration.run` (the breadth-first loop, the `seen` set, the limit), `isSkipped`, `bindStored`, `logFinding` (the user-bucket DEBUG rule).

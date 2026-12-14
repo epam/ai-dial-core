@@ -14,8 +14,8 @@ A successful answer SHALL be `{"roots": [...], "nodes": [...], "edges": [...]}` 
 - **THEN** `roots` is `[0]`, `nodes` holds one node and `edges` is an empty list
 
 #### Scenario: Two roots with shared dependencies
-- **WHEN** `support-bot` (its `application_type_schema_id` names the platform schema `quick-app`, its `interceptors` names `pii-filter` of the file configuration, its `dependencies[0]` is the platform Application `summarizer`, its `icon_url` names a public file) and `summarizer` (its `interceptors` names `pii-filter`, its `dependencies[0]` and its `application_properties/model` name the platform Model `gpt-4o`) are the two roots, and `pii-filter` names the file-configuration Model `gpt-4o-mini` in its `dependencies[0]`
-- **THEN** `roots` is `[0, 1]`, `nodes` holds seven nodes (`support-bot`, `summarizer`, the schema, `pii-filter`, the file, `gpt-4o`, `gpt-4o-mini`) and `edges` holds seven edges, among them the edge from `summarizer` to `gpt-4o` with the pointers `/application_properties/model` and `/dependencies/0`
+- **WHEN** `support-bot` (its `application_type_schema_id` names the platform schema `quick-app`, its `interceptors` names `pii-filter` of the file configuration, its `dependencies[0]` is the platform Application `summarizer`, its `icon_url` names a public file) and `summarizer` (its `application_type_schema_id` names `quick-app` too, its `interceptors` names `pii-filter`, its `dependencies[0]` and its `application_properties/model` name the platform Model `gpt-4o`) are the two roots, and `pii-filter` names the file-configuration Model `gpt-4o-mini` in its `dependencies[0]`
+- **THEN** `roots` is `[0, 1]`, `nodes` holds seven nodes (`support-bot`, `summarizer`, the schema, `pii-filter`, the file, `gpt-4o`, `gpt-4o-mini`) and `edges` holds eight edges, among them the edge from `summarizer` to `gpt-4o` with the pointers `/application_properties/model` and `/dependencies/0`
 
 ### Requirement: The roots are named by their node ids
 `roots` SHALL hold the node id of each distinct requested Application, in the order of the request. A root SHALL be a node. A root that another root references SHALL be one node, and the edge to it SHALL be an edge like any other.
@@ -105,7 +105,7 @@ A node SHALL hold `id`, `type`, `url`, `name` and `origin`, and no other field. 
 - **THEN** the answer holds no edge for them and no node
 
 ### Requirement: A pointer is an RFC 6901 JSON Pointer into the source resource
-A pointer SHALL be an RFC 6901 JSON Pointer into the stored JSON of the `from` resource, or into the JSON of the entity for an entity of the file configuration. It SHALL use the field names of that JSON and zero-based array indices, write `~` as `~0` and `/` as `~1`, and change no other character. A marked value SHALL be at `/application_properties/...` or `/catalog_properties/...`.
+A pointer SHALL be an RFC 6901 JSON Pointer into the `from` resource. It SHALL write `~` as `~0` and `/` as `~1`, count array indices from zero, and change no other character. A marked value SHALL be at `/application_properties/...` or `/catalog_properties/...`.
 
 #### Scenario: Fixed fields
 - **WHEN** an Application names resources in `application_type_schema_id`, `interceptors`, `dependencies`, `catalog_schema_id` and `icon_url`
@@ -123,6 +123,17 @@ A pointer SHALL be an RFC 6901 JSON Pointer into the stored JSON of the `from` r
 - **WHEN** a marked property is named `x`, a line break and `y`
 - **THEN** the pointer in the answer holds the line break as the character, JSON-escaped like any string, and the log record about the same value still writes it as `{U+000A}`
 
+### Requirement: A pointer addresses the entity in its normalized form
+A pointer SHALL use the names `application_type_schema_id`, `icon_url`, `catalog_schema_id`, `application_properties`, `catalog_properties`, `interceptors` and `dependencies`, whichever spelling the stored body uses. For an entity of the file configuration it SHALL address the entity itself, not the file that holds it.
+
+#### Scenario: Body that spells a field in camel case
+- **WHEN** a stored Application has `iconUrl` and names an existing file in it
+- **THEN** the pointer of the edge is `/icon_url`
+
+#### Scenario: Entity of the file configuration
+- **WHEN** an Interceptor of `aidial.config.json` names a Model in its `dependencies`
+- **THEN** the pointer of the edge is `/dependencies/0`, and not a pointer that starts with `/interceptors/` and the name of the Interceptor
+
 ### Requirement: Edges and pointers are in a fixed order
 `edges` SHALL be ordered by `from`, then by `to`, both ascending. `pointers` of an edge SHALL be ordered ascending as text, character by character, so `/dependencies/10` comes before `/dependencies/2`. The order SHALL NOT depend on the order in which Core finds references.
 
@@ -137,6 +148,41 @@ A pointer SHALL be an RFC 6901 JSON Pointer into the stored JSON of the `from` r
 #### Scenario: Pointers are compared as text
 - **WHEN** an Application names one Model at `dependencies/2` and `dependencies/10`
 - **THEN** `pointers` is `["/dependencies/10", "/dependencies/2"]`
+
+### Requirement: A walk that holds more references than the limit is refused with 400
+Core SHALL count the references of every resource it examines, followed or not, a resource named twice counting twice, and SHALL answer `400` when the count passes the limit, counting the entries of `interceptors` and `dependencies` of a resource before it classifies any of them. The limit is `dependencyList.maxReferences`, 50000 by default; Core SHALL not start when it is below 1. The message SHALL name the limit and hold no submitted value, and no partial graph SHALL be answered.
+
+#### Scenario: Walk of exactly the limit
+- **WHEN** the limit is 4 and the resources of a walk hold 4 references
+- **THEN** the response is `200`
+
+#### Scenario: Walk over the limit
+- **WHEN** the limit is 4 and the resources of a walk hold 5 references
+- **THEN** the response is `400`, the message names the limit of 4, and the answer holds no node
+
+#### Scenario: One resource named many times
+- **WHEN** the limit is 5 and one Application names one existing Model 6 times
+- **THEN** the response is `400`, although the walk reaches 2 resources
+
+#### Scenario: References that are not followed count
+- **WHEN** the limit is 3 and an Application holds 3 external URLs and a reference to a Model that does not exist
+- **THEN** the response is `400`
+
+#### Scenario: References of all the resources count together
+- **WHEN** the limit is 3, a root names 2 Applications and the first of them names 2 more
+- **THEN** the response is `400`, and the same walk with the limit 4 is answered
+
+#### Scenario: A declared list is counted before it is classified
+- **WHEN** the limit is 2 and an Application declares 4 `dependencies`, of which 3 name a Model that does not exist
+- **THEN** the response is `400`, nothing that the list names is checked, and the log holds no record about those references
+
+#### Scenario: Limit left at its default
+- **WHEN** `dependencyList.maxReferences` is not set
+- **THEN** the limit is 50000
+
+#### Scenario: Limit below 1
+- **WHEN** `dependencyList.maxReferences` is 0 or negative
+- **THEN** Core does not start, because every request would be refused
 
 ## MODIFIED Requirements
 
@@ -278,7 +324,7 @@ For a caller who is not an explicit admin, Core SHALL list a Model, an Applicati
 - **THEN** the answer holds an edge from the Model to the Interceptor with the pointers `["/interceptors/0"]`
 
 ### Requirement: The answer holds no body, secret, endpoint or role
-An element SHALL NOT carry the body of a resource, a secret, an endpoint, an upstream, a key, a role, or an absolute storage path. A pointer SHALL name fields of the source resource and SHALL hold no value of it. Nothing of the answer or of a log record SHALL depend on a value of a resource that the caller may not read.
+An element SHALL NOT carry the body of a resource, a secret, an endpoint, an upstream, a key, a role, or an absolute storage path. A pointer SHALL hold the names of fields and properties of the source resource and no value of it. A property name that the body chooses is written as it is. Nothing of the answer or of a log record SHALL depend on a value of a resource that the caller may not read.
 
 #### Scenario: Application with an endpoint and upstream keys
 - **WHEN** a listed Application has an `endpoint`, routes with upstream keys and `user_roles`
@@ -287,6 +333,10 @@ An element SHALL NOT carry the body of a resource, a secret, an endpoint, an ups
 #### Scenario: Pointer of a marked value
 - **WHEN** a marked value of an Application is the file URL `files/public/a/logo.svg`
 - **THEN** the pointer in the answer holds the property name and not the URL
+
+#### Scenario: Property name that the body chooses
+- **WHEN** a marked property is named `acme-launch` because the schema allows any property name
+- **THEN** the pointer is `/application_properties/acme-launch`, for every caller who may see the Application
 
 ### Requirement: A walk that reaches more resources than the limit is refused with 400
 Core SHALL count the distinct resources that the roots reach, the roots included and whether or not a resource exists or may be read, and SHALL answer `400` as soon as a resource it has read names one more than the limit, before any target of that resource is read, checked or authorized. The limit is `dependencyList.maxResources`, 1000 by default, and Core SHALL not start when it is below 1. The message SHALL name the limit and hold no submitted value, and no partial graph SHALL be answered.
