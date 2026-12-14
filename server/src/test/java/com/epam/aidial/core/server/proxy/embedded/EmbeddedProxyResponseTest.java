@@ -432,6 +432,34 @@ class EmbeddedProxyResponseTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void testEmptyDecodedBodyCompletesWhenSourceEndsDuringHandlerRegistration() throws Exception {
+        ContextInternal request = ((ContextInternal) vertx.getOrCreateContext()).duplicate();
+        ReadStream<Buffer> body = mock(ReadStream.class);
+        when(body.endHandler(any())).thenAnswer(invocation -> {
+            Handler<Void> end = invocation.getArgument(0);
+            end.handle(null);
+            return body;
+        });
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(gzipAnswer(body), request, () -> { });
+        CompletableFuture<Future<Buffer>> read = new CompletableFuture<>();
+
+        // Read on the request loop so the source's synchronous end is delivered during registration, not queued.
+        request.runOnContext(ignored -> {
+            try {
+                read.complete(response.body());
+            } catch (Throwable error) {
+                read.completeExceptionally(error);
+            }
+        });
+
+        Future<Buffer> content = read.get(5, TimeUnit.SECONDS);
+        Buffer result = assertDoesNotThrow(() -> content.toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS),
+                "the decoder lost the source's end before its end handler was registered");
+        assertEquals(0, result.length());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void testDecodedBodyFailsWhenItsEndCannotReachTheShutDownLoop() throws Exception {
         Vertx own = Vertx.vertx();
         ContextInternal request = (ContextInternal) own.getOrCreateContext();

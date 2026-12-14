@@ -54,6 +54,8 @@ final class DecodingStream implements ReadStream<Buffer> {
     private boolean released;
     // the body failed with no exception handler set: kept for the one set later
     private Throwable unreported;
+    // the body ended with no end handler set: kept for the one set later
+    private boolean unreportedEnd;
 
     private DecodingStream(ReadStream<Buffer> source, EmbeddedChannel decoder, @Nullable ZlibDecoder completion, Context context) {
         this.source = source;
@@ -143,6 +145,10 @@ final class DecodingStream implements ReadStream<Buffer> {
     public DecodingStream endHandler(Handler<Void> endHandler) {
         this.endHandler = endHandler;
         listen();
+        if (endHandler != null && unreportedEnd) {
+            unreportedEnd = false;
+            context.runOnContext(ignored -> endHandler.handle(null));
+        }
         return this;
     }
 
@@ -241,6 +247,8 @@ final class DecodingStream implements ReadStream<Buffer> {
             // the body ends for the reader whatever its chunk handler threw, as after any other chunk
             if (endHandler != null) {
                 endHandler.handle(null);
+            } else {
+                unreportedEnd = true;
             }
         });
     }
