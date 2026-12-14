@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.token;
 
-import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -22,10 +22,10 @@ public class TokenUsageParser {
     }
 
     /**
-     * The usage of an answer of an {@link ApiDefinition}, read where the definition says, or null when the answer
+     * The usage of an answer of an {@link InterfaceDefinition}, read where the definition says, or null when the answer
      * reports none of its token counters.
      */
-    public TokenUsage parse(ApiDefinition.Usage usage, Buffer body) {
+    public TokenUsage parse(InterfaceDefinition.Usage usage, Buffer body) {
         JsonNode answer = JsonUtil.tryParse(body.getBytes());
         if (answer.at(usage.promptTokens()).isMissingNode() && answer.at(usage.completionTokens()).isMissingNode()
                 && answer.at(usage.totalTokens()).isMissingNode()) {

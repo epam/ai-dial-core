@@ -3,11 +3,11 @@ package com.epam.aidial.core.server.alias;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
 import com.epam.aidial.core.config.AliasTarget;
-import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.AuthenticationType;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
@@ -76,7 +76,7 @@ class AliasPassesTest {
         assertEquals("http://localhost:8080", decisions.getBaseUrl());
         assertEquals(Map.of(), decisions.getOverridePaths());
         assertEquals("http://localhost:8080/openai/v1/decisions",
-                DeploymentEndpointUtil.resolveRequestUri(pass, ApiDefinitions.OPENAI_DECISIONS, Map.of(), "/openai/v1/decisions", null));
+                DeploymentEndpointUtil.resolveRequestUri(pass, InterfaceDefinitions.OPENAI_DECISIONS, Map.of(), "/openai/v1/decisions", null));
     }
 
     @Test

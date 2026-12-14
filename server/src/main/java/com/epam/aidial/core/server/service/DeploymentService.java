@@ -2,13 +2,13 @@ package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.RoleBasedEntity;
 import com.epam.aidial.core.config.Router;
@@ -307,7 +307,7 @@ public class DeploymentService {
      * the interceptors in front of the router are those the router would run, in order. A decide request's key, an
      * interceptor calling another deployment and a key an application minted do not count: nobody there can be asked.
      */
-    public boolean isUsersOwnCall(ProxyContext context, @Nullable ApiInterface type) {
+    public boolean isUsersOwnCall(ProxyContext context, @Nullable KnownInterface type) {
         if (context.getExtractedClaims() == null || context.getUserId() == null) {
             return false;
         }
@@ -353,7 +353,7 @@ public class DeploymentService {
      * deployment, and the interceptors of the key's chain up to its own, whose target is the called deployment.
      */
     private static boolean isForwardedOnly(ApiKeyData key, List<String> path, int index, boolean isAliasGranted,
-                                           BooleanSupplier isChainContinuation, @Nullable ApiInterface type) {
+                                           BooleanSupplier isChainContinuation, @Nullable KnownInterface type) {
         boolean isAliasConsumed = index < path.size() && path.get(index).equals(key.getAliasName()) && isAliasGranted;
         if (isAliasConsumed) {
             index++;
@@ -771,7 +771,7 @@ public class DeploymentService {
      * The deployment's interceptors that run when Core calls them on {@code hop}: chat completions for a chat or
      * embeddings request, the Responses API or Anthropic Messages for theirs.
      */
-    public List<String> getInterceptors(ProxyContext context, Deployment deployment, ApiInterface hop) {
+    public List<String> getInterceptors(ProxyContext context, Deployment deployment, KnownInterface hop) {
         if (deployment instanceof AliasPass) {
             // global and target interceptors run in the target pass, once
             return List.of();
@@ -799,7 +799,7 @@ public class DeploymentService {
      * resolved or not, so a guard whose translator is gone fails the request at its pass rather than being bypassed. An
      * Anthropic hop needs a pass-through entry with a URL, because Core calls no translator there.
      */
-    private static boolean isRunOn(@Nullable Interceptor interceptor, ApiInterface hop, Map<String, Translator> translators) {
+    private static boolean isRunOn(@Nullable Interceptor interceptor, KnownInterface hop, Map<String, Translator> translators) {
         if (interceptor == null) {
             // its pass answers that the interceptor is not found, as on every route
             return true;

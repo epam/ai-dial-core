@@ -6,9 +6,9 @@ import java.util.List;
 
 /**
  * An API a deployment serves under the {@code interfaces} key {@link #getValue()}: a built-in {@link InterfaceType}, which
- * has controllers of its own, or an {@link ApiDefinition}, which Core serves from the declaration alone.
+ * has controllers of its own, or an {@link InterfaceDefinition}, which Core serves from the declaration alone.
  */
-public sealed interface ApiInterface permits InterfaceType, ApiDefinition {
+public sealed interface KnownInterface permits InterfaceType, InterfaceDefinition {
 
     /** The key of the API in {@link Deployment#getInterfaces()} and {@link Upstream#getInterfaces()}. */
     String getValue();
@@ -23,8 +23,8 @@ public sealed interface ApiInterface permits InterfaceType, ApiDefinition {
     List<String> getFieldsHashingOrder();
 
     /** Every API this Core serves: the built-in types, then the definitions. */
-    static List<ApiInterface> values() {
-        return ApiDefinitions.INTERFACES;
+    static List<KnownInterface> values() {
+        return InterfaceDefinitions.INTERFACES;
     }
 
     /**
@@ -32,8 +32,8 @@ public sealed interface ApiInterface permits InterfaceType, ApiDefinition {
      * newer Core, or another component, understands.
      */
     @Nullable
-    static ApiInterface find(String value) {
-        for (ApiInterface api : values()) {
+    static KnownInterface find(String value) {
+        for (KnownInterface api : values()) {
             if (api.getValue().equals(value)) {
                 return api;
             }

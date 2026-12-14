@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.util;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiInterface;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.config.UpstreamInterface;
 import lombok.experimental.UtilityClass;
@@ -26,7 +26,7 @@ public class UpstreamInterfaceUtil {
      * then omitted and the adapter falls back to its own configuration.
      */
     @Nullable
-    public String resolveEndpoint(Upstream upstream, ApiInterface type) {
+    public String resolveEndpoint(Upstream upstream, KnownInterface type) {
         UpstreamInterface upstreamInterface = findInterface(upstream, type);
         if (upstreamInterface == null) {
             return resolveLegacyEndpoint(upstream, type);
@@ -39,17 +39,17 @@ public class UpstreamInterfaceUtil {
      * The credential for the type: the interface's own key when it declares one, the upstream's otherwise.
      */
     @Nullable
-    public String resolveKey(Upstream upstream, ApiInterface type) {
+    public String resolveKey(Upstream upstream, KnownInterface type) {
         return resolveOverridable(upstream, type, UpstreamInterface::getKey, upstream.getKey());
     }
 
     @Nullable
-    public String resolveExtraData(Upstream upstream, ApiInterface type) {
+    public String resolveExtraData(Upstream upstream, KnownInterface type) {
         return resolveOverridable(upstream, type, UpstreamInterface::getExtraData, upstream.getExtraData());
     }
 
     @Nullable
-    public String resolveSecretExtraData(Upstream upstream, ApiInterface type) {
+    public String resolveSecretExtraData(Upstream upstream, KnownInterface type) {
         return resolveOverridable(upstream, type, UpstreamInterface::getSecretExtraData, upstream.getSecretExtraData());
     }
 
@@ -60,7 +60,7 @@ public class UpstreamInterfaceUtil {
     @Nullable
     private String resolveOverridable(
             Upstream upstream,
-            ApiInterface type,
+            KnownInterface type,
             Function<UpstreamInterface, String> field,
             @Nullable String fallback
     ) {
@@ -70,7 +70,7 @@ public class UpstreamInterfaceUtil {
     }
 
     @Nullable
-    private UpstreamInterface findInterface(Upstream upstream, ApiInterface type) {
+    private UpstreamInterface findInterface(Upstream upstream, KnownInterface type) {
         Map<String, UpstreamInterface> interfaces = upstream.getInterfaces();
         return interfaces == null ? null : interfaces.get(type.getValue());
     }
@@ -79,7 +79,7 @@ public class UpstreamInterfaceUtil {
      * The url {@code baseUrl} implies for the type, or null when the upstream declares no base url.
      */
     @Nullable
-    private String appendApiPath(@Nullable String baseUrl, ApiInterface type) {
+    private String appendApiPath(@Nullable String baseUrl, KnownInterface type) {
         if (baseUrl == null) {
             return null;
         }
@@ -93,11 +93,11 @@ public class UpstreamInterfaceUtil {
      * included, which is what {@code interfaces} exists to disentangle. No such field serves a definition.
      */
     @Nullable
-    private String resolveLegacyEndpoint(Upstream upstream, ApiInterface type) {
+    private String resolveLegacyEndpoint(Upstream upstream, KnownInterface type) {
         return switch (type) {
             case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.OPENAI_EMBEDDINGS, InterfaceType.ANTHROPIC_MESSAGES -> upstream.getEndpoint();
             case InterfaceType.OPENAI_RESPONSES -> upstream.getResponsesEndpoint();
-            case ApiDefinition definition -> null;
+            case InterfaceDefinition definition -> null;
         };
     }
 }

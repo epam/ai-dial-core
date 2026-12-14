@@ -1,10 +1,10 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
@@ -227,7 +227,7 @@ public class ConsentService {
         verifyUserConsent(context, deployment, isConsentRequired(deployment.getFeatures()));
     }
 
-    public void verifyUserConsent(ProxyContext context, Deployment deployment, ApiInterface requestedInterface) {
+    public void verifyUserConsent(ProxyContext context, Deployment deployment, KnownInterface requestedInterface) {
         verifyUserConsent(context, deployment, isConsentRequired(deployment.resolveFeatures(requestedInterface)));
     }
 
@@ -287,7 +287,7 @@ public class ConsentService {
         }
         // Consent is accepted for a deployment, so the review must include requirements of its interfaces.
         if (deployment.getInterfaces() != null) {
-            for (ApiInterface type : ApiInterface.values()) {
+            for (KnownInterface type : KnownInterface.values()) {
                 if (isConsentRequired(deployment.resolveFeatures(type))) {
                     return true;
                 }

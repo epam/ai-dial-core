@@ -2,14 +2,14 @@ package com.epam.aidial.core.server.alias;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.ResourceDependency;
@@ -73,7 +73,7 @@ public class AliasPasses {
         pass.setInputAttachmentTypes(target.getInputAttachmentTypes());
         pass.setMaxInputAttachments(target.getMaxInputAttachments());
         Map<String, DeploymentInterface> interfaces = new LinkedHashMap<>();
-        for (ApiInterface type : ApiInterface.values()) {
+        for (KnownInterface type : KnownInterface.values()) {
             if (!DeploymentEndpointUtil.isInterfaceDeclared(target, type)) {
                 continue;
             }
@@ -115,14 +115,14 @@ public class AliasPasses {
         return features;
     }
 
-    private static Map<String, String> overridePaths(ApiInterface type, String targetSegment) {
+    private static Map<String, String> overridePaths(KnownInterface type, String targetSegment) {
         return switch (type) {
             case InterfaceType.OPENAI_CHAT_COMPLETIONS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_CHAT_COMPLETIONS.getValue(),
                     "/openai/deployments/" + targetSegment + "/chat/completions");
             case InterfaceType.OPENAI_EMBEDDINGS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_EMBEDDINGS.getValue(),
                     "/openai/deployments/" + targetSegment + "/embeddings");
             case InterfaceType.OPENAI_RESPONSES, InterfaceType.ANTHROPIC_MESSAGES -> Map.of();
-            case ApiDefinition definition -> Map.of();
+            case InterfaceDefinition definition -> Map.of();
         };
     }
 

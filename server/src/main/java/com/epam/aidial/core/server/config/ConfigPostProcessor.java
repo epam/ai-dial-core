@@ -1,14 +1,14 @@
 package com.epam.aidial.core.server.config;
 
 import com.epam.aidial.core.config.Alias;
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.ExternalService;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
@@ -962,8 +962,8 @@ public final class ConfigPostProcessor {
             if (pathMapping != null) {
                 return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
             }
-            for (ApiDefinition definition : ApiDefinitions.ALL) {
-                for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+            for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+                for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                     if (endpoint.name().equals(key)) {
                         return new OverridePathKey(definition.value(), false);
                     }

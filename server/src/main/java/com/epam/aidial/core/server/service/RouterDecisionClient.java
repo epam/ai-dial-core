@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.service;
 
-import com.epam.aidial.core.config.ApiInterface;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -98,7 +98,7 @@ public class RouterDecisionClient {
      * @param key the decide request's per-request key, sent as {@code API-KEY}
      * @param attempts what was tried so far, sent as {@code X-DIAL-ROUTER-ATTEMPTS} when not empty
      */
-    public Future<List<String>> decide(ProxyContext context, Router router, ApiInterface type, @Nullable Buffer body,
+    public Future<List<String>> decide(ProxyContext context, Router router, KnownInterface type, @Nullable Buffer body,
                                        @Nullable ObjectNode bodyTree, ApiKeyData key, List<RouterDecision.Attempt> attempts) {
         Proxy proxy = context.getProxy();
         long timeoutMs = timeoutMs(router);
@@ -143,7 +143,7 @@ public class RouterDecisionClient {
      *
      * @param attempts every attempt, the broken one last
      */
-    public void notice(ProxyContext context, Router router, ApiInterface type, List<RouterDecision.Attempt> attempts) {
+    public void notice(ProxyContext context, Router router, KnownInterface type, List<RouterDecision.Attempt> attempts) {
         long timeoutMs = timeoutMs(router);
         MultiMap headers = routerHeaders(context, router, type, attempts);
         headers.set(Proxy.HEADER_ROUTER_NOTICE, "true");
@@ -161,7 +161,7 @@ public class RouterDecisionClient {
     /**
      * The request to the router's decide URL, or to the plugin serving the interface in process.
      */
-    private Future<ProxyRequest> request(ProxyContext context, Router router, ApiInterface type, @Nullable ApiKeyData callKey,
+    private Future<ProxyRequest> request(ProxyContext context, Router router, KnownInterface type, @Nullable ApiKeyData callKey,
                                          @Nullable ObjectNode bodyTree, long timeoutMs, String operation) {
         Proxy proxy = context.getProxy();
         String uri = DeploymentEndpointUtil.resolveDecideUri(router, type);
@@ -181,7 +181,7 @@ public class RouterDecisionClient {
      * The headers every request to the router carries: the client's as Core forwards them to any origin, without the
      * ones only Core may set, the router's default headers where the client sent none, and Core's own.
      */
-    private MultiMap routerHeaders(ProxyContext context, Router router, ApiInterface type, List<RouterDecision.Attempt> attempts) {
+    private MultiMap routerHeaders(ProxyContext context, Router router, KnownInterface type, List<RouterDecision.Attempt> attempts) {
         // the exclusions sendProxyRequest makes for every origin, and the router headers Core alone sets
         MultiMap excludeHeaders = MultiMap.caseInsensitiveMultiMap();
         if (!router.isForwardAuthToken()) {

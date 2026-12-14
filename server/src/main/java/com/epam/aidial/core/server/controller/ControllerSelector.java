@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.controller;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -391,7 +391,7 @@ public class ControllerSelector {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;
         });
-        for (ApiDefinition definition : ApiDefinitions.ALL) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
             api(definition);
         }
         post(RouteTemplate.LLM_RESPONSES_API_UNVERSIONED, (proxy, context, pathMatcher) -> {
@@ -787,8 +787,8 @@ public class ControllerSelector {
     }
 
     /** Serves every endpoint of the definition with a {@link DefinedApiController}. */
-    private static void api(ApiDefinition definition) {
-        for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+    private static void api(InterfaceDefinition definition) {
+        for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
             Pattern path = Pattern.compile("^/+" + Pattern.quote(endpoint.path().substring(1)) + "$");
             ROUTES.add(new ControllerRoute(HttpMethod.valueOf(endpoint.method()), path, (proxy, context, pathMatcher) -> {
                 DefinedApiController controller = new DefinedApiController(proxy, context, definition);

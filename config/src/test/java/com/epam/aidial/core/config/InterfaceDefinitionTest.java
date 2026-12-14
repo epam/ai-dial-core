@@ -16,14 +16,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class ApiDefinitionTest {
+class InterfaceDefinitionTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
     void everyApiHasItsOwnValue() {
         Set<String> values = new HashSet<>();
-        for (ApiInterface api : ApiInterface.values()) {
+        for (KnownInterface api : KnownInterface.values()) {
             assertTrue(values.add(api.getValue()), "Two APIs are named " + api.getValue());
         }
     }
@@ -35,8 +35,8 @@ class ApiDefinitionTest {
         for (InterfacePathMapping mapping : InterfacePathMapping.values()) {
             names.add(mapping.getValue());
         }
-        for (ApiDefinition definition : ApiDefinitions.ALL) {
-            for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+            for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                 assertTrue(paths.add(endpoint.method() + " " + endpoint.path()), "Two endpoints serve " + endpoint.path());
                 assertTrue(names.add(endpoint.name()), "Two operations are named " + endpoint.name());
             }
@@ -45,30 +45,30 @@ class ApiDefinitionTest {
 
     @Test
     void findsTheApiByItsValue() {
-        assertSame(InterfaceType.OPENAI_RESPONSES, ApiInterface.find("openaiResponses"));
-        assertSame(ApiDefinitions.GEMINI_DECISIONS, ApiInterface.find("geminiDecisions"));
-        assertNull(ApiInterface.find("openaiImages"));
+        assertSame(InterfaceType.OPENAI_RESPONSES, KnownInterface.find("openaiResponses"));
+        assertSame(InterfaceDefinitions.GEMINI_DECISIONS, KnownInterface.find("geminiDecisions"));
+        assertNull(KnownInterface.find("openaiImages"));
     }
 
     @Test
     void findsTheDefinitionByTheRequestPath() {
-        assertSame(ApiDefinitions.TYPESAFE_SYSTEM_ONE, ApiDefinitions.findByPath("/typesafe/v1/systemone"));
+        assertSame(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE, InterfaceDefinitions.findByPath("/typesafe/v1/systemone"));
         // Core's routes take any number of leading slashes
-        assertSame(ApiDefinitions.TYPESAFE_SYSTEM_ONE, ApiDefinitions.findByPath("//typesafe/v1/systemone"));
-        assertNull(ApiDefinitions.findByPath("/typesafe/v1/systemone/extra"));
-        assertNull(ApiDefinitions.findByPath("/openai/v1/responses"));
+        assertSame(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE, InterfaceDefinitions.findByPath("//typesafe/v1/systemone"));
+        assertNull(InterfaceDefinitions.findByPath("/typesafe/v1/systemone/extra"));
+        assertNull(InterfaceDefinitions.findByPath("/openai/v1/responses"));
     }
 
     @Test
     void noCachedPrefixUnlessGiven() {
-        ApiDefinition definition = bare().model(JsonPointer.compile("/model")).usage(ApiDefinition.Usage.RESPONSES).build();
+        InterfaceDefinition definition = bare().model(JsonPointer.compile("/model")).usage(InterfaceDefinition.Usage.RESPONSES).build();
 
         assertEquals(List.of(), definition.getFieldsHashingOrder());
     }
 
     @Test
     void modelIsRequired() {
-        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().usage(ApiDefinition.Usage.RESPONSES).build());
+        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().usage(InterfaceDefinition.Usage.RESPONSES).build());
 
         assertEquals("API definition bare declares no model", e.getMessage());
     }
@@ -80,18 +80,18 @@ class ApiDefinitionTest {
         assertEquals("API definition bare declares no usage", e.getMessage());
     }
 
-    private static ApiDefinition.ApiDefinitionBuilder bare() {
-        return ApiDefinition.builder()
+    private static InterfaceDefinition.InterfaceDefinitionBuilder bare() {
+        return InterfaceDefinition.builder()
                 .value("bare")
                 .title("Bare")
                 .operation("decisions")
-                .endpoint(ApiDefinition.Endpoint.post("postBare", "/bare/v1/decide"))
+                .endpoint(InterfaceDefinition.Endpoint.post("postBare", "/bare/v1/decide"))
                 .apiPath("/v1/decide");
     }
 
     @Test
     void readsTheCountersWhereTheUsageSays() throws Exception {
-        ApiDefinition.Usage usage = ApiDefinitions.GEMINI_DECISIONS.usage();
+        InterfaceDefinition.Usage usage = InterfaceDefinitions.GEMINI_DECISIONS.usage();
         JsonNode answer = MAPPER.readTree("""
                 {"usage": {"total_input_tokens": 1000, "total_cached_tokens": 400, "total_output_tokens": 2, "total_tokens": 1003}}
                 """);
@@ -108,14 +108,14 @@ class ApiDefinitionTest {
     void missingCounterIsZeroAndMissingTotalTheSumOfPromptAndCompletion() throws Exception {
         JsonNode answer = MAPPER.readTree("{\"usage\": {\"input_tokens\": 120, \"output_tokens\": 12}}");
 
-        assertEquals(0, ApiDefinition.Usage.RESPONSES.cachedReadTokens(answer));
-        assertEquals(132, ApiDefinition.Usage.RESPONSES.totalTokens(answer));
-        assertEquals(0, ApiDefinition.Usage.RESPONSES.totalTokens(MAPPER.readTree("{}")));
+        assertEquals(0, InterfaceDefinition.Usage.RESPONSES.cachedReadTokens(answer));
+        assertEquals(132, InterfaceDefinition.Usage.RESPONSES.totalTokens(answer));
+        assertEquals(0, InterfaceDefinition.Usage.RESPONSES.totalTokens(MAPPER.readTree("{}")));
     }
 
     @Test
     void anEndpointMatchesOnlyItsOwnPath() {
-        ApiDefinition.Endpoint endpoint = ApiDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions");
+        InterfaceDefinition.Endpoint endpoint = InterfaceDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions");
 
         assertTrue(endpoint.matches("/openai/v1/decisions"));
         assertTrue(endpoint.matches("///openai/v1/decisions"));

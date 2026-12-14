@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.service;
 
-import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
@@ -630,11 +630,11 @@ public class UpstreamCacheServiceTest {
     @Test
     public void testDecisionsBreakpointsAreTheItemsOfInput() throws JsonProcessingException {
         service = new UpstreamCacheService(redissonClient, lockService, System::currentTimeMillis, null);
-        RequestObject request = new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(
+        RequestObject request = new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(
                 "{\"input\": [\"a\", \"b\"], \"questions\": [{\"name\": \"q\"}]}"));
 
         CacheBreakpointContext context = service.buildCacheBreakpointContext(
-                request, CachePolicy.AVAILABILITY_PRIORITY, decisionsModel(true), ApiDefinitions.OPENAI_DECISIONS, null);
+                request, CachePolicy.AVAILABILITY_PRIORITY, decisionsModel(true), InterfaceDefinitions.OPENAI_DECISIONS, null);
 
         assertEquals(List.of("prefix.body.input[0]", "prefix.body.input[1]"), context.breakpoints());
     }
@@ -648,10 +648,10 @@ public class UpstreamCacheServiceTest {
         for (int i = 0; i < items; i++) {
             input.append(i == 0 ? "" : ",").append("\"item ").append(i).append(" of ").append(items).append("\"");
         }
-        RequestObject request = new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [" + input + "]}"));
+        RequestObject request = new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [" + input + "]}"));
         Model model = decisionsModel(true);
         CacheBreakpointContext context = service.buildCacheBreakpointContext(
-                request, CachePolicy.AVAILABILITY_PRIORITY, model, ApiDefinitions.OPENAI_DECISIONS, null);
+                request, CachePolicy.AVAILABILITY_PRIORITY, model, InterfaceDefinitions.OPENAI_DECISIONS, null);
 
         CachedUpstreamEntry entry = service.getCacheEntry(context, model);
 
@@ -666,10 +666,10 @@ public class UpstreamCacheServiceTest {
     public void testDecisionsLookupWithoutTheFeatureMakesNoRedisCall() throws JsonProcessingException {
         RedissonClient counting = spy(redissonClient);
         service = new UpstreamCacheService(counting, lockService, System::currentTimeMillis, null);
-        RequestObject request = new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [\"a\", \"b\"]}"));
+        RequestObject request = new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": [\"a\", \"b\"]}"));
         Model model = decisionsModel(false);
         CacheBreakpointContext context = service.buildCacheBreakpointContext(
-                request, CachePolicy.AVAILABILITY_PRIORITY, model, ApiDefinitions.OPENAI_DECISIONS, null);
+                request, CachePolicy.AVAILABILITY_PRIORITY, model, InterfaceDefinitions.OPENAI_DECISIONS, null);
 
         assertNull(service.getCacheEntry(context, model));
 

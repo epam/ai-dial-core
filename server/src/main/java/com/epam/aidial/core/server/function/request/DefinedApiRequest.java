@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.function.request;
 
-import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.server.data.cache.CachePrefixPath;
 import com.epam.aidial.core.server.util.ChatUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -19,14 +19,14 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The request of an {@link ApiDefinition}. Pass-through: the body is forwarded as it came, except for the model-name
+ * The request of an {@link InterfaceDefinition}. Pass-through: the body is forwarded as it came, except for the model-name
  * override and the defaults. The answer is never streamed, and no file the body names is shared with the deployment.
  */
 @Slf4j
 @RequiredArgsConstructor
 public class DefinedApiRequest implements RequestObject {
 
-    private final ApiDefinition definition;
+    private final InterfaceDefinition definition;
 
     @Getter
     private final ObjectNode tree;

@@ -1,7 +1,7 @@
 package com.epam.aidial.core.openapi;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiDefinitions;
+import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiOperations;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
@@ -177,8 +177,8 @@ public final class AnnotationEndpointCollector {
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("DefinedApiController has no handle() to take the operation of the API definitions from", e);
         }
-        for (ApiDefinition definition : ApiDefinitions.ALL) {
-            for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+            for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                 endpoints.add(new EndpointMetadata.Endpoint(endpoint.method(), endpoint.path(), endpoint.name(),
                         template.requestBody(), template.tags(), template.contentType(), template.parameters(),
                         template.responses(), template.extensions()));

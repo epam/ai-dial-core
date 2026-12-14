@@ -2,11 +2,11 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.RoleBasedEntity;
@@ -603,7 +603,7 @@ public class DeploymentController {
 
     private static List<String> supportedInterfaces(Deployment deployment) {
         List<String> result = new ArrayList<>();
-        for (ApiInterface type : ApiInterface.values()) {
+        for (KnownInterface type : KnownInterface.values()) {
             if (DeploymentEndpointUtil.isInterfaceDeclared(deployment, type)) {
                 result.add(type.getValue());
             }

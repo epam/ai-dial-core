@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
-import com.epam.aidial.core.config.ApiDefinitions;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Response;
@@ -121,7 +121,7 @@ public final class VertxHostDelegate implements HostDelegate {
      * as a tree; any other pass reads it as bytes.
      */
     public static boolean takesBodyTree(String path) {
-        return CREATE_ROUTES.stream().anyMatch(route -> route.matches(path)) || ApiDefinitions.findByPath(path) != null;
+        return CREATE_ROUTES.stream().anyMatch(route -> route.matches(path)) || InterfaceDefinitions.findByPath(path) != null;
     }
 
     @Override

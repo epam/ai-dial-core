@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.data;
 
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -39,7 +39,7 @@ public class InterfaceConfigData {
     @JsonIgnore
     public static Map<String, InterfaceConfigData> createInterfaceConfigs(Deployment deployment) {
         Map<String, InterfaceConfigData> configsByInterface = new LinkedHashMap<>();
-        for (ApiInterface type : ApiInterface.values()) {
+        for (KnownInterface type : KnownInterface.values()) {
             if (!DeploymentEndpointUtil.isInterfaceDeclared(deployment, type)) {
                 continue;
             }

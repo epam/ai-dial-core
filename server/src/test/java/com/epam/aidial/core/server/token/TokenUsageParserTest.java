@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.token;
 
-import com.epam.aidial.core.config.ApiDefinitions;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -201,7 +201,7 @@ class TokenUsageParserTest {
 
     @Test
     void definitionUsageIsReadWhereTheDefinitionSays() {
-        TokenUsage usage = TokenUsageParser.parse(ApiDefinitions.GEMINI_DECISIONS.usage(), Buffer.buffer("""
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinitions.GEMINI_DECISIONS.usage(), Buffer.buffer("""
                 {"answers": {}, "usage": {"total_input_tokens": 1000, "total_cached_tokens": 400, "total_output_tokens": 0, "total_tokens": 1000}}
                 """));
 
@@ -215,7 +215,7 @@ class TokenUsageParserTest {
 
     @Test
     void definitionUsageWithoutCacheCountersHasNoDetails() {
-        TokenUsage usage = TokenUsageParser.parse(ApiDefinitions.TYPESAFE_SYSTEM_ONE.usage(),
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE.usage(),
                 Buffer.buffer("{\"usage\": {\"input_tokens\": 120, \"output_tokens\": 12}}"));
 
         Assertions.assertNotNull(usage);
@@ -225,8 +225,8 @@ class TokenUsageParserTest {
 
     @Test
     void definitionAnswerWithoutUsageHasNone() {
-        Assertions.assertNull(TokenUsageParser.parse(ApiDefinitions.TYPESAFE_SYSTEM_ONE.usage(), Buffer.buffer("{\"answers\": {}}")));
-        Assertions.assertNull(TokenUsageParser.parse(ApiDefinitions.TYPESAFE_SYSTEM_ONE.usage(), Buffer.buffer("not json")));
+        Assertions.assertNull(TokenUsageParser.parse(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE.usage(), Buffer.buffer("{\"answers\": {}}")));
+        Assertions.assertNull(TokenUsageParser.parse(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE.usage(), Buffer.buffer("not json")));
     }
 
     private void valid(String body, long completion, long prompt, long cachedPrompt, long total) {

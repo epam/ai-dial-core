@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.function.request;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiDefinitions;
+import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -87,8 +87,8 @@ class DefinedApiRequestTest {
     void theHashDiffersBetweenDefinitionsForTheSameInput() throws JsonProcessingException {
         ObjectNode body = (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": \"Hello\"}");
 
-        CacheKey openai = new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
-        CacheKey gemini = new DefinedApiRequest(ApiDefinitions.GEMINI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+        CacheKey openai = new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+        CacheKey gemini = new DefinedApiRequest(InterfaceDefinitions.GEMINI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
 
         assertEquals(openai.path(), gemini.path());
         assertNotEquals(openai.hash(), gemini.hash());
@@ -96,13 +96,13 @@ class DefinedApiRequestTest {
 
     @Test
     void readsAndWritesTheModelWhereTheDefinitionSays() throws JsonProcessingException {
-        ApiDefinition definition = ApiDefinition.builder()
+        InterfaceDefinition definition = InterfaceDefinition.builder()
                 .value("nested")
                 .title("Nested")
                 .operation("decisions")
                 .apiPath("/v1/nested")
                 .model(JsonPointer.compile("/target/model"))
-                .usage(ApiDefinition.Usage.RESPONSES)
+                .usage(InterfaceDefinition.Usage.RESPONSES)
                 .build();
         DefinedApiRequest request = new DefinedApiRequest(definition,
                 (ObjectNode) ProxyUtil.MAPPER.readTree("{\"model\": \"top\", \"target\": {\"model\": \"m\"}}"));
@@ -140,6 +140,6 @@ class DefinedApiRequestTest {
     }
 
     private static DefinedApiRequest request(String body) throws JsonProcessingException {
-        return new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(body));
+        return new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(body));
     }
 }

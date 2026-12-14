@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.pricing;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiInterface;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.LongNode;
@@ -45,18 +45,18 @@ class StandardFieldResolver {
     private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
             InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
 
-    static JsonNode resolve(@Nullable ApiInterface type, StandardField field, JsonNode root) {
+    static JsonNode resolve(@Nullable KnownInterface type, StandardField field, JsonNode root) {
         return switch (type) {
             case null -> MissingNode.getInstance();
             case InterfaceType builtIn -> TABLE.getOrDefault(builtIn, Map.of())
                     .getOrDefault(field, r -> MissingNode.getInstance())
                     .apply(root);
-            case ApiDefinition definition -> resolve(definition.usage(), field, root);
+            case InterfaceDefinition definition -> resolve(definition.usage(), field, root);
         };
     }
 
     // a counter the answer lacks reads as 0, not as unresolved
-    private static JsonNode resolve(ApiDefinition.Usage usage, StandardField field, JsonNode root) {
+    private static JsonNode resolve(InterfaceDefinition.Usage usage, StandardField field, JsonNode root) {
         return switch (field) {
             case CACHED_READ_TOKENS -> LongNode.valueOf(usage.cachedReadTokens(root));
             case CACHED_WRITE_TOKENS -> LongNode.valueOf(usage.cachedWriteTokens(root));
@@ -70,7 +70,7 @@ class StandardFieldResolver {
      * buckets with a positive count are returned. Empty for any other shape. The list is ordered longest TTL first,
      * which callers rely on when the buckets add up to more than the call's cache-write total.
      */
-    static List<CacheWriteBucket> cacheWriteBuckets(@Nullable ApiInterface type, JsonNode root) {
+    static List<CacheWriteBucket> cacheWriteBuckets(@Nullable KnownInterface type, JsonNode root) {
         if (!(type instanceof InterfaceType builtIn)) {
             return List.of();
         }

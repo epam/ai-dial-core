@@ -1,11 +1,11 @@
 package com.epam.aidial.core.server.controller;
 
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Pricing;
 import com.epam.aidial.core.config.Router;
@@ -254,7 +254,7 @@ public class BaseDeploymentPostController {
      * context too, and its plugin gets it as {@code bodyTree} instead of parsing the body again. An alias pass whose
      * target pass runs in process keeps the tree and does not serialize ({@link #isInProcessAliasHop}).
      */
-    protected void setProcessedRequestBody(RequestObject request, boolean changed, ApiInterface type) throws JsonProcessingException {
+    protected void setProcessedRequestBody(RequestObject request, boolean changed, KnownInterface type) throws JsonProcessingException {
         if (isInProcessAliasHop()) {
             // the target pass takes the tree, and the alias row has no bodies: no one reads serialized bytes. A pass
             // with none (itself served in process) gets an empty buffer for the Content-Length the send sets
@@ -561,7 +561,7 @@ public class BaseDeploymentPostController {
      * also handling {@code /embeddings}) must override this to report the actual per-request shape -
      * otherwise a non-chat-completions response silently gets evaluated against the wrong alias table.
      */
-    protected ApiInterface interfaceType() {
+    protected KnownInterface interfaceType() {
         return InterfaceType.OPENAI_CHAT_COMPLETIONS;
     }
 
@@ -609,7 +609,7 @@ public class BaseDeploymentPostController {
         return proxy.getProxyClient().http(options);
     }
 
-    protected Future<ProxyRequest> createProxyRequest(ApiInterface type) {
+    protected Future<ProxyRequest> createProxyRequest(KnownInterface type) {
         HttpServerRequest request = context.getRequest();
         Deployment deployment = context.getDeployment();
         String uri = DeploymentEndpointUtil.resolveRequestUri(deployment, type, context.getConfig().getTranslators(),
@@ -636,7 +636,7 @@ public class BaseDeploymentPostController {
                 && VertxHostDelegate.takesBodyTree(context.getRequest().path());
     }
 
-    protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, ApiInterface type) {
+    protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, KnownInterface type) {
         log.info("Connected to origin. Deployment: {}. Address: {}",
                 context.getDeployment().getName(),
                 proxyRequest.remoteAddress());
@@ -732,7 +732,7 @@ public class BaseDeploymentPostController {
      * the pass a chain of this hop hands to the deployment it is in front of, the chain's own list, which the parent
      * deployment of the pass's row is read past: behind a router it lacks the interceptors that ran before the decision.
      */
-    protected List<String> resolveInterceptors(Deployment deployment, ApiInterface hop) {
+    protected List<String> resolveInterceptors(Deployment deployment, KnownInterface hop) {
         ApiKeyData key = context.getApiKeyData();
         if (context.getDecision() == null && key.isInterceptor() && hop.getValue().equals(key.getInitialDeploymentApi())
                 && UrlUtil.tryDecodePath(deployment.getName()).equals(context.getInitialDeployment())) {

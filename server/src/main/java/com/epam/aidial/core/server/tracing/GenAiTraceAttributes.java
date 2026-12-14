@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.tracing;
 
-import com.epam.aidial.core.config.ApiDefinition;
-import com.epam.aidial.core.config.ApiInterface;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
@@ -53,13 +53,13 @@ public final class GenAiTraceAttributes {
         });
     }
 
-    public static void setRequestAttributes(ProxyContext context, ApiInterface type, ObjectNode request) {
+    public static void setRequestAttributes(ProxyContext context, KnownInterface type, ObjectNode request) {
         enrich(context, () -> collectRequestAttributes(context, type, request));
     }
 
-    private static void collectRequestAttributes(ProxyContext context, ApiInterface type, ObjectNode request) {
+    private static void collectRequestAttributes(ProxyContext context, KnownInterface type, ObjectNode request) {
         setOperationAttributes(context, type, operationName(type));
-        JsonNode model = type instanceof ApiDefinition definition ? request.at(definition.model()) : request.get("model");
+        JsonNode model = type instanceof InterfaceDefinition definition ? request.at(definition.model()) : request.get("model");
         set(context, stringKey("gen_ai.request.model"), text(model));
         set(context, booleanKey("gen_ai.request.stream"), booleanValue(request.get("stream")));
         switch (type) {
@@ -92,7 +92,7 @@ public final class GenAiTraceAttributes {
                 set(context, doubleKey("gen_ai.request.top_p"), doubleValue(request.get("top_p")));
                 set(context, stringArrayKey("gen_ai.request.stop_sequences"), stringList(request.get("stop_sequences")));
             }
-            case ApiDefinition definition -> {
+            case InterfaceDefinition definition -> {
                 // a definition gets the common attributes only
             }
         }
@@ -103,7 +103,7 @@ public final class GenAiTraceAttributes {
      *                   for tracing: an upstream id is not what the client sees, and the outcome comes from the
      *                   client-facing status.
      */
-    public static void setResponseAttributes(ProxyContext context, ApiInterface type, String responseId) {
+    public static void setResponseAttributes(ProxyContext context, KnownInterface type, String responseId) {
         enrich(context, () -> {
             setOperationAttributes(context, type, operationName(type));
             collectResponseAttributes(context, responseId);
@@ -217,24 +217,24 @@ public final class GenAiTraceAttributes {
         set(context, longKey("dial.usage.total_tokens"), usage.getTotalTokens());
     }
 
-    private static void setOperationAttributes(ProxyContext context, ApiInterface type, String operation) {
+    private static void setOperationAttributes(ProxyContext context, KnownInterface type, String operation) {
         set(context, stringKey("gen_ai.operation.name"), operation);
         set(context, stringKey(API_ATTRIBUTE), switch (type) {
             case InterfaceType.OPENAI_CHAT_COMPLETIONS -> "openai_chat_completions";
             case InterfaceType.OPENAI_EMBEDDINGS -> "openai_embeddings";
             case InterfaceType.OPENAI_RESPONSES -> "openai_responses";
             case InterfaceType.ANTHROPIC_MESSAGES -> "anthropic_messages";
-            case ApiDefinition definition -> snakeCase(definition.value());
+            case InterfaceDefinition definition -> snakeCase(definition.value());
         });
         set(context, stringKey("gen_ai.provider.name"), "dial");
     }
 
-    private static String operationName(ApiInterface type) {
+    private static String operationName(KnownInterface type) {
         return switch (type) {
             case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.ANTHROPIC_MESSAGES -> "chat";
             case InterfaceType.OPENAI_EMBEDDINGS -> "embeddings";
             case InterfaceType.OPENAI_RESPONSES -> "generate_content";
-            case ApiDefinition definition -> definition.operation();
+            case InterfaceDefinition definition -> definition.operation();
         };
     }
 

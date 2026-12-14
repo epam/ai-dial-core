@@ -18,20 +18,20 @@ import java.util.regex.Pattern;
  * writes the analytics row. The answer is never streamed, no interceptor runs, and no DIAL file the body names is
  * shared with the deployment.
  *
- * <p>A definition is registered in {@link ApiDefinitions#ALL}.
+ * <p>A definition is registered in {@link InterfaceDefinitions#ALL}.
  *
  * @param value              the key in {@code interfaces}, e.g. {@code openaiDecisions}
  * @param title              names the API in the messages Core answers with, e.g. {@code OpenAI decisions}
  * @param operation          the {@code gen_ai.operation.name} of the request's span
  * @param endpoints          the routes Core serves the API at
- * @param apiPath            the path the provider serves the API at, see {@link ApiInterface#getApiPath()}
+ * @param apiPath            the path the provider serves the API at, see {@link KnownInterface#getApiPath()}
  * @param model              where the request body names the deployment, e.g. {@code /model}; required
  * @param usage              where the answer reports what the call is charged for; required, as a wrong default would bill wrongly
- * @param fieldsHashingOrder the request nodes a cached prefix is built from, see {@link ApiInterface#getFieldsHashingOrder()}:
+ * @param fieldsHashingOrder the request nodes a cached prefix is built from, see {@link KnownInterface#getFieldsHashingOrder()}:
  *                           none unless given, so no request of the API is pinned to an upstream
  */
 @Builder
-public record ApiDefinition(
+public record InterfaceDefinition(
         String value,
         String title,
         String operation,
@@ -39,9 +39,9 @@ public record ApiDefinition(
         String apiPath,
         JsonPointer model,
         Usage usage,
-        List<String> fieldsHashingOrder) implements ApiInterface {
+        List<String> fieldsHashingOrder) implements KnownInterface {
 
-    public ApiDefinition {
+    public InterfaceDefinition {
         endpoints = List.copyOf(endpoints);
         Objects.requireNonNull(model, () -> "API definition " + value + " declares no model");
         Objects.requireNonNull(usage, () -> "API definition " + value + " declares no usage");
@@ -106,7 +106,7 @@ public record ApiDefinition(
     public record Usage(JsonPointer promptTokens, JsonPointer completionTokens, JsonPointer totalTokens,
                         @Nullable JsonPointer cachedReadTokens, @Nullable JsonPointer cachedWriteTokens) {
 
-        /** The counters of an OpenAI Responses API {@code usage}. */
+        /** The counters of an OpenAI Responses API and OpenAI Decisions API {@code usage}. */
         public static final Usage RESPONSES = new Usage("/usage/input_tokens", "/usage/output_tokens", "/usage/total_tokens",
                 "/usage/input_tokens_details/cached_tokens", "/usage/input_tokens_details/cache_write_tokens");
 

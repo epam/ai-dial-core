@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.controller;
 
-import com.epam.aidial.core.config.ApiDefinition;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.openapi.annotations.ApiHeader;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
@@ -57,16 +57,16 @@ import static com.epam.aidial.core.server.Proxy.HEADER_CACHE_POLICY;
 import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
 
 /**
- * Serves an {@link ApiDefinition}: forwards the body to the origin of the deployment the body names and relays the
+ * Serves an {@link InterfaceDefinition}: forwards the body to the origin of the deployment the body names and relays the
  * answer. The answer is never streamed, no interceptor runs, and no file the request names is shared.
  */
 @Slf4j
 public class DefinedApiController extends BaseDeploymentPostController {
 
-    private final ApiDefinition definition;
+    private final InterfaceDefinition definition;
     private final List<BaseRequestFunction<RequestObject>> enhancementFunctions;
 
-    public DefinedApiController(Proxy proxy, ProxyContext context, ApiDefinition definition) {
+    public DefinedApiController(Proxy proxy, ProxyContext context, InterfaceDefinition definition) {
         super(proxy, context);
         this.definition = definition;
         this.enhancementFunctions = List.of(
@@ -341,7 +341,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
     }
 
     @Override
-    protected ApiDefinition interfaceType() {
+    protected InterfaceDefinition interfaceType() {
         return definition;
     }
 

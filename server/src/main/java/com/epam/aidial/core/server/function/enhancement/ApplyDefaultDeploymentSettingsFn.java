@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.function.enhancement;
 
-import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -32,9 +32,9 @@ public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<Reques
      * it - the interceptor it calls as much as the deployment the chain fronts - whatever interface the
      * hop is routed on.
      */
-    private final ApiInterface interfaceType;
+    private final KnownInterface interfaceType;
 
-    public ApplyDefaultDeploymentSettingsFn(Proxy proxy, ProxyContext context, ApiInterface interfaceType) {
+    public ApplyDefaultDeploymentSettingsFn(Proxy proxy, ProxyContext context, KnownInterface interfaceType) {
         super(proxy, context);
         this.interfaceType = interfaceType;
     }
