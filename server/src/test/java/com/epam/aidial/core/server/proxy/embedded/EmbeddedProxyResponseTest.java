@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -31,8 +32,10 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -343,6 +346,109 @@ class EmbeddedProxyResponseTest {
         assertArrayEquals(new Throwable[] {cancelFailure}, content.cause().getSuppressed());
     }
 
+    // a body that fails: Core's code waiting on it learns first, then the plugin is told, then the attempt's calls end.
+    // What the plugin's cancel throws then is not lost: it reaches the request's context
+    @Test
+    void testFailedBodyTellsItsReaderBeforeThePluginAndReportsWhatCancelThrows() throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        List<Throwable> reported = new CopyOnWriteArrayList<>();
+        request.exceptionHandler(reported::add);
+        List<String> events = new CopyOnWriteArrayList<>();
+        PluginBody plugin = new PluginBody();
+        Response answer = plainAnswer(plugin.body);
+        IllegalStateException bodyFailure = new IllegalStateException("the body failed");
+        IllegalStateException cancelFailure = new IllegalStateException("the plugin failed to cancel");
+        doAnswer(invocation -> {
+            events.add("cancel");
+            throw cancelFailure;
+        }).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> events.add("discard"), () -> events.add("bodyRead"));
+
+        Future<Buffer> content = onContext(request, () -> {
+            Future<Buffer> read = response.body().onFailure(error -> events.add("reader"));
+            plugin.error.join().handle(bodyFailure);
+            return read;
+        });
+
+        assertEquals(bodyFailure, content.cause());
+        assertEquals(List.of("bodyRead", "reader", "cancel", "discard"), events);
+        assertEquals(List.of(cancelFailure), reported, "what the plugin's cancel threw did not reach the request's context");
+    }
+
+    // what Core runs when the read ends may throw: the plugin is still told its failed body is read no more, and what
+    // was thrown reaches the request's context
+    @Test
+    void testFailedBodyCancelsThePluginThoughTheReadsListenerThrows() throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        List<Throwable> reported = new CopyOnWriteArrayList<>();
+        request.exceptionHandler(reported::add);
+        List<String> events = new CopyOnWriteArrayList<>();
+        PluginBody plugin = new PluginBody();
+        Response answer = plainAnswer(plugin.body);
+        doAnswer(invocation -> events.add("cancel")).when(answer).cancel();
+        IllegalStateException listenerFailure = new IllegalStateException("the listener failed");
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> events.add("discard"), () -> {
+            throw listenerFailure;
+        });
+
+        Future<Buffer> content = onContext(request, () -> {
+            Future<Buffer> read = response.body();
+            plugin.error.join().handle(new IllegalStateException("the body failed"));
+            return read;
+        });
+
+        assertTrue(content.failed(), "the body did not fail");
+        assertEquals(List.of("cancel", "discard"), events);
+        assertEquals(List.of(listenerFailure), reported, "what the listener threw did not reach the request's context");
+    }
+
+    // a body read whole is the plugin's to fail no more: a failure it reports after the end neither fails the read nor
+    // cancels the answer, whose calls the attempt still owns
+    @Test
+    void testFailureAfterTheWholeBodyDoesNotCancelThePlugin() throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        List<String> events = new CopyOnWriteArrayList<>();
+        PluginBody plugin = new PluginBody();
+        Response answer = plainAnswer(plugin.body);
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> events.add("discard"));
+
+        Future<Buffer> content = onContext(request, () -> {
+            Future<Buffer> read = response.body();
+            plugin.data.join().handle(Buffer.buffer("whole"));
+            plugin.end.join().handle(null);
+            plugin.error.join().handle(new IllegalStateException("a late failure"));
+            return read;
+        });
+
+        assertEquals("whole", content.result().toString());
+        verify(answer, never()).cancel();
+        assertEquals(List.of(), events);
+    }
+
+    // a plugin that fails its body on being cancelled gives the read under way its own failure, not the discard's: the
+    // read is failed by the discard only after the plugin was told
+    @Test
+    void testDiscardEndsTheReadWithTheFailureThePluginReportsOnBeingCancelled() throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        PluginBody plugin = new PluginBody();
+        Response answer = plainAnswer(plugin.body);
+        IllegalStateException own = new IllegalStateException("cancelled by Core");
+        doAnswer(invocation -> {
+            plugin.error.join().handle(own);
+            return null;
+        }).when(answer).cancel();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+
+        Future<Buffer> content = onContext(request, () -> {
+            Future<Buffer> read = response.body();
+            response.discard();
+            return read;
+        });
+
+        assertEquals(own, content.cause());
+        verify(answer, times(1)).cancel();
+    }
+
     // a compressed answer: the decoder sits between the plugin's body and Core's handlers, and changes none of the above
 
     @Test
@@ -486,6 +592,25 @@ class EmbeddedProxyResponseTest {
         verify(answer, times(1)).body();
     }
 
+    private static Response plainAnswer(ReadStream<Buffer> body) {
+        Response answer = mock(Response.class);
+        when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap());
+        when(answer.body()).thenReturn(body);
+        return answer;
+    }
+
+    private static <T> T onContext(Context context, Supplier<T> action) throws Exception {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        context.runOnContext(ignored -> {
+            try {
+                result.complete(action.get());
+            } catch (Throwable e) {
+                result.completeExceptionally(e);
+            }
+        });
+        return result.get(5, TimeUnit.SECONDS);
+    }
+
     private static Response gzipAnswer(ReadStream<Buffer> body) {
         Response answer = mock(Response.class);
         when(answer.headers()).thenReturn(MultiMap.caseInsensitiveMultiMap().add("Content-Encoding", "gzip"));
@@ -513,8 +638,13 @@ class EmbeddedProxyResponseTest {
         private final ReadStream<Buffer> body = mock(ReadStream.class);
         private final CompletableFuture<Handler<Buffer>> data = new CompletableFuture<>();
         private final CompletableFuture<Handler<Void>> end = new CompletableFuture<>();
+        private final CompletableFuture<Handler<Throwable>> error = new CompletableFuture<>();
 
         PluginBody() {
+            when(body.exceptionHandler(any())).thenAnswer(invocation -> {
+                error.complete(invocation.getArgument(0));
+                return body;
+            });
             when(body.handler(any())).thenAnswer(invocation -> {
                 data.complete(invocation.getArgument(0));
                 return body;

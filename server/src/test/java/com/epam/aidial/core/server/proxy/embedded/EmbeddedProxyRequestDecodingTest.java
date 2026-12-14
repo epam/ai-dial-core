@@ -252,6 +252,32 @@ class EmbeddedProxyRequestDecodingTest {
         assertThrows(ExecutionException.class, () -> await(failed.future()));
     }
 
+    // a failure the plugin's body reports after its end is not the body's: the reader, told of the end, is told no more
+    @Test
+    @SuppressWarnings("unchecked")
+    void testSourceFailureAfterTheEndNotReported() {
+        ReadStream<Buffer> source = mock(ReadStream.class);
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), source, context);
+        List<Throwable> failures = new ArrayList<>();
+        AtomicInteger ends = new AtomicInteger();
+        Buffer read = Buffer.buffer();
+        stream.exceptionHandler(failures::add).endHandler(ignored -> ends.incrementAndGet()).handler(read::appendBuffer);
+        ArgumentCaptor<Handler<Buffer>> emit = ArgumentCaptor.forClass(Handler.class);
+        ArgumentCaptor<Handler<Void>> end = ArgumentCaptor.forClass(Handler.class);
+        ArgumentCaptor<Handler<Throwable>> fail = ArgumentCaptor.forClass(Handler.class);
+        verify(source).handler(emit.capture());
+        verify(source).endHandler(end.capture());
+        verify(source).exceptionHandler(fail.capture());
+        TestEncodings.encode("gzip", PLAIN).chunks().forEach(emit.getValue()::handle);
+        end.getValue().handle(null);
+
+        fail.getValue().handle(new IllegalStateException("a late failure"));
+
+        assertEquals(PLAIN_TEXT, read.toString());
+        assertEquals(1, ends.get());
+        assertEquals(List.of(), failures);
+    }
+
     // an Error out of decoding, as of a body inflating beyond the memory there is, fails the body as any other failure
     @Test
     @SuppressWarnings("unchecked")
@@ -475,6 +501,26 @@ class EmbeddedProxyRequestDecodingTest {
         answer.body.holdAfter(1);
         ProxyResponse response = send(answer);
         Future<Buffer> read = onContext(response::body);
+
+        onContext(() -> {
+            response.discard();
+            return null;
+        });
+
+        assertThrows(ExecutionException.class, () -> await(read));
+        assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    // an answer discarded within a snappy frame, where the decoder fails on being ended: that is not thrown at Core,
+    // whose discard is of a body it reads no more
+    @Test
+    void testDiscardWithinSnappyFrameThrowsNothing() throws Exception {
+        TestEncodings.Encoded cut = TestEncodings.encode("snappy-truncated", PLAIN);
+        Answer answer = new Answer(cut, context);
+        answer.body.holdAfter(cut.chunks().size());
+        ProxyResponse response = send(answer);
+        Future<Buffer> read = onContext(response::body);
+        awaitCondition(() -> onContextValue(() -> answer.body.emitted) == cut.chunks().size());
 
         onContext(() -> {
             response.discard();
