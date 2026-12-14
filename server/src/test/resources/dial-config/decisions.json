@@ -151,6 +151,11 @@
     "d-router": {
       "baseUrl": "http://localhost:4848/router",
       "interfaces": {"openaiDecisions": {}}
+    },
+    "d-decider": {
+      "baseUrl": "http://localhost:4848/decider",
+      "mode": "decision",
+      "interfaces": {"openaiDecisions": {}}
     }
   },
   "roles": {
@@ -164,6 +169,7 @@
   },
   "keys": {
     "proxyKey1": {"project": "test", "role": "default"},
-    "limitedKey": {"project": "limited", "role": "limited"}
+    "limitedKey": {"project": "limited", "role": "limited"},
+    "securedKey": {"project": "test", "role": "default", "secured": true}
   }
 }

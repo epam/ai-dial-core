@@ -14,6 +14,7 @@ import org.redisson.api.RedissonClient;
 import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * decisions-api and the Decisions scenarios of deployment-origin, app-to-model-accounting and
- * deployment-interfaces-config.
+ * The openaiDecisions scenarios of decision-apis, deployment-origin, app-to-model-accounting,
+ * deployment-interfaces-config and upstream-cache-affinity.
  */
 class DecisionsApiTest extends ResourceBaseTest {
 
@@ -482,6 +483,49 @@ class DecisionsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void routerInDecisionModeServesTheCandidate() {
+        AtomicReference<RecordedRequest> captured = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/decider/decide", 200, "{\"candidates\": [\"d-override\"]}", "Content-Type", "application/json");
+            server.map(HttpMethod.POST, PATH, answering(captured, ANSWER));
+
+            assertEquals(200, post(body("d-decider", "\"hi\"")).status());
+
+            assertEquals("real-d", parse(captured.get()).get("model").asText());
+            assertEquals("d-override", captured.get().getHeader("X-DIAL-DEPLOYMENT-ID"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void securedCallerRowIsWrittenWithoutBodies() {
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, PATH, 200, ANSWER, "Content-Type", "application/json");
+
+            assertEquals(200, post(body("d-priced", "\"hi\""), "api-key", "securedKey").status());
+
+            AnalyticsLogContext row = awaitAnalyticsRows(1).getFirst();
+            // the log store drops the bodies of a row marked so when it writes it (GfLogStoreTest)
+            assertTrue(row.isSecuredApiKey());
+            assertEquals("d-priced", row.getDeploymentName());
+            assertEquals(1000, row.getTokenUsage().getPromptTokens());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void interfaceConfigsListTheDecisionsEntry() {
+        Response response = send(HttpMethod.GET, "/v1/deployments/d-both", null, null);
+
+        assertEquals(200, response.status());
+        JsonNode configs = parseBody(response).get("interface_configs");
+        assertEquals(List.of("openaiResponses", "openaiDecisions"), fieldNames(configs));
+        assertFalse(configs.get("openaiDecisions").get("features").get("chat_completion").asBoolean());
+        assertFalse(configs.get("openaiDecisions").get("features").get("responses_api").asBoolean());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void listingAdvertisesDecisionsForEveryKind() {
         for (String id : List.of("d-base", "d-app", "d-router")) {
             Response response = send(HttpMethod.GET, "/v1/deployments/" + id, null, null);
@@ -639,6 +683,12 @@ class DecisionsApiTest extends ResourceBaseTest {
             LimitStats stats = ProxyUtil.convertToObject(response.body(), LimitStats.class);
             return stats != null && stats.getDayTokenStats().getUsed() == expected;
         });
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> names = new ArrayList<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 
     @SneakyThrows

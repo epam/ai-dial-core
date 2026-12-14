@@ -12,11 +12,11 @@ are the `deployment-origin` capability; limits and accounting of a translated re
 ## Requirements
 
 ### Requirement: Interface keys
-Core SHALL read `interfaces` as a map keyed by type: `openaiChatCompletions` (deployments-POST
-`chat/completions`, `completions`, `/openai/v1/chat/completions`), `openaiEmbeddings` (`embeddings`),
-`openaiResponses` (`/openai/v1/responses`, `/openai/responses`, item operations), `openaiDecisions`
-(`/openai/v1/decisions`) and `anthropicMessages` (`/anthropic/v1/messages`, `count_tokens`). A `null` entry
-SHALL read as absent; an entry under an unknown key SHALL be kept and never routed or listed.
+Core SHALL read `interfaces` as a map keyed by interface type: `openaiChatCompletions` (deployments-POST
+`chat/completions`, `completions`, `/openai/v1/chat/completions`), `openaiEmbeddings` (`embeddings`), `openaiResponses`
+(`/openai/v1/responses`, `/openai/responses`, item operations), `anthropicMessages` (`/anthropic/v1/messages`,
+`count_tokens`) and the decision APIs of decision-apis. A `null` entry SHALL read as absent; an entry under an unknown
+key SHALL be kept and never routed or listed.
 
 #### Scenario: Null entry reads as absent
 - **WHEN** a model declares `baseUrl: http://adapter` and `interfaces: {"openaiChatCompletions": {}, "openaiResponses": null}`
@@ -28,7 +28,7 @@ SHALL read as absent; an entry under an unknown key SHALL be kept and never rout
   each with a `base_url`
 - **THEN** the config loads, the model keeps all three entries, and no listing advertises `geminiInteractions`
 
-#### Scenario: Decisions entry advertised
+#### Scenario: Decision API entry advertised
 - **WHEN** a model declares `baseUrl: http://adapter` and `interfaces: {"openaiResponses": {}, "openaiDecisions": {}}`
 - **THEN** its listing in `GET /v1/deployments` lists `openaiDecisions` in `interfaces`, and `interface_configs` has exactly
   the keys `openaiResponses` and `openaiDecisions`, with `chat_completion` and `responses_api` `false` under the second
@@ -56,7 +56,7 @@ stripped. A deployment-level `baseUrl` SHALL serve only the interface types the 
 Core SHALL serve a type that has no `interfaces` entry, or a pass-through entry that resolves to no url, from the
 pre-`interfaces` field (a `translator`-mode entry never falls back, see Interface mode): `endpoint`
 for the whole deployments-POST family (`chat/completions`, `completions`, `embeddings`) and `responsesEndpoint` for the
-Responses API, each used as the complete URL. No legacy field SHALL serve `anthropicMessages` or `openaiDecisions`.
+Responses API, each used as the complete URL. No legacy field SHALL serve `anthropicMessages` or a decision API.
 
 #### Scenario: Endpoint serves embeddings next to a chat interface
 - **WHEN** a model declares `endpoint: http://host/openai/deployments/ada/embeddings` and
@@ -72,7 +72,7 @@ Responses API, each used as the complete URL. No legacy field SHALL serve `anthr
 - **WHEN** a model declares only `endpoint` and a client sends `POST /openai/v1/responses` for it
 - **THEN** Core answers `503`
 
-#### Scenario: Endpoints do not serve Decisions
+#### Scenario: Endpoints do not serve a decision API
 - **WHEN** a model declares `endpoint` and `responsesEndpoint` and a client sends `POST /openai/v1/decisions` for it
 - **THEN** Core answers `503`, and the listing does not advertise `openaiDecisions`
 
@@ -190,7 +190,7 @@ entry's own, or its translator's), and no legacy field serving the type. This SH
 Core SHALL replace the ingress path under a pass-through base url with `interfaces.<type>.overridePaths.<key>`
 (alias `override_paths`), keyed `postAzureOpenaiChatCompletions`, `postAzureOpenaiEmbeddings`, `postOpenaiResponses`,
 `getOpenaiResponsesById`, `deleteOpenaiResponsesById`, `postOpenaiResponsesCancel`, `postOpenaiDecisions`,
-`postAnthropicMessages`, `postAnthropicMessagesCountTokens`, substituting only `{overrideName}` and `{id}`.
+`postGeminiDecisions`, `postTypesafeSystemOne`, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`, substituting only `{overrideName}` and `{id}`.
 
 #### Scenario: Override path with tokens
 - **WHEN** a model `foo-bar` with `overrideName: tst-name` declares
@@ -219,10 +219,10 @@ Core SHALL replace the ingress path under a pass-through base url with `interfac
   `interfaces.anthropicMessages` declares `overridePaths`
 - **THEN** a chat completion is sent to `http://legacy/chat/completions`
 
-#### Scenario: Decisions override path
-- **WHEN** a model with `overrideName: tst-name` declares `interfaces.openaiDecisions: {"base_url": "http://switchyard",
-  "overridePaths": {"postOpenaiDecisions": "/v1/{overrideName}/decisions"}}` and a client sends `POST /openai/v1/decisions`
-- **THEN** the origin receives `POST http://switchyard/v1/tst-name/decisions`
+#### Scenario: Decision API override path
+- **WHEN** a model with `overrideName: jev-latest` declares `interfaces.typesafeSystemOne: {"base_url": "http://adapter",
+  "overridePaths": {"postTypesafeSystemOne": "/s1/{overrideName}"}}` and a client sends `POST /typesafe/v1/systemone`
+- **THEN** the origin receives `POST http://adapter/s1/jev-latest` with `"model": "jev-latest"`
 
 ### Requirement: Features per interface
 Core SHALL resolve the features in force for an interface field by field: a non-null field of
@@ -267,8 +267,8 @@ under every name the request does not already carry.
 ### Requirement: Defaults per interface
 Core SHALL put in force for an interface `interfaces.<type>.defaults` when the entry declares any, replacing rather
 than merging with the deployment-level set; otherwise `defaults` for `openaiChatCompletions` and `openaiEmbeddings`,
-`responsesDefaults` for `openaiResponses`, and none for `anthropicMessages` and `openaiDecisions`. A key the request
-body carries SHALL be kept.
+`responsesDefaults` for `openaiResponses`, and none for `anthropicMessages` and the decision APIs. A key the request body carries SHALL
+be kept.
 
 #### Scenario: Interface defaults replace the model-level set
 - **WHEN** a model declares `defaults: {"temperature": 1, "custom_fields": {"configuration": "foo.baz"}}` and
@@ -280,7 +280,7 @@ body carries SHALL be kept.
 - **WHEN** the same model declares no `responsesDefaults` and `interfaces.openaiResponses: {}`
 - **THEN** `interface_configs.openaiResponses.defaults` is `{}` and a Responses request gets no `temperature` added
 
-#### Scenario: Decisions defaults come from the entry only
+#### Scenario: Decision API defaults come from the entry only
 - **WHEN** a model declares `defaults: {"temperature": 1}` and `interfaces.openaiDecisions.defaults: {"prompt_cache_key": "k"}`,
   and a client sends `POST /openai/v1/decisions` without `prompt_cache_key`
 - **THEN** the origin body carries `"prompt_cache_key": "k"` and no `temperature`
@@ -396,8 +396,7 @@ translator name SHALL NOT make the model invalid.
 Core SHALL reject a model, application or interceptor whose `overridePaths` sits under a `translator`-mode entry or
 one served by a plugin url (its own `base_url`, or the deployment-level `baseUrl` when it declares none), names a known
 key under an interface that does not own it, holds an empty template, or uses `{id}` for an operation with no id
-(`postOpenaiResponses`, `postOpenaiDecisions`, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`). An unknown
-key SHALL be ignored.
+(`postOpenaiResponses`, the decision API keys, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`). An unknown key SHALL be ignored.
 
 #### Scenario: Key under the wrong interface
 - **WHEN** a model declares `interfaces.openaiChatCompletions.overridePaths.postAnthropicMessages: /v1/messages`
@@ -405,10 +404,6 @@ key SHALL be ignored.
 
 #### Scenario: Id on an operation without one
 - **WHEN** an application declares `interfaces.openaiResponses.overridePaths.postOpenaiResponses: /v1/{id}/responses`
-- **THEN** the config is rejected with a message containing `The operation carries no id: {id} cannot render`
-
-#### Scenario: Id on a Decisions override
-- **WHEN** a model declares `interfaces.openaiDecisions.overridePaths.postOpenaiDecisions: /v1/{id}/decisions`
 - **THEN** the config is rejected with a message containing `The operation carries no id: {id} cannot render`
 
 #### Scenario: Unknown key ignored
@@ -425,6 +420,14 @@ key SHALL be ignored.
 - **WHEN** an admin sends `PUT /v1/applications/platform/a` declaring `baseUrl: dial-plugin://p1` and
   `interfaces.openaiChatCompletions: {"overridePaths": {"postAzureOpenaiChatCompletions": "/x"}}`
 - **THEN** Core answers `422` with a body containing `An interface with a plugin is served by its plugin: overridePaths has no effect`
+
+#### Scenario: Id on a decision API override
+- **WHEN** an application declares `interfaces.openaiDecisions.overridePaths.postOpenaiDecisions: /v1/{id}/decisions`
+- **THEN** the config is rejected with a message containing `The operation carries no id: {id} cannot render`
+
+#### Scenario: Decision API key under the wrong interface
+- **WHEN** an application declares `interfaces.openaiResponses.overridePaths.postOpenaiDecisions: /v1/decisions`
+- **THEN** the config is rejected with a message containing `Override path key 'postOpenaiDecisions' belongs to interface 'openaiDecisions'`
 
 ### Requirement: Rejection outcome
 Core SHALL apply none of a file config holding a model, application, interceptor, router or translator these rules

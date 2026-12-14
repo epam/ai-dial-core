@@ -1,11 +1,9 @@
-# Spec Delta
-
 ## MODIFIED Requirements
 
 ### Requirement: Deployment closed to per-request keys
 Core SHALL answer `403` `Deployment <id> is not accessible by <sourceDeployment>` to a deployments-POST,
-`/openai/v1/chat/completions`, `/openai/v1/responses`, `/openai/v1/decisions`, `/anthropic/v1/messages` or
-`/anthropic/v1/messages/count_tokens` request with a per-request key for a deployment whose features resolved for the
+`/openai/v1/chat/completions`, `/openai/v1/responses`, a decision API, `/anthropic/v1/messages` or `count_tokens`
+request with a per-request key for a deployment whose features resolved for the
 interface have `accessibleByPerRequestKey: false`. The last interceptor's call and a translator's call back carry such
 a key, so they are refused; an alias's target pass is not.
 

@@ -34,12 +34,11 @@ pin as if a string `messages[i].content` or `system` were `[{"type": "text", "te
 - **AND** the same API key then sends `system: "Be brief"` with a longer conversation and no `X-UPSTREAM-ID`
 - **THEN** the second request goes to `up-b`
 
-### Requirement: Prefix of a Decisions request
-On `POST /openai/v1/decisions` to a model with `autoCachingSupported`, Core SHALL take the items of `input` in order as the
-prefix, a string being one item, and SHALL give the prefix ending at item `i` the path `prefix.body.input[i]`. The
-prefix ending at an item SHALL cover that item and the ones before it, and SHALL NOT cover `questions`, `model`,
-`prompt_cache_key` or `prompt_cache_options`. The longest prefix a pin exists for decides the upstream, and the origin
-is sent that pin's path.
+### Requirement: Prefix of a decision API request
+On an `openaiDecisions` or `geminiDecisions` request to a model with `autoCachingSupported`, Core SHALL take the items of
+`input` in order as the prefix, a string being one item. The prefix ending at item `i` SHALL have the path
+`prefix.body.input[i]`, cover that item and the ones before it, and not `questions`, `model` or `prompt_cache_*`. The
+longest pinned prefix decides the upstream, and the origin is sent its path.
 
 #### Scenario: Other questions, same prefix
 - **WHEN** model `m` has `autoCachingSupported: true` and upstreams `up-a` (tier 0) and `up-b` (tier 1), a client sends
@@ -61,14 +60,15 @@ is sent that pin's path.
 - **WHEN** the same API key sends `input: [C, B]` after the pin for `input: [A, B]`
 - **THEN** no pin applies and the balancer picks the upstream
 
-### Requirement: Decisions and Responses prefixes are separate
-A pin made by a Decisions request SHALL NOT route a Responses request of the same model, and a pin made by a Responses
-request SHALL NOT route a Decisions request, even when the `input` is the same and the Responses request has no `tools`
-or `instructions`.
+### Requirement: Prefixes of different APIs are separate
+A prefix of a decision API SHALL never equal a prefix of another API built over the same items: a pin made by a request of
+one SHALL NOT route a request of the other, even when the `input` is the same and a Responses request has no `tools` or
+`instructions`.
 
 #### Scenario: Responses pin does not route Decisions
-- **WHEN** model `m` serves both interfaces with `autoCachingSupported: true`, upstreams `up-a` (tier 0) and `up-b` (tier 1),
-  and `up-b` has answered a Responses request with `input: "Hello"` with `X-DIAL-CACHE-BREAKPOINT-PATH: prefix.body.input[0]`
+- **WHEN** model `m` serves `openaiResponses` and `openaiDecisions` with `autoCachingSupported: true`, upstreams `up-a`
+  (tier 0) and `up-b` (tier 1), and `up-b` has answered a Responses request with `input: "Hello"` with
+  `X-DIAL-CACHE-BREAKPOINT-PATH: prefix.body.input[0]`
 - **AND** the same API key sends a Decisions request with `input: "Hello"` and no `X-UPSTREAM-ID`
 - **THEN** the Decisions request goes to the balancer's pick `up-a`
 
@@ -76,3 +76,7 @@ or `instructions`.
 - **WHEN** `up-b` has answered a Decisions request with `input: "Hello"` with `X-DIAL-CACHE-BREAKPOINT-PATH: prefix.body.input[0]`,
   and the same API key sends a Responses request with `input: "Hello"` and no `X-UPSTREAM-ID`
 - **THEN** the Responses request goes to `up-a`
+
+#### Scenario: Two decision APIs, same input
+- **WHEN** an `openaiDecisions` request and a `geminiDecisions` request both carry `input: "Hello"`
+- **THEN** both prefixes have the path `prefix.body.input[0]` and different hashes
