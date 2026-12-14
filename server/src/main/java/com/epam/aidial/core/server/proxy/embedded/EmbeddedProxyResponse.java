@@ -92,7 +92,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
         Future<Buffer> bodyFuture = promise.future().onComplete(ignored -> onBodyRead.run());
         // a plugin's body that throws on being read fails the read as one that fails later does, and the caller gets
         // the failed read whatever discarding the answer throws then
-        PromiseUtil.handleOnThrow(promise, this::readWhole, (ignored, error) -> failBodyKeepingDiscardFailure(error));
+        ThrowableHandlingPolicy.run(() -> readWhole(promise), this::failBodyKeepingDiscardFailure);
         return bodyFuture;
     }
 

@@ -51,7 +51,6 @@ final class DecodingStream implements ReadStream<Buffer> {
     private boolean replenishing;
     // a non-empty chunk came: an empty body has no compressed stream to end
     private boolean received;
-    private boolean sourceEnded;
     private boolean released;
     // the body failed with no exception handler set: kept for the one set later
     private Throwable unreported;
@@ -168,7 +167,7 @@ final class DecodingStream implements ReadStream<Buffer> {
     private void listen() {
         if (!listening) {
             listening = true;
-            source.exceptionHandler(this::onSourceFailure);
+            source.exceptionHandler(this::fail);
             source.endHandler(ignored -> onSourceEnd());
         }
     }
@@ -223,7 +222,6 @@ final class DecodingStream implements ReadStream<Buffer> {
         if (released) {
             return;
         }
-        sourceEnded = true;
         Buffer decoded = ThrowableHandlingPolicy.call(() -> {
             decoder.finish();
             Buffer last = readDecoded();
@@ -268,14 +266,8 @@ final class DecodingStream implements ReadStream<Buffer> {
         return decoded;
     }
 
-    private void onSourceFailure(Throwable error) {
-        // the body ended whole: a later failure of the source is not the body's
-        if (!sourceEnded) {
-            fail(error);
-        }
-    }
-
     private void fail(Throwable error) {
+        // failed, closed or ended whole already: a later failure of the source is not the body's
         if (released) {
             return;
         }
