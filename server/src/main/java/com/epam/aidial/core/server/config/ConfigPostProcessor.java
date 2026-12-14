@@ -962,7 +962,7 @@ public final class ConfigPostProcessor {
             if (pathMapping != null) {
                 return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
             }
-            for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+            for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
                 for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                     if (endpoint.name().equals(key)) {
                         return new OverridePathKey(definition.value(), false);

@@ -391,7 +391,7 @@ public class ControllerSelector {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;
         });
-        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
             api(definition);
         }
         post(RouteTemplate.LLM_RESPONSES_API_UNVERSIONED, (proxy, context, pathMatcher) -> {
@@ -791,7 +791,7 @@ public class ControllerSelector {
         for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
             Pattern path = Pattern.compile("^/+" + Pattern.quote(endpoint.path().substring(1)) + "$");
             ROUTES.add(new ControllerRoute(HttpMethod.valueOf(endpoint.method()), path, (proxy, context, pathMatcher) -> {
-                DefinedApiController controller = new DefinedApiController(proxy, context, definition);
+                DefinedApiController controller = new DefinedApiController(proxy, context, definition, endpoint);
                 return controller::handle;
             }));
         }

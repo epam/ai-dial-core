@@ -18,13 +18,12 @@ import java.util.regex.Pattern;
  * writes the analytics row. The answer is never streamed, no interceptor runs, and no DIAL file the body names is
  * shared with the deployment.
  *
- * <p>A definition is registered in {@link InterfaceDefinitions#ALL}.
+ * <p>A definition is registered in {@link InterfaceDefinitions#values()}.
  *
  * @param value              the key in {@code interfaces}, e.g. {@code openaiDecisions}
  * @param title              names the API in the messages Core answers with, e.g. {@code OpenAI decisions}
  * @param operation          the {@code gen_ai.operation.name} of the request's span
- * @param endpoints          the routes Core serves the API at
- * @param apiPath            the path the provider serves the API at, see {@link KnownInterface#getApiPath()}
+ * @param endpoints          the routes Core serves the API at, each with the path the provider serves it at
  * @param model              where the request body names the deployment, e.g. {@code /model}; required
  * @param usage              where the answer reports what the call is charged for; required, as a wrong default would bill wrongly
  * @param fieldsHashingOrder the request nodes a cached prefix is built from, see {@link KnownInterface#getFieldsHashingOrder()}:
@@ -36,7 +35,6 @@ public record InterfaceDefinition(
         String title,
         String operation,
         @Singular List<Endpoint> endpoints,
-        String apiPath,
         JsonPointer model,
         Usage usage,
         List<String> fieldsHashingOrder) implements KnownInterface {
@@ -51,11 +49,6 @@ public record InterfaceDefinition(
     @Override
     public String getValue() {
         return value;
-    }
-
-    @Override
-    public String getApiPath() {
-        return apiPath;
     }
 
     @Override
@@ -75,19 +68,22 @@ public record InterfaceDefinition(
     }
 
     /**
-     * A route of the API.
+     * A route of the API and where the provider serves it.
      *
-     * @param name   the key of the operation in {@code interfaces.<value>.overridePaths}, e.g. {@code postOpenaiDecisions}
-     * @param method the HTTP method
-     * @param path   the request path, e.g. {@code /openai/v1/decisions}
+     * @param name    the key of the operation in {@code interfaces.<value>.overridePaths}, e.g. {@code postOpenaiDecisions}
+     * @param method  the HTTP method
+     * @param path    the request path Core serves the operation at, e.g. {@code /openai/v1/decisions}
+     * @param apiPath the path the API's own spec serves the operation at, with no DIAL ingress keyword in front of it,
+     *                e.g. {@code /v1/decisions}: appended to {@code Upstream#baseUrl}, it addresses a provider that hosts
+     *                the API where its spec says it should be
      */
-    public record Endpoint(String name, String method, String path) {
+    public record Endpoint(String name, String method, String path, String apiPath) {
 
         // Core's routes take a path with any number of leading slashes
         private static final Pattern LEADING_SLASHES = Pattern.compile("^/+");
 
-        public static Endpoint post(String name, String path) {
-            return new Endpoint(name, "POST", path);
+        public static Endpoint post(String name, String path, String apiPath) {
+            return new Endpoint(name, "POST", path, apiPath);
         }
 
         public boolean matches(String requestPath) {

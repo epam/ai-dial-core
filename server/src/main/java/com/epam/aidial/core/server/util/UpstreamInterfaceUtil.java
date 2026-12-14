@@ -22,17 +22,26 @@ import javax.annotation.Nullable;
 public class UpstreamInterfaceUtil {
 
     /**
-     * The provider url for the type, or null when the upstream has nothing serving it — the header is
-     * then omitted and the adapter falls back to its own configuration.
+     * The provider url for the built-in type, see {@link #resolveEndpoint(Upstream, KnownInterface, String)}.
      */
     @Nullable
-    public String resolveEndpoint(Upstream upstream, KnownInterface type) {
+    public String resolveEndpoint(Upstream upstream, InterfaceType type) {
+        return resolveEndpoint(upstream, type, type.getApiPath());
+    }
+
+    /**
+     * The provider url for the type, or null when the upstream has nothing serving it — the header is
+     * then omitted and the adapter falls back to its own configuration. {@code apiPath} completes the
+     * upstream's {@code baseUrl}: the built-in type's, or the path of the definition's endpoint the request reached.
+     */
+    @Nullable
+    public String resolveEndpoint(Upstream upstream, KnownInterface type, String apiPath) {
         UpstreamInterface upstreamInterface = findInterface(upstream, type);
         if (upstreamInterface == null) {
             return resolveLegacyEndpoint(upstream, type);
         }
         String endpoint = upstreamInterface.getEndpoint();
-        return endpoint != null ? endpoint : appendApiPath(upstream.getBaseUrl(), type);
+        return endpoint != null ? endpoint : appendApiPath(upstream.getBaseUrl(), apiPath);
     }
 
     /**
@@ -76,15 +85,15 @@ public class UpstreamInterfaceUtil {
     }
 
     /**
-     * The url {@code baseUrl} implies for the type, or null when the upstream declares no base url.
+     * The url {@code baseUrl} implies for the api path, or null when the upstream declares no base url.
      */
     @Nullable
-    private String appendApiPath(@Nullable String baseUrl, KnownInterface type) {
+    private String appendApiPath(@Nullable String baseUrl, String apiPath) {
         if (baseUrl == null) {
             return null;
         }
         String root = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        return root + type.getApiPath();
+        return root + apiPath;
     }
 
     /**

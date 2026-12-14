@@ -35,7 +35,7 @@ class InterfaceDefinitionTest {
         for (InterfacePathMapping mapping : InterfacePathMapping.values()) {
             names.add(mapping.getValue());
         }
-        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
             for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                 assertTrue(paths.add(endpoint.method() + " " + endpoint.path()), "Two endpoints serve " + endpoint.path());
                 assertTrue(names.add(endpoint.name()), "Two operations are named " + endpoint.name());
@@ -85,8 +85,7 @@ class InterfaceDefinitionTest {
                 .value("bare")
                 .title("Bare")
                 .operation("decisions")
-                .endpoint(InterfaceDefinition.Endpoint.post("postBare", "/bare/v1/decide"))
-                .apiPath("/v1/decide");
+                .endpoint(InterfaceDefinition.Endpoint.post("postBare", "/bare/v1/decide", "/v1/decide"));
     }
 
     @Test
@@ -115,7 +114,7 @@ class InterfaceDefinitionTest {
 
     @Test
     void anEndpointMatchesOnlyItsOwnPath() {
-        InterfaceDefinition.Endpoint endpoint = InterfaceDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions");
+        InterfaceDefinition.Endpoint endpoint = InterfaceDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions", "/v1/decisions");
 
         assertTrue(endpoint.matches("/openai/v1/decisions"));
         assertTrue(endpoint.matches("///openai/v1/decisions"));

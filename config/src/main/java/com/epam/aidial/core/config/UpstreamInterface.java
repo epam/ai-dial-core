@@ -27,7 +27,8 @@ public class UpstreamInterface {
 
     /**
      * The complete provider url for this interface. When absent, it is formed from
-     * {@link Upstream#getBaseUrl()} and {@link InterfaceType#getApiPath()}.
+     * {@link Upstream#getBaseUrl()} and {@link InterfaceType#getApiPath()}, or the
+     * {@link InterfaceDefinition.Endpoint#apiPath()} of the request.
      */
     @JsonAlias({"endpoint", "dial:endpoint"})
     private String endpoint;

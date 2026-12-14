@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class UpstreamInterfaceUtilTest {
 
+    private static final String DECISIONS_API_PATH = OPENAI_DECISIONS.endpoints().getFirst().apiPath();
+
     @Test
     void legacyEndpointServesEveryInterfaceButResponses() {
         Upstream upstream = new Upstream();
@@ -40,7 +42,7 @@ public class UpstreamInterfaceUtilTest {
         upstream.setEndpoint("http://host/openai/deployments/gpt/chat/completions");
         upstream.setResponsesEndpoint("http://host/openai/v1/responses");
 
-        assertNull(resolveEndpoint(upstream, OPENAI_DECISIONS));
+        assertNull(resolveEndpoint(upstream, OPENAI_DECISIONS, DECISIONS_API_PATH));
     }
 
     @Test
@@ -50,7 +52,7 @@ public class UpstreamInterfaceUtilTest {
         upstream.setKey("k1");
         upstream.setInterfaces(Map.of(OPENAI_DECISIONS.getValue(), new UpstreamInterface()));
 
-        assertEquals("https://res.openai.azure.com/openai/v1/decisions", resolveEndpoint(upstream, OPENAI_DECISIONS));
+        assertEquals("https://res.openai.azure.com/openai/v1/decisions", resolveEndpoint(upstream, OPENAI_DECISIONS, DECISIONS_API_PATH));
         assertEquals("k1", resolveKey(upstream, OPENAI_DECISIONS));
     }
 
@@ -64,7 +66,7 @@ public class UpstreamInterfaceUtilTest {
         entry.setKey("k2");
         upstream.setInterfaces(Map.of(OPENAI_DECISIONS.getValue(), entry));
 
-        assertEquals("https://other/decide", resolveEndpoint(upstream, OPENAI_DECISIONS));
+        assertEquals("https://other/decide", resolveEndpoint(upstream, OPENAI_DECISIONS, DECISIONS_API_PATH));
         assertEquals("k2", resolveKey(upstream, OPENAI_DECISIONS));
         assertEquals("{\"a\":1}", resolveExtraData(upstream, OPENAI_DECISIONS));
     }

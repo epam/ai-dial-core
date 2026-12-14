@@ -64,11 +64,13 @@ import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
 public class DefinedApiController extends BaseDeploymentPostController {
 
     private final InterfaceDefinition definition;
+    private final InterfaceDefinition.Endpoint endpoint;
     private final List<BaseRequestFunction<RequestObject>> enhancementFunctions;
 
-    public DefinedApiController(Proxy proxy, ProxyContext context, InterfaceDefinition definition) {
+    public DefinedApiController(Proxy proxy, ProxyContext context, InterfaceDefinition definition, InterfaceDefinition.Endpoint endpoint) {
         super(proxy, context);
         this.definition = definition;
+        this.endpoint = endpoint;
         this.enhancementFunctions = List.of(
                 new ApplyDefaultDeploymentSettingsFn(proxy, context, definition),
                 new EnhanceDeploymentRequestFn(proxy, context),
@@ -256,7 +258,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
         context.setProxyRequest(proxyRequest);
         context.setProxyConnectTimestamp(System.currentTimeMillis());
 
-        sendProxyRequest(proxyRequest, definition)
+        sendProxyRequest(proxyRequest, definition, endpoint.apiPath())
                 .onSuccess(this::handleProxyResponse)
                 .onFailure(this::handleProxyResponseError);
     }

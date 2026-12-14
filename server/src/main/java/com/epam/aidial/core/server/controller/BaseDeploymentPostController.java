@@ -636,7 +636,15 @@ public class BaseDeploymentPostController {
                 && VertxHostDelegate.takesBodyTree(context.getRequest().path());
     }
 
-    protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, KnownInterface type) {
+    protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, InterfaceType type) {
+        return sendProxyRequest(proxyRequest, type, type.getApiPath());
+    }
+
+    /**
+     * Sends the request to the origin. {@code apiPath} completes an upstream's {@code baseUrl} into the
+     * {@code X-UPSTREAM-ENDPOINT} of the request, see {@link UpstreamInterfaceUtil#resolveEndpoint(Upstream, KnownInterface, String)}.
+     */
+    protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, KnownInterface type, String apiPath) {
         log.info("Connected to origin. Deployment: {}. Address: {}",
                 context.getDeployment().getName(),
                 proxyRequest.remoteAddress());
@@ -658,7 +666,7 @@ public class BaseDeploymentPostController {
 
         if (context.getDeployment() instanceof Model model && !model.getUpstreams().isEmpty()) {
             Upstream upstream = Objects.requireNonNull(context.getUpstreamRoute().get());
-            proxyRequest.putHeader(Proxy.HEADER_UPSTREAM_ENDPOINT, UpstreamInterfaceUtil.resolveEndpoint(upstream, type))
+            proxyRequest.putHeader(Proxy.HEADER_UPSTREAM_ENDPOINT, UpstreamInterfaceUtil.resolveEndpoint(upstream, type, apiPath))
                     .putHeader(Proxy.HEADER_UPSTREAM_KEY, UpstreamInterfaceUtil.resolveKey(upstream, type))
                     .putHeader(Proxy.HEADER_UPSTREAM_EXTRA_DATA, UpstreamExtraDataMerger.merge(upstream, type))
                     .putHeader(Proxy.HEADER_CACHE_BREAKPOINT_PATH, context.getUpstreamRoute().getBreakpointPath())

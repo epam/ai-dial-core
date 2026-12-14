@@ -100,7 +100,6 @@ class DefinedApiRequestTest {
                 .value("nested")
                 .title("Nested")
                 .operation("decisions")
-                .apiPath("/v1/nested")
                 .model(JsonPointer.compile("/target/model"))
                 .usage(InterfaceDefinition.Usage.RESPONSES)
                 .build();

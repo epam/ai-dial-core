@@ -177,7 +177,7 @@ public final class AnnotationEndpointCollector {
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("DefinedApiController has no handle() to take the operation of the API definitions from", e);
         }
-        for (InterfaceDefinition definition : InterfaceDefinitions.ALL) {
+        for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
             for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
                 endpoints.add(new EndpointMetadata.Endpoint(endpoint.method(), endpoint.path(), endpoint.name(),
                         template.requestBody(), template.tags(), template.contentType(), template.parameters(),

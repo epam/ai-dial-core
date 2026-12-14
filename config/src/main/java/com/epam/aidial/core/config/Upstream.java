@@ -47,7 +47,8 @@ public class Upstream {
     private String id;
     /**
      * Root url that every {@link #interfaces} entry declaring no {@code endpoint} of its own hangs
-     * {@link InterfaceType#getApiPath()} off. Unlike a deployment's {@code base_url}, the ingress
+     * {@link InterfaceType#getApiPath()}, or the {@link InterfaceDefinition.Endpoint#apiPath()} of the request, off.
+     * Unlike a deployment's {@code base_url}, the ingress
      * path plays no part — an upstream is addressed where its own API spec says it lives.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
