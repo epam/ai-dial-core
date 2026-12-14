@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.config.ApiDefinition;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.openapi.annotations.ApiHeader;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
@@ -24,7 +24,7 @@ import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
-import com.epam.aidial.core.server.function.request.DecisionsApiRequest;
+import com.epam.aidial.core.server.function.request.DefinedApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -33,6 +33,8 @@ import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
+import com.epam.aidial.core.server.token.TokenUsage;
+import com.epam.aidial.core.server.token.TokenUsageParser;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
@@ -55,29 +57,34 @@ import static com.epam.aidial.core.server.Proxy.HEADER_CACHE_POLICY;
 import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
 
 /**
- * OpenAI Decisions API {@code POST /openai/v1/decisions}: forwards the body to the origin of the deployment its
- * {@code model} names and relays the answer. The answer is never streamed, no interceptor runs, and the request names
- * no DIAL files.
+ * Serves an {@link ApiDefinition}: forwards the body to the origin of the deployment the body names and relays the
+ * answer. The answer is never streamed, no interceptor runs, and no file the request names is shared.
  */
 @Slf4j
-public class DecisionsController extends BaseDeploymentPostController {
+public class DefinedApiController extends BaseDeploymentPostController {
 
+    private final ApiDefinition definition;
     private final List<BaseRequestFunction<RequestObject>> enhancementFunctions;
 
-    public DecisionsController(Proxy proxy, ProxyContext context) {
+    public DefinedApiController(Proxy proxy, ProxyContext context, ApiDefinition definition) {
         super(proxy, context);
+        this.definition = definition;
         this.enhancementFunctions = List.of(
-                new ApplyDefaultDeploymentSettingsFn(proxy, context, InterfaceType.OPENAI_DECISIONS),
+                new ApplyDefaultDeploymentSettingsFn(proxy, context, definition),
                 new EnhanceDeploymentRequestFn(proxy, context),
-                new BuildUpstreamCacheFn(proxy, context, InterfaceType.OPENAI_DECISIONS),
+                new BuildUpstreamCacheFn(proxy, context, definition),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.OPENAI_DECISIONS));
+                new ResolveResourceDependenciesFn<>(proxy, context, definition));
     }
 
+    /**
+     * The operation of every endpoint of every definition: the OpenAPI specification takes its method, path and
+     * operation id from the endpoint, the rest from here.
+     */
     @ApiOperation(
             method = "POST",
-            path = "/openai/v1/decisions",
-            operationId = "createDecision",
+            path = "/{endpoint}",
+            operationId = "definedApi",
             requestBody = @ApiSchema(schemaRef = "ProxyRequest"),
             tags = {"LLM"},
             parameters = {
@@ -115,36 +122,36 @@ public class DecisionsController extends BaseDeploymentPostController {
         return Future.succeededFuture();
     }
 
-    private DecisionsApiRequest parseBody(Buffer body) {
+    private DefinedApiRequest parseBody(Buffer body) {
         log.info("Received body from client. Length: {}", body.length());
         try {
             context.setOriginalRequestBody(body);
-            DecisionsApiRequest request = new DecisionsApiRequest(ProxyUtil.parseRequestBody(context, body));
-            GenAiTraceAttributes.setRequestAttributes(context, InterfaceType.OPENAI_DECISIONS, request.getTree());
+            DefinedApiRequest request = new DefinedApiRequest(definition, ProxyUtil.parseRequestBody(context, body));
+            GenAiTraceAttributes.setRequestAttributes(context, definition, request.getTree());
             return request;
         } catch (IOException e) {
             throw new HttpException(HttpStatus.BAD_REQUEST, e.getMessage());
         }
     }
 
-    private Future<Void> dispatch(DecisionsApiRequest request) {
+    private Future<Void> dispatch(DefinedApiRequest request) {
         String model = request.getModel();
         if (model.isBlank()) {
             respond(HttpStatus.BAD_REQUEST, "model is required");
             return Future.succeededFuture();
         }
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
-                .compose(ignore -> decisions.decideIfRouter(InterfaceType.OPENAI_DECISIONS, Future.succeededFuture(context.getOriginalRequestBody()),
+                .compose(ignore -> decisions.decideIfRouter(definition, Future.succeededFuture(context.getOriginalRequestBody()),
                                 request.getTree(), this::reenterWithCandidate)
                         .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request)))
                 .otherwise(error -> handleRequestError(model, error));
     }
 
     /**
-     * Serves the decision's current candidate as if the client had called it, with the body {@code model} set to
-     * its name so the chain applies its override name.
+     * Serves the decision's current candidate as if the client had called it, with the body naming it so the chain
+     * applies its override name.
      */
-    private Future<Void> serveCandidate(DecisionsApiRequest request) {
+    private Future<Void> serveCandidate(DefinedApiRequest request) {
         String candidate = context.getDecision().current();
         decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
@@ -161,7 +168,7 @@ public class DecisionsController extends BaseDeploymentPostController {
         serveCandidate(parseBody(context.getOriginalRequestBody()));
     }
 
-    private Future<Void> proceedToDeployment(DecisionsApiRequest request) {
+    private Future<Void> proceedToDeployment(DefinedApiRequest request) {
         return checkLimits(context.getDeployment())
                 .map(rateLimit -> {
                     rateLimit.throwIfError();
@@ -181,9 +188,9 @@ public class DecisionsController extends BaseDeploymentPostController {
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
         // secured from here on: an error row written before setDeployment must not keep the bodies either
         context.markAnalyticsSecured(deployment);
-        proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.OPENAI_DECISIONS);
+        proxy.getConsentService().verifyUserConsent(context, deployment, definition);
 
-        Features features = deployment.resolveFeatures(InterfaceType.OPENAI_DECISIONS);
+        Features features = deployment.resolveFeatures(definition);
         boolean isPerRequestKey = !context.isOriginalRequest();
         if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
                 && !DeploymentService.isGranted(context, deployment)) {
@@ -194,12 +201,8 @@ public class DecisionsController extends BaseDeploymentPostController {
             deployment = proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(application);
         }
 
-        if (DeploymentEndpointUtil.resolveServingEndpoint(deployment, InterfaceType.OPENAI_DECISIONS,
-                context.getConfig().getTranslators()) == null) {
-            throw new HttpException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "OpenAI decisions not supported for this deployment type"
-            );
+        if (DeploymentEndpointUtil.resolveServingEndpoint(deployment, definition, context.getConfig().getTranslators()) == null) {
+            throw new HttpException(HttpStatus.SERVICE_UNAVAILABLE, definition.title() + " not supported for this deployment type");
         }
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
@@ -210,7 +213,7 @@ public class DecisionsController extends BaseDeploymentPostController {
     }
 
     @SneakyThrows
-    private Void handleRequestBody(DecisionsApiRequest request) {
+    private Void handleRequestBody(DefinedApiRequest request) {
         context.setStreamingRequest(false);
 
         ApiKeyData proxyApiKeyData = new ApiKeyData();
@@ -223,14 +226,13 @@ public class DecisionsController extends BaseDeploymentPostController {
         // enhancement functions update the api key, and it should be saved after that
         proxy.getApiKeyStore().assignPerRequestApiKey(proxyApiKeyData);
 
-        setProcessedRequestBody(request, true, InterfaceType.OPENAI_DECISIONS);
+        setProcessedRequestBody(request, true, definition);
 
         Deployment deployment = context.getDeployment();
         String upstreamId = context.getRequest().headers().get(Proxy.HEADER_UPSTREAM_ID);
         UpstreamRoute upstreamRoute = proxy.getUpstreamRouteProvider()
                 .get(deployment, context.getCacheBreakpointContext(),
-                        dep -> DeploymentEndpointUtil.resolveServingEndpoint(dep, InterfaceType.OPENAI_DECISIONS,
-                                context.getConfig().getTranslators()), upstreamId);
+                        dep -> DeploymentEndpointUtil.resolveServingEndpoint(dep, definition, context.getConfig().getTranslators()), upstreamId);
         context.setUpstreamRoute(upstreamRoute);
 
         sendRequest();
@@ -244,7 +246,7 @@ public class DecisionsController extends BaseDeploymentPostController {
                 respond(HttpStatus.SERVICE_UNAVAILABLE, "Upstream is missing required id");
                 return;
             }
-            createProxyRequest(InterfaceType.OPENAI_DECISIONS)
+            createProxyRequest(definition)
                     .onSuccess(this::handleProxyRequest)
                     .onFailure(this::handleProxyConnectionError);
         }
@@ -254,7 +256,7 @@ public class DecisionsController extends BaseDeploymentPostController {
         context.setProxyRequest(proxyRequest);
         context.setProxyConnectTimestamp(System.currentTimeMillis());
 
-        sendProxyRequest(proxyRequest, InterfaceType.OPENAI_DECISIONS)
+        sendProxyRequest(proxyRequest, definition)
                 .onSuccess(this::handleProxyResponse)
                 .onFailure(this::handleProxyResponseError);
     }
@@ -325,7 +327,7 @@ public class DecisionsController extends BaseDeploymentPostController {
         log.info("Sent response to client. Deployment: {}. Interface: {}. Endpoint: {}. Upstream: {}. Length: {}."
                         + " Timing: {} (body={}, connect={}, header={}, body={}). Tokens: {}. Upstream.extraData: {}",
                 context.getDeployment().getName(),
-                InterfaceType.OPENAI_DECISIONS.getValue(),
+                definition.value(),
                 context.getProxyRequestUri(),
                 currentUpstream == null ? "N/A" : currentUpstream.getEndpoint(),
                 context.getResponseBody() == null ? 0 : context.getResponseBody().length(),
@@ -339,8 +341,13 @@ public class DecisionsController extends BaseDeploymentPostController {
     }
 
     @Override
-    protected InterfaceType interfaceType() {
-        return InterfaceType.OPENAI_DECISIONS;
+    protected ApiDefinition interfaceType() {
+        return definition;
+    }
+
+    @Override
+    protected TokenUsage parseTokenUsage(Buffer responseBody) {
+        return TokenUsageParser.parse(definition.usage(), responseBody);
     }
 
     private Void handleRequestError(String deploymentId, Throwable error) {

@@ -1,8 +1,10 @@
 package com.epam.aidial.core.server.function.request;
 
+import com.epam.aidial.core.config.ApiDefinition;
 import com.epam.aidial.core.server.data.cache.CachePrefixPath;
 import com.epam.aidial.core.server.util.ChatUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -17,30 +19,28 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * OpenAI Decisions API request. Pass-through: the body is forwarded as it came, except for the model-name override
- * and the defaults. The answer is never streamed, and the request names no DIAL files.
+ * The request of an {@link ApiDefinition}. Pass-through: the body is forwarded as it came, except for the model-name
+ * override and the defaults. The answer is never streamed, and no file the body names is shared with the deployment.
  */
 @Slf4j
 @RequiredArgsConstructor
-public class DecisionsApiRequest implements RequestObject {
+public class DefinedApiRequest implements RequestObject {
 
-    /**
-     * Fed into the digest ahead of the first {@code input} item, so a Decisions prefix never equals a Responses one
-     * built over the same items.
-     */
-    private static final String PREFIX_SEED = "openaiDecisions";
+    private final ApiDefinition definition;
 
     @Getter
     private final ObjectNode tree;
 
+    /** Empty when the body names no deployment where the definition says it does. */
     @Override
     public String getModel() {
-        return tree.path("model").asText();
+        return tree.at(definition.model()).asText();
     }
 
     @Override
     public void setModel(String model) {
-        tree.put("model", model);
+        JsonPointer pointer = definition.model();
+        tree.withObject(pointer.head()).put(pointer.last().getMatchingProperty(), model);
     }
 
     @Override
@@ -59,18 +59,18 @@ public class DecisionsApiRequest implements RequestObject {
     }
 
     /**
-     * {@code input[i]}: one candidate per item, a string input being one item. {@code questions} and the other
-     * fields are not part of the prefix.
+     * One candidate per item of each node in {@code nodeOrder}, a node that is no array being one item. The digest starts
+     * from the definition's value, so a prefix of one API never equals a prefix of another built over the same items.
      */
     @Override
     public List<CacheKey> buildCacheKeys(List<String> nodeOrder) {
         CacheKeyBuilder builder = new CacheKeyBuilder();
-        builder.update(TextNode.valueOf(PREFIX_SEED));
+        builder.update(TextNode.valueOf(definition.value()));
         List<CacheKey> result = new ArrayList<>();
         for (String designator : nodeOrder) {
             String node = CachePrefixPath.parseNode(designator);
-            if (!"input".equals(node)) {
-                log.warn("Unsupported prefix path: {}", designator);
+            if (node == null) {
+                log.warn("Unsupported prefix path of {}: {}", definition.value(), designator);
                 continue;
             }
             List<JsonNode> items = CacheKeyBuilder.elements(tree.get(node));

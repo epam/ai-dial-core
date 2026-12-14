@@ -1,5 +1,7 @@
 package com.epam.aidial.core.openapi;
 
+import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiOperations;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
@@ -25,8 +27,8 @@ import com.epam.aidial.core.server.controller.ConfigFileMigrateController;
 import com.epam.aidial.core.server.controller.ConfigResourceController;
 import com.epam.aidial.core.server.controller.ConfigResourceMetadataController;
 import com.epam.aidial.core.server.controller.ConsentController;
-import com.epam.aidial.core.server.controller.DecisionsController;
 import com.epam.aidial.core.server.controller.DefaultBudgetController;
+import com.epam.aidial.core.server.controller.DefinedApiController;
 import com.epam.aidial.core.server.controller.DependencyListController;
 import com.epam.aidial.core.server.controller.DeploymentController;
 import com.epam.aidial.core.server.controller.DeploymentFeatureController;
@@ -101,7 +103,6 @@ public final class AnnotationEndpointCollector {
             ConfigResourceController.class,
             ConfigResourceMetadataController.class,
             ConsentController.class,
-            DecisionsController.class,
             DefaultBudgetController.class,
             DeploymentController.class,
             DeploymentFeatureController.class,
@@ -154,6 +155,7 @@ public final class AnnotationEndpointCollector {
                 collectFromMethod(method, endpoints);
             }
         }
+        collectDefinedApis(endpoints);
 
         if (endpoints.isEmpty()) {
             throw new IllegalStateException(
@@ -162,6 +164,26 @@ public final class AnnotationEndpointCollector {
         }
 
         return Collections.unmodifiableList(endpoints);
+    }
+
+    /**
+     * The endpoints of the API definitions, which have no annotation of their own: the operation of the controller
+     * serving them is their template, and the endpoint gives the method, the path and the operation id.
+     */
+    private static void collectDefinedApis(List<EndpointMetadata.Endpoint> endpoints) {
+        ApiOperation template;
+        try {
+            template = DefinedApiController.class.getMethod("handle").getAnnotation(ApiOperation.class);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("DefinedApiController has no handle() to take the operation of the API definitions from", e);
+        }
+        for (ApiDefinition definition : ApiDefinitions.ALL) {
+            for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+                endpoints.add(new EndpointMetadata.Endpoint(endpoint.method(), endpoint.path(), endpoint.name(),
+                        template.requestBody(), template.tags(), template.contentType(), template.parameters(),
+                        template.responses(), template.extensions()));
+            }
+        }
     }
 
     private static void collectFromMethod(Method method, List<EndpointMetadata.Endpoint> endpoints) {

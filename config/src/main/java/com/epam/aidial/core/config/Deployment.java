@@ -155,7 +155,7 @@ public abstract class Deployment extends RoleBasedEntity {
      * Overlays this interface's non-null feature fields on the deployment-level features without
      * modifying either configuration. False values and empty lists override inherited values.
      */
-    public Features resolveFeatures(InterfaceType type) {
+    public Features resolveFeatures(ApiInterface type) {
         DeploymentInterface declared = interfaces == null ? null : interfaces.get(type.getValue());
         return Features.merge(features, declared == null ? null : declared.getFeatures());
     }
@@ -165,7 +165,7 @@ public abstract class Deployment extends RoleBasedEntity {
      * with {@code interfaces.<type>.defaultHeaders} laid over them. Names are compared case-insensitively,
      * so an interface entry overrides a deployment-level header however either spells it.
      */
-    public Map<String, String> resolveDefaultHeaders(InterfaceType type) {
+    public Map<String, String> resolveDefaultHeaders(ApiInterface type) {
         DeploymentInterface declared = interfaces == null ? null : interfaces.get(type.getValue());
         Map<String, String> interfaceHeaders = declared == null ? Map.of() : declared.getDefaultHeaders();
         if (interfaceHeaders.isEmpty()) {
@@ -184,11 +184,11 @@ public abstract class Deployment extends RoleBasedEntity {
      * or the other, never both — an interface declaring its own replaces the deployment-level set rather
      * than adding to it.
      *
-     * <p>Which deployment-level field serves an interface is fixed per type, and Anthropic has none:
+     * <p>Which deployment-level field serves an interface is fixed per type, and Anthropic and the {@link ApiDefinition}s have none:
      * {@link #defaults} and {@link #responsesDefaults} hold OpenAI parameters, so a deployment defaults an
      * Anthropic parameter on the interface entry or nowhere.
      */
-    public Map<String, Object> resolveDefaults(InterfaceType type) {
+    public Map<String, Object> resolveDefaults(ApiInterface type) {
         DeploymentInterface declared = interfaces == null ? null : interfaces.get(type.getValue());
         Map<String, Object> interfaceDefaults = declared == null ? Map.of() : declared.getDefaults();
         if (!interfaceDefaults.isEmpty()) {
@@ -196,9 +196,10 @@ public abstract class Deployment extends RoleBasedEntity {
         }
         return switch (type) {
             // an embeddings request is an OpenAI one, and predates the split into typed interfaces
-            case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS -> defaults;
-            case OPENAI_RESPONSES -> responsesDefaults;
-            case ANTHROPIC_MESSAGES, OPENAI_DECISIONS -> Map.of();
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.OPENAI_EMBEDDINGS -> defaults;
+            case InterfaceType.OPENAI_RESPONSES -> responsesDefaults;
+            case InterfaceType.ANTHROPIC_MESSAGES -> Map.of();
+            case ApiDefinition definition -> Map.of();
         };
     }
 }

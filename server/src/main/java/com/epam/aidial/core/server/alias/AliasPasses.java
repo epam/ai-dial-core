@@ -2,6 +2,8 @@ package com.epam.aidial.core.server.alias;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
+import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
@@ -71,7 +73,7 @@ public class AliasPasses {
         pass.setInputAttachmentTypes(target.getInputAttachmentTypes());
         pass.setMaxInputAttachments(target.getMaxInputAttachments());
         Map<String, DeploymentInterface> interfaces = new LinkedHashMap<>();
-        for (InterfaceType type : InterfaceType.values()) {
+        for (ApiInterface type : ApiInterface.values()) {
             if (!DeploymentEndpointUtil.isInterfaceDeclared(target, type)) {
                 continue;
             }
@@ -113,13 +115,14 @@ public class AliasPasses {
         return features;
     }
 
-    private static Map<String, String> overridePaths(InterfaceType type, String targetSegment) {
+    private static Map<String, String> overridePaths(ApiInterface type, String targetSegment) {
         return switch (type) {
-            case OPENAI_CHAT_COMPLETIONS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_CHAT_COMPLETIONS.getValue(),
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_CHAT_COMPLETIONS.getValue(),
                     "/openai/deployments/" + targetSegment + "/chat/completions");
-            case OPENAI_EMBEDDINGS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_EMBEDDINGS.getValue(),
+            case InterfaceType.OPENAI_EMBEDDINGS -> Map.of(InterfacePathMapping.POST_AZURE_OPENAI_EMBEDDINGS.getValue(),
                     "/openai/deployments/" + targetSegment + "/embeddings");
-            case OPENAI_RESPONSES, OPENAI_DECISIONS, ANTHROPIC_MESSAGES -> Map.of();
+            case InterfaceType.OPENAI_RESPONSES, InterfaceType.ANTHROPIC_MESSAGES -> Map.of();
+            case ApiDefinition definition -> Map.of();
         };
     }
 

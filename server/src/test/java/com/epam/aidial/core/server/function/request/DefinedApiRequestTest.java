@@ -1,6 +1,9 @@
 package com.epam.aidial.core.server.function.request;
 
+import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
@@ -13,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class DecisionsApiRequestTest {
+class DefinedApiRequestTest {
 
     private static final List<String> NODE_ORDER = List.of("prefix.body.input");
 
@@ -71,13 +74,52 @@ class DecisionsApiRequestTest {
     }
 
     @Test
-    void anUnsupportedNodeGivesNoKeys() throws JsonProcessingException {
+    void nodeTheBodyLacksGivesNoKeys() throws JsonProcessingException {
         assertTrue(request("{\"input\": \"a\"}").buildCacheKeys(List.of("prefix.body.tools")).isEmpty());
     }
 
     @Test
+    void nodeOutsideThePrefixGrammarGivesNoKeys() throws JsonProcessingException {
+        assertTrue(request("{\"state\": \"a\"}").buildCacheKeys(List.of("prefix.body.state")).isEmpty());
+    }
+
+    @Test
+    void theHashDiffersBetweenDefinitionsForTheSameInput() throws JsonProcessingException {
+        ObjectNode body = (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": \"Hello\"}");
+
+        CacheKey openai = new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+        CacheKey gemini = new DefinedApiRequest(ApiDefinitions.GEMINI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+
+        assertEquals(openai.path(), gemini.path());
+        assertNotEquals(openai.hash(), gemini.hash());
+    }
+
+    @Test
+    void readsAndWritesTheModelWhereTheDefinitionSays() throws JsonProcessingException {
+        ApiDefinition definition = ApiDefinition.builder()
+                .value("nested")
+                .title("Nested")
+                .operation("decisions")
+                .apiPath("/v1/nested")
+                .model(JsonPointer.compile("/target/model"))
+                .usage(ApiDefinition.Usage.RESPONSES)
+                .build();
+        DefinedApiRequest request = new DefinedApiRequest(definition,
+                (ObjectNode) ProxyUtil.MAPPER.readTree("{\"model\": \"top\", \"target\": {\"model\": \"m\"}}"));
+
+        assertEquals("m", request.getModel());
+        request.setModel("n");
+        assertEquals(ProxyUtil.MAPPER.readTree("{\"model\": \"top\", \"target\": {\"model\": \"n\"}}"), request.getTree());
+    }
+
+    @Test
+    void bodyWithoutTheModelNamesNone() throws JsonProcessingException {
+        assertEquals("", request("{\"input\": \"a\"}").getModel());
+    }
+
+    @Test
     void neverStreamsAndNamesNoFiles() throws JsonProcessingException {
-        DecisionsApiRequest request = request("{\"model\": \"m\", \"stream\": true, \"input\": [{\"content\": [{\"type\": \"input_image\", \"image_url\": \"files/b/x.png\"}]}]}");
+        DefinedApiRequest request = request("{\"model\": \"m\", \"stream\": true, \"input\": [{\"content\": [{\"type\": \"input_image\", \"image_url\": \"files/b/x.png\"}]}]}");
 
         assertFalse(request.isStreaming());
         assertTrue(request.collectAttachments().isEmpty());
@@ -89,7 +131,7 @@ class DecisionsApiRequestTest {
 
     @Test
     void appliesDefaultsWithoutReplacingWhatTheBodyCarries() throws JsonProcessingException {
-        DecisionsApiRequest request = request("{\"input\": \"a\", \"prompt_cache_key\": \"own\"}");
+        DefinedApiRequest request = request("{\"input\": \"a\", \"prompt_cache_key\": \"own\"}");
 
         request.applyDefaults(Map.of("prompt_cache_key", "default", "temperature", 1));
 
@@ -97,7 +139,7 @@ class DecisionsApiRequestTest {
         assertEquals(1, request.getTree().get("temperature").asInt());
     }
 
-    private static DecisionsApiRequest request(String body) throws JsonProcessingException {
-        return new DecisionsApiRequest((ObjectNode) ProxyUtil.MAPPER.readTree(body));
+    private static DefinedApiRequest request(String body) throws JsonProcessingException {
+        return new DefinedApiRequest(ApiDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(body));
     }
 }

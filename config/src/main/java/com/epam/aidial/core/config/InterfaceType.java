@@ -11,7 +11,7 @@ import java.util.List;
  * The string {@link #value} is the key used in {@link Deployment#getInterfaces()}.
  */
 @Getter
-public enum InterfaceType {
+public enum InterfaceType implements ApiInterface {
 
     OPENAI_CHAT_COMPLETIONS(
             "openaiChatCompletions",
@@ -28,11 +28,6 @@ public enum InterfaceType {
             "openaiResponses",
             "/v1/responses",
             List.of("prefix.body.tools", "prefix.body.instructions", "prefix.body.input")
-    ),
-    OPENAI_DECISIONS(
-            "openaiDecisions",
-            "/v1/decisions",
-            List.of("prefix.body.input")
     ),
     ANTHROPIC_MESSAGES(
             "anthropicMessages",

@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.function;
 
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Features;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -13,9 +13,9 @@ import com.epam.aidial.core.server.service.UpstreamCacheService;
 public class BuildUpstreamCacheFn extends BaseRequestFunction<RequestObject> {
 
     private final UpstreamCacheService upstreamCacheService;
-    private final InterfaceType interfaceType;
+    private final ApiInterface interfaceType;
 
-    public BuildUpstreamCacheFn(Proxy proxy, ProxyContext context, InterfaceType interfaceType) {
+    public BuildUpstreamCacheFn(Proxy proxy, ProxyContext context, ApiInterface interfaceType) {
         super(proxy, context);
         this.upstreamCacheService = proxy.getUpstreamCacheService();
         this.interfaceType = interfaceType;

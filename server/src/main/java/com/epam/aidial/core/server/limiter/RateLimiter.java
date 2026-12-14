@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server.limiter;
 
 import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
@@ -89,7 +89,7 @@ public class RateLimiter {
 
     public Future<Void> increase(
             RoleBasedEntity roleBasedEntity, String bucket, TokenUsage usage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode) {
+            ApiInterface interfaceType, JsonNode liveUsageNode) {
         return increase(roleBasedEntity, bucket, usage, requestBody, responseBody, interfaceType, liveUsageNode, null);
     }
 
@@ -98,7 +98,7 @@ public class RateLimiter {
      */
     public Future<Void> increase(
             RoleBasedEntity roleBasedEntity, String bucket, TokenUsage usage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode, @Nullable BudgetPayer budgetPayer) {
+            ApiInterface interfaceType, JsonNode liveUsageNode, @Nullable BudgetPayer budgetPayer) {
         try {
             // skip checking limits if redis is not available
             if (resourceService == null) {

@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
+import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.plugin.Call;
 import com.epam.aidial.core.plugin.HostDelegate;
 import com.epam.aidial.core.plugin.Response;
@@ -43,7 +44,7 @@ public final class VertxHostDelegate implements HostDelegate {
 
     private static final List<RouteTemplate> CREATE_ROUTES = List.of(RouteTemplate.POST_DEPLOYMENT,
             RouteTemplate.LLM_CHAT_COMPLETIONS_API, RouteTemplate.LLM_RESPONSES_API, RouteTemplate.LLM_RESPONSES_API_UNVERSIONED,
-            RouteTemplate.LLM_MESSAGES_API, RouteTemplate.LLM_DECISIONS_API);
+            RouteTemplate.LLM_MESSAGES_API);
 
     // a plugin whose calls come back to itself is stopped here: an in-process call has no connection pool or timeout
     // to slow it down, as a deployment calling itself over HTTP has
@@ -120,7 +121,7 @@ public final class VertxHostDelegate implements HostDelegate {
      * as a tree; any other pass reads it as bytes.
      */
     public static boolean takesBodyTree(String path) {
-        return CREATE_ROUTES.stream().anyMatch(route -> route.matches(path));
+        return CREATE_ROUTES.stream().anyMatch(route -> route.matches(path)) || ApiDefinitions.findByPath(path) != null;
     }
 
     @Override

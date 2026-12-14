@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.AliasPresentation;
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -602,7 +603,7 @@ public class DeploymentController {
 
     private static List<String> supportedInterfaces(Deployment deployment) {
         List<String> result = new ArrayList<>();
-        for (InterfaceType type : InterfaceType.values()) {
+        for (ApiInterface type : ApiInterface.values()) {
             if (DeploymentEndpointUtil.isInterfaceDeclared(deployment, type)) {
                 result.add(type.getValue());
             }

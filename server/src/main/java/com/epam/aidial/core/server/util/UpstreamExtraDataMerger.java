@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.util;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.config.UpstreamInterface;
@@ -24,7 +24,7 @@ public class UpstreamExtraDataMerger {
      * against the interface's overrides, so an interface supplying only {@code secretExtraData} still
      * merges over the upstream's {@code extraData}.
      */
-    public static String merge(Upstream upstream, InterfaceType type) {
+    public static String merge(Upstream upstream, ApiInterface type) {
         return merge(UpstreamInterfaceUtil.resolveExtraData(upstream, type),
                 UpstreamInterfaceUtil.resolveSecretExtraData(upstream, type));
     }

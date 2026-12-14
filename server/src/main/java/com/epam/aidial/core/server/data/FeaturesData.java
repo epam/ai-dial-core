@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.data;
 
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.InterfaceType;
@@ -54,7 +55,7 @@ public class FeaturesData {
     }
 
     @JsonIgnore
-    public static FeaturesData createDeploymentFeatures(Deployment deployment, InterfaceType type) {
+    public static FeaturesData createDeploymentFeatures(Deployment deployment, ApiInterface type) {
         return createDeploymentFeatures(deployment, deployment.resolveFeatures(type));
     }
 

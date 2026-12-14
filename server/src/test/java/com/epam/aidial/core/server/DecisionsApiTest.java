@@ -331,7 +331,7 @@ class DecisionsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void missingCountersCountAsZero() {
+    void missingCountersCountAsZeroAndMissingTotalAsTheirSum() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, PATH, 200, "{\"answers\":[],\"usage\":{\"input_tokens\":100}}", "Content-Type", "application/json");
 
@@ -340,7 +340,8 @@ class DecisionsApiTest extends ResourceBaseTest {
             AnalyticsLogContext row = awaitAnalyticsRows(1).getFirst();
             assertEquals(100, row.getTokenUsage().getPromptTokens());
             assertEquals(0, row.getTokenUsage().getCompletionTokens());
-            assertEquals(0, row.getTokenUsage().getTotalTokens());
+            // the total the answer lacks is the prompt and the completion tokens together
+            assertEquals(100, row.getTokenUsage().getTotalTokens());
             // `cachedReadTokens < 1` holds for the missing counter
             assertEquals(0, new BigDecimal("0.0001").compareTo(row.getTokenUsage().getCost()), String.valueOf(row.getTokenUsage().getCost()));
         }

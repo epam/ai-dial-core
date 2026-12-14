@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server.pricing;
 
+import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.ApiInterface;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -11,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 /**
  * Resolves a {@link StandardField} against the usage shape of a specific upstream {@link InterfaceType},
@@ -32,11 +36,6 @@ class StandardFieldResolver {
                     StandardField.CACHED_WRITE_TOKENS, r -> r.path("usage").path("input_tokens_details").path("cache_write_tokens"),
                     StandardField.PROMPT_TOKENS, r -> r.path("usage").path("input_tokens"),
                     StandardField.SERVICE_TIER, r -> r.path("service_tier")),
-            // the Responses paths, but a counter the answer lacks reads as 0, not as unresolved
-            InterfaceType.OPENAI_DECISIONS, Map.of(
-                    StandardField.CACHED_READ_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens_details").path("cached_tokens")),
-                    StandardField.CACHED_WRITE_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens_details").path("cache_write_tokens")),
-                    StandardField.PROMPT_TOKENS, r -> counterOrZero(r.path("usage").path("input_tokens"))),
             InterfaceType.ANTHROPIC_MESSAGES, Map.of(
                     StandardField.CACHED_READ_TOKENS, r -> r.path("usage").path("cache_read_input_tokens"),
                     StandardField.CACHED_WRITE_TOKENS, r -> r.path("usage").path("cache_creation_input_tokens"),
@@ -46,13 +45,24 @@ class StandardFieldResolver {
     private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
             InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
 
-    static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
-        if (type == null) {
-            return MissingNode.getInstance();
-        }
-        return TABLE.getOrDefault(type, Map.of())
-                .getOrDefault(field, r -> MissingNode.getInstance())
-                .apply(root);
+    static JsonNode resolve(@Nullable ApiInterface type, StandardField field, JsonNode root) {
+        return switch (type) {
+            case null -> MissingNode.getInstance();
+            case InterfaceType builtIn -> TABLE.getOrDefault(builtIn, Map.of())
+                    .getOrDefault(field, r -> MissingNode.getInstance())
+                    .apply(root);
+            case ApiDefinition definition -> resolve(definition.usage(), field, root);
+        };
+    }
+
+    // a counter the answer lacks reads as 0, not as unresolved
+    private static JsonNode resolve(ApiDefinition.Usage usage, StandardField field, JsonNode root) {
+        return switch (field) {
+            case CACHED_READ_TOKENS -> LongNode.valueOf(usage.cachedReadTokens(root));
+            case CACHED_WRITE_TOKENS -> LongNode.valueOf(usage.cachedWriteTokens(root));
+            case PROMPT_TOKENS -> LongNode.valueOf(usage.promptTokens(root));
+            case SERVICE_TIER, TTL -> MissingNode.getInstance();
+        };
     }
 
     /**
@@ -60,11 +70,11 @@ class StandardFieldResolver {
      * buckets with a positive count are returned. Empty for any other shape. The list is ordered longest TTL first,
      * which callers rely on when the buckets add up to more than the call's cache-write total.
      */
-    static List<CacheWriteBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
-        if (type == null) {
+    static List<CacheWriteBucket> cacheWriteBuckets(@Nullable ApiInterface type, JsonNode root) {
+        if (!(type instanceof InterfaceType builtIn)) {
             return List.of();
         }
-        return CACHE_WRITE_BUCKETS.getOrDefault(type, r -> List.of()).apply(root);
+        return CACHE_WRITE_BUCKETS.getOrDefault(builtIn, r -> List.of()).apply(root);
     }
 
     private static List<CacheWriteBucket> anthropicCacheWriteBuckets(JsonNode root) {
@@ -79,10 +89,6 @@ class StandardFieldResolver {
         if (tokens.isNumber() && tokens.asLong() > 0) {
             buckets.add(new CacheWriteBucket(ttl, tokens.asLong()));
         }
-    }
-
-    private static JsonNode counterOrZero(JsonNode counter) {
-        return counter.isMissingNode() || counter.isNull() ? LongNode.valueOf(0) : counter;
     }
 
     private static JsonNode anthropicPromptTokens(JsonNode root) {

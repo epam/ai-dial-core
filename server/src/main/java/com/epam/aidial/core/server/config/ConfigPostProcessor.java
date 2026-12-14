@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.config;
 
 import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.ApiDefinition;
+import com.epam.aidial.core.config.ApiDefinitions;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -934,28 +936,51 @@ public final class ConfigPostProcessor {
             return;
         }
         for (Map.Entry<String, String> entry : overridePaths.entrySet()) {
-            InterfacePathMapping pathMapping = InterfacePathMapping.find(entry.getKey());
-            if (pathMapping == null) {
+            OverridePathKey key = OverridePathKey.find(entry.getKey());
+            if (key == null) {
                 continue;
             }
             String keyField = field + ".overridePaths." + entry.getKey();
-            if (pathMapping.getInterfaceType() != InterfaceType.find(type)) {
+            if (!key.interfaceValue().equals(type)) {
                 warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "Override path key '" + entry.getKey()
-                        + "' belongs to interface '" + pathMapping.getInterfaceType().getValue() + "'")));
+                        + "' belongs to interface '" + key.interfaceValue() + "'")));
                 continue;
             }
-            validateOverridePathTemplate(deployment, pathMapping, entry.getValue(), keyField, warnings);
+            validateOverridePathTemplate(deployment, key.idApplicable(), entry.getValue(), keyField, warnings);
         }
     }
 
-    private static void validateOverridePathTemplate(Deployment deployment, InterfacePathMapping pathMapping, @Nullable String template,
+    /**
+     * An {@code overridePaths} key this Core knows: a built-in operation's, or the name of an endpoint of a definition,
+     * none of which addresses an id.
+     */
+    private record OverridePathKey(String interfaceValue, boolean idApplicable) {
+
+        @Nullable
+        static OverridePathKey find(String key) {
+            InterfacePathMapping pathMapping = InterfacePathMapping.find(key);
+            if (pathMapping != null) {
+                return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
+            }
+            for (ApiDefinition definition : ApiDefinitions.ALL) {
+                for (ApiDefinition.Endpoint endpoint : definition.endpoints()) {
+                    if (endpoint.name().equals(key)) {
+                        return new OverridePathKey(definition.value(), false);
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    private static void validateOverridePathTemplate(Deployment deployment, boolean idApplicable, @Nullable String template,
                                                      String keyField, List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
         if (template == null || template.isBlank()) {
             warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "Override path is empty")));
             return;
         }
-        if (!pathMapping.isIdApplicable() && PathTemplateUtil.referencesId(template)) {
+        if (!idApplicable && PathTemplateUtil.referencesId(template)) {
             warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "The operation carries no id: {id} cannot render")));
         }
     }

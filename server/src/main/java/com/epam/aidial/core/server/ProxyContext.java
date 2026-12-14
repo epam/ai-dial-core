@@ -1,9 +1,9 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.ApiInterface;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
@@ -490,12 +490,12 @@ public class ProxyContext {
      * {@code type}. The chain target is stored decoded, matching {@link #hasNextInterceptor()}. The interface, not the list,
      * tells the chain: behind a router the key's list lacks the interceptors that ran in front of it.
      */
-    public boolean isChainContinuation(InterfaceType type) {
+    public boolean isChainContinuation(ApiInterface type) {
         return isChainContinuation(deployment.getName(), type);
     }
 
     /** Whether the deployment {@code deploymentName} is the initial one of the key's interceptor chain, called on {@code type}. */
-    public boolean isChainContinuation(String deploymentName, InterfaceType type) {
+    public boolean isChainContinuation(String deploymentName, ApiInterface type) {
         return UrlUtil.tryDecodePath(deploymentName).equals(apiKeyData.getInitialDeployment())
                 && type.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
