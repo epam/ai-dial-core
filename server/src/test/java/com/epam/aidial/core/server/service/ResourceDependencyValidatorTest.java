@@ -89,6 +89,21 @@ public class ResourceDependencyValidatorTest {
     }
 
     @Test
+    void rejectsRequiredStar() {
+        Application application = appWith(dependency("*").setRequired(true));
+
+        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
+                ResourceDependencyValidator.findShapeError(application, true));
+    }
+
+    @Test
+    void acceptsRequiredExplicitEntryNextToTheStar() {
+        Application application = appWith(dependency("*"), dependency("files/public/folder/").setLinkId("lnk_2").setRequired(true));
+
+        assertNull(ResourceDependencyValidator.findShapeError(application, true));
+    }
+
+    @Test
     void rejectsDelegatedStar() {
         Application application = appWith(dependency("*").setDelegate(true));
 

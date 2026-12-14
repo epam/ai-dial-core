@@ -22560,7 +22560,7 @@ components:
           description: "As declared, or `*`."
           type: string
         required:
-          description: True for an entry the application declares `required`; absent otherwise.
+          description: True for an entry other than the star that the application declares `required`; absent otherwise.
           type: boolean
     ResourceDependency:
       description: |
@@ -22580,7 +22580,7 @@ components:
           type: string
         required:
           description: |
-            When true, an unresolvable or unconsented dependency fails the call with 403. When false (default), the dependency degrades silently.
+            When true, an unresolvable or unconsented dependency fails the call with 403. When false (default), the dependency degrades silently. Not allowed on the star (`*`): a write answers 400; a config file ignores it.
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"

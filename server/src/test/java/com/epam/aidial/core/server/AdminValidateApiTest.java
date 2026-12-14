@@ -327,6 +327,22 @@ public class AdminValidateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
+    void testValidateRejectsRequiredStar() {
+        String body = """
+                {"manifests": [{"kind": "Application", "name": "applications/platform/validate-required-star",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "*"}, "access": ["read"], "required": true}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/validate", null, body, "authorization", "admin");
+        verify(response, 422);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("FAILED", result.get("status").asText(), () -> "Body: " + response.body());
+        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
+                result.get("error").asText(), () -> "Body: " + response.body());
+    }
+
+    @Test
+    @SneakyThrows
     void testValidateRejectsModelWhoseInBatchTranslatorDisagrees() {
         // Proves the in-batch translator is actually consulted, not merely tolerated: the model
         // attaches it to anthropicMessages while the translator converts from openaiResponses.

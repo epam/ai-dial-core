@@ -184,6 +184,9 @@ public class ResourceDependencyValidator {
                     issues.add(at + ": a section holds at most one star");
                 }
                 starSeen = true;
+                if (dependency.isRequired()) {
+                    issues.add(at + ": required is not allowed on the star");
+                }
             }
             if (dependency.isDelegate()) {
                 issues.addAll(mayHoldLinks ? collectLinkIssues(at, dependency)

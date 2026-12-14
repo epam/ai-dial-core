@@ -339,6 +339,22 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
+    @DialConfigLocation("dial-config/required-star.json")
+    void testDryRunFailsApplicationWithRequiredStar() {
+        Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"applications\"], \"dryRun\": true}",
+                "authorization", "admin");
+        verify(response, 200);
+        JsonNode results = ProxyUtil.MAPPER.readTree(response.body()).get("results");
+
+        JsonNode starApp = findByResourceUrl(results, "applications/platform/star-app");
+        assertEquals("would_fail", starApp.get("status").asText(), () -> "Body: " + response.body());
+        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
+                starApp.get("reason").asText(), () -> "Body: " + response.body());
+        assertTrue(idsWithStatus(results, "would_migrate").contains("applications/platform/star-caller"), () -> "Body: " + response.body());
+    }
+
+    @Test
+    @SneakyThrows
     @DialConfigLocation("dial-config/config-file-migrate.json")
     void testMigrateToolSetKeepsSecretEncrypted() {
         // The fixture's "oauth-toolset" carries auth_settings.client_secret in plaintext file config.

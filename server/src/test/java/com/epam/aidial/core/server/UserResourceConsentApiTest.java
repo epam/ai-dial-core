@@ -433,18 +433,6 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredStarWithoutCover() {
-        String app = "applications/public/required-star-app";
-        verify(send(HttpMethod.PUT, "/v1/" + app, null, """
-                {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star", "resource_dependencies": [%s]}"""
-                .formatted(STAR_RW.replace("\"access\"", "\"required\": true, \"access\"")), "authorization", "admin"), 200);
-
-        verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", "proxyKey1", "Content-Type", "application/json"),
-                403, "Required resource dependencies are not accessible: *");
-    }
-
-    @Test
     void testExplicitEntryConsentedByTheUser() {
         String app = putApp("reports-app", REPORTS_R);
         verify(decide(app, "{\"url\": \"files/{current-user}/reports/\", \"access\": [\"read\"]}"), 200);
@@ -721,7 +709,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
 
     @Test
     void testRequiredEntryInTheStatus() {
-        String app = putApp("star-app", STAR_R.replace("\"access\"", "\"required\": true, \"access\"") + ", " + REPORTS_R);
+        String app = putApp("star-app", STAR_R + ", " + REPORTS_R.replace("\"access\"", "\"required\": true, \"access\""));
 
         JsonObject status = new JsonObject(send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user").body())
                 .getJsonObject("resourceConsentStatus");
@@ -729,9 +717,9 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         List<JsonObject> entries = status.getJsonArray("entries").stream().map(entry -> (JsonObject) entry).toList();
         assertEquals(2, entries.size(), status::encode);
         assertEquals("*", entries.get(0).getString("url"));
-        assertEquals(true, entries.get(0).getBoolean("required"));
+        assertFalse(entries.get(0).containsKey("required"), status::encode);
         assertEquals("files/{current-user}/reports/", entries.get(1).getString("url"));
-        assertFalse(entries.get(1).containsKey("required"), status::encode);
+        assertEquals(true, entries.get(1).getBoolean("required"));
     }
 
     /** The statuses of the user's file read and written with the key of a call of the application by the user: what the key may do. */
