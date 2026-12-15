@@ -80,7 +80,7 @@ class EmbeddedProxyRequestDecodingTest {
     static List<String> undecodable() {
         return List.of("gzip-invalid", "gzip-truncated", "deflate-truncated", "gzip-concatenated", "gzip-concatenated-joined",
                 "deflate-trailing", "gzip-cut-in-header", "gzip-cut-in-data", "gzip-cut-in-trailer", "deflate-raw-truncated",
-                "snappy-truncated");
+                "snappy-invalid");
     }
 
     @BeforeAll
@@ -122,6 +122,35 @@ class EmbeddedProxyRequestDecodingTest {
         ProxyResponse response = send(new Answer(TestEncodings.encode(encoding, PLAIN), context));
 
         assertEquals(PLAIN_TEXT, await(onContext(response::body)).toString());
+    }
+
+    // as for an HTTP origin, a final incomplete snappy frame is discarded, not a failure of the decoded body
+    @Test
+    void testTruncatedSnappyBodyKeepsCompleteFrames() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("snappy-truncated", PLAIN), context);
+        ProxyResponse response = send(answer);
+
+        assertEquals(PLAIN.get(0).toString() + PLAIN.get(1).toString(), await(onContext(response::body)).toString());
+        assertEquals(0, onContextValue(answer.cancelled::get));
+    }
+
+    @Test
+    void testTruncatedSnappyStreamEndsAfterCompleteFrames() throws Exception {
+        Answer answer = new Answer(TestEncodings.encode("snappy-truncated", PLAIN), context);
+        ProxyResponse response = send(answer);
+        List<String> read = new ArrayList<>();
+        Promise<Void> ended = Promise.promise();
+        AtomicInteger ends = new AtomicInteger();
+
+        onContext(() -> response.exceptionHandler(ended::tryFail).endHandler(ignored -> {
+            ends.incrementAndGet();
+            ended.tryComplete();
+        }).handler(chunk -> read.add(chunk.toString())).resume());
+
+        await(ended.future());
+        assertEquals(List.of(PLAIN.get(0).toString(), PLAIN.get(1).toString()), onContextValue(() -> List.copyOf(read)));
+        assertEquals(1, ends.get());
+        assertEquals(0, onContextValue(answer.cancelled::get));
     }
 
     // decoded as it arrives, not once the plugin's body has ended: an SSE event reaches Core when the plugin sends it
@@ -511,8 +540,7 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(1, onContextValue(answer.cancelled::get));
     }
 
-    // an answer discarded within a snappy frame, where the decoder fails on being ended: that is not thrown at Core,
-    // whose discard is of a body it reads no more
+    // discarding within a snappy frame fails the read under way, even though the decoder drops the incomplete frame
     @Test
     void testDiscardWithinSnappyFrameThrowsNothing() throws Exception {
         TestEncodings.Encoded cut = TestEncodings.encode("snappy-truncated", PLAIN);

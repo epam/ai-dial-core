@@ -33,9 +33,7 @@ pauses it from the loop.
 
 ### D3. A gzip or deflate body is one whole compressed stream
 The zlib decoder decodes one stream (`decompressConcatenated` false). At the end of the body, a stream that has not
-ended fails the body; data after the stream's end fails it too. An empty body (no bytes at all) ends normally. A snappy
-body has no end to tell, but one that ends within a data frame fails too, where Netty's decoder drops the part it has;
-one cut between frames, or within a skippable frame, which carries no data, ends as a whole one.
+ended fails the body; data after the stream's end fails it too. An empty body (no bytes at all) ends normally.
 **Rejected: decode concatenated gzip members, as the HTTP client does** - its end then cannot tell a whole stream from
 a cut one, and a plugin whose upstream broke off would be relayed and charged as complete.
 **Rejected: track gzip member boundaries around the decoder** - full detection, but a gzip header and footer parser of
@@ -54,6 +52,13 @@ hands over n chunks.
 **Rejected: a bounded queue of decoded buffers (`InboundBuffer`) between the decoder and the reader** - it reads up
 to 16 chunks of the plugin's body ahead of the reader, where this holds the current chunk only, does not bound a chunk's
 decoded size either, since a chunk is decoded whole, and adds demand, drain and end-marker state of its own.
+
+### D6. Snappy uses the HTTP client's decoder unchanged
+Use Netty's `SnappyFrameDecoder`, as the HTTP client does. An incomplete final frame is discarded, and decoding ends
+normally with the complete frames already decoded; malformed snappy data still fails. The format has no end marker,
+so truncation between frames cannot be detected either.
+**Rejected: a custom decoder that fails on an incomplete final frame** - differs from HTTP origins and adds a custom
+validation rule without guaranteeing that the whole answer was received.
 
 ## Differences from today
 
@@ -76,6 +81,8 @@ for an HTTP origin. No Redis or blob round trip changes.
   `Response` javadoc and `plugins.md` state it; such upstreams are rare, and the failure is loud.
 - [A body that fails mid-stream has been partly relayed] → as for an HTTP origin whose connection breaks: the client's
   response is cut off and the plugin's answer cancelled.
+- [An incomplete final snappy frame may contain final content or usage] → it is discarded without a decoding failure,
+  as for an HTTP origin; complete frames are retained, but decoding success does not guarantee a complete answer.
 - [A plugin that emits the compressed bytes from two threads at once] → the stream is corrupt and fails to decode; the
   plugin contract already forbids emitting off its context.
 

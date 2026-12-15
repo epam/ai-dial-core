@@ -28,9 +28,9 @@ import javax.annotation.Nullable;
  * pause, resume and fetch go to the source as they are, and a chunk that decodes to nothing, as a gzip header does,
  * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a
  * gzip or deflate body that ends before its compressed stream does or goes on after it, which a decoder of one stream
- * tells (a body of several gzip members fails, where the HTTP client decodes it, rather than be cut quietly), and a
- * snappy body that ends within a frame of data. The source must emit on {@code context}, where the stream is read too: the
- * stream is not thread-safe.
+ * tells (a body of several gzip members fails, where the HTTP client decodes it, rather than be cut quietly). As for
+ * an HTTP origin, an incomplete final snappy frame is discarded and decoding ends normally. The source must emit on
+ * {@code context}, where the stream is read too: the stream is not thread-safe.
  */
 final class DecodingStream implements ReadStream<Buffer> {
 
@@ -81,7 +81,7 @@ final class DecodingStream implements ReadStream<Buffer> {
             case "gzip", "x-gzip" -> zlib(body, ZlibWrapper.GZIP, context);
             // 'deflate' means zlib, but some servers send raw deflate: the HTTP client accepts both
             case "deflate", "x-deflate" -> zlib(body, ZlibWrapper.ZLIB_OR_NONE, context);
-            case "snappy" -> new DecodingStream(body, new EmbeddedChannel(new WholeFrameSnappyDecoder()), null, context);
+            case "snappy" -> new DecodingStream(body, new EmbeddedChannel(new SnappyFrameDecoder()), null, context);
             default -> null;
         };
     }
@@ -308,22 +308,6 @@ final class DecodingStream implements ReadStream<Buffer> {
         private void failOnTrailingData(ByteBuf in) {
             if (isClosed() && in.isReadable()) {
                 throw new DecompressionException("The compressed stream is followed by more data");
-            }
-        }
-    }
-
-    /**
-     * A snappy decoder that fails on a body that ends within a frame of data: {@link SnappyFrameDecoder} drops the part
-     * it has. A body cut between frames, or within a frame to skip, which carries no data, ends as a whole one: the
-     * format has no end to tell.
-     */
-    private static final class WholeFrameSnappyDecoder extends SnappyFrameDecoder {
-
-        @Override
-        protected void decodeLast(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) throws Exception {
-            super.decodeLast(ctx, in, out);
-            if (in.isReadable()) {
-                throw new DecompressionException("The compressed body ended within a frame");
             }
         }
     }

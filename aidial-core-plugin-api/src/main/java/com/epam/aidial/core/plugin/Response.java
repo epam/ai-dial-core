@@ -10,8 +10,8 @@ import io.vertx.core.streams.ReadStream;
  * {@code deflate}, {@code x-deflate} or {@code snappy}, in any case, and drops the {@code Content-Encoding} and
  * {@code Content-Length} headers, so a plugin can hand over an upstream's body as received. A gzip or deflate body must
  * be one whole compressed stream: one cut short, or followed by more data such as a second gzip member, fails as a body
- * that does not decode. A body in any other encoding, or with several {@code Content-Encoding} values, is relayed as
- * it is.
+ * that does not decode. As for an HTTP origin, an incomplete final snappy frame is discarded and decoding ends normally.
+ * A body in any other encoding, or with several {@code Content-Encoding} values, is relayed as it is.
  */
 public interface Response {
 

@@ -41,7 +41,8 @@ public final class TestEncodings {
      * its last chunk, as {@code deflate}. {@code gzip-cut-in-header}, {@code gzip-cut-in-data} and
      * {@code gzip-cut-in-trailer} cut a gzip stream within that part of it, as {@code gzip}; {@code deflate-raw-truncated}
      * cuts a raw deflate stream before its end, as {@code deflate}; {@code snappy-truncated} cuts a snappy body within
-     * its last frame, as {@code snappy}. Any other value leaves the body as it is, under that value.
+     * its last frame, as {@code snappy}; {@code snappy-invalid} is bytes that are no snappy stream, as {@code snappy}.
+     * Any other value leaves the body as it is, under that value.
      */
     public static Encoded encode(String encoding, List<Buffer> plain) {
         return switch (encoding.toLowerCase(Locale.ROOT)) {
@@ -82,6 +83,7 @@ public final class TestEncodings {
                 yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
             }
             case "snappy-truncated" -> new Encoded("snappy", withoutLastBytes(snappy(plain), 1));
+            case "snappy-invalid" -> new Encoded("snappy", List.of(Buffer.buffer("this is not a snappy stream")));
             default -> new Encoded(encoding, plain);
         };
     }
