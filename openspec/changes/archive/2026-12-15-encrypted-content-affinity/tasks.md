@@ -19,4 +19,4 @@ two upstreams": `EncryptedContentAffinityUtilTest.itemWithPartsStampedByTwoUpstr
 - [x] 1.3 `EncryptedContentWrapFn.java:apply` stamps the `part` of streamed events.
 - [x] 1.4 `./gradlew :server:test --tests "com.epam.aidial.core.server.util.EncryptedContentAffinityUtilTest" --tests
   "com.epam.aidial.core.server.ResponsesApiTest"` passes.
-- [ ] 1.5 `./gradlew checkstyleMain checkstyleTest` (deferred: run by the maintainer, not locally).
+- [x] 1.5 `./gradlew checkstyleMain checkstyleTest` passes.

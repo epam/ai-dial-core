@@ -11,6 +11,7 @@
 ## Verification
 
 - `./gradlew :server:test` on `EncryptedContentAffinityUtilTest` and `ResponsesApiTest`: passed.
+- `./gradlew checkstyleMain checkstyleTest`: passed.
 
 ## Drift from design.md
 
@@ -18,4 +19,4 @@ None
 
 ## Not done
 
-- Checkstyle and the full suite were not run locally; checkstyle is left to the maintainer, the suite runs in CI.
+- The full suite was not run locally; it runs in CI.
