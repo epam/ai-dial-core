@@ -99,7 +99,8 @@ class EmbeddedProxyRequestDecodingTest {
         return List.of("gzip-invalid", "gzip-truncated", "deflate-truncated", "gzip-trailing",
                 "gzip-concatenated-truncated", "gzip-concatenated-truncated-joined",
                 "gzip-concatenated-cut-in-header", "gzip-concatenated-cut-in-data", "gzip-concatenated-invalid-trailer",
-                "deflate-trailing", "gzip-cut-in-header", "gzip-cut-in-data", "gzip-cut-in-trailer", "deflate-raw-truncated",
+                "deflate-trailing", "deflate-trailing-separate", "deflate-raw-trailing", "deflate-raw-trailing-separate",
+                "gzip-cut-in-header", "gzip-cut-in-data", "gzip-cut-in-trailer", "deflate-raw-truncated",
                 "snappy-invalid");
     }
 

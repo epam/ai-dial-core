@@ -41,8 +41,10 @@ public final class TestEncodings {
      * {@code gzip-concatenated-cut-in-header} and {@code gzip-concatenated-cut-in-data} cut it within that part.
      * {@code gzip-concatenated-invalid-trailer} corrupts the second member's checksum.
      * {@code gzip-trailing} appends garbage after a whole gzip member;
-     * {@code deflate-truncated} cuts a zlib stream before its end, and {@code deflate-trailing} has bytes after its end in
-     * its last chunk, as {@code deflate}. {@code gzip-cut-in-header}, {@code gzip-cut-in-data} and
+     * {@code deflate-truncated} cuts a zlib stream before its end. {@code deflate-trailing} and
+     * {@code deflate-raw-trailing} append garbage to the ending chunk of a complete zlib or raw stream;
+     * {@code deflate-trailing-separate} and {@code deflate-raw-trailing-separate} append a separate garbage chunk,
+     * all as {@code deflate}. {@code gzip-cut-in-header}, {@code gzip-cut-in-data} and
      * {@code gzip-cut-in-trailer} cut a gzip stream within that part of it, as {@code gzip}; {@code deflate-raw-truncated}
      * cuts a raw deflate stream before its end, as {@code deflate}; {@code snappy-truncated} cuts a snappy body within
      * its last frame, as {@code snappy}; {@code snappy-invalid} is bytes that are no snappy stream, as {@code snappy}.
@@ -83,11 +85,10 @@ public final class TestEncodings {
                 chunks.set(chunks.size() - 1, chunks.getLast().copy().appendString("trailing"));
                 yield new Encoded("gzip", chunks);
             }
-            case "deflate-trailing" -> {
-                List<Buffer> chunks = new ArrayList<>(deflated(plain, false));
-                chunks.set(chunks.size() - 1, chunks.getLast().copy().appendString("trailing"));
-                yield new Encoded("deflate", chunks);
-            }
+            case "deflate-trailing" -> deflatedWithTrailingData(plain, false, false);
+            case "deflate-raw-trailing" -> deflatedWithTrailingData(plain, true, false);
+            case "deflate-trailing-separate" -> deflatedWithTrailingData(plain, false, true);
+            case "deflate-raw-trailing-separate" -> deflatedWithTrailingData(plain, true, true);
             case "deflate-truncated" -> {
                 List<Buffer> whole = deflated(plain, false);
                 yield new Encoded("deflate", whole.subList(0, whole.size() - 1));
@@ -159,6 +160,18 @@ public final class TestEncodings {
         } finally {
             deflater.end();
         }
+    }
+
+    // Finish compression before adding garbage, either to the ending chunk or as a later source chunk.
+    private static Encoded deflatedWithTrailingData(List<Buffer> plain, boolean raw, boolean separateChunk) {
+        List<Buffer> chunks = new ArrayList<>(deflated(plain, raw));
+        Buffer trailing = Buffer.buffer("trailing");
+        if (separateChunk) {
+            chunks.add(trailing);
+        } else {
+            chunks.set(chunks.size() - 1, chunks.getLast().copy().appendBuffer(trailing));
+        }
+        return new Encoded("deflate", chunks);
     }
 
     private static List<Buffer> withoutLastBytes(List<Buffer> chunks, int count) {
