@@ -14,7 +14,6 @@ import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpTransportException;
-import io.modelcontextprotocol.spec.ProtocolVersions;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
@@ -24,6 +23,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -53,9 +53,6 @@ public class McpClientUtils {
 
     private static final String ADDITIONAL_PROPERTIES_FIELD = "additionalProperties";
 
-    private static final List<String> SDK_PROTOCOL_VERSIONS = List.of(ProtocolVersions.MCP_2024_11_05,
-            ProtocolVersions.MCP_2025_03_26, ProtocolVersions.MCP_2025_06_18, ProtocolVersions.MCP_2025_11_25);
-    private static final String LATEST_PROTOCOL_VERSION = ProtocolVersions.MCP_2025_11_25;
     private static final Pattern SUPPORTED_VERSIONS = Pattern.compile("\"supported\"\\s*:\\s*\\[([^\\]]*)]");
     private static final Pattern QUOTED = Pattern.compile("\"([^\"]+)\"");
 
@@ -149,7 +146,8 @@ public class McpClientUtils {
         if (protocolVersion != null) {
             transportBuilder.supportedProtocolVersions(List.of(protocolVersion));
         }
-        McpClient.SyncSpec spec = McpClient.sync(transportBuilder.build())
+        HttpClientStreamableHttpTransport transport = transportBuilder.build();
+        McpClient.SyncSpec spec = McpClient.sync(transport)
                 .clientInfo(new McpSchema.Implementation("DIAL", "1.0"))
                 .requestTimeout(timeout)
                 .jsonSchemaValidator(NOOP_SCHEMA_VALIDATOR);
@@ -162,23 +160,27 @@ public class McpClientUtils {
             return client;
         } catch (RuntimeException e) {
             client.close();
-            String fallbackVersion = protocolVersion == null ? serverProtocolVersion(e) : null;
+            List<String> offeredVersions = transport.protocolVersions();
+            // the SDK puts the newest of its versions in the MCP-Protocol-Version header
+            String rejectedVersion = Collections.max(offeredVersions);
+            String fallbackVersion = protocolVersion == null ? serverProtocolVersion(e, offeredVersions, rejectedVersion) : null;
             if (fallbackVersion == null) {
                 throw e;
             }
             log.info("MCP server {} rejected protocol version {}, retrying initialize with {}",
-                    endpoint, LATEST_PROTOCOL_VERSION, fallbackVersion);
+                    endpoint, rejectedVersion, fallbackVersion);
             return initializedClient(endpoint, timeout, initializationTimeout, clientBuilder, requestCustomizer,
                     fallbackVersion);
         }
     }
 
     /**
-     * The newest version we support out of those a 400 response to {@code initialize} lists under
-     * {@code "supported"}, or null. The SDK keeps the response body only in the exception message.
+     * The newest of the SDK's {@code offeredVersions}, other than the {@code rejectedVersion}, that a 400 response to
+     * {@code initialize} lists under {@code "supported"}, or null. The SDK keeps the response body only in the
+     * exception message.
      */
     @Nullable
-    private static String serverProtocolVersion(Throwable error) {
+    private static String serverProtocolVersion(Throwable error, List<String> offeredVersions, String rejectedVersion) {
         for (Throwable t : ExceptionUtils.getThrowableList(error)) {
             String message = t.getMessage();
             if (!(t instanceof McpTransportException) || message == null || !message.contains("Status code:400")) {
@@ -192,7 +194,7 @@ public class McpClientUtils {
             String best = null;
             while (version.find()) {
                 String candidate = version.group(1);
-                if (SDK_PROTOCOL_VERSIONS.contains(candidate) && !candidate.equals(LATEST_PROTOCOL_VERSION)
+                if (offeredVersions.contains(candidate) && !candidate.equals(rejectedVersion)
                         && (best == null || candidate.compareTo(best) > 0)) {
                     best = candidate;
                 }
