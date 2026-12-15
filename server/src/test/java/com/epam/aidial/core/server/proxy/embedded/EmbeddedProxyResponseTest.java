@@ -1,5 +1,10 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.plugin.Response;
 import com.epam.aidial.core.server.util.TestEncodings;
 import io.vertx.core.Context;
@@ -16,7 +21,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.List;
@@ -24,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -31,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -349,6 +358,71 @@ class EmbeddedProxyResponseTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"false, false", "true, false", "false, true", "true, true"})
+    void testSynchronousReadFailureLogsCancellationFailure(boolean compressed, boolean sameFailure) throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        PluginBody plugin = new PluginBody();
+        Response answer = compressed ? gzipAnswer(plugin.body) : plainAnswer(plugin.body);
+        IllegalStateException bodyFailure = new IllegalStateException("the body failed to resume");
+        IllegalStateException cancelFailure = sameFailure ? bodyFailure : new IllegalStateException("the plugin failed to cancel");
+        when(plugin.body.resume()).thenThrow(bodyFailure);
+        doThrow(cancelFailure).when(answer).cancel();
+        AtomicInteger discarded = new AtomicInteger();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, discarded::incrementAndGet);
+        Logger logger = (Logger) LoggerFactory.getLogger(EmbeddedProxyResponse.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            Future<Buffer> content = onContext(request, response::body);
+
+            assertTrue(content.failed(), "a synchronous read failure must not leave the read pending");
+            assertSame(bodyFailure, content.cause(), "cancellation must not replace the original read failure");
+            assertArrayEquals(sameFailure ? new Throwable[0] : new Throwable[] {cancelFailure}, bodyFailure.getSuppressed());
+            assertEquals(1, discarded.get(), "cleanup must continue after cancellation throws");
+            verify(answer, times(1)).cancel();
+            assertCancellationFailureLoggedOnce(onContext(request, () -> List.copyOf(appender.list)), cancelFailure);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testRejectedEndLogsCancellationFailure(boolean compressed) throws Exception {
+        Vertx own = Vertx.vertx();
+        ContextInternal request = (ContextInternal) own.getOrCreateContext();
+        PluginBody plugin = new PluginBody();
+        Response answer = compressed ? gzipAnswer(plugin.body) : plainAnswer(plugin.body);
+        IllegalStateException cancelFailure = new IllegalStateException("the plugin failed to cancel");
+        doThrow(cancelFailure).when(answer).cancel();
+        AtomicInteger discarded = new AtomicInteger();
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, discarded::incrementAndGet);
+        Logger logger = (Logger) LoggerFactory.getLogger(EmbeddedProxyResponse.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            Future<Buffer> content = onContext(request, response::body);
+            own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+
+            assertDoesNotThrow(() -> plugin.end.join().handle(null), "cancellation must not throw into the plugin's emitting thread");
+
+            assertTrue(content.failed(), "a rejected end must not leave the read pending");
+            assertInstanceOf(RejectedExecutionException.class, content.cause());
+            assertArrayEquals(new Throwable[] {cancelFailure}, content.cause().getSuppressed());
+            assertEquals(1, discarded.get(), "cleanup must continue after cancellation throws");
+            verify(answer, times(1)).cancel();
+            assertCancellationFailureLoggedOnce(List.copyOf(appender.list), cancelFailure);
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+            own.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void testBodyAfterDiscardFailsImmediatelyWithoutReadingTheSource(boolean compressed) throws Exception {
         ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
@@ -614,6 +688,14 @@ class EmbeddedProxyResponseTest {
         new EmbeddedProxyResponse(answer, request, () -> { });
 
         verify(answer, times(1)).body();
+    }
+
+    private static void assertCancellationFailureLoggedOnce(List<ILoggingEvent> events, Throwable cancelFailure) {
+        List<ILoggingEvent> warnings = events.stream().filter(event -> event.getLevel() == Level.WARN).toList();
+        assertEquals(1, warnings.size(), "a cancellation failure must be logged once at warn");
+        ThrowableProxy cause = assertInstanceOf(ThrowableProxy.class, warnings.getFirst().getThrowableProxy());
+        assertSame(cancelFailure, cause.getThrowable(), "the warning must expose the cancellation failure, not repeat the read failure");
+        assertTrue(cause.getStackTraceElementProxyArray().length > 0, "the warning must include the cancellation stack trace");
     }
 
     private static Response plainAnswer(ReadStream<Buffer> body) {

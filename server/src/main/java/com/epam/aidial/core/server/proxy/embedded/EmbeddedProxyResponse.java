@@ -129,6 +129,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
             if (discardFailure != error) {
                 error.addSuppressed(discardFailure);
             }
+            log.warn("Failed to discard the plugin's answer after a body read failure", discardFailure);
         });
     }
 
