@@ -53,8 +53,10 @@ public class McpClientUtils {
 
     private static final String ADDITIONAL_PROPERTIES_FIELD = "additionalProperties";
 
+    /** How the SDK's {@code McpTransportException} message marks an HTTP 400 response. */
+    private static final String SDK_BAD_REQUEST_MARKER = "Status code:400";
     private static final Pattern SUPPORTED_VERSIONS = Pattern.compile("\"supported\"\\s*:\\s*\\[([^\\]]*)]");
-    private static final Pattern QUOTED = Pattern.compile("\"([^\"]+)\"");
+    private static final Pattern QUOTED_STRING = Pattern.compile("\"([^\"]+)\"");
 
     /**
      * The SDK's transport builder defaults to endpoint "/mcp", and since it resolves as an absolute-path
@@ -125,28 +127,53 @@ public class McpClientUtils {
     public static <T> T withSyncClient(String endpoint, Duration timeout, @Nullable Duration initializationTimeout,
             HttpClient.Builder clientBuilder,
             RequestCustomizer requestCustomizer, McpAction<T> action) throws Exception {
-        try (McpSyncClient client = initializedClient(endpoint, timeout, initializationTimeout, clientBuilder,
-                requestCustomizer, null)) {
+        try (McpSyncClient client = openInitializedClient(endpoint, timeout, initializationTimeout, clientBuilder,
+                requestCustomizer)) {
             return action.apply(client);
         }
     }
 
     /**
      * The SDK sends its newest protocol version in the MCP-Protocol-Version header of {@code initialize}, before any
-     * negotiation. A server that rejects an unknown header value fails the handshake, so when its 400 lists the
-     * versions it supports, the handshake is retried once offering only the newest of them we also support.
+     * negotiation, so a server that accepts only older versions rejects the handshake itself.
      */
-    private static McpSyncClient initializedClient(String endpoint, Duration timeout,
-            @Nullable Duration initializationTimeout, HttpClient.Builder clientBuilder,
+    private static McpSyncClient openInitializedClient(String endpoint, Duration timeout,
+            @Nullable Duration initializationTimeout, HttpClient.Builder clientBuilder, RequestCustomizer requestCustomizer) {
+        HttpClientStreamableHttpTransport transport = buildTransport(endpoint, clientBuilder, requestCustomizer, null);
+        try {
+            return initializeOrClose(buildClient(transport, timeout, initializationTimeout));
+        } catch (RuntimeException e) {
+            List<String> offeredVersions = transport.protocolVersions();
+            // the SDK puts the newest of its versions in the header
+            String rejectedVersion = Collections.max(offeredVersions);
+            String fallbackVersion = resolveFallbackVersion(e, offeredVersions, rejectedVersion);
+            if (fallbackVersion == null) {
+                throw e;
+            }
+            log.info("MCP server {} rejected protocol version {}, retrying initialize with {}",
+                    endpoint, rejectedVersion, fallbackVersion);
+            HttpClientStreamableHttpTransport fallback = buildTransport(endpoint, clientBuilder, requestCustomizer, fallbackVersion);
+            return initializeOrClose(buildClient(fallback, timeout, initializationTimeout));
+        }
+    }
+
+    /**
+     * @param protocolVersion the only version to offer; {@code null} keeps the SDK's versions
+     */
+    private static HttpClientStreamableHttpTransport buildTransport(String endpoint, HttpClient.Builder clientBuilder,
             RequestCustomizer requestCustomizer, @Nullable String protocolVersion) {
-        HttpClientStreamableHttpTransport.Builder transportBuilder = transportBuilder(endpoint)
+        HttpClientStreamableHttpTransport.Builder builder = transportBuilder(endpoint)
                 .clientBuilder(clientBuilder)
                 .jsonMapper(MCP_JSON_MAPPER)
-                .httpRequestCustomizer((builder, method, ep, body, ctx) -> requestCustomizer.customize(builder, body));
+                .httpRequestCustomizer((request, method, ep, body, ctx) -> requestCustomizer.customize(request, body));
         if (protocolVersion != null) {
-            transportBuilder.supportedProtocolVersions(List.of(protocolVersion));
+            builder.supportedProtocolVersions(List.of(protocolVersion));
         }
-        HttpClientStreamableHttpTransport transport = transportBuilder.build();
+        return builder.build();
+    }
+
+    private static McpSyncClient buildClient(HttpClientStreamableHttpTransport transport, Duration timeout,
+            @Nullable Duration initializationTimeout) {
         McpClient.SyncSpec spec = McpClient.sync(transport)
                 .clientInfo(new McpSchema.Implementation("DIAL", "1.0"))
                 .requestTimeout(timeout)
@@ -154,43 +181,36 @@ public class McpClientUtils {
         if (initializationTimeout != null) {
             spec.initializationTimeout(initializationTimeout);
         }
-        McpSyncClient client = spec.build();
+        return spec.build();
+    }
+
+    private static McpSyncClient initializeOrClose(McpSyncClient client) {
         try {
             client.initialize();
             return client;
         } catch (RuntimeException e) {
             client.close();
-            List<String> offeredVersions = transport.protocolVersions();
-            // the SDK puts the newest of its versions in the MCP-Protocol-Version header
-            String rejectedVersion = Collections.max(offeredVersions);
-            String fallbackVersion = protocolVersion == null ? serverProtocolVersion(e, offeredVersions, rejectedVersion) : null;
-            if (fallbackVersion == null) {
-                throw e;
-            }
-            log.info("MCP server {} rejected protocol version {}, retrying initialize with {}",
-                    endpoint, rejectedVersion, fallbackVersion);
-            return initializedClient(endpoint, timeout, initializationTimeout, clientBuilder, requestCustomizer,
-                    fallbackVersion);
+            throw e;
         }
     }
 
     /**
-     * The newest of the SDK's {@code offeredVersions}, other than the {@code rejectedVersion}, that a 400 response to
+     * The newest of {@code offeredVersions}, other than {@code rejectedVersion}, that a 400 response to
      * {@code initialize} lists under {@code "supported"}, or null. The SDK keeps the response body only in the
      * exception message.
      */
     @Nullable
-    private static String serverProtocolVersion(Throwable error, List<String> offeredVersions, String rejectedVersion) {
+    private static String resolveFallbackVersion(Throwable error, List<String> offeredVersions, String rejectedVersion) {
         for (Throwable t : ExceptionUtils.getThrowableList(error)) {
             String message = t.getMessage();
-            if (!(t instanceof McpTransportException) || message == null || !message.contains("Status code:400")) {
+            if (!(t instanceof McpTransportException) || message == null || !message.contains(SDK_BAD_REQUEST_MARKER)) {
                 continue;
             }
             Matcher supported = SUPPORTED_VERSIONS.matcher(message);
             if (!supported.find()) {
                 return null;
             }
-            Matcher version = QUOTED.matcher(supported.group(1));
+            Matcher version = QUOTED_STRING.matcher(supported.group(1));
             String best = null;
             while (version.find()) {
                 String candidate = version.group(1);

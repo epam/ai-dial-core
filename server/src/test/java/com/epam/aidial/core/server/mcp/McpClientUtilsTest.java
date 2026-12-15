@@ -64,6 +64,32 @@ class McpClientUtilsTest {
     }
 
     @Test
+    void retriesWithTheNewestVersionBothSidesSupport() throws Exception {
+        server.setDispatcher(mcpServer(400, "{\"supported\":[\"2025-03-26\",\"2025-06-18\",\"2024-11-05\",\"2099-01-01\"]}",
+                (body, version) -> !"2025-06-18".equals(version)));
+
+        listTools();
+
+        assertEquals(List.of("2025-11-25", "2025-06-18"), initializeHeaders);
+    }
+
+    @Test
+    void retriesOnlyOnce() {
+        server.setDispatcher(mcpServer(400, SUPPORTED_2025_03_26, (body, version) -> true));
+
+        assertThrows(Exception.class, this::listTools);
+        assertEquals(List.of("2025-11-25", "2025-03-26"), initializeHeaders);
+    }
+
+    @Test
+    void doesNotRetryWhenTheServerListsOnlyTheRejectedVersion() {
+        server.setDispatcher(strictServer("{\"supported\":[\"2025-11-25\"]}"));
+
+        assertThrows(Exception.class, this::listTools);
+        assertEquals(List.of("2025-11-25"), initializeHeaders);
+    }
+
+    @Test
     void doesNotRetryWhenTheServerListsNoSupportedVersion() {
         server.setDispatcher(strictServer("{}"));
 
@@ -136,8 +162,8 @@ class McpClientUtilsTest {
                 }
                 if (body.contains("\"method\":\"initialize\"")) {
                     return json(200, """
-                            {"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},\
-                            "serverInfo":{"name":"strict","version":"1.0"}}}""".formatted(id(body)));
+                            {"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},\
+                            "serverInfo":{"name":"strict","version":"1.0"}}}""".formatted(id(body), version));
                 }
                 if (body.contains("\"method\":\"notifications/initialized\"")) {
                     return new MockResponse().setResponseCode(202);

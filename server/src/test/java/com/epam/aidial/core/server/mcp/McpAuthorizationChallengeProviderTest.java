@@ -99,9 +99,9 @@ class McpAuthorizationChallengeProviderTest {
             versions.add(version);
             if (!"2025-03-26".equals(version)) {
                 exchange.getResponseHeaders().add("Content-Type", "application/json");
-                respond(exchange, 400, "{\"error\":{\"code\":-32022,\"message\":\"Bad Request: The MCP-Protocol-Version header value '"
-                        + version + "' is not supported.\",\"data\":{\"supported\":[\"2025-03-26\"],\"requested\":\"" + version
-                        + "\"}},\"jsonrpc\":\"2.0\"}");
+                respond(exchange, 400, """
+                        {"error":{"code":-32022,"message":"Bad Request: The MCP-Protocol-Version header value '%s' is not supported.",\
+                        "data":{"supported":["2025-03-26"],"requested":"%s"}},"jsonrpc":"2.0"}""".formatted(version, version));
                 return;
             }
             exchange.getResponseHeaders().add("WWW-Authenticate", CHALLENGE);
