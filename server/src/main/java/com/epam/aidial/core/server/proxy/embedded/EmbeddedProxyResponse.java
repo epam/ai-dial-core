@@ -10,6 +10,9 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.streams.ReadStream;
+import lombok.extern.slf4j.Slf4j;
+
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A plugin's answer as a {@link ProxyResponse}, read as an HTTP origin's answer is: the handlers Core sets on it run on
@@ -17,6 +20,7 @@ import io.vertx.core.streams.ReadStream;
  * {@code Content-Encoding} Core decodes reads decoded, its headers without {@code Content-Encoding} and
  * {@code Content-Length}, which describe the encoded body ({@link DecodingStream}).
  */
+@Slf4j
 final class EmbeddedProxyResponse implements ProxyResponse {
 
     private final Response answer;
@@ -26,7 +30,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
     private final ReadStream<Buffer> body;
     private final Runnable onDiscard;
     private final Runnable onBodyRead;
-    private boolean cancelled;
+    private final AtomicBoolean cancelled = new AtomicBoolean();
     private Promise<Buffer> bodyPromise;
 
     /**
@@ -87,6 +91,10 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public Future<Buffer> body() {
+        if (cancelled.get()) {
+            return Future.<Buffer>failedFuture(new IllegalStateException("The plugin's answer was discarded"))
+                    .onComplete(ignored -> onBodyRead.run());
+        }
         Promise<Buffer> promise = Promise.promise();
         bodyPromise = promise;
         Future<Buffer> bodyFuture = promise.future().onComplete(ignored -> onBodyRead.run());
@@ -138,8 +146,7 @@ final class EmbeddedProxyResponse implements ProxyResponse {
 
     @Override
     public void discard() {
-        if (!cancelled) {
-            cancelled = true;
+        if (cancelled.compareAndSet(false, true)) {
             ThrowableHandlingPolicy.runAll(
                     this::closeDecodedBody,
                     answer::cancel,

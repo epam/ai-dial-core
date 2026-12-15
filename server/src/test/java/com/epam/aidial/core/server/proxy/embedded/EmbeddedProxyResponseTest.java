@@ -15,6 +15,8 @@ import lombok.SneakyThrows;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
@@ -344,6 +346,28 @@ class EmbeddedProxyResponseTest {
 
         assertInstanceOf(RejectedExecutionException.class, content.cause());
         assertArrayEquals(new Throwable[] {cancelFailure}, content.cause().getSuppressed());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void testBodyAfterDiscardFailsImmediatelyWithoutReadingTheSource(boolean compressed) throws Exception {
+        ContextInternal request = (ContextInternal) vertx.getOrCreateContext();
+        PluginBody plugin = new PluginBody();
+        Response answer = compressed ? gzipAnswer(plugin.body) : plainAnswer(plugin.body);
+        EmbeddedProxyResponse response = new EmbeddedProxyResponse(answer, request, () -> { });
+
+        Future<Buffer> content = onContext(request, () -> {
+            response.discard();
+            return response.body();
+        });
+
+        assertTrue(content.failed(), "reading a discarded answer must return a failed future, not a pending read");
+        assertInstanceOf(IllegalStateException.class, content.cause());
+        verify(answer, times(1)).cancel();
+        verify(plugin.body, never()).exceptionHandler(any());
+        verify(plugin.body, never()).endHandler(any());
+        verify(plugin.body, never()).handler(any());
+        verify(plugin.body, never()).resume();
     }
 
     // a body that fails: Core's code waiting on it learns first, then the plugin is told, then the attempt's calls end.
