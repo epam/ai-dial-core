@@ -53,6 +53,10 @@ public class AnalyticsLogContext {
     // the cost object of the caller that started the chain, and where it came from
     private final String costObject;
     private final CostObject.Source costObjectSource;
+    // the id of the API key that started the chain; null when a token did
+    private final String apiKeyId;
+    // the uid of that key, see Key.uid; null when it has none
+    private final String apiKeyUid;
     private final String userHash;
     private final String conversationId;
     private final String sessionId;
@@ -67,8 +71,6 @@ public class AnalyticsLogContext {
     private final List<String> userRoles;
     // what an email rule of analytics.securedSubject matches; not written to the row
     private final String userEmail;
-    // the id of the API key of the call, null for a JWT caller and for a key with no id
-    private final String keyId;
     private final String userDisplayName;
     // the whole claim payload as the identity provider returned it; filtered by analytics.claimsAllowlist on write
     private final ObjectNode userClaims;
@@ -81,6 +83,8 @@ public class AnalyticsLogContext {
     private final List<String> executionPath;
     // set on the router row of a decided request only
     private final RouterDecision.AnalyticsDecision decision;
+    // set on the row of the deployment that served a decided request only
+    private final RouterDecision.Selection selection;
 
     private final String requestProtocol;
     private final String requestMethod;
@@ -135,6 +139,8 @@ public class AnalyticsLogContext {
                 .project(context.getProject())
                 .costObject(context.getCostObject())
                 .costObjectSource(context.getCostObjectSource())
+                .apiKeyId(context.getKeyId())
+                .apiKeyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
@@ -145,7 +151,6 @@ public class AnalyticsLogContext {
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
                 .userEmail(context.getUserEmail())
-                .keyId(context.getKeyId())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(toHeadersMap(context.getRequest().headers()))
@@ -155,6 +160,7 @@ public class AnalyticsLogContext {
                         : getParentDeployment(context.getSourceDeployment(), context.getInterceptors(), context.getExecutionPath()))
                 .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .executionPath(context.getExecutionPath())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())
@@ -193,6 +199,8 @@ public class AnalyticsLogContext {
                 .project(record.project())
                 .costObject(record.costObject())
                 .costObjectSource(record.costObjectSource())
+                .apiKeyId(record.keyId())
+                .apiKeyUid(record.keyUid())
                 .userHash(record.userHash())
                 .conversationId(record.conversationId())
                 .sessionId(record.sessionId())
@@ -202,7 +210,6 @@ public class AnalyticsLogContext {
                 .userId(record.userId())
                 .userRoles(record.userRoles())
                 .userEmail(record.userEmail())
-                .keyId(record.keyId())
                 .userDisplayName(record.userDisplayName())
                 .userClaims(record.userClaims())
                 .requestHeaders(record.requestHeaders())
@@ -210,6 +217,8 @@ public class AnalyticsLogContext {
                 .parentDeployment(record.parentDeployment())
                 .rootDeployment(record.rootDeployment())
                 .executionPath(record.executionPath())
+                // a record an older Core wrote has no selection, but its decision names the serving deployment
+                .selection(record.selection() != null ? record.selection() : record.decision() == null ? null : record.decision().toSelection())
                 .requestProtocol(record.requestProtocol())
                 .requestMethod(record.requestMethod())
                 .requestUri(record.requestUri())
@@ -285,6 +294,7 @@ public class AnalyticsLogContext {
                 .parentDeployment(hop.parentDeployment())
                 .executionPath(hop.executionPath())
                 .decision(decision)
+                .selection(null)
                 // the router pays nothing, and its price rolls up the model's, which the model's row names the budget of
                 .budgetCheck(null)
                 .requestBody(null)

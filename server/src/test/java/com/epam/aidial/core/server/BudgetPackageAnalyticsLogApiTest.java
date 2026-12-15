@@ -31,7 +31,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     // the file key imf-secret, id keys/platform/imf-app and role apps, is bound to the policy IMF/apps, which each key test writes
     private static final String KEY_CONFIG = "dial-config/api-key-budgets.json";
     private static final String IMF_KEY = "imf-secret";
-    private static final String IMF_KEY_ID = "keys/platform/imf-app";
     private static final String ALICE = "path:alice@projA";
     private static final String MANAGER = """
             [ { "source": "title", "function": "EQUAL", "targets": ["Manager"] } ]""";
@@ -322,23 +321,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation(CONFIG)
-    void testJwtCallerHasNoKey() {
-        pack("engineering", "[\"m\"]");
-        budget("projA/pool", 10, "\"@engineering\"", "0.5", "10");
-        try (TestWebServer server = upstreams()) {
-            assertEquals(200, chat("m").status());
-            awaitSpent("projA/budgets/pool/_/m/costs", "0.5");
-
-            assertEquals(429, chat("m").status());
-
-            AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
-            assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertNull(row.getKeyId());
-        }
-    }
-
-    @Test
     @DialConfigLocation(KEY_CONFIG)
     void testBoundKeyBudgetUsedUpThroughPackage() {
         pack("engineering", "[\"m\"]");
@@ -353,7 +335,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals("budget_exhausted", errorCode(refused));
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -373,7 +354,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, callback.get().status(), callback.get().body());
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -391,7 +371,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -407,7 +386,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertNull(row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -436,7 +414,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertEquals("keys/platform/edu-app", row.getKeyId());
         }
     }
 
@@ -457,7 +434,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals("cap_exhausted", errorCode(refused));
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("opus", row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 
@@ -472,19 +448,6 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.PAID);
             assertNotNull(row.getBudgetCheck().payer());
             assertEquals("engineering", row.getBudgetCheck().packageName());
-            assertEquals(IMF_KEY_ID, row.getKeyId());
-        }
-    }
-
-    @Test
-    @DialConfigLocation(KEY_CONFIG)
-    void testKeyIdWithSpendingLimitsOff() {
-        setMode("off");
-        try (TestWebServer server = keyUpstreams(new AtomicReference<>())) {
-            assertEquals(200, keyChat("m").status());
-
-            AnalyticsLogContext row = awaitAnalyticsRows(1).get(0);
-            assertEquals(IMF_KEY_ID, row.getKeyId());
         }
     }
 

@@ -29,6 +29,10 @@ public record BackgroundJobRecord(
         // absent from a record an older Core wrote
         String costObject,
         CostObject.Source costObjectSource,
+        // the id of the API key that started the chain; absent from a record an older Core wrote
+        String keyId,
+        // the uid of that key, see Key.uid; absent from a record an older Core wrote
+        String keyUid,
         String userHash,
         String conversationId,
         String sessionId,
@@ -45,6 +49,8 @@ public record BackgroundJobRecord(
         // the router's verdict and the router row's place when a router in decision mode chose the deployment
         RouterDecision.AnalyticsDecision decision,
         RouterDecision.Hop routerHop,
+        // the router pick of the deployment, also behind its own interceptors; absent from a record an older Core wrote
+        RouterDecision.Selection selection,
         String requestProtocol,
         String requestMethod,
         String requestUri,
@@ -57,8 +63,6 @@ public record BackgroundJobRecord(
         String rootDeployment,
         // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
         String userEmail,
-        // the id of the API key that started the job, null for a JWT caller; absent from a record an older Core wrote
-        String keyId,
         // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
         boolean analyticsSecured) {
 
@@ -72,6 +76,8 @@ public record BackgroundJobRecord(
                 .project(context.getProject())
                 .costObject(context.getCostObject())
                 .costObjectSource(context.getCostObjectSource())
+                .keyId(context.getKeyId())
+                .keyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
@@ -81,7 +87,6 @@ public record BackgroundJobRecord(
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
                 .userEmail(context.getUserEmail())
-                .keyId(context.getKeyId())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(AnalyticsLogContext.toHeadersMap(context.getRequest().headers()))
@@ -93,6 +98,7 @@ public record BackgroundJobRecord(
                 .executionPath(context.getExecutionPath())
                 .decision(context.getDecision() == null ? null : context.getDecision().toAnalyticsDecision())
                 .routerHop(context.getDecision() == null ? null : context.getDecision().getHop())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())

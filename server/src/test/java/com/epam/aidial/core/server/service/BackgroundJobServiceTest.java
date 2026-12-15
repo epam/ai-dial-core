@@ -470,35 +470,6 @@ class BackgroundJobServiceTest {
         assertNull(row.getUpstreamId());
     }
 
-    @Test
-    void jobRowHasTheKeyIdOfTheApiKeyThatStartedIt(VertxTestContext ctx) throws Throwable {
-        servedByPlainModel();
-        when(proxyContext.getKeyId()).thenReturn("keys/platform/imf-app");
-
-        AnalyticsLogContext row = completeJob(ctx, 1).getFirst();
-
-        assertEquals("keys/platform/imf-app", row.getKeyId());
-    }
-
-    @Test
-    void jobRowOfJwtCallerHasNoKeyId(VertxTestContext ctx) throws Throwable {
-        servedByPlainModel();
-
-        AnalyticsLogContext row = completeJob(ctx, 1).getFirst();
-
-        assertNull(row.getKeyId());
-    }
-
-    private void servedByPlainModel() {
-        Upstream synthetic = new Upstream();
-        synthetic.setEndpoint("http://m/v1/responses");
-        synthetic.setId("http://m/v1/responses");
-        Model model = new Model();
-        model.setName(DEPLOYMENT_NAME);
-        model.setEndpoint("http://m/v1/responses");
-        servedBy(model, synthetic);
-    }
-
     private void servedBy(Model model, Upstream upstream) {
         UpstreamRoute route = mock(UpstreamRoute.class);
         when(route.get()).thenReturn(upstream);

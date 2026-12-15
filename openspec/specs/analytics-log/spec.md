@@ -698,40 +698,77 @@ standalone cap used up in `shadow` mode sets no outcome, so its row has no `pack
 - **THEN** the call succeeds and the row has `outcome` `paid` and no `package`
 
 ### Requirement: API key in the analytics row
-When a call is made by an API key that has an `id`, its row SHALL carry `keyId`: the key's id, such as
-`keys/platform/imf-app`, never its secret. It SHALL be a string at the top level, right after `user`, in every
-`spendingLimits.mode` and in error rows. A per-request key SHALL name the key that started the chain, and the row of a
-background job the key of the request that started it. The row of a JWT caller and of a key with no `id` SHALL have no `keyId`.
+Every row of a chain started with an API key that has an id, and no token, SHALL carry `api_key` with `id`, the key's
+id (`keys/platform/<name>`), after `cost_object`, whatever `spendingLimits.mode` is: the root's row, the rows of the calls
+below it, the router's row and a background Responses job's row, which carries the key that started the job. A row of
+a chain started with a token, or with a file key that declares no `id`, SHALL carry no `api_key`.
 
-#### Scenario: Bound key
-- **WHEN** key `keys/platform/imf-app`, bound to a budget, sends a chat completion to `m` and the budget pays
-- **THEN** the model's row has `"user":{...},"keyId":"keys/platform/imf-app"`, in that order, and its `spending_limits`
-  has no key
+#### Scenario: Direct call with a key
+- **WHEN** `spendingLimits.mode` is `off` and a client with the file key `imf-file-secret`, declared with `"id": "keys/platform/imf-app"`, calls model `m`
+- **THEN** the row has `"api_key":{"id":"keys/platform/imf-app"}` right after `cost_object`
 
-#### Scenario: Unbound key
-- **WHEN** `spendingLimits.mode` is `shadow` and an unbound key `keys/platform/edu-app` sends a chat completion
-- **THEN** the row has `keyId` `keys/platform/edu-app`
+#### Scenario: Model called by an application
+- **WHEN** `spendingLimits.mode` is `off`, a client with key `imf-file-secret` calls application `app`, and `app` calls model `m`
+  with the key Core sent it
+- **THEN** both rows have `api_key.id` `keys/platform/imf-app`
 
-#### Scenario: Per-request key
-- **WHEN** key `keys/platform/imf-app` calls application `app`, and `app` calls model `m` with its per-request key
-- **THEN** the rows of both passes have `keyId` `keys/platform/imf-app`
+#### Scenario: File key without an id
+- **WHEN** a config file declares key `edu-file-secret` without an `id` and a client with it calls model `m`
+- **THEN** the row has no `api_key`
 
-#### Scenario: Refused call
-- **WHEN** the budget of key `keys/platform/imf-app` is used up and the key sends a chat completion
-- **THEN** Core answers 429, and the error row has `keyId` `keys/platform/imf-app`
-
-#### Scenario: Spending limits off
-- **WHEN** `spendingLimits.mode` is `off` and key `keys/platform/imf-app` sends a chat completion
-- **THEN** the row has `keyId` `keys/platform/imf-app`
+#### Scenario: Token caller
+- **WHEN** a caller with a token calls model `m`
+- **THEN** the row has no `api_key`
 
 #### Scenario: Background job
-- **WHEN** key `keys/platform/imf-app` starts a background Responses job and the job ends
-- **THEN** the job's row has `keyId` `keys/platform/imf-app`
+- **WHEN** a client with key `imf-file-secret` starts a background Responses job on model `m` and the job ends
+- **THEN** the row Core writes from the job record has `api_key.id` `keys/platform/imf-app`
 
-#### Scenario: JWT caller
-- **WHEN** a caller signed in with a JWT sends a chat completion
-- **THEN** the row has no `keyId`
+### Requirement: Uid of an API-managed key in the analytics row
+A row that carries `api_key.id` for a key managed through the API (a blob under `keys/platform/`) SHALL also carry
+`api_key.uid` right after `id`: a UUID string that names this key for its whole life. An update of the key SHALL keep the
+uid, a delete and a new create under the same name SHALL give another one, and a system import SHALL keep it. Clients
+cannot set it, and key reads SHALL NOT return it. A key from a config file SHALL have no uid until it is migrated to a
+blob.
 
-#### Scenario: Key with no id
-- **WHEN** a key defined with no `id` sends a chat completion
-- **THEN** the row has no `keyId`
+#### Scenario: Key managed through the API
+- **WHEN** an admin creates key `k1` with `PUT /v1/keys/platform/k1` and a client with its secret calls model `m`
+- **THEN** the row has `api_key` with `id` `keys/platform/k1` and `uid`, a UUID string, right after `id`
+
+#### Scenario: Model called by an application with an API-managed key
+- **WHEN** a client with the secret of API-managed key `k1` calls application `app`, and `app` calls model `m` with the
+  key Core sent it
+- **THEN** both rows have the same `api_key.uid`
+
+#### Scenario: Update keeps the uid
+- **WHEN** key `k1` is created, a client calls model `m` with it, an admin then sends `PUT /v1/keys/platform/k1` with a new
+  secret and other roles, and a client calls `m` with the new secret
+- **THEN** both rows have the same `api_key.uid`
+
+#### Scenario: Delete and create again gives a new uid
+- **WHEN** key `k1` is created, a client calls model `m` with it, an admin deletes `k1` and creates `k1` again with the
+  same body, and a client calls `m` with it
+- **THEN** both rows have `api_key.id` `keys/platform/k1` and the two rows have different `api_key.uid`
+
+#### Scenario: Supplied uid is ignored and not returned
+- **WHEN** an admin creates key `k1` with a body that has `"uid": "11111111-1111-1111-1111-111111111111"`, reads it back
+  with `GET /v1/keys/platform/k1`, and a client calls model `m` with it
+- **THEN** the read has no `uid`, and the row's `api_key.uid` is not `11111111-1111-1111-1111-111111111111`
+
+#### Scenario: Key from a config file
+- **WHEN** a client with the file key `imf-file-secret`, declared with `"id": "keys/platform/imf-app"`, calls model `m`
+- **THEN** the row's `api_key` has `id` and no `uid`
+
+#### Scenario: Migrated file key
+- **WHEN** an admin migrates the file key declared with `"id": "keys/platform/imf-app"` with
+  `POST /v1/admin/config/file/migrate` and a client with its secret calls model `m`
+- **THEN** the row has `api_key.id` `keys/platform/imf-app` and an `api_key.uid`
+
+#### Scenario: System import keeps the uid
+- **WHEN** API-managed key `k1` is in blob storage, an admin exports, and imports the archive with `mode=replace`, which
+  deletes every blob of the bucket and writes the archive's back
+- **THEN** `k1` has the same uid as before, and so has the `api_key.uid` of a row of a call made with it
+
+#### Scenario: Background job with an API-managed key
+- **WHEN** a client with API-managed key `k1` starts a background Responses job on model `m` and the job ends
+- **THEN** the row Core writes from the job record has the `api_key.uid` of `k1`

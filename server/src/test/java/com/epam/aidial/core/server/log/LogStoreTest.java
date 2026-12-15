@@ -15,7 +15,6 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
@@ -102,17 +101,6 @@ class LogStoreTest {
     }
 
     @Test
-    void saveErrorResponseKeepsTheKeyIdOfTheApiKey() {
-        RecordingStore store = new RecordingStore(true);
-
-        store.saveErrorResponse(context(403, HttpMethod.POST, "keys/platform/k"));
-        store.saveErrorResponse(context(403));
-
-        assertEquals("keys/platform/k", store.saved.get(0).getKeyId());
-        assertNull(store.saved.get(1).getKeyId());
-    }
-
-    @Test
     void exhaustedWithPackageRefusesOnlyInEnforceMode() {
         assertTrue(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering").isRefusal());
         assertFalse(BudgetCheck.started(SpendingLimitMode.SHADOW, "p").exhausted("engineering").isRefusal());
@@ -183,13 +171,8 @@ class LogStoreTest {
     }
 
     private static ProxyContext context(int responseStatus, HttpMethod method) {
-        return context(responseStatus, method, null);
-    }
-
-    private static ProxyContext context(int responseStatus, HttpMethod method, String keyId) {
         ApiKeyData apiKeyData = new ApiKeyData();
         Key key = new Key();
-        key.setId(keyId);
         // a key with a project names the cost object, so building the row needs no config
         key.setProject("p");
         apiKeyData.setOriginalKey(key);

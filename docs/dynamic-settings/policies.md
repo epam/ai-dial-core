@@ -378,8 +378,6 @@ right after `project`:
 | `policy`      | With `paid`: the path of the budget's policy, as `budgets[].policy` of `GET /v1/user/limits` reports it |
 | `assignment`  | With `paid`: the path of the policy assignment that grants the budget, `<costObject>/<id>`; absent for a policy that applies by itself |
 
-The row of a call made by an API key also has a top-level `keyId`, whatever the outcome, see [API key in analytics](../tracing.md#api-key-in-analytics).
-
 The paying budget is the one the check before the call resolved: the indicated budget, the default budget, or the
 first budget of the caller's cost object, by priority, that covers the model and has room. The call's cost is charged to it after the call, in `shadow` mode as in
 `enforce` mode. `user.id` is the user's hash; `spending_limits` does not carry the user.
