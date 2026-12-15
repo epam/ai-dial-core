@@ -1,10 +1,13 @@
 package com.epam.aidial.core.server.mcp;
 
+import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpTransportException;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
 import okhttp3.mockwebserver.RecordedRequest;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,16 +16,19 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class McpClientUtilsTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
+    private static final String SUPPORTED_2025_03_26 = "{\"supported\":[\"2025-03-26\"],\"requested\":\"2025-11-25\"}";
     private static final Pattern ID = Pattern.compile("\"id\"\\s*:\\s*(\"[^\"]*\"|\\d+)");
 
     private MockWebServer server;
@@ -47,7 +53,7 @@ class McpClientUtilsTest {
 
     @Test
     void retriesInitializeWithTheVersionTheServerSupports() throws Exception {
-        server.setDispatcher(strictServer("{\"supported\":[\"2025-03-26\"],\"requested\":\"2025-11-25\"}"));
+        server.setDispatcher(strictServer(SUPPORTED_2025_03_26));
 
         List<McpSchema.Tool> tools = listTools();
 
@@ -73,6 +79,26 @@ class McpClientUtilsTest {
         assertEquals(List.of("2025-11-25"), initializeHeaders);
     }
 
+    @Test
+    void doesNotRetryWhenInitializeIsUnauthorized() {
+        server.setDispatcher(mcpServer(401, SUPPORTED_2025_03_26, (body, version) -> true));
+
+        Exception error = assertThrows(Exception.class, this::listTools);
+
+        assertNotNull(ExceptionUtils.throwableOfType(error, McpHttpClientTransportAuthorizationException.class));
+        assertEquals(List.of("2025-11-25"), initializeHeaders);
+    }
+
+    @Test
+    void doesNotRetryWhenTheActionFails() {
+        server.setDispatcher(mcpServer(400, SUPPORTED_2025_03_26, (body, version) -> body.contains("\"method\":\"tools/list\"")));
+
+        Exception error = assertThrows(Exception.class, this::listTools);
+
+        assertNotNull(ExceptionUtils.throwableOfType(error, McpTransportException.class));
+        assertEquals(List.of("2025-11-25"), initializeHeaders);
+    }
+
     private List<McpSchema.Tool> listTools() throws Exception {
         return McpClientUtils.withSyncClient(server.url("/mcp").toString(), TIMEOUT, TIMEOUT,
                 httpClientBuilder.httpClientBuilder(), (builder, body) -> { },
@@ -84,6 +110,10 @@ class McpClientUtilsTest {
      * version and rejects any other header value with 400 does.
      */
     private Dispatcher strictServer(String errorData) {
+        return mcpServer(400, errorData, (body, version) -> !"2025-03-26".equals(version));
+    }
+
+    private Dispatcher mcpServer(int rejectStatus, String errorData, BiPredicate<String, String> rejects) {
         return new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
@@ -96,8 +126,8 @@ class McpClientUtilsTest {
                 if ("GET".equals(request.getMethod())) {
                     return new MockResponse().setResponseCode(405);
                 }
-                if (!"2025-03-26".equals(version)) {
-                    return json(400, """
+                if (rejects.test(body, version)) {
+                    return json(rejectStatus, """
                             {"error":{"code":-32022,"message":"Bad Request: The MCP-Protocol-Version header value '%s' is not supported.",\
                             "data":%s},"jsonrpc":"2.0"}""".formatted(version, errorData));
                 }
