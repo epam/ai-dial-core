@@ -1,0 +1,270 @@
+package com.epam.aidial.core.server.security;
+
+import com.epam.aidial.core.server.vertx.FutureUtil;
+import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpClient;
+import io.vertx.core.http.HttpClientResponse;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.RequestOptions;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.http.HttpHeaders;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Adds claims from an enrichment service to the claims of an accepted token: {@code GET {endpoint}} with the caller's
+ * token, the allowed fields of a JSON object answer merged in. Answers are kept per user id on this instance.
+ */
+@Slf4j
+class HttpClaimsEnricher {
+
+    static final int MAX_BODY_BYTES = 64 * 1024;
+
+    private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
+
+    private final Vertx vertx;
+    private final HttpClient client;
+    private final String endpoint;
+    private final Set<String> allowedClaims;
+    private final Set<String> reservedClaims;
+    private final long timeoutMs;
+    private final long cacheTtlMs;
+    private final boolean rejectOnFailure;
+
+    private final ConcurrentHashMap<String, Future<Answer>> answers = new ConcurrentHashMap<>();
+
+    /**
+     * @param settings      the provider's {@code claimsEnrichment} block
+     * @param identityPaths the provider's paths to the user id, email, display name, cost object and logging key;
+     *                      the first segment of each is never taken from the service
+     */
+    HttpClaimsEnricher(JsonObject settings, List<String[]> identityPaths, Vertx vertx, HttpClient client) {
+        String type = settings.getString("type");
+        if (!"http".equals(type)) {
+            throw new IllegalArgumentException("claimsEnrichment.type must be \"http\", got: " + type);
+        }
+        endpoint = settings.getString("endpoint");
+        if (endpoint == null || endpoint.isBlank()) {
+            throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
+        }
+        try {
+            URI.create(endpoint).toURL();
+        } catch (Exception e) {
+            throw new IllegalArgumentException("claimsEnrichment.endpoint is not a valid URL: " + endpoint, e);
+        }
+        String onFailure = settings.getString("onFailure", "continue");
+        if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
+            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
+        }
+        rejectOnFailure = "reject".equals(onFailure);
+        allowedClaims = Set.copyOf(readAllowedClaims(settings));
+        timeoutMs = readPositive(settings, "timeoutMs", 2000);
+        cacheTtlMs = readPositive(settings, "cacheTtlMs", 60_000);
+
+        Set<String> reserved = new HashSet<>(STANDARD_CLAIMS);
+        for (String[] path : identityPaths) {
+            if (path != null && path.length > 0) {
+                reserved.add(path[0]);
+            }
+        }
+        reservedClaims = Set.copyOf(reserved);
+
+        this.vertx = vertx;
+        this.client = client;
+        vertx.setPeriodic(cacheTtlMs, cacheTtlMs, id -> evictExpired());
+    }
+
+    private static List<String> readAllowedClaims(JsonObject settings) {
+        Object value = settings.getValue("allowedClaims");
+        if (value == null) {
+            return List.of("groups");
+        }
+        if (!(value instanceof JsonArray array)) {
+            throw new IllegalArgumentException("claimsEnrichment.allowedClaims must be an array of claim names");
+        }
+        List<String> names = new ArrayList<>(array.size());
+        for (Object name : array) {
+            if (!(name instanceof String string) || string.isBlank()) {
+                throw new IllegalArgumentException("claimsEnrichment.allowedClaims must be an array of claim names");
+            }
+            names.add(string);
+        }
+        return names;
+    }
+
+    private static long readPositive(JsonObject settings, String key, long defaultValue) {
+        Object value = settings.getValue(key);
+        if (value == null) {
+            return defaultValue;
+        }
+        if (!(value instanceof Number number) || number.longValue() <= 0) {
+            throw new IllegalArgumentException("claimsEnrichment." + key + " must be a positive number");
+        }
+        return number.longValue();
+    }
+
+    /**
+     * The token's claims with the service's claims merged in. Fails with {@link EnrichmentRejectedException} when the
+     * service answers 401, and on any other failure when {@code onFailure} is {@code reject}.
+     */
+    Future<Map<String, Object>> enrich(Map<String, Object> tokenClaims, String userId, String accessToken) {
+        return lookup(userId, accessToken).transform(result -> {
+            if (result.succeeded()) {
+                return Future.succeededFuture(merge(tokenClaims, result.result().claims()));
+            }
+            Throwable error = result.cause();
+            if (error instanceof EnrichmentRejectedException || rejectOnFailure) {
+                log.warn("Claims enrichment at '{}' failed, request rejected: {}", endpoint, error.getMessage());
+                return Future.failedFuture(error);
+            }
+            log.warn("Claims enrichment at '{}' failed, continuing with the token's claims: {}", endpoint, error.getMessage());
+            return Future.succeededFuture(tokenClaims);
+        });
+    }
+
+    private Future<Answer> lookup(String userId, String accessToken) {
+        if (userId == null) {
+            return call(accessToken);
+        }
+        Future<Answer> cached = answers.get(userId);
+        if (cached != null && isExpired(cached)) {
+            answers.remove(userId, cached);
+        }
+        return FutureUtil.shareLookup(answers, userId, () -> call(accessToken));
+    }
+
+    private boolean isExpired(Future<Answer> future) {
+        Answer answer = future.result();
+        return answer != null && answer.expiresAt() <= System.currentTimeMillis();
+    }
+
+    private void evictExpired() {
+        for (Map.Entry<String, Future<Answer>> entry : answers.entrySet()) {
+            if (isExpired(entry.getValue())) {
+                answers.remove(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    private Future<Answer> call(String accessToken) {
+        Promise<Answer> promise = Promise.promise();
+        RequestOptions options = new RequestOptions()
+                .setAbsoluteURI(endpoint)
+                .setMethod(HttpMethod.GET)
+                .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken);
+        long timer = vertx.setTimer(timeoutMs, id -> promise.tryFail("no answer within " + timeoutMs + " ms"));
+        promise.future().onComplete(ignore -> vertx.cancelTimer(timer));
+        client.request(options).onFailure(promise::tryFail).onSuccess(request -> {
+            promise.future().onFailure(ignore -> request.reset());
+            request.send().onFailure(promise::tryFail).onSuccess(response -> readAnswer(response, promise));
+        });
+        return promise.future();
+    }
+
+    private void readAnswer(HttpClientResponse response, Promise<Answer> promise) {
+        Buffer body = Buffer.buffer();
+        response.exceptionHandler(promise::tryFail);
+        response.handler(chunk -> {
+            if (body.length() + chunk.length() > MAX_BODY_BYTES) {
+                promise.tryFail("answer larger than " + MAX_BODY_BYTES + " bytes");
+                return;
+            }
+            body.appendBuffer(chunk);
+        });
+        response.endHandler(ignore -> {
+            if (promise.future().isComplete()) {
+                return;
+            }
+            int status = response.statusCode();
+            if (status == 401) {
+                promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
+            } else if (status == 204) {
+                promise.tryComplete(new Answer(new JsonObject(), expiry()));
+            } else if (status != 200) {
+                promise.tryFail("status " + status);
+            } else {
+                try {
+                    promise.tryComplete(new Answer(body.toJsonObject(), expiry()));
+                } catch (Exception e) {
+                    promise.tryFail("answer is not a JSON object");
+                }
+            }
+        });
+    }
+
+    private long expiry() {
+        return System.currentTimeMillis() + cacheTtlMs;
+    }
+
+    private Map<String, Object> merge(Map<String, Object> tokenClaims, JsonObject serviceClaims) {
+        if (serviceClaims.isEmpty()) {
+            return tokenClaims;
+        }
+        Map<String, Object> merged = new HashMap<>(tokenClaims);
+        for (String name : serviceClaims.fieldNames()) {
+            if (!allowedClaims.contains(name) || reservedClaims.contains(name)) {
+                continue;
+            }
+            List<String> values = stringValues(serviceClaims.getValue(name));
+            if (values == null) {
+                continue;
+            }
+            Object tokenValue = merged.get(name);
+            if (tokenValue == null) {
+                merged.put(name, serviceClaims.getValue(name) instanceof String string ? string : values);
+            } else if (tokenValue instanceof List<?> tokenList) {
+                merged.put(name, union(tokenList, values));
+            } else if (tokenValue instanceof String tokenString && serviceClaims.getValue(name) instanceof JsonArray) {
+                merged.put(name, union(List.of(tokenString), values));
+            }
+        }
+        return merged;
+    }
+
+    /** The value as a list of strings, or null when it is neither a string nor an array of strings. */
+    private static List<String> stringValues(Object value) {
+        if (value instanceof String string) {
+            return List.of(string);
+        }
+        if (!(value instanceof JsonArray array)) {
+            return null;
+        }
+        List<String> strings = new ArrayList<>(array.size());
+        for (Object item : array) {
+            if (!(item instanceof String string)) {
+                return null;
+            }
+            strings.add(string);
+        }
+        return strings;
+    }
+
+    private static List<Object> union(List<?> tokenValues, List<String> serviceValues) {
+        LinkedHashSet<Object> union = new LinkedHashSet<>(tokenValues);
+        union.addAll(serviceValues);
+        return new ArrayList<>(union);
+    }
+
+    private record Answer(JsonObject claims, long expiresAt) {
+    }
+
+    /** The enrichment service answered 401: the caller's request is rejected whatever {@code onFailure} is. */
+    static class EnrichmentRejectedException extends RuntimeException {
+        EnrichmentRejectedException(String message) {
+            super(message);
+        }
+    }
+}
