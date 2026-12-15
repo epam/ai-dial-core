@@ -59,6 +59,12 @@ public class IdentityProvider {
     public static final String USER_OID = "oid";
     public static final String USER_EMAIL = "email";
 
+    // for an opaque-token provider, stands for rolePath GOOGLE_GROUPS_CLAIM plus GOOGLE_GROUPS_ENRICHMENT
+    private static final String GOOGLE_GROUPS_ROLE_PATH = "fn:getGoogleWorkspaceGroups";
+    private static final String GOOGLE_GROUPS_CLAIM = "groups";
+    private static final JsonObject GOOGLE_GROUPS_ENRICHMENT = new JsonObject()
+            .put("type", "googleWorkspaceGroups").put("claim", GOOGLE_GROUPS_CLAIM).put("onFailure", "reject").put("timeoutMs", 10_000);
+
     // path(s) to the claim of user roles in JWT
     private final List<String[]> rolePaths = new ArrayList<>();
 
@@ -100,8 +106,6 @@ public class IdentityProvider {
     // the flag disables JWT verification
     private final boolean disableJwtVerification;
 
-    private final GetUserRoleFn getUserRoleFn;
-
     private final String audience;
 
     /** OAuth client used to obtain offline credentials on a user's behalf; null unless configured. */
@@ -133,18 +137,16 @@ public class IdentityProvider {
      */
     private final Level claimsLogLevel;
 
-    // null without a claimsEnrichment block
-    private final HttpClaimsEnricher enricher;
+    // null without a claimsEnrichment block or the fn:getGoogleWorkspaceGroups alias
+    private final ClaimsEnricher enricher;
 
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client,
-                            Function<String, JwkProvider> jwkProviderSupplier, GetUserRoleFunctionFactory factory,
-                            String claimsLogLevel) {
-        this(settings, vertx, taskExecutor, client, new HttpClientOptions(), jwkProviderSupplier, factory, claimsLogLevel);
+                            Function<String, JwkProvider> jwkProviderSupplier, String claimsLogLevel) {
+        this(settings, vertx, taskExecutor, client, new HttpClientOptions(), jwkProviderSupplier, claimsLogLevel);
     }
 
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client, HttpClientOptions clientOptions,
-                            Function<String, JwkProvider> jwkProviderSupplier, GetUserRoleFunctionFactory factory,
-                            String claimsLogLevel) {
+                            Function<String, JwkProvider> jwkProviderSupplier, String claimsLogLevel) {
         if (settings == null) {
             throw new IllegalArgumentException("Identity provider settings are missed");
         }
@@ -182,15 +184,22 @@ public class IdentityProvider {
 
         Object rolePathObj = Objects.requireNonNull(settings.getValue("rolePath"), "rolePath is missed");
         List<String> rolePathList;
+        JsonObject enrichment = settings.getJsonObject("claimsEnrichment");
 
         if (rolePathObj instanceof String rolePathStr) {
-            getUserRoleFn =  factory.getUserRoleFn(rolePathStr);
             rolePathList = List.of(rolePathStr);
         } else if (rolePathObj instanceof JsonArray rolePathArray) {
-            getUserRoleFn = null;
             rolePathList = rolePathArray.stream().map(o -> (String) o).toList();
         } else {
             throw new IllegalArgumentException("rolePath should be either String or Array");
+        }
+        if (enrichment != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
+            throw new IllegalArgumentException("claimsEnrichment cannot be set with a function rolePath: a provider has one enricher");
+        }
+        // opaque-token providers only: a JWT provider reads this rolePath as a claim path
+        if (userInfoUrl != null && rolePathObj instanceof String rolePath && GOOGLE_GROUPS_ROLE_PATH.equals(rolePath)) {
+            enrichment = GOOGLE_GROUPS_ENRICHMENT.copy();
+            rolePathList = List.of(GOOGLE_GROUPS_CLAIM);
         }
 
         for (String rolePath : rolePathList) {
@@ -226,12 +235,8 @@ public class IdentityProvider {
                                 (a, b) -> a,
                                 LinkedHashMap::new));
 
-        JsonObject enrichment = settings.getJsonObject("claimsEnrichment");
-        if (enrichment != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
-            throw new IllegalArgumentException("claimsEnrichment cannot be set with a function rolePath: roles would not come from the claims");
-        }
         String[] loggingKeyPath = loggingKey == null ? null : parseClaimPath(loggingKey);
-        enricher = enrichment == null ? null : new HttpClaimsEnricher(enrichment,
+        enricher = enrichment == null ? null : new ClaimsEnricher(enrichment,
                 Arrays.asList(userIdPath, userEmailPath, userDisplayName, costObjectPath, loggingKeyPath), vertx, client);
 
         long period = Math.min(negativeCacheExpirationMs, positiveCacheExpirationMs);
@@ -496,24 +501,17 @@ public class IdentityProvider {
         String userKey = jwt.getClaim(loggingKey).asString();
         return enrich(claimsOf(jwt), jwt.getToken()).map(map -> {
             logClaims(map);
-            return toExtractedClaims(map, extractUserRoles(map), userKey);
+            return toExtractedClaims(map, userKey);
         });
     }
 
     private void from(String accessToken, JsonObject userInfo, Promise<ExtractedClaims> promise) {
         String userKey = loggingKey == null ? null : userInfo.getString(loggingKey);
         Map<String, Object> map = userInfo.getMap();
-        if (getUserRoleFn != null) {
-            getUserRoleFn.apply(accessToken, map).onFailure(promise::fail).onSuccess(roles -> {
-                logClaims(map);
-                promise.complete(toExtractedClaims(map, roles, userKey));
-            });
-        } else {
-            enrich(map, accessToken).onFailure(promise::fail).onSuccess(merged -> {
-                logClaims(merged);
-                promise.complete(toExtractedClaims(merged, extractUserRoles(merged), userKey));
-            });
-        }
+        enrich(map, accessToken).onFailure(promise::fail).onSuccess(merged -> {
+            logClaims(merged);
+            promise.complete(toExtractedClaims(merged, userKey));
+        });
     }
 
     private Future<Map<String, Object>> enrich(Map<String, Object> claims, String accessToken) {
@@ -523,10 +521,10 @@ public class IdentityProvider {
         return enricher.enrich(claims, extractStringClaim(claims, userIdPath), accessToken);
     }
 
-    private ExtractedClaims toExtractedClaims(Map<String, Object> map, List<String> roles, String userKey) {
+    private ExtractedClaims toExtractedClaims(Map<String, Object> map, String userKey) {
         return new ExtractedClaims(
                 extractStringClaim(map, userIdPath),
-                roles,
+                extractUserRoles(map),
                 extractUserHash(userKey),
                 extractUserClaims(map),
                 extractStringClaim(map, costObjectPath),

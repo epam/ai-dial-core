@@ -54,7 +54,6 @@ public class AccessTokenValidator {
         if (size < 1) {
             throw new IllegalArgumentException("At least one identity provider is required");
         }
-        GetUserRoleFunctionFactory factory = new GetUserRoleFunctionFactory(client);
         ProxyOptions proxyOptions = clientOptions.getProxyOptions();
         ProxySelector jwksProxySelector = (proxyOptions == null) ? null
                 : new HttpProxySelector(proxyOptions, clientOptions.getNonProxyHosts());
@@ -69,7 +68,7 @@ public class AccessTokenValidator {
                 } catch (MalformedURLException e) {
                     throw new IllegalArgumentException(e);
                 }
-            }, factory, claimsLogLevel));
+            }, claimsLogLevel));
         }
         vertx.setPeriodic(0, USER_INFO_EXP_PERIOD_MS, event -> evictExpiredUserInfo());
     }
