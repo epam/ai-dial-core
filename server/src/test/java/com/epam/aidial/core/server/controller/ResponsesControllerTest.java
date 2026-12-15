@@ -906,11 +906,12 @@ public class ResponsesControllerTest {
         when(context.getProxyResponse()).thenReturn(proxyResponse);
         when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
         when(context.isStreamingRequest()).thenReturn(true);
-        when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
-        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
         doCallRealMethod().when(context).isBackgroundJobRecorded();
         if (!succeeds) {
+            when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
             when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        } else {
+            doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
         }
         Promise<Void> registration = Promise.promise();
         when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenReturn(registration.future());
@@ -919,8 +920,7 @@ public class ResponsesControllerTest {
         Future<Boolean> result = (Future<Boolean>) method.invoke(controller, "response-id");
 
         assertFalse(result.isComplete());
-        assertTrue(context.isBackgroundJobRecorded());
-        assertTrue(controller.saveBrokenStreamRow().succeeded());
+        assertFalse(context.isBackgroundJobRecorded());
         verify(proxy.getLogStore(), never()).saveErrorRow(context);
 
         if (succeeds) {
@@ -933,19 +933,18 @@ public class ResponsesControllerTest {
             registration.fail("blob store down");
             assertTrue(result.failed());
             assertFalse(context.isBackgroundJobRecorded());
-            assertTrue(controller.savePendingBackgroundJobErrorRow().succeeded());
+            assertTrue(controller.saveBrokenStreamRow().succeeded());
             verify(proxy.getLogStore()).saveErrorRow(context);
         }
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    public void testSynchronousBackgroundRegistrationFailureClearsReservation() throws Exception {
+    public void testSynchronousBackgroundRegistrationFailureDoesNotRecordJob() throws Exception {
         ProxyResponse proxyResponse = org.mockito.Mockito.mock(ProxyResponse.class);
         when(context.getProxyResponse()).thenReturn(proxyResponse);
         when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
         when(context.isStreamingRequest()).thenReturn(true);
-        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
         doCallRealMethod().when(context).isBackgroundJobRecorded();
         when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenThrow(new IllegalStateException("save failed"));
         var method = ResponsesController.class.getDeclaredMethod("registerBackgroundJob", String.class);

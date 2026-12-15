@@ -1,14 +1,19 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
+import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import io.vertx.core.Future;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
@@ -17,7 +22,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
+import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -25,8 +32,45 @@ import static org.mockito.Mockito.when;
 
 class BaseDeploymentResponseProcessingTest {
     @ParameterizedTest
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void brokenStreamWaitsForEventProcessingBeforeCheckingJobOwnership(boolean model, boolean recorded) {
+        ProxyContext context = mock(ProxyContext.class, RETURNS_DEEP_STUBS);
+        Proxy proxy = mock(Proxy.class, RETURNS_DEEP_STUBS);
+        when(context.getDeployment()).thenReturn(model ? new Model() : new Application());
+        when(context.getDecision()).thenReturn(null);
+        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
+        when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        Promise<Void> processing = Promise.promise();
+        BufferingReadStream stream = mock(BufferingReadStream.class);
+        when(stream.eventProcessingFuture()).thenReturn(processing.future());
+        if (model) {
+            when(stream.endStreamFuture()).thenReturn(Future.failedFuture("broken"));
+        }
+
+        BaseDeploymentPostController controller = new BaseDeploymentPostController(proxy, context) {
+            @Override
+            protected void finalizeRequest() {
+                // Only error-row ownership is under test.
+            }
+        };
+        controller.handleResponseError(new IllegalStateException("broken"), stream);
+
+        verify(proxy.getLogStore(), never()).saveErrorRow(context);
+        context.setBackgroundJobRecorded(recorded);
+        if (recorded) {
+            processing.complete();
+            verify(proxy.getLogStore(), never()).saveErrorRow(context);
+        } else {
+            processing.fail("registration failed");
+            verify(proxy.getLogStore()).saveErrorRow(context);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void brokenStreamSkipsErrorRowForReservedBackgroundJob(boolean recorded) {
+    void brokenStreamSkipsErrorRowForRecordedBackgroundJob(boolean recorded) {
         ProxyContext context = mock(ProxyContext.class);
         Proxy proxy = mock(Proxy.class, RETURNS_DEEP_STUBS);
         when(context.isBackgroundJobRecorded()).thenReturn(recorded);

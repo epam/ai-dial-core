@@ -605,16 +605,17 @@ public class ResponsesController extends BaseDeploymentPostController {
 
     private Future<Boolean> registerBackgroundJob(String dialId) {
         boolean streaming = isEventStreamResponse(context.getProxyResponse());
-        if (streaming) {
-            context.setBackgroundJobRecorded(true);
-        }
         return Future.succeededFuture()
                 .compose(ignored -> proxy.getBackgroundJobService().saveJob(dialId, context))
-                .map(true)
+                .map(ignored -> {
+                    if (streaming) {
+                        context.setBackgroundJobRecorded(true);
+                    }
+                    return true;
+                })
                 .recover(error -> {
                     if (streaming) {
-                        context.setBackgroundJobRecorded(false);
-                        return savePendingBackgroundJobErrorRow().compose(ignored -> Future.failedFuture(error));
+                        return Future.failedFuture(error);
                     }
                     log.warn("Failed to save background job record", error);
                     return Future.succeededFuture(false);

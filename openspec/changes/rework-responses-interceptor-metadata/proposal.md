@@ -6,7 +6,7 @@ format mixed origin routing with authorization and did not preserve this boundar
 - Encode serving deployment, original response ID and optional configured upstream in `dialenc_` IDs.
 - Replace mappings with metadata captured before interceptors and persisted once for stored responses.
 - Authorize item operations before interceptors, without adding request-body forwarding.
-- Keep buffered background completion local and centralize the streamed terminal-row reservation.
+- Keep buffered background completion local and wait for existing streamed event processing before checking terminal-row ownership.
 
 ## Capabilities
 - Modified: `responses-api`.

@@ -162,7 +162,7 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
-    // Reserved while a streamed job is being saved; cleared on failure. Its poller owns the terminal row on success.
+    // A streamed job was successfully saved; its poller owns the terminal row.
     private boolean backgroundJobRecorded;
 
     // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread

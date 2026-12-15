@@ -86,7 +86,6 @@ public class BaseDeploymentPostController {
     protected final Proxy proxy;
     protected final ProxyContext context;
     protected final RouterDecisionFlow decisions;
-    private boolean backgroundJobErrorRowPending;
 
     public BaseDeploymentPostController(Proxy proxy, ProxyContext context) {
         this.proxy = proxy;
@@ -361,7 +360,9 @@ public class BaseDeploymentPostController {
                     .recover(streamError -> {
                         context.getProxyRequest().reset(); // drop connection to stop origin response
                         // the span ends after the row has read the trace's record
-                        return saveBrokenStreamRow().compose(ignore -> Future.failedFuture(streamError));
+                        return responseStream.eventProcessingFuture()
+                                .transform(ignored -> saveBrokenStreamRow())
+                                .compose(ignore -> Future.failedFuture(streamError));
                     })
                     .compose(ignore -> {
                         Buffer responseBody = responseStream.getContent();
@@ -374,7 +375,7 @@ public class BaseDeploymentPostController {
         } else {
             // drop connection to stop application responding
             context.getProxyRequest().reset();
-            saveBrokenStreamRow();
+            responseStream.eventProcessingFuture().transform(ignored -> saveBrokenStreamRow());
             // the pass keeps its key and span to their TTLs, but the router row is written
             decisions.writeRouterRow().onFailure(e -> log.warn("Router row is not written", e));
         }
@@ -387,21 +388,12 @@ public class BaseDeploymentPostController {
             return Future.succeededFuture();
         }
         if (context.isBackgroundJobRecorded()) {
-            backgroundJobErrorRowPending = true;
             return Future.succeededFuture();
         }
         return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
             proxy.getLogStore().saveErrorRow(context);
             return null;
         });
-    }
-
-    protected Future<Void> savePendingBackgroundJobErrorRow() {
-        if (!backgroundJobErrorRowPending) {
-            return Future.succeededFuture();
-        }
-        backgroundJobErrorRowPending = false;
-        return saveBrokenStreamRow();
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
