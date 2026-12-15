@@ -7,7 +7,7 @@ plugins {
 
 allprojects {
     group = 'com.epam.aidial'
-    version = "0.51.3"
+    version = "0.51.4"
 
     apply plugin: 'java'
     apply plugin: 'checkstyle'
