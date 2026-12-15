@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 
 /**
- * Stamps the encrypted content (and reasoning ids) of streaming Responses API output items and content parts with
+ * Stamps every encrypted content of streaming Responses API events (and reasoning ids) with
  * the serving upstream's config id, so a client-echoed item on a later turn can be routed back to the same upstream. See
  * {@link EncryptedContentAffinityUtil}.
  */
@@ -35,22 +35,23 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
                 : context.getUpstreamRoute().get().getId();
         String deploymentName = context.getDeployment().getName();
 
-        String type = tree.path("type").asText();
-        if (tree.get("item") instanceof ObjectNode item
-                && ("response.output_item.done".equals(type) || "response.output_item.added".equals(type))) {
-            EncryptedContentAffinityUtil.wrapOutputItem(item, encryptedUpstreamId, deploymentName);
-        } else if (tree.get("response") instanceof ObjectNode response) {
+        if (tree.get("response") instanceof ObjectNode response) {
+            // response.created/completed/...: only the output items, not the echoed request fields
             EncryptedContentAffinityUtil.wrapOutputArray(response.path("output"), encryptedUpstreamId, deploymentName);
+            return Future.succeededFuture(tree);
+        }
+        String type = tree.path("type").asText();
+        if ("response.output_item.done".equals(type) || "response.output_item.added".equals(type)) {
+            EncryptedContentAffinityUtil.wrapReasoningId(tree.path("item"), encryptedUpstreamId, deploymentName);
         } else if (tree instanceof ObjectNode event
                 && ("response.reasoning_summary_part.added".equals(type)
                         || "response.reasoning_summary_text.delta".equals(type)
                         || "response.reasoning_summary_text.done".equals(type)
                         || "response.reasoning_summary_part.done".equals(type))) {
             EncryptedContentAffinityUtil.wrapSseItemId(event, encryptedUpstreamId, deploymentName);
-        } else {
-            // response.content_part.added/done and any other event carrying a part of an item
-            EncryptedContentAffinityUtil.wrapEncryptedContent(tree.get("part"), encryptedUpstreamId, deploymentName);
         }
+        // any other place of the event: the item, a part, or a field of an event type not known yet
+        EncryptedContentAffinityUtil.wrapEncryptedContent(tree, encryptedUpstreamId, deploymentName);
         return Future.succeededFuture(tree);
     }
 }

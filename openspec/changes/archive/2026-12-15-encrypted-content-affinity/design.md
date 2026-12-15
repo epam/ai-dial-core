@@ -13,7 +13,10 @@ part goes back unstamped and the request goes to any upstream.
 
 ### D1. Every `encrypted_content` string at any depth of an item is stamped, not a list of item types
 The beta API already has two shapes (top level of `compaction`, inside `content` parts of `agent_message`) and new
-item types keep appearing. A walk over the item's objects and arrays covers both and the next ones.
+item types keep appearing. A walk over the item's objects and arrays covers both and the next ones. A streamed event is walked whole, so an
+event type that carries `encrypted_content` outside `item` or `part` is covered too; a `response.*` event is walked
+only in `response.output`, not in the request fields it echoes. `logprobs` subtrees are skipped: they can hold
+thousands of entries and never carry encrypted content.
 **Rejected: a list of item types and paths** - every new type would need a code change before its affinity works.
 
 ### D2. The `id` stamp stays on `reasoning` items
@@ -36,9 +39,17 @@ partial content, and a `compaction` item has nothing left without its content.
 
 ## Effect per request
 
-Only for models with `upstreams`. Core walks the whole parsed tree of each `input` item and of each answer item instead
-of reading their top-level fields; the body is still parsed once and no Redis or blob call is added. Streamed events
-with a `part` get one more walk of that small object.
+Only for models with `upstreams`; no Redis or blob call is added and nothing is parsed again.
+
+| Pass | Today | After |
+|---|---|---|
+| `input` items | top-level fields of `reasoning` items | every node of every item, except `logprobs` |
+| JSON answer, `response.*` events | top-level fields of each `output` item | every node of each `output` item, except `logprobs` |
+| Other streamed events | top-level fields of `item` | every node of the event (a few fields for a delta) |
+
+The walk visits nodes already in memory, so its cost grows with the answer like the parse before it, at a fraction of
+the parse's cost; `response.completed` repeats it once over the whole output, as it repeated the top-level read
+before. Not measured.
 
 ## Risks / Trade-offs
 
@@ -53,5 +64,6 @@ none: unstamped items pass through unchanged, so conversations started before th
 
 - `EncryptedContentAffinityUtil.java:wrapOutputItem`, `wrapEncryptedContent` - the stamps on answer items and parts.
 - `EncryptedContentAffinityUtil.java:resolveAndUnwrap`, `unwrapEncryptedContent` - restore, route, remove.
-- `EncryptedContentWrapFn.java:apply` - streamed events, now also `part`.
+- `EncryptedContentWrapFn.java:apply` - streamed events: `response.output` of `response.*` events, the whole event
+  otherwise; `EncryptedContentAffinityUtil.java:wrapReasoningId` for the reasoning `id` of an `item`.
 - `ResponsesController.java`, `ResponseItemController.java:rewriteId` - JSON answers via `wrapOutputArray`, unchanged.

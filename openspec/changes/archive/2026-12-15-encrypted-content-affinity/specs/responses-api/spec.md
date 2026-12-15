@@ -34,8 +34,9 @@ SHALL restore them and send the request to the stamped upstream.
 
 #### Scenario: Streamed encrypted content is stamped
 - **WHEN** a streamed answer of model `m` has a `response.output_item.done` event whose `compaction` item has
-  `encrypted_content`, a `response.content_part.done` event whose `part` has `encrypted_content`, and a
-  `response.completed` event whose `response.output` holds the `compaction` item
+  `encrypted_content`, a `response.content_part.done` event whose `part` has `encrypted_content`, an event of a type
+  Core does not know with `encrypted_content` at its top level, and a `response.completed` event whose
+  `response.output` holds the `compaction` item
 - **THEN** the client receives every one of these `encrypted_content` values stamped, and the `id` and `item_id`
   values unchanged
 

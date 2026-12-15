@@ -355,6 +355,18 @@ public class EncryptedContentAffinityUtilTest {
         assertEquals("rs_b", input.get(0).path("id").asText());
     }
 
+    @Test
+    void logprobsAreNotWalked() {
+        ObjectNode item = agentMessage("am_1", "cipher-1");
+        ObjectNode logprob = ((ObjectNode) item.path("content").get(0)).putArray("logprobs").addObject();
+        logprob.put("encrypted_content", "not-a-cipher");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(item, "upstream-a", "deploy-x");
+
+        assertEquals("not-a-cipher", logprob.path("encrypted_content").asText());
+        assertTrue(item.path("content").get(1).path("encrypted_content").asText().startsWith("dialenc:"));
+    }
+
     private static ObjectNode compaction(String id, String content) {
         ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
         item.put("type", "compaction");

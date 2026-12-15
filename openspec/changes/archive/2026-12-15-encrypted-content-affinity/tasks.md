@@ -16,7 +16,8 @@ two upstreams": `EncryptedContentAffinityUtilTest.itemWithPartsStampedByTwoUpstr
   `ResponsesApiTest` (the scenarios above).
 - [x] 1.2 `EncryptedContentAffinityUtil.java:wrapOutputItem` stamps every `encrypted_content` at any depth and the
   `reasoning` `id`; `resolveAndUnwrap` restores and routes items of any type and removes the foreign ones.
-- [x] 1.3 `EncryptedContentWrapFn.java:apply` stamps the `part` of streamed events.
+- [x] 1.3 `EncryptedContentWrapFn.java:apply` stamps every `encrypted_content` of a streamed event, and only
+  `response.output` of a `response.*` event; `logprobs` subtrees are skipped.
 - [x] 1.4 `./gradlew :server:test --tests "com.epam.aidial.core.server.util.EncryptedContentAffinityUtilTest" --tests
   "com.epam.aidial.core.server.ResponsesApiTest"` passes.
 - [x] 1.5 `./gradlew checkstyleMain checkstyleTest` passes.

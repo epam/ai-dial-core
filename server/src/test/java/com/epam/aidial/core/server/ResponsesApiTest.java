@@ -405,6 +405,9 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 data: {"type":"response.content_part.done","item_id":"am_1","output_index":1,"content_index":0,\
                 "part":{"type":"encrypted_content","encrypted_content":"cipher-part"}}
 
+                event: response.future_event.done
+                data: {"type":"response.future_event.done","item_id":"am_1","encrypted_content":"cipher-top"}
+
                 event: response.completed
                 data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","output":[\
                 {"type":"compaction","id":"cmp_1","encrypted_content":"cipher-cmp"}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}
@@ -420,6 +423,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
 
             JsonNode itemDone = null;
             JsonNode partDone = null;
+            JsonNode futureEvent = null;
             JsonNode completed = null;
             for (String line : response.body().split("\n")) {
                 if (!line.startsWith("data: {")) {
@@ -429,17 +433,21 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 switch (event.path("type").asText()) {
                     case "response.output_item.done" -> itemDone = event;
                     case "response.content_part.done" -> partDone = event;
+                    case "response.future_event.done" -> futureEvent = event;
                     case "response.completed" -> completed = event;
                     default -> { }
                 }
             }
             assertNotNull(itemDone);
             assertNotNull(partDone);
+            assertNotNull(futureEvent);
             assertNotNull(completed);
             assertEquals("cmp_1", itemDone.path("item").path("id").asText());
             assertTrue(itemDone.path("item").path("encrypted_content").asText().startsWith("dialenc:"));
             assertEquals("am_1", partDone.path("item_id").asText());
             assertTrue(partDone.path("part").path("encrypted_content").asText().startsWith("dialenc:"));
+            assertEquals("am_1", futureEvent.path("item_id").asText());
+            assertTrue(futureEvent.path("encrypted_content").asText().startsWith("dialenc:"));
             assertTrue(completed.path("response").path("output").get(0).path("encrypted_content").asText().startsWith("dialenc:"));
         }
     }

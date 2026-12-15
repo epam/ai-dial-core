@@ -36,6 +36,8 @@ import javax.annotation.Nullable;
 public class EncryptedContentAffinityUtil {
 
     private static final String ENCRYPTED_CONTENT = "encrypted_content";
+    // token log probabilities of output_text: can be thousands of entries and never hold encrypted content
+    private static final String LOGPROBS = "logprobs";
     private static final String ID_WRAP_PREFIX = "dialenc_";
     private static final String CONTENT_WRAP_PREFIX = "dialenc:";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
@@ -63,25 +65,29 @@ public class EncryptedContentAffinityUtil {
      * by id alone still carries affinity.
      */
     public void wrapOutputItem(JsonNode item, String encryptedUpstreamId, String deploymentName) {
-        if (!(item instanceof ObjectNode object)) {
-            return;
-        }
-        JsonNode idNode = object.path("id");
-        if (isReasoningItem(object) && idNode.isTextual()) {
-            object.put("id", wrapId(encryptedUpstreamId, deploymentName, idNode.asText()));
-        }
-        wrapEncryptedContent(object, encryptedUpstreamId, deploymentName);
+        wrapReasoningId(item, encryptedUpstreamId, deploymentName);
+        wrapEncryptedContent(item, encryptedUpstreamId, deploymentName);
     }
 
     /**
-     * Wraps, in place, every {@code encrypted_content} string found at any depth of {@code node}.
+     * Wraps the {@code id} of a reasoning item in place. No-op for any other node.
+     */
+    public void wrapReasoningId(JsonNode item, String encryptedUpstreamId, String deploymentName) {
+        if (isReasoningItem(item) && item.path("id").isTextual() && item instanceof ObjectNode object) {
+            object.put("id", wrapId(encryptedUpstreamId, deploymentName, object.path("id").asText()));
+        }
+    }
+
+    /**
+     * Wraps, in place, every {@code encrypted_content} string found at any depth of {@code node}, skipping
+     * {@code logprobs} subtrees.
      */
     public void wrapEncryptedContent(@Nullable JsonNode node, String encryptedUpstreamId, String deploymentName) {
         if (node instanceof ObjectNode object) {
             for (Map.Entry<String, JsonNode> field : object.properties()) {
                 if (ENCRYPTED_CONTENT.equals(field.getKey()) && field.getValue().isTextual()) {
                     field.setValue(TextNode.valueOf(wrapContent(encryptedUpstreamId, deploymentName, field.getValue().asText())));
-                } else {
+                } else if (!LOGPROBS.equals(field.getKey())) {
                     wrapEncryptedContent(field.getValue(), encryptedUpstreamId, deploymentName);
                 }
             }
@@ -212,7 +218,7 @@ public class EncryptedContentAffinityUtil {
             for (Map.Entry<String, JsonNode> field : object.properties()) {
                 if (ENCRYPTED_CONTENT.equals(field.getKey()) && field.getValue().isTextual()) {
                     addIfStamped(stamps, unwrapContent(field));
-                } else {
+                } else if (!LOGPROBS.equals(field.getKey())) {
                     unwrapEncryptedContent(field.getValue(), stamps);
                 }
             }
