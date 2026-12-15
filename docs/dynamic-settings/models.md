@@ -48,7 +48,7 @@ An object containing parameters for each [model](#models).
 * `responsesEndpoint`: Endpoint of the model adapter that supports the OpenAI Responses API. Currently only OpenAI adapters support this. When set, DIAL Core proxies the following Responses API operations to this endpoint:
   * `POST /openai/v1/responses` — create a response (streaming and non-streaming, including background mode).
   * `GET /openai/v1/responses/{id}` — retrieve a response by its DIAL-assigned ID; supports streaming via SSE.
-  * `DELETE /openai/v1/responses/{id}` — delete a response and remove its stored ID mapping.
+  * `DELETE /openai/v1/responses/{id}` — delete a response. Stored metadata is retained for housekeeping.
   * `POST /openai/v1/responses/{id}/cancel` — cancel an in-progress background response.
 
   DIAL Core encodes response IDs as `dialenc_<base64url JSON>`, with `d` identifying the deployment, `o` containing the original response ID, and optional `u` identifying an explicitly configured model upstream. Applications and models without configured upstreams omit `u`. Stored-response metadata is saved once outside the interceptor chain and checked before invoking interceptors for response-item operations. `previous_response_id`, conversations, prompts, and files are not supported.

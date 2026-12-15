@@ -60,6 +60,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerResponse;
@@ -161,7 +162,10 @@ public class ResponsesController extends BaseDeploymentPostController {
                                     allowableValues = {"availability-priority", "cache-priority"})
                     })
     })
-    @ApiResponse(code = 200, description = "Success",
+    @ApiResponse(code = 200, description = "Success. Response IDs use dialenc_<base64url JSON without padding>, where d is the serving "
+            + "deployment, o is the original response ID, and optional u is the configured model upstream ID. Applications and models "
+            + "without configured upstreams omit u. For store=true, caller metadata is captured before interceptors and saved once "
+            + "when the serving deployment generates the encoded ID. Follow-up operations check this metadata before invoking interceptors.",
             headers = {
                     @ApiHeader(name = "x-codex-primary-used-percent",
                             description = "Spent share of the caller's reported DIAL day/week/month spend cap before this request, "
@@ -563,12 +567,13 @@ public class ResponsesController extends BaseDeploymentPostController {
                     response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(rewritten.length()));
 
                     if (context.isBackgroundJob()) {
-                        response.end(rewritten);
-                        if (!context.isBackgroundJobRecorded()) {
-                            // No poller was recorded, so this pass must release its own resources.
-                            finalizeRequest();
-                        }
-                        return Future.succeededFuture();
+                        return context.getBackgroundJobRegistration().map(recorded -> {
+                            response.end(rewritten);
+                            if (!recorded) {
+                                finalizeRequest();
+                            }
+                            return null;
+                        });
                     }
                     return collectTokenUsage(rewritten)
                             .transform(result -> {
@@ -595,17 +600,22 @@ public class ResponsesController extends BaseDeploymentPostController {
                     if (!context.isBackgroundJob()) {
                         return Future.succeededFuture();
                     }
-                    context.setBackgroundJobRecorded(true);
-                    return proxy.getBackgroundJobService().saveJob(dialId, context)
-                            .recover(error -> {
-                                context.setBackgroundJobRecorded(false);
-                                if (isEventStreamResponse(context.getProxyResponse())) {
-                                    return Future.failedFuture(error);
-                                }
-                                // Still forward buffered answers; without a poller this pass completes normally.
-                                log.warn("Failed to save background job record", error);
-                                return Future.succeededFuture();
-                            });
+                    return registerBackgroundJob(dialId);
+                });
+    }
+
+    private Future<Void> registerBackgroundJob(String dialId) {
+        Promise<Boolean> registration = Promise.promise();
+        // Publish before starting the save so error handling can await the handoff even while it is pending.
+        context.setBackgroundJobRegistration(registration.future());
+        return proxy.getBackgroundJobService().saveJob(dialId, context)
+                .onComplete(result -> registration.complete(result.succeeded()))
+                .recover(error -> {
+                    if (isEventStreamResponse(context.getProxyResponse())) {
+                        return Future.failedFuture(error);
+                    }
+                    log.warn("Failed to save background job record", error);
+                    return Future.succeededFuture();
                 });
     }
 

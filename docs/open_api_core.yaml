@@ -1529,7 +1529,7 @@ paths:
         required: true
       responses:
         "200":
-          description: Success
+          description: "Success. Response IDs use dialenc_<base64url JSON without padding>, where d is the serving deployment, o is the original response ID, and optional u is the configured model upstream ID. Applications and models without configured upstreams omit u. For store=true, caller metadata is captured before interceptors and saved once when the serving deployment generates the encoded ID. Follow-up operations check this metadata before invoking interceptors."
           headers:
             x-codex-primary-used-percent:
               description: "Spent share of the caller's reported DIAL day/week/month spend cap before this request, a whole percent rounded down. Sent only when the caller has such a cost limit, or with enforced budgets exactly one budget in their cost object; the upstream's own `x-codex-*` headers are removed"
@@ -1900,7 +1900,7 @@ paths:
         required: true
       responses:
         "200":
-          description: Success
+          description: "Success. Response IDs use dialenc_<base64url JSON without padding>, where d is the serving deployment, o is the original response ID, and optional u is the configured model upstream ID. Applications and models without configured upstreams omit u. For store=true, caller metadata is captured before interceptors and saved once when the serving deployment generates the encoded ID. Follow-up operations check this metadata before invoking interceptors."
           content:
             application/json:
               schema:

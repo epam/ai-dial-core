@@ -382,9 +382,17 @@ public class BaseDeploymentPostController {
     // a recorded background job's terminal row is written by BackgroundJobService, once the job ends. The row keeps its
     // bodies, so it first reads whether a secured pass is below this one
     private Future<Void> saveBrokenStreamRow() {
-        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed() || context.isBackgroundJobRecorded()) {
+        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed()) {
             return Future.succeededFuture();
         }
+        if (context.isBackgroundJob()) {
+            return context.getBackgroundJobRegistration().compose(recorded -> recorded
+                    ? Future.succeededFuture() : writeBrokenStreamRow());
+        }
+        return writeBrokenStreamRow();
+    }
+
+    private Future<Void> writeBrokenStreamRow() {
         return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
             proxy.getLogStore().saveErrorRow(context);
             return null;

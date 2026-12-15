@@ -815,7 +815,7 @@ public class ResponseItemControllerTest {
         verify(httpClient).request(argThat(opts ->
                 "interceptor2".equals(opts.getHost())
                 && ("/responses/" + ResponseIdUtil.createResponseId("test-deployment", "upstream-id-123", "endpoint")).equals(opts.getURI().toString())));
-        verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
+        verify(responsesApiClient, never()).send(any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -858,6 +858,7 @@ public class ResponseItemControllerTest {
         }).when(httpClient).request(any(RequestOptions.class));
         doCallRealMethod().when(context).setDeployment(any());
         doCallRealMethod().when(context).getDeployment();
+        ResponsesApiClient responsesApiClient = proxy.getResponsesApiClient();
 
         controller(ResponseIdUtil.createResponseId("test-deployment", "upstream-id-123", "endpoint"), GET).handle();
 
@@ -868,7 +869,7 @@ public class ResponseItemControllerTest {
         verify(httpClient).request(argThat(opts ->
                 "interceptor1".equals(opts.getHost())
                 && ("/responses/" + ResponseIdUtil.createResponseId("test-deployment", "upstream-id-123", "endpoint")).equals(opts.getURI().toString())));
-        verify(proxy.getResponsesApiClient(), never()).send(any(), any(), any(), any(), any(), any());
+        verify(responsesApiClient, never()).send(any(), any(), any(), any(), any(), any());
     }
 
     @Test

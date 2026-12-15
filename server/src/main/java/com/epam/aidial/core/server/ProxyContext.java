@@ -162,8 +162,9 @@ public class ProxyContext {
     private ServerWebSocket serverWebSocket;
     private boolean isStoreResponse;
     private boolean isBackgroundJob;
-    // set once the job record of a streamed background request is being saved: from then on its poller writes the terminal row
-    private boolean backgroundJobRecorded;
+    // Completion ownership is decided only when registration settles, including on a broken stream.
+    private Future<Boolean> backgroundJobRegistration = Future.succeededFuture(false);
+
     // read from the log layout and the OTLP log record processor, which AsyncTaskExecutor may run on a virtual thread
     // sharing this Vert.x context
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
@@ -230,6 +231,10 @@ public class ProxyContext {
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private volatile ApiKeyData masterApiKeyData;
+
+    public boolean isBackgroundJobRecorded() {
+        return backgroundJobRegistration.succeeded() && Boolean.TRUE.equals(backgroundJobRegistration.result());
+    }
 
     public ProxyContext(Proxy proxy, HttpServerRequest request, ApiKeyData apiKeyData,
                         ExtractedClaims extractedClaims, String traceId, String spanId, String traceFlags) {

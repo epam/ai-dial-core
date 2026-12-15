@@ -38,6 +38,7 @@ import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
@@ -57,6 +58,8 @@ import io.vertx.junit5.VertxTestContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -857,6 +860,46 @@ public class ResponsesControllerTest {
         verify(response).end(any(Buffer.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testBufferedBackgroundResponseWaitsForRegistration(boolean succeeds, Vertx vertx,
+                                                                  VertxTestContext testContext) throws Throwable {
+        ApiKeyStore apiKeyStore = mock(ApiKeyStore.class);
+        stubBackgroundJobRequest(vertx, apiKeyStore);
+        when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        if (!succeeds) {
+            doCallRealMethod().when(context).getProxyResponse();
+            when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(true));
+        }
+        Promise<Void> registration = Promise.promise();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenAnswer(invocation -> {
+            testContext.completeNow();
+            return registration.future();
+        });
+
+        controller.handle();
+        await(testContext);
+        assertFalse(context.getBackgroundJobRegistration().isComplete());
+        assertFalse(context.isBackgroundJobRecorded());
+        verify(response, never()).end(any(Buffer.class));
+        verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
+
+        if (succeeds) {
+            registration.complete();
+        } else {
+            registration.fail("blob store down");
+        }
+        verify(response, org.mockito.Mockito.timeout(3000)).end(any(Buffer.class));
+        assertEquals(succeeds, context.getBackgroundJobRegistration().result());
+        assertEquals(succeeds, context.isBackgroundJobRecorded());
+        if (succeeds) {
+            verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
+        } else {
+            verify(apiKeyStore, org.mockito.Mockito.timeout(3000)).invalidatePerRequestApiKey(any());
+        }
+    }
+
     private void stubBackgroundJobRequest(Vertx vertx, ApiKeyStore apiKeyStore) {
         Application deployment = new Application();
         deployment.setName("test");
@@ -912,8 +955,9 @@ public class ResponsesControllerTest {
         doCallRealMethod().when(context).isStoreResponse();
         doCallRealMethod().when(context).setBackgroundJob(anyBoolean());
         doCallRealMethod().when(context).isBackgroundJob();
-        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
-        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        doCallRealMethod().when(context).setBackgroundJobRegistration(any());
+        doCallRealMethod().when(context).getBackgroundJobRegistration();
+        context.setBackgroundJobRegistration(Future.succeededFuture(false));
     }
 
     @Test
