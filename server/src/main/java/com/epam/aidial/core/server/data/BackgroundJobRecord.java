@@ -31,6 +31,8 @@ public record BackgroundJobRecord(
         CostObject.Source costObjectSource,
         // the id of the API key that started the chain; absent from a record an older Core wrote
         String keyId,
+        // the uid of that key, see Key.uid; absent from a record an older Core wrote
+        String keyUid,
         String userHash,
         String conversationId,
         String sessionId,
@@ -75,6 +77,7 @@ public record BackgroundJobRecord(
                 .costObject(context.getCostObject())
                 .costObjectSource(context.getCostObjectSource())
                 .keyId(context.getKeyId())
+                .keyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
