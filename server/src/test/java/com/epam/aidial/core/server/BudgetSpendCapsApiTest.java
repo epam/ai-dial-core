@@ -1525,6 +1525,28 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
         }
     }
 
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasThenNextCandidateServes() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = new AtomicInteger();
+            server.map(HttpMethod.POST, "/decide", request -> {
+                decisions.incrementAndGet();
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"alias-m1\", \"claude-other\"]}",
+                        "Content-Type", "application/json");
+            });
+
+            Response response = postMessages("strong", USER_A);
+
+            // the kept refusal of alias-m1's target is dropped: the last candidate's answer wins
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, decisions.get());
+            assertEquals(1, upstreamCalls.get());
+        }
+    }
+
     /**
      * Has the router {@code r1} choose {@code candidate} on the first decide request and fail every one after it, as a
      * router that offers no candidate twice and has none left.

@@ -85,7 +85,9 @@ public class BaseDeploymentPostController {
     protected final RouterDecisionFlow decisions;
     /**
      * How to answer the limit refusal an alias's target pass gave while a router decision of this pass could still fall
-     * back: the client gets it, not the alias's own "no upstream left", once no other candidate serves the call.
+     * back. An alias pass makes one attempt, so the next {@link #nextUpstream()} reads and clears it. The client gets it,
+     * not the alias's own "no upstream left", only when no candidate is tried after the alias (none left, and the router
+     * gives no new verdict); otherwise the last candidate's own answer wins, as with model candidates.
      */
     @Nullable
     private Supplier<Future<?>> refusalOfTarget;
@@ -736,8 +738,8 @@ public class BaseDeploymentPostController {
 
     /**
      * Drops a retriable answer before the next upstream is tried. An alias's target pass has retried its own upstreams,
-     * so its 429 is a refusal on a limit: it is read and kept for the client, who gets it if no other candidate serves
-     * the call (spend-limit-reporting "No limit check on an alias pass").
+     * so its 429 is a refusal on a limit: it is read and kept, and the client gets it if the alias is the last candidate
+     * tried (spend-limit-reporting "No limit check on an alias pass").
      */
     protected Future<Void> dropRetriableAnswer(ProxyResponse proxyResponse) {
         context.getUpstreamRoute().fail(proxyResponse);
