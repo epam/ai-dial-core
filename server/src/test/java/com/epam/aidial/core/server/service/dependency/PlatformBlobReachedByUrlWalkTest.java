@@ -65,11 +65,12 @@ public class PlatformBlobReachedByUrlWalkTest extends MergedConfigStoreTestSuppo
 
     private DependencyWalker walkerOver(MergedConfigStore store) {
         return new DependencyWalker(() -> store.getState(), resourceService, schemaService, catalogSchemaService, encryptionService,
-                complexResourceService, DependencyListSettings.DEFAULT_MAX_RESOURCES);
+                complexResourceService, new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, DependencyListSettings.DEFAULT_MAX_REFERENCES));
     }
 
-    private static List<String> urlsOf(DependencyListResponse response) {
-        return response.resources().get(0).dependencies().stream().map(DependencyResource::url).toList();
+    /** The URLs of what the single root reaches: every node but the root, which is the first. */
+    private static List<String> urlsOf(DependencyGraphResponse response) {
+        return response.nodes().stream().skip(1).map(DependencyNode::url).toList();
     }
 
     private List<String> walkFromPlatformRoot(MergedConfigStore store, String reference) {
