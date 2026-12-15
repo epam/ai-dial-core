@@ -1455,6 +1455,41 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testApiKeyUidIsWrittenAfterId() {
+        JsonNode log = logOf(row("m", "{}").apiKeyId("keys/platform/k1").apiKeyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6").build());
+
+        assertEquals("""
+                {"id":"keys/platform/k1","uid":"0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6"}""", log.get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidIsOmittedWhenNull() {
+        assertEquals("{\"id\":\"keys/platform/k1\"}", logOf(row("m", "{}").apiKeyId("keys/platform/k1").build()).get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/k1")
+                .keyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6")
+                .requestBody("{}")
+                .build();
+
+        JsonNode apiKey = logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key");
+        assertEquals("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6", apiKey.get("uid").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyUidLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\",\"keyId\":\"keys/platform/k1\"}",
+                BackgroundJobRecord.class);
+
+        assertNull(record.keyUid());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key").has("uid"));
+    }
+
+    @Test
     public void testSelectionIsWrittenAndTheRouterRowHasNone() {
         RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 3);
         decision.skip(502, "upstream");
