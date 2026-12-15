@@ -279,9 +279,9 @@ public class LockService {
     }
 
     private void unlock(String id, long owner) {
-        boolean ok = tryUnlock(id, owner);
-        if (!ok) {
-            log.warn("Lock service failed to unlock: {}", id);
+        UnlockResult result = tryUnlock(id, owner);
+        if (result != UnlockResult.RELEASED) {
+            log.warn("Lock service failed to unlock: {}. {}", id, result.reason);
         } else {
             log.debug("Thread {} releases a lock to the resource {} with owner {}", Thread.currentThread().getName(), id, owner);
         }
@@ -296,22 +296,30 @@ public class LockService {
         });
     }
 
-    private boolean tryUnlock(String id, long owner) {
+    UnlockResult tryUnlock(String id, long owner) {
         try {
-            return script.eval(RScript.Mode.READ_WRITE,
+            long code = script.eval(RScript.Mode.READ_WRITE,
                     """
                             local owner = redis.call('hget', KEYS[1], 'owner')
 
                             if (owner == ARGV[1]) then
                               redis.call('del', KEYS[1])
-                              return true
+                              return 1
                             end
 
-                            return false
-                            """, RScript.ReturnType.BOOLEAN, List.of(id), String.valueOf(owner));
+                            if (owner == false) then
+                              return 0
+                            end
+
+                            return -1
+                            """, RScript.ReturnType.LONG, List.of(id), String.valueOf(owner));
+            if (code > 0) {
+                return UnlockResult.RELEASED;
+            }
+            return code == 0 ? UnlockResult.NOT_HELD : UnlockResult.HELD_BY_OTHER;
         } catch (Throwable e) {
             log.error("Lock service failed to unlock: {}", id, e);
-            return false;
+            return UnlockResult.ERROR;
         }
     }
 
@@ -331,6 +339,19 @@ public class LockService {
 
     private static String id(String key) {
         return "lock:" + key;
+    }
+
+    enum UnlockResult {
+        RELEASED("The lock is released"),
+        NOT_HELD("Nobody holds the lock in Redis: it was lost or released already"),
+        HELD_BY_OTHER("The lock is held by another owner: it expired or was lost, and has been taken again"),
+        ERROR("Redis call failed");
+
+        private final String reason;
+
+        UnlockResult(String reason) {
+            this.reason = reason;
+        }
     }
 
     public interface Lock extends AutoCloseable {

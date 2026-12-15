@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
+import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
@@ -81,12 +82,15 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
         context.setTraceOperation("Send request to %s interceptor".formatted(interceptorName));
         // read while the pass still holds what the client called: once it serves the interceptor, the interceptor comes first
         String rootDeployment = ApiKeyData.resolveRootDeployment(context);
+        // the router's pick of the deployment the chain is in front of, which an interceptor has none of
+        RouterDecision.Selection selection = ApiKeyData.resolveSelection(context);
         context.setDeployment(interceptor);
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);
         proxyApiKeyData.setInterceptors(interceptors);
         proxyApiKeyData.setInitialDeployment(context.getInitialDeployment());
         proxyApiKeyData.setInitialDeploymentApi(interfaceType().getValue());
+        proxyApiKeyData.setSelection(selection);
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
         proxyApiKeyData.setRootDeployment(rootDeployment);

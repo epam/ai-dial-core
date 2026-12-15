@@ -75,6 +75,13 @@ public class ResourceDependencyValidatorTest {
     }
 
     @Test
+    void starLimitOfDeclaredStarWithShareOnlyIsEmpty() {
+        ResourceDependency star = dependency("*").setAccess(Set.of(ResourceAccessType.SHARE));
+
+        assertTrue(ResourceDependencyValidator.starLimit(star).isEmpty());
+    }
+
+    @Test
     void rejectsSecondStar() {
         Application application = appWith(dependency("*"), dependency("*").setLinkId("lnk_2"));
 
