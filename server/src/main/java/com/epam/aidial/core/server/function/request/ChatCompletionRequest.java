@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +17,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Represents a wrapper for completion and embedding requests, providing a strict interface.
@@ -28,6 +30,9 @@ public class ChatCompletionRequest implements RequestObject {
 
     @Getter
     private final ObjectNode tree;
+
+    @Nullable
+    private String encryptedUpstreamId;
 
     @Override
     public String getModel() {
@@ -124,5 +129,30 @@ public class ChatCompletionRequest implements RequestObject {
     @Override
     public byte[] serialize() throws JsonProcessingException {
         return ProxyUtil.MAPPER.writeValueAsBytes(tree);
+    }
+
+    @Nullable
+    @Override
+    public String getEncryptedUpstreamId() {
+        return encryptedUpstreamId;
+    }
+
+    @Override
+    public void setEncryptedUpstreamId(String encryptedUpstreamId) {
+        this.encryptedUpstreamId = encryptedUpstreamId;
+    }
+
+    @Override
+    public List<JsonNode> webSearchRoots() {
+        List<JsonNode> roots = new ArrayList<>();
+        if (tree.get("messages") instanceof ArrayNode messages) {
+            for (JsonNode message : messages) {
+                JsonNode state = message.path("custom_content").get("state");
+                if (state != null && !state.isNull()) {
+                    roots.add(state);
+                }
+            }
+        }
+        return roots;
     }
 }

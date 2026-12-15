@@ -24,9 +24,11 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -155,5 +157,23 @@ public class TieredBalancerTest {
         route2.fail(HttpStatus.TOO_MANY_REQUESTS, 5);
 
         assertThrows(HttpException.class, route2::next);
+    }
+
+    @Test
+    void testUpstreamAvailability() {
+        Upstream cooling = new Upstream();
+        cooling.setEndpoint("cooling");
+        Upstream healthy = new Upstream();
+        healthy.setEndpoint("healthy");
+        Upstream drained = new Upstream();
+        drained.setEndpoint("drained");
+        drained.setWeight(0);
+        TieredBalancer balancer = new TieredBalancer("model1", List.of(cooling, healthy, drained), generator);
+
+        balancer.fail(cooling, HttpStatus.TOO_MANY_REQUESTS, 60);
+
+        assertFalse(balancer.isAvailable(cooling));
+        assertTrue(balancer.isAvailable(healthy));
+        assertFalse(balancer.isAvailable(drained));
     }
 }

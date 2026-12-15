@@ -4,6 +4,8 @@ import com.epam.aidial.core.server.data.FeaturesData;
 import com.epam.aidial.core.server.data.LimitStats;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.http.HttpMethod;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
@@ -22,6 +24,7 @@ import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -511,6 +514,290 @@ public class MessagesApiTest extends ResourceBaseTest {
             Response response = post(client, MESSAGES_PATH, requestBody("claude-no-iface", false), "api-key", "proxyKey1");
             assertEquals(503, response.status());
         }
+    }
+
+    private static String searchAnswer(String suffix) {
+        return "{\"id\":\"msg_01\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet\",\"content\":["
+                + "{\"type\":\"server_tool_use\",\"id\":\"srv_" + suffix + "\",\"name\":\"web_search\",\"input\":{\"query\":\"q\"}},"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_" + suffix + "\",\"content\":["
+                + "{\"type\":\"web_search_result\",\"url\":\"u\",\"title\":\"t\",\"encrypted_content\":\"cipher-" + suffix + "\"}]},"
+                + "{\"type\":\"text\",\"text\":\"answer\",\"citations\":["
+                + "{\"type\":\"web_search_result_location\",\"url\":\"u\",\"cited_text\":\"c\",\"encrypted_index\":\"idx-" + suffix + "\"}]}],"
+                + "\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":10,\"output_tokens\":8}}";
+    }
+
+    /** The answer of the origin to a request, by the upstream key: {@code keyA} gives suffix {@code a}, {@code keyB} {@code b}. */
+    private static MockResponse searchOrigin(RecordedRequest request) {
+        String key = request.getHeader("X-UPSTREAM-KEY");
+        return TestWebServer.createResponse(200, searchAnswer(key.substring(3).toLowerCase()), "Content-Type", "application/json");
+    }
+
+    /** A request whose assistant messages echo the content of the given answers, as a client does on a later turn. */
+    @SneakyThrows
+    private static String echoRequest(String model, String... answers) {
+        ObjectNode body = ProxyUtil.MAPPER.createObjectNode();
+        body.put("model", model).put("max_tokens", 100).put("stream", false);
+        ArrayNode messages = body.putArray("messages");
+        for (String answer : answers) {
+            messages.addObject().put("role", "user").put("content", "Search");
+            messages.addObject().put("role", "assistant").set("content", ProxyUtil.MAPPER.readTree(answer).get("content"));
+        }
+        messages.addObject().put("role", "user").put("content", "Next");
+        return body.toString();
+    }
+
+    /** The answer of {@code model} to a first turn forced to the upstream. */
+    private String firstTurn(CloseableHttpClient client, String model, String upstreamId) throws IOException {
+        Response response = post(client, MESSAGES_PATH, requestBody(model, false), "api-key", "proxyKey1", "X-UPSTREAM-ID", upstreamId);
+        assertEquals(200, response.status());
+        return response.body();
+    }
+
+    @SneakyThrows
+    private static JsonNode originBody(RecordedRequest request) {
+        return ProxyUtil.MAPPER.readTree(request.getBody().snapshot().utf8());
+    }
+
+    private static void assertStamped(String value, String original) {
+        assertTrue(value.startsWith("dialenc:") && value.endsWith(";" + original), value);
+    }
+
+    @Test
+    public void testWebSearchJsonStamped() throws IOException {
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> TestWebServer.createResponse(200, searchAnswer("1"),
+                    "Content-Type", "application/json"));
+
+            JsonNode content = ProxyUtil.MAPPER.readTree(post(client, MESSAGES_PATH, requestBody("claude-web-search", false),
+                    "api-key", "proxyKey1").body()).get("content");
+
+            assertStamped(content.at("/1/content/0/encrypted_content").asText(), "cipher-1");
+            assertStamped(content.at("/2/citations/0/encrypted_index").asText(), "idx-1");
+            assertEquals("u", content.at("/1/content/0/url").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchStreamStamped() throws IOException {
+        String sse = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\","
+                + "\"role\":\"assistant\",\"model\":\"claude-sonnet\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\n"
+                + "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":["
+                + "{\"type\":\"web_search_result\",\"url\":\"u\",\"encrypted_content\":\"cipher-1\"}]}}\n\n"
+                + "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\","
+                + "\"citation\":{\"type\":\"web_search_result_location\",\"url\":\"u\",\"encrypted_index\":\"idx-1\"}}}\n\n"
+                + "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                MockResponse response = new MockResponse();
+                response.setResponseCode(200);
+                response.setHeader("Content-Type", "text/event-stream");
+                response.setChunkedBody(sse, 200);
+                return response;
+            });
+
+            String body = post(client, MESSAGES_PATH, requestBody("claude-web-search", true), "api-key", "proxyKey1").body();
+
+            assertTrue(body.contains("\"encrypted_content\":\"dialenc:") && body.contains(";cipher-1\""), body);
+            assertTrue(body.contains("\"encrypted_index\":\"dialenc:") && body.contains(";idx-1\""), body);
+            assertTrue(body.contains("\"url\":\"u\""), body);
+        }
+    }
+
+    @Test
+    public void testWebSearchNotStampedWithoutField() throws IOException {
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> TestWebServer.createResponse(200, searchAnswer("1"),
+                    "Content-Type", "application/json"));
+
+            String body = post(client, MESSAGES_PATH, requestBody("claude-web-search-single", false), "api-key", "proxyKey1").body();
+
+            assertTrue(body.contains("\"encrypted_content\":\"cipher-1\"") && body.contains("\"encrypted_index\":\"idx-1\""), body);
+        }
+    }
+
+    @Test
+    public void testWebSearchSecondTurnPinned() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            String answer = firstTurn(client, "claude-web-search", "up-b");
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, second.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+            JsonNode origin = originBody(last.get());
+            assertEquals("cipher-b", origin.at("/messages/1/content/1/content/0/encrypted_content").asText());
+            assertEquals("idx-b", origin.at("/messages/1/content/2/citations/0/encrypted_index").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchCountTokensRestored() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            server.map(HttpMethod.POST, COUNT_TOKENS_PATH, request -> {
+                last.set(request);
+                return TestWebServer.createResponse(200, "{\"input_tokens\":5}", "Content-Type", "application/json");
+            });
+            String answer = firstTurn(client, "claude-web-search", "up-b");
+
+            Response count = post(client, COUNT_TOKENS_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, count.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+            assertEquals("cipher-b", originBody(last.get()).at("/messages/1/content/1/content/0/encrypted_content").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchHeaderWins() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            String answer = firstTurn(client, "claude-web-search", "up-b");
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer),
+                    "api-key", "proxyKey1", "X-UPSTREAM-ID", "up-a");
+
+            assertEquals(200, second.status());
+            assertEquals("keyA", last.get().getHeader("X-UPSTREAM-KEY"));
+            JsonNode content = originBody(last.get()).at("/messages/1/content");
+            assertEquals(1, content.size());
+            assertEquals("text", content.get(0).get("type").asText());
+            assertFalse(content.get(0).has("citations"));
+        }
+    }
+
+    @Test
+    public void testWebSearchMovesFromCoolingUpstream() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        AtomicBoolean cooling = new AtomicBoolean();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                last.set(request);
+                return cooling.get() && "keyA".equals(request.getHeader("X-UPSTREAM-KEY"))
+                        ? TestWebServer.createResponse(429, "{}", "Retry-After", "60") : searchOrigin(request);
+            });
+            String answer = firstTurn(client, "claude-web-search", "up-a");
+            cooling.set(true);
+            assertEquals(200, post(client, MESSAGES_PATH, requestBody("claude-web-search", false), "api-key", "proxyKey1").status());
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, second.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+            assertEquals(1, originBody(last.get()).at("/messages/1/content").size());
+        }
+    }
+
+    @Test
+    public void testWebSearchFromAnotherDeploymentDropped() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            String answer = firstTurn(client, "claude-web-search", "up-a");
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-web-search-single", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, second.status());
+            assertEquals("keyC", last.get().getHeader("X-UPSTREAM-KEY"));
+            JsonNode content = originBody(last.get()).at("/messages/1/content");
+            assertEquals(1, content.size());
+            assertFalse(content.get(0).has("citations"));
+        }
+    }
+
+    @Test
+    public void testWebSearchLastUpstreamWins() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            String fromA = firstTurn(client, "claude-web-search", "up-a");
+            String fromB = firstTurn(client, "claude-web-search", "up-b");
+
+            Response third = post(client, MESSAGES_PATH, echoRequest("claude-web-search", fromA, fromB), "api-key", "proxyKey1");
+
+            assertEquals(200, third.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+            JsonNode messages = originBody(last.get()).get("messages");
+            assertEquals(1, messages.at("/1/content").size());
+            assertEquals("cipher-b", messages.at("/3/content/1/content/0/encrypted_content").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchUnstampedForwarded() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+
+            Response response = post(client, MESSAGES_PATH, echoRequest("claude-web-search", searchAnswer("raw")),
+                    "api-key", "proxyKey1");
+
+            assertEquals(200, response.status());
+            assertEquals("keyA", last.get().getHeader("X-UPSTREAM-KEY"));
+            assertEquals("cipher-raw", originBody(last.get()).at("/messages/1/content/1/content/0/encrypted_content").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchPinnedFailureThenMove() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        AtomicBoolean down = new AtomicBoolean();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                last.set(request);
+                return down.get() && "keyA".equals(request.getHeader("X-UPSTREAM-KEY"))
+                        ? TestWebServer.createResponse(503, "{}") : searchOrigin(request);
+            });
+            String answer = firstTurn(client, "claude-web-search", "up-a");
+            down.set(true);
+
+            Response failed = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");
+            assertEquals(502, failed.status());
+            assertTrue(failed.body().contains("No route"), failed.body());
+
+            Response moved = post(client, MESSAGES_PATH, echoRequest("claude-web-search", answer), "api-key", "proxyKey1");
+            assertEquals(200, moved.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+            assertEquals(1, originBody(last.get()).at("/messages/1/content").size());
+        }
+    }
+
+    @Test
+    public void testWebSearchStampWinsOverCacheEntry() throws IOException, InterruptedException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                last.set(request);
+                MockResponse response = searchOrigin(request);
+                if ("keyA".equals(request.getHeader("X-UPSTREAM-KEY"))) {
+                    response.setHeader("X-DIAL-CACHE-BREAKPOINT-PATH", "prefix.body.messages[0].content[0]");
+                    response.setHeader("X-DIAL-CACHE-EXPIRE-AT", String.valueOf(Instant.now().plusSeconds(600).getEpochSecond()));
+                }
+                return response;
+            });
+            String answer = firstTurn(client, "claude-cache-tiers", "up-b");
+            String pinned = "{\"model\":\"claude-cache-tiers\",\"max_tokens\":100,\"stream\":false,"
+                    + "\"messages\":[{\"role\":\"user\",\"content\":\"Search\"}]}";
+            assertEquals(200, post(client, MESSAGES_PATH, pinned, "api-key", "proxyKey1", "X-UPSTREAM-ID", "up-a").status());
+            awaitPin();
+
+            Response second = post(client, MESSAGES_PATH, echoRequest("claude-cache-tiers", answer), "api-key", "proxyKey1");
+
+            assertEquals(200, second.status());
+            assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
+        }
+    }
+
+    private static TestWebServer.Handler searchOriginAndRecord(AtomicReference<RecordedRequest> last) {
+        return request -> {
+            last.set(request);
+            return searchOrigin(request);
+        };
     }
 
     private void assertUsed(String deployment, long expected) {
