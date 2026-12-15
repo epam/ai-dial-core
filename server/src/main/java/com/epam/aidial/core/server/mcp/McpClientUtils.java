@@ -13,14 +13,21 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson2.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
 import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpTransportException;
+import io.modelcontextprotocol.spec.ProtocolVersions;
 import lombok.experimental.UtilityClass;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 /**
@@ -28,6 +35,7 @@ import javax.annotation.Nullable;
  * ({@code McpProxyController}) and the MCP-SDK/java.net.http-based toolset paths
  * ({@code RedirectSafeHttpClient}).
  */
+@Slf4j
 @UtilityClass
 public class McpClientUtils {
 
@@ -44,6 +52,12 @@ public class McpClientUtils {
     public static final int MAX_MCP_REDIRECTS = 5;
 
     private static final String ADDITIONAL_PROPERTIES_FIELD = "additionalProperties";
+
+    private static final List<String> SDK_PROTOCOL_VERSIONS = List.of(ProtocolVersions.MCP_2024_11_05,
+            ProtocolVersions.MCP_2025_03_26, ProtocolVersions.MCP_2025_06_18, ProtocolVersions.MCP_2025_11_25);
+    private static final String LATEST_PROTOCOL_VERSION = ProtocolVersions.MCP_2025_11_25;
+    private static final Pattern SUPPORTED_VERSIONS = Pattern.compile("\"supported\"\\s*:\\s*\\[([^\\]]*)]");
+    private static final Pattern QUOTED = Pattern.compile("\"([^\"]+)\"");
 
     /**
      * The SDK's transport builder defaults to endpoint "/mcp", and since it resolves as an absolute-path
@@ -109,22 +123,78 @@ public class McpClientUtils {
     public static <T> T withSyncClient(String endpoint, Duration timeout, @Nullable Duration initializationTimeout,
             HttpClient.Builder clientBuilder,
             RequestCustomizer requestCustomizer, McpAction<T> action) throws Exception {
-        HttpClientStreamableHttpTransport transport = transportBuilder(endpoint)
+        try (McpSyncClient client = initializedClient(endpoint, timeout, initializationTimeout, clientBuilder,
+                requestCustomizer, null)) {
+            return action.apply(client);
+        }
+    }
+
+    /**
+     * The SDK sends its newest protocol version in the MCP-Protocol-Version header of {@code initialize}, before any
+     * negotiation. A server that rejects an unknown header value fails the handshake, so when its 400 lists the
+     * versions it supports, the handshake is retried once offering only the newest of them we also support.
+     */
+    private static McpSyncClient initializedClient(String endpoint, Duration timeout,
+            @Nullable Duration initializationTimeout, HttpClient.Builder clientBuilder,
+            RequestCustomizer requestCustomizer, @Nullable String protocolVersion) {
+        HttpClientStreamableHttpTransport.Builder transportBuilder = transportBuilder(endpoint)
                 .clientBuilder(clientBuilder)
                 .jsonMapper(MCP_JSON_MAPPER)
-                .httpRequestCustomizer((builder, method, ep, body, ctx) -> requestCustomizer.customize(builder, body))
-                .build();
-        McpClient.SyncSpec spec = McpClient.sync(transport)
+                .httpRequestCustomizer((builder, method, ep, body, ctx) -> requestCustomizer.customize(builder, body));
+        if (protocolVersion != null) {
+            transportBuilder.supportedProtocolVersions(List.of(protocolVersion));
+        }
+        McpClient.SyncSpec spec = McpClient.sync(transportBuilder.build())
                 .clientInfo(new McpSchema.Implementation("DIAL", "1.0"))
                 .requestTimeout(timeout)
                 .jsonSchemaValidator(NOOP_SCHEMA_VALIDATOR);
         if (initializationTimeout != null) {
             spec.initializationTimeout(initializationTimeout);
         }
-        try (McpSyncClient client = spec.build()) {
+        McpSyncClient client = spec.build();
+        try {
             client.initialize();
-            return action.apply(client);
+            return client;
+        } catch (RuntimeException e) {
+            client.close();
+            String fallbackVersion = protocolVersion == null ? serverProtocolVersion(e) : null;
+            if (fallbackVersion == null) {
+                throw e;
+            }
+            log.info("MCP server {} rejected protocol version {}, retrying initialize with {}",
+                    endpoint, LATEST_PROTOCOL_VERSION, fallbackVersion);
+            return initializedClient(endpoint, timeout, initializationTimeout, clientBuilder, requestCustomizer,
+                    fallbackVersion);
         }
+    }
+
+    /**
+     * The newest version we support out of those a 400 response to {@code initialize} lists under
+     * {@code "supported"}, or null. The SDK keeps the response body only in the exception message.
+     */
+    @Nullable
+    private static String serverProtocolVersion(Throwable error) {
+        for (Throwable t : ExceptionUtils.getThrowableList(error)) {
+            String message = t.getMessage();
+            if (!(t instanceof McpTransportException) || message == null || !message.contains("Status code:400")) {
+                continue;
+            }
+            Matcher supported = SUPPORTED_VERSIONS.matcher(message);
+            if (!supported.find()) {
+                return null;
+            }
+            Matcher version = QUOTED.matcher(supported.group(1));
+            String best = null;
+            while (version.find()) {
+                String candidate = version.group(1);
+                if (SDK_PROTOCOL_VERSIONS.contains(candidate) && !candidate.equals(LATEST_PROTOCOL_VERSION)
+                        && (best == null || candidate.compareTo(best) > 0)) {
+                    best = candidate;
+                }
+            }
+            return best;
+        }
+        return null;
     }
 
     @FunctionalInterface
