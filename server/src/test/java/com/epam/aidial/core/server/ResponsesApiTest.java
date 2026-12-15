@@ -402,7 +402,8 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 data: {"type":"response.output_item.done","output_index":0,"item":{"type":"compaction","id":"cmp_1","encrypted_content":"cipher-cmp"}}
 
                 event: response.content_part.done
-                data: {"type":"response.content_part.done","item_id":"am_1","output_index":1,"content_index":0,"part":{"type":"encrypted_content","encrypted_content":"cipher-part"}}
+                data: {"type":"response.content_part.done","item_id":"am_1","output_index":1,"content_index":0,\
+                "part":{"type":"encrypted_content","encrypted_content":"cipher-part"}}
 
                 event: response.completed
                 data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","output":[\
