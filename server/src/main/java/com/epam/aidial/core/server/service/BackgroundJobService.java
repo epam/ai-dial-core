@@ -270,7 +270,7 @@ public class BackgroundJobService {
                     });
 
                     if (traceId != null && Boolean.TRUE.equals(jobRecord.isRootSpan())) {
-                        statsFuture = statsFuture.compose(stats -> tokenStatsTracker.endSpan(traceId).map(ignored -> stats));
+                        statsFuture = statsFuture.compose(stats -> tokenStatsTracker.endSpan(traceId, spanId).map(ignored -> stats));
                     }
 
                     Future<TokenStatsTracker.UsageStats> finalStatsFuture = statsFuture;
