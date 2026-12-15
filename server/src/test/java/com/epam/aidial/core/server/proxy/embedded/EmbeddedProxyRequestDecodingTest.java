@@ -235,16 +235,32 @@ class EmbeddedProxyRequestDecodingTest {
         ProxyResponse response = send(answer);
         AtomicInteger chunks = new AtomicInteger();
         Buffer read = Buffer.buffer();
+        Promise<Integer> paused = Promise.promise();
+        Promise<Void> fetched = Promise.promise();
 
-        onContext(() -> response.pause().handler(chunk -> {
-            chunks.incrementAndGet();
+        onContext(() -> response.handler(chunk -> {
             read.appendBuffer(chunk);
-        }));
-        Thread.sleep(200);
+            if (chunks.incrementAndGet() == 1) {
+                response.pause();
+                paused.complete(answer.body.emitted);
+            } else if (chunks.get() == 2) {
+                fetched.complete();
+            }
+        }).resume());
+        int emittedAtPause = await(paused.future());
+        assertTrue(emittedAtPause > 0, "the plugin must be emitting before the reader pauses");
+        await(onContext(this::afterTwoContextTurns));
 
-        assertEquals(0, chunks.get(), "a paused answer emitted");
-        int emitted = onContextValue(() -> answer.body.emitted);
-        assertTrue(emitted < encoded.chunks().size() / 2, "the plugin emitted " + emitted + " of " + encoded.chunks().size() + " chunks to a paused reader");
+        assertEquals(emittedAtPause, onContextValue(() -> answer.body.emitted), "the plugin kept emitting after its reader paused");
+        assertEquals(1, chunks.get(), "a paused answer emitted another decoded chunk");
+        assertEquals(many.getFirst().toString(), onContextValue(read::toString));
+
+        onContext(() -> response.fetch(1));
+        await(fetched.future());
+        await(onContext(this::afterTwoContextTurns));
+        assertEquals(2, chunks.get(), "fetch(1) after pausing must deliver only one more decoded chunk");
+        assertEquals(emittedAtPause + 1, onContextValue(() -> answer.body.emitted), "fetch(1) restarted unrestricted source emissions");
+        assertEquals(many.get(0).toString() + many.get(1).toString(), onContextValue(read::toString));
 
         Promise<Void> ended = Promise.promise();
         onContext(() -> response.endHandler(ended::complete).resume());
@@ -258,16 +274,25 @@ class EmbeddedProxyRequestDecodingTest {
     void testFetchHandsOverAsManyChunksAsAsked(String encoding) throws Exception {
         ProxyResponse response = send(new Answer(TestEncodings.encode(encoding, PLAIN), context));
         List<String> read = new ArrayList<>();
-        onContext(() -> response.pause().handler(chunk -> read.add(chunk.toString())));
+        Promise<Void> first = Promise.promise();
+        Promise<Void> second = Promise.promise();
+        onContext(() -> response.pause().handler(chunk -> {
+            read.add(chunk.toString());
+            if (read.size() == 1) {
+                first.complete();
+            } else if (read.size() == 2) {
+                second.complete();
+            }
+        }));
 
         onContext(() -> response.fetch(1));
-        awaitCondition(() -> onContextValue(read::size) >= 1);
-        Thread.sleep(200);
+        await(first.future());
+        await(onContext(this::afterTwoContextTurns));
         assertEquals(List.of(PLAIN.get(0).toString()), onContextValue(() -> List.copyOf(read)));
 
         onContext(() -> response.fetch(1));
-        awaitCondition(() -> onContextValue(read::size) >= 2);
-        Thread.sleep(200);
+        await(second.future());
+        await(onContext(this::afterTwoContextTurns));
         assertEquals(List.of(PLAIN.get(0).toString(), PLAIN.get(1).toString()), onContextValue(() -> List.copyOf(read)));
 
         Promise<Void> ended = Promise.promise();
@@ -877,6 +902,13 @@ class EmbeddedProxyRequestDecodingTest {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // ChunkStream queues its next step after the chunk handler returns: give that step a turn to expose extra emissions.
+    private Future<Void> afterTwoContextTurns() {
+        Promise<Void> passed = Promise.promise();
+        context.runOnContext(ignored -> context.runOnContext(next -> passed.complete()));
+        return passed.future();
     }
 
     private static MultiMap gzipHeaders() {
