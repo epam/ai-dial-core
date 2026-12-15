@@ -17,9 +17,11 @@ import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.streams.ReadStream;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.annotation.Nullable;
 
 /**
@@ -33,6 +35,7 @@ import javax.annotation.Nullable;
  * snappy frame is discarded and decoding ends normally. The source must emit on {@code context}, where the stream is
  * read too: the stream is not thread-safe.
  */
+@Slf4j
 final class DecodingStream implements ReadStream<Buffer> {
 
     private final ReadStream<Buffer> source;
@@ -40,6 +43,7 @@ final class DecodingStream implements ReadStream<Buffer> {
     private final EmbeddedChannel decoder;
     // the deflate decoder closes at the end of its one compressed stream; null for other formats
     private final ZlibDecoder completion;
+    private final AtomicBoolean released;
 
     private Handler<Buffer> handler;
     private Handler<Void> endHandler;
@@ -52,7 +56,6 @@ final class DecodingStream implements ReadStream<Buffer> {
     private boolean replenishing;
     // a non-empty chunk came: an empty body has no compressed stream to end
     private boolean received;
-    private boolean released;
     // the body failed with no exception handler set: kept for the one set later
     private Throwable unreported;
     // the body ended with no end handler set: kept for the one set later
@@ -63,6 +66,7 @@ final class DecodingStream implements ReadStream<Buffer> {
         this.context = context;
         this.decoder = decoder;
         this.completion = completion;
+        this.released = new AtomicBoolean();
     }
 
     /**
@@ -162,11 +166,10 @@ final class DecodingStream implements ReadStream<Buffer> {
      * Stops decoding and releases the decoder: the body is no longer read.
      */
     void close() {
-        if (!released) {
-            released = true;
+        if (released.compareAndSet(false, true)) {
             try {
                 decoder.finishAndReleaseAll();
-            } catch (RuntimeException e) {
+            } catch (DecompressionException e) {
                 // the decoder's own failure, already reported or of a body no longer read
             }
         }
@@ -185,7 +188,7 @@ final class DecodingStream implements ReadStream<Buffer> {
     }
 
     private void onSourceChunk(Buffer chunk) {
-        if (released) {
+        if (released.get()) {
             return;
         }
         received |= chunk.length() > 0;
@@ -220,7 +223,7 @@ final class DecodingStream implements ReadStream<Buffer> {
         }
         replenishing = true;
         try {
-            while (owed > 0 && !paused && !released) {
+            while (owed > 0 && !paused && !released.get()) {
                 owed--;
                 // nothing else would ask for the chunk: when the source throws on being asked, the body cannot go on
                 ThrowableHandlingPolicy.run(() -> source.fetch(1), this::fail);
@@ -231,7 +234,7 @@ final class DecodingStream implements ReadStream<Buffer> {
     }
 
     private void onSourceEnd() {
-        if (released) {
+        if (released.get()) {
             return;
         }
         Buffer decoded = ThrowableHandlingPolicy.call(() -> {
@@ -282,9 +285,10 @@ final class DecodingStream implements ReadStream<Buffer> {
 
     private void fail(Throwable error) {
         // failed, closed or ended whole already: a later failure of the source is not the body's
-        if (released) {
+        if (released.get()) {
             return;
         }
+        log.warn(error.getMessage(), error);
         ThrowableHandlingPolicy.runAll(this::close, source::pause, () -> {
             if (exceptionHandler != null) {
                 exceptionHandler.handle(error);

@@ -1,11 +1,20 @@
 package com.epam.aidial.core.server.proxy.embedded;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxy;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.plugin.Plugin;
 import com.epam.aidial.core.plugin.Response;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.TestEncodings;
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.compression.DecompressionException;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
@@ -26,8 +35,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -46,6 +57,7 @@ import java.util.zip.DeflaterOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -273,6 +285,32 @@ class EmbeddedProxyRequestDecodingTest {
         assertThrows(ExecutionException.class, () -> await(onContext(whole::body)));
         // the plugin is told its body is read no more
         assertEquals(1, onContextValue(answer.cancelled::get));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip-invalid", "gzip-truncated"})
+    void testUndecodableBodyLogsTheDecodingFailure(String encoding) throws Exception {
+        ProxyResponse response = send(new Answer(TestEncodings.encode(encoding, PLAIN), context));
+        Logger logger = (Logger) LoggerFactory.getLogger(DecodingStream.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ExecutionException failure = assertThrows(ExecutionException.class, () -> await(onContext(response::body)));
+            assertInstanceOf(DecompressionException.class, failure.getCause());
+            // Read the captured events on the request loop, after failure handling has finished.
+            List<ILoggingEvent> warnings = onContext(() -> appender.list.stream()
+                    .filter(event -> event.getLevel() == Level.WARN).toList());
+
+            assertEquals(1, warnings.size(), "a failed whole-body decode must log its cause once at warn");
+            ILoggingEvent warning = warnings.getFirst();
+            ThrowableProxy cause = assertInstanceOf(ThrowableProxy.class, warning.getThrowableProxy());
+            assertSame(failure.getCause(), cause.getThrowable(), "the warning must retain the decoding failure and its stack trace");
+            assertTrue(cause.getStackTraceElementProxyArray().length > 0, "the warning must include the decoding stack trace");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @ParameterizedTest
@@ -541,6 +579,43 @@ class EmbeddedProxyRequestDecodingTest {
         ProxyResponse response = send(new Answer(new TestEncodings.Encoded(header, List.of()), context));
 
         assertEquals(0, await(onContext(response::body)).length());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testCloseReleasesDecoderResourcesOnlyOnce() throws Exception {
+        DecodingStream stream = DecodingStream.of(gzipHeaders(), mock(ReadStream.class), context);
+        Field decoderField = DecodingStream.class.getDeclaredField("decoder");
+        decoderField.setAccessible(true);
+        EmbeddedChannel decoder = (EmbeddedChannel) decoderField.get(stream);
+        ByteBuf pending = Unpooled.buffer(1).writeByte(1);
+        ByteBuf marker = Unpooled.buffer(1).writeByte(2);
+        try {
+            assertTrue(decoder.isOpen());
+            decoder.inboundMessages().add(pending);
+
+            stream.close();
+
+            assertFalse(decoder.isOpen(), "the first close must close the decoder channel");
+            assertEquals(0, pending.refCnt(), "the first close must release pending decoded buffers");
+            assertTrue(decoder.inboundMessages().isEmpty());
+
+            // Netty's channel close is idempotent; a queued marker exposes repeated buffer cleanup.
+            decoder.inboundMessages().add(marker);
+            stream.close();
+            stream.close();
+
+            assertEquals(1, marker.refCnt(), "subsequent closes must not repeat decoder cleanup");
+            assertSame(marker, decoder.inboundMessages().peek());
+        } finally {
+            decoder.finishAndReleaseAll();
+            if (pending.refCnt() > 0) {
+                pending.release();
+            }
+            if (marker.refCnt() > 0) {
+                marker.release();
+            }
+        }
     }
 
     @ParameterizedTest
