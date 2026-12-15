@@ -5,15 +5,25 @@
   the relay, the SSE parse, usage and the analytics row see the plain body. The first header value is trimmed and matched
   as a whole; later entries do not select decoding. Any other first value, including a comma-separated list, leaves the
   headers and body as given.
-- A gzip or deflate body must be one whole compressed stream: one cut short, or with data after its end such as a second
-  gzip member, fails, and the client's response is cut off with the plugin's answer cancelled. An empty encoded body
-  ends normally.
+- Gzip accepts concatenated members, as for an HTTP origin; malformed or truncated members fail, and a streamed client's
+  response is cut off with the plugin's answer cancelled. Deflate remains one whole compressed stream: truncation or
+  trailing data fails. An empty encoded body ends normally.
 - The hop of the body's events onto the request's context moved, unchanged, into a stream of its own that sits before
   the decoder, so decoding runs on the request's event loop with its class loader; the plugin's body is taken once.
 - Docs: the `Response` javadoc in `aidial-core-plugin-api` and "A compressed answer" in
   `docs/dynamic-settings/plugins.md`.
 
-## Verification
+## Verification of the gzip parity follow-up
+
+- 180 unit tests in `EmbeddedProxyRequestDecodingTest`, `EmbeddedProxyResponseTest` and `ThrowableHandlingPolicyTest`
+  pass, including complete concatenated members, joined/split chunks, demand across member boundaries, truncated second
+  members, corrupted second-member checksums and unchanged strict deflate handling.
+- All six `EmbeddedOriginCompressionApiTest` tests pass, including usage in the second member and cancellation when
+  that member is truncated.
+- `:server:checkstyleMain`, `:server:checkstyleTest` and `:aidial-core-plugin-api:checkstyleMain` pass.
+- Strict OpenSpec validation passes for all 35 specs. The full test suite was not rerun for this follow-up.
+
+## Verification from the original change
 
 - `./gradlew checkstyleMain checkstyleTest`: passes.
 - `./gradlew :server:test` with `*.proxy.embedded.*` (`EmbeddedProxyRequestDecodingTest`, `EmbeddedProxyResponseTest`

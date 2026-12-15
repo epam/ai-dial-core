@@ -95,10 +95,27 @@ public class EmbeddedOriginCompressionApiTest extends ResourceBaseTest {
 
     // deployment-origin "Second gzip member"
     @Test
-    void testSecondGzipMemberCutsTheClientOff() {
+    void testSecondGzipMemberParsedAndCounted() {
         modelServedByPlugin();
 
-        assertCutOff("gzip-concatenated");
+        HttpResponse<byte[]> response = post(COMPLETIONS, STREAM_BODY, "X-Test-Encode", "gzip-concatenated");
+
+        assertEquals(200, response.statusCode());
+        String events = asClientReads(response);
+        assertTrue(events.contains("\"content\":\"ok\""), events);
+        assertTrue(events.contains("\"content\":\"!\""), events);
+        assertTrue(events.contains("[DONE]"), events);
+        awaitAnalyticsRows(1);
+        assertEquals(15, usedMinuteTokens(), "the tokens in the second gzip member");
+        assertEquals(0, TestOriginPluginProvider.CANCELLED.get());
+    }
+
+    // deployment-origin "Second gzip member cut short"
+    @Test
+    void testCutSecondGzipMemberCutsTheClientOff() {
+        modelServedByPlugin();
+
+        assertCutOff("gzip-concatenated-truncated");
     }
 
     /**

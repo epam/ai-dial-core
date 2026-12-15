@@ -813,10 +813,11 @@ the Responses create on `/openai/v1/responses` and `/openai/responses` and its i
   and a per-request key as `API-KEY`, and `m`'s origin receives nothing until `p1` calls on
 
 ### Requirement: Embedded origin answer encoding
-Core SHALL decode a plugin's answer whose first `Content-Encoding` header value, trimmed, is `gzip`, `x-gzip`, `deflate`,
+Core SHALL decode plugin answers whose trimmed first `Content-Encoding` value is `gzip`, `x-gzip`, `deflate`,
 `x-deflate` (zlib or raw) or `snappy`, in any case, without `Content-Encoding` and `Content-Length`, under every requirement
-of this capability. Truncated gzip/deflate streams or trailing data SHALL fail. Incomplete final snappy frames SHALL be discarded
-without a decoding failure, as for HTTP origins. Other values, including comma-separated lists, SHALL pass through.
+of this capability. Gzip SHALL accept concatenated members and reject truncation. Deflate truncation or trailing data
+SHALL fail. Incomplete final snappy frames SHALL be discarded without failure. Other values, including comma-separated
+lists, SHALL pass through.
 
 #### Scenario: Compressed streamed answer from a plugin
 - **WHEN** the `test-origin` plugin serving model `m` answers a streamed chat completion `200` gzip-compressed, with
@@ -841,5 +842,12 @@ without a decoding failure, as for HTTP origins. Other values, including comma-s
 
 #### Scenario: Second gzip member
 - **WHEN** the plugin serving model `m` answers a streamed chat completion `200` with `Content-Encoding: gzip`, and its
-  body is two whole gzip streams one after the other
+  body is two whole gzip members containing two content events followed by an event with `usage.total_tokens: 15`,
+  to a client that sends no `Accept-Encoding`
+- **THEN** the client gets all events uncompressed and without `Content-Encoding`, and the caller's token limit record
+  for `m` grows by `15`
+
+#### Scenario: Second gzip member cut short
+- **WHEN** the plugin serving model `m` answers a streamed chat completion `200` with `Content-Encoding: gzip`, and its
+  body is a whole gzip member followed by a second member that ends before its gzip trailer is complete
 - **THEN** the client's response ends without the end of its chunked body, and the plugin's answer is cancelled

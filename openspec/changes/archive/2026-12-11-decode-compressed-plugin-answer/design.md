@@ -31,13 +31,16 @@ then only touched on the request's event loop, where Core also pauses and fetche
 **Rejected: decoder first, hop after** - a plugin emitting off the loop would run the decoder on its thread while Core
 pauses it from the loop.
 
-### D3. A gzip or deflate body is one whole compressed stream
-The zlib decoder decodes one stream (`decompressConcatenated` false). At the end of the body, a stream that has not
-ended fails the body; data after the stream's end fails it too. An empty body (no bytes at all) ends normally.
-**Rejected: decode concatenated gzip members, as the HTTP client does** - its end then cannot tell a whole stream from
-a cut one, and a plugin whose upstream broke off would be relayed and charged as complete.
-**Rejected: track gzip member boundaries around the decoder** - full detection, but a gzip header and footer parser of
-our own for a case upstreams rarely produce.
+### D3. Gzip follows HTTP decoding; deflate remains one compressed stream
+Gzip uses `ZlibCodecFactory.newZlibDecoder(GZIP, 0)`, as the HTTP client does. It accepts concatenated members and validates
+their headers, data and trailers while decoding; finishing detects truncated members. Its `isClosed()`
+flag remains false between complete members, so it is not used as a whole-body completion check. The pinned Netty
+4.2.22 decoder already tracks member boundaries and detects truncation; no gzip parser of our own is needed.
+Deflate keeps `SingleStreamDeflateDecoder`: its one stream must end, and any trailing data fails. This remains stricter
+than the HTTP client, which discards bytes after a deflate stream. An empty body (no bytes at all) ends normally.
+**Rejected: retain the single-gzip-member restriction** - rejects valid HTTP-origin bodies. The original rationale
+that concatenation prevents truncation detection does not hold for the pinned Netty decoder.
+**Rejected: track gzip member boundaries around the decoder** - duplicates the decoder's own validation.
 
 ### D4. The encodings are the HTTP client's
 `gzip`, `x-gzip`, `deflate`, `x-deflate` (zlib or raw, `ZLIB_OR_NONE`) and `snappy`, as Netty's
@@ -68,7 +71,7 @@ validation rule without guaranteeing that the whole answer was received.
 |---|---|---|---|
 | Plugin answer with `Content-Encoding: gzip`, `deflate`, `snappy` (and `x-` forms) | Read compressed: a streamed answer reaches the client empty, no usage | Decoded; no `Content-Encoding`, `Content-Length` | Embedded origin answer encoding |
 | Plugin's gzip or deflate body cut short | Relayed as given | Fails as a broken body | Embedded origin answer encoding |
-| Plugin's body of two gzip members | Relayed as given | Fails as a broken body; an HTTP origin's is decoded | Embedded origin answer encoding |
+| Plugin's body of two whole gzip members | Relayed as given | Decoded as an HTTP origin's; all members contribute to the same answer | Embedded origin answer encoding |
 | Plugin answer with repeated `Content-Encoding` headers whose first value is supported | Relayed as given | Decoded using the first value; all `Content-Encoding` and `Content-Length` removed | Embedded origin answer encoding |
 | Plugin answer whose first encoding value is `br`, `zstd`, unknown or a comma-separated list | Relayed as given | Same | Embedded origin answer encoding |
 
@@ -80,8 +83,10 @@ for an HTTP origin. No Redis or blob round trip changes.
 
 ## Risks / Trade-offs
 
-- [A plugin whose upstream sends several gzip members gets a failed answer, where an HTTP origin's is decoded] → the
-  `Response` javadoc and `plugins.md` state it; such upstreams are rare, and the failure is loud.
+- [A plugin's deflate body with trailing data fails, where the HTTP client discards it] → the `Response` javadoc and
+  `plugins.md` state the one-stream rule; this follow-up leaves the stricter deflate behaviour unchanged.
+- [A gzip body cut exactly between complete members cannot reveal an omitted later member] → as for an HTTP origin;
+  decoding validates received members, not whether all application content was sent.
 - [A body that fails mid-stream has been partly relayed] → as for an HTTP origin whose connection breaks: the client's
   response is cut off and the plugin's answer cancelled.
 - [An incomplete final snappy frame may contain final content or usage] → it is discarded without a decoding failure,
@@ -105,8 +110,8 @@ None.
 - `server/.../proxy/embedded/DecodingStream.java` (new) - `of` picks the decoder; decoding, end-of-stream checks.
 - `server/.../plugin/ScopedPlugins.java:ScopedResponse`, `ScopedReadStream` - the plugin's scope on Core's calls into
   its answer; relied on, unchanged.
-- Netty `HttpContentDecompressor.java:newContentDecoder` - the encoding set and decoders mirrored;
-  `JdkZlibDecoder(ZlibWrapper, int)`, `SnappyFrameDecoder`.
+- Netty `HttpContentDecompressor.java:newContentDecoder` - the encoding set and gzip/snappy decoders mirrored;
+  `ZlibCodecFactory.newZlibDecoder(GZIP, 0)`, `SnappyFrameDecoder`. Deflate keeps `SingleStreamDeflateDecoder`.
 - Vert.x `ContextInternal.emit`, `ContextImpl.runOnContext` - delivery on the request's context with
   its class loader.
 - `aidial-core-plugin-api/.../Response.java` - the contract's javadoc.

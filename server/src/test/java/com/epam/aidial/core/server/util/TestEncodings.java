@@ -35,8 +35,12 @@ public final class TestEncodings {
      * The body in {@code encoding}, with the {@code Content-Encoding} value it goes with. {@code gzip}, {@code x-gzip}
      * (any case) compress in gzip, {@code deflate}, {@code x-deflate} in zlib, {@code deflate-raw} in raw deflate as
      * {@code deflate}, {@code snappy} in the snappy frame format. {@code gzip-truncated} cuts a gzip stream before its
-     * end, {@code gzip-invalid} is bytes that are no gzip and {@code gzip-concatenated} is two gzip members of the
-     * body, all as {@code gzip}; {@code gzip-concatenated-joined} is two gzip members in one chunk, as {@code gzip};
+     * end, {@code gzip-invalid} is bytes that are no gzip and {@code gzip-concatenated} splits the body between two gzip
+     * members, all as {@code gzip}; {@code gzip-concatenated-joined} joins those members in one chunk. The
+     * {@code gzip-concatenated-truncated} variants cut the second member's trailer, while
+     * {@code gzip-concatenated-cut-in-header} and {@code gzip-concatenated-cut-in-data} cut it within that part.
+     * {@code gzip-concatenated-invalid-trailer} corrupts the second member's checksum.
+     * {@code gzip-trailing} appends garbage after a whole gzip member;
      * {@code deflate-truncated} cuts a zlib stream before its end, and {@code deflate-trailing} has bytes after its end in
      * its last chunk, as {@code deflate}. {@code gzip-cut-in-header}, {@code gzip-cut-in-data} and
      * {@code gzip-cut-in-trailer} cut a gzip stream within that part of it, as {@code gzip}; {@code deflate-raw-truncated}
@@ -55,16 +59,29 @@ public final class TestEncodings {
                 yield new Encoded("gzip", whole.subList(0, whole.size() - 1));
             }
             case "gzip-invalid" -> new Encoded("gzip", List.of(Buffer.buffer("this is not a gzip stream")));
-            case "gzip-concatenated" -> {
-                List<Buffer> members = new ArrayList<>(compressed(plain, out -> new GZIPOutputStream(out, true)));
-                members.addAll(compressed(plain, out -> new GZIPOutputStream(out, true)));
+            case "gzip-concatenated" -> new Encoded("gzip", concatenatedGzip(plain));
+            case "gzip-concatenated-joined" -> new Encoded("gzip", List.of(joined(concatenatedGzip(plain))));
+            case "gzip-concatenated-truncated" -> new Encoded("gzip", withoutLastBytes(concatenatedGzip(plain), 1));
+            case "gzip-concatenated-truncated-joined" -> new Encoded("gzip", List.of(joined(withoutLastBytes(concatenatedGzip(plain), 1))));
+            case "gzip-concatenated-invalid-trailer" -> {
+                List<Buffer> members = concatenatedGzip(plain);
+                Buffer trailer = members.getLast().copy();
+                trailer.setByte(0, (byte) (trailer.getByte(0) ^ 1));
+                members.set(members.size() - 1, trailer);
                 yield new Encoded("gzip", members);
             }
-            case "gzip-concatenated-joined" -> {
-                Buffer joined = Buffer.buffer();
-                compressed(plain, out -> new GZIPOutputStream(out, true)).forEach(joined::appendBuffer);
-                compressed(plain, out -> new GZIPOutputStream(out, true)).forEach(joined::appendBuffer);
-                yield new Encoded("gzip", List.of(joined));
+            case "gzip-concatenated-cut-in-header", "gzip-concatenated-cut-in-data" -> {
+                List<Buffer> members = concatenatedGzip(plain);
+                int secondStart = plain.size() / 2 + 1;
+                List<Buffer> cut = new ArrayList<>(members.subList(0, secondStart));
+                Buffer second = members.get(secondStart);
+                cut.add(second.getBuffer(0, encoding.endsWith("header") ? 5 : second.length() - 1));
+                yield new Encoded("gzip", cut);
+            }
+            case "gzip-trailing" -> {
+                List<Buffer> chunks = new ArrayList<>(compressed(plain, out -> new GZIPOutputStream(out, true)));
+                chunks.set(chunks.size() - 1, chunks.getLast().copy().appendString("trailing"));
+                yield new Encoded("gzip", chunks);
             }
             case "deflate-trailing" -> {
                 List<Buffer> chunks = new ArrayList<>(deflated(plain, false));
@@ -100,6 +117,19 @@ public final class TestEncodings {
 
     private interface Compressor {
         OutputStream open(OutputStream out) throws Exception;
+    }
+
+    private static List<Buffer> concatenatedGzip(List<Buffer> plain) {
+        int split = plain.size() / 2;
+        List<Buffer> members = new ArrayList<>(compressed(plain.subList(0, split), out -> new GZIPOutputStream(out, true)));
+        members.addAll(compressed(plain.subList(split, plain.size()), out -> new GZIPOutputStream(out, true)));
+        return members;
+    }
+
+    private static Buffer joined(List<Buffer> chunks) {
+        Buffer joined = Buffer.buffer();
+        chunks.forEach(joined::appendBuffer);
+        return joined;
     }
 
     @SneakyThrows

@@ -8,6 +8,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.compression.DecompressionException;
 import io.netty.handler.codec.compression.JdkZlibDecoder;
 import io.netty.handler.codec.compression.SnappyFrameDecoder;
+import io.netty.handler.codec.compression.ZlibCodecFactory;
 import io.netty.handler.codec.compression.ZlibDecoder;
 import io.netty.handler.codec.compression.ZlibWrapper;
 import io.vertx.core.Context;
@@ -26,18 +27,18 @@ import javax.annotation.Nullable;
  * ({@code HttpContentDecompressor}): {@code gzip} and {@code x-gzip}; {@code deflate} and {@code x-deflate}, zlib or
  * raw; {@code snappy}. A chunk of the source gives one decoded chunk at most, so the reader's demand is the source's:
  * pause, resume and fetch go to the source as they are, and a chunk that decodes to nothing, as a gzip header does,
- * asks the source for one more unless the reader has paused. A body that does not decode fails and never ends; so does a
- * gzip or deflate body that ends before its compressed stream does or goes on after it, which a decoder of one stream
- * tells (a body of several gzip members fails, where the HTTP client decodes it, rather than be cut quietly). As for
- * an HTTP origin, an incomplete final snappy frame is discarded and decoding ends normally. The source must emit on
- * {@code context}, where the stream is read too: the stream is not thread-safe.
+ * asks the source for one more unless the reader has paused. Gzip accepts concatenated members as for an HTTP origin,
+ * but a truncated member fails when the decoder finishes. A deflate body must be one whole compressed stream: truncation
+ * or trailing data fails. A body that does not decode fails and never ends. As for an HTTP origin, an incomplete final
+ * snappy frame is discarded and decoding ends normally. The source must emit on {@code context}, where the stream is
+ * read too: the stream is not thread-safe.
  */
 final class DecodingStream implements ReadStream<Buffer> {
 
     private final ReadStream<Buffer> source;
     private final Context context;
     private final EmbeddedChannel decoder;
-    // closed at the end of its one compressed stream; null for a format without an end to tell
+    // the deflate decoder closes at the end of its one compressed stream; null for other formats
     private final ZlibDecoder completion;
 
     private Handler<Buffer> handler;
@@ -78,21 +79,26 @@ final class DecodingStream implements ReadStream<Buffer> {
             return null;
         }
         return switch (encoding.trim().toLowerCase(Locale.ROOT)) {
-            case "gzip", "x-gzip" -> zlib(body, ZlibWrapper.GZIP, context);
+            case "gzip", "x-gzip" -> gzip(body, context);
             // 'deflate' means zlib, but some servers send raw deflate: the HTTP client accepts both
-            case "deflate", "x-deflate" -> zlib(body, ZlibWrapper.ZLIB_OR_NONE, context);
+            case "deflate", "x-deflate" -> deflate(body, context);
             case "snappy" -> new DecodingStream(body, new EmbeddedChannel(new SnappyFrameDecoder()), null, context);
             default -> null;
         };
     }
 
     /**
-     * Decodes one compressed stream, so that its end tells a whole body from a cut one; the HTTP client's decoder goes
-     * on to concatenated gzip members, which cannot tell.
+     * The HTTP client's gzip decoder accepts concatenated members and checks for truncation when finished. Its
+     * isClosed flag stays false between complete members, so it is not used to check completion here.
      */
-    private static DecodingStream zlib(ReadStream<Buffer> body, ZlibWrapper wrapper, Context context) {
-        SingleStreamZlibDecoder zlib = new SingleStreamZlibDecoder(wrapper);
-        return new DecodingStream(body, new EmbeddedChannel(zlib), zlib, context);
+    private static DecodingStream gzip(ReadStream<Buffer> body, Context context) {
+        ZlibDecoder gzip = ZlibCodecFactory.newZlibDecoder(ZlibWrapper.GZIP, 0);
+        return new DecodingStream(body, new EmbeddedChannel(gzip), null, context);
+    }
+
+    private static DecodingStream deflate(ReadStream<Buffer> body, Context context) {
+        SingleStreamDeflateDecoder deflate = new SingleStreamDeflateDecoder();
+        return new DecodingStream(body, new EmbeddedChannel(deflate), deflate, context);
     }
 
     @Override
@@ -289,13 +295,13 @@ final class DecodingStream implements ReadStream<Buffer> {
     }
 
     /**
-     * A zlib decoder of one compressed stream that fails on any byte after the stream's end, in the same chunk or a later
+     * A deflate decoder of one compressed stream that fails on any byte after the stream's end, in the same chunk or a later
      * one: {@link JdkZlibDecoder} drops them.
      */
-    private static final class SingleStreamZlibDecoder extends JdkZlibDecoder {
+    private static final class SingleStreamDeflateDecoder extends JdkZlibDecoder {
 
-        SingleStreamZlibDecoder(ZlibWrapper wrapper) {
-            super(wrapper, 0);
+        SingleStreamDeflateDecoder() {
+            super(ZlibWrapper.ZLIB_OR_NONE, 0);
         }
 
         @Override

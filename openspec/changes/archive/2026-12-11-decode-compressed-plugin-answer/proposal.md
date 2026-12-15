@@ -16,9 +16,9 @@ not. An HTTP origin's compressed answer works, because Core's HTTP client decode
 - As for an HTTP origin, the first encoding header value is trimmed and matched case-insensitively as a whole; later
   header entries do not select decoding. Any other first value (`br`, `zstd`, unknown or a comma-separated list)
   leaves the headers and body as given.
-- One difference from an HTTP origin: a gzip or deflate body must be one whole compressed stream. A body cut before its
-  stream ends, or with more data after it, such as a second gzip member, fails as a body that does not decode. An HTTP
-  origin's cut stream ends quietly, and its several gzip members are decoded.
+- Gzip accepts concatenated members as an HTTP origin's body does; malformed or truncated members fail as broken bodies.
+- One remaining difference from an HTTP origin: a deflate body must be one whole compressed stream, with no trailing
+  data. Truncation or trailing data fails; the HTTP client discards bytes after a deflate stream.
 - The `Response` javadoc in `aidial-core-plugin-api` and `docs/dynamic-settings/plugins.md` state the above.
 
 Out of scope: decoding `br` or `zstd` (needs native libraries that Core does not carry, for HTTP origins too); what a

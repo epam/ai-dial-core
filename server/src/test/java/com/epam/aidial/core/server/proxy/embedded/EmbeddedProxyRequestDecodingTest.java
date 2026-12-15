@@ -77,8 +77,16 @@ class EmbeddedProxyRequestDecodingTest {
         return TestEncodings.DECODED;
     }
 
+    static List<String> chunkedDecoded() {
+        List<String> encodings = new ArrayList<>(decoded());
+        encodings.add("gzip-concatenated");
+        return encodings;
+    }
+
     static List<String> undecodable() {
-        return List.of("gzip-invalid", "gzip-truncated", "deflate-truncated", "gzip-concatenated", "gzip-concatenated-joined",
+        return List.of("gzip-invalid", "gzip-truncated", "deflate-truncated", "gzip-trailing",
+                "gzip-concatenated-truncated", "gzip-concatenated-truncated-joined",
+                "gzip-concatenated-cut-in-header", "gzip-concatenated-cut-in-data", "gzip-concatenated-invalid-trailer",
                 "deflate-trailing", "gzip-cut-in-header", "gzip-cut-in-data", "gzip-cut-in-trailer", "deflate-raw-truncated",
                 "snappy-invalid");
     }
@@ -124,6 +132,34 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(PLAIN_TEXT, await(onContext(response::body)).toString());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip-concatenated", "gzip-concatenated-joined"})
+    void testConcatenatedGzipBodyDecoded(String encoding) throws Exception {
+        Answer answer = new Answer(TestEncodings.encode(encoding, PLAIN), context);
+        ProxyResponse response = send(answer);
+
+        assertEquals(PLAIN_TEXT, await(onContext(response::body)).toString());
+        assertNull(response.getHeader(HttpHeaders.CONTENT_ENCODING));
+        assertNull(response.getHeader(HttpHeaders.CONTENT_LENGTH));
+        assertEquals(0, onContextValue(answer.cancelled::get));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip-concatenated", "gzip-concatenated-joined"})
+    void testConcatenatedGzipStreamDecoded(String encoding) throws Exception {
+        Answer answer = new Answer(TestEncodings.encode(encoding, PLAIN), context);
+        ProxyResponse response = send(answer);
+        Buffer read = Buffer.buffer();
+        Promise<Void> ended = Promise.promise();
+
+        onContext(() -> response.exceptionHandler(ended::tryFail).endHandler(ended::tryComplete)
+                .handler(read::appendBuffer).resume());
+
+        await(ended.future());
+        assertEquals(PLAIN_TEXT, onContextValue(read::toString));
+        assertEquals(0, onContextValue(answer.cancelled::get));
+    }
+
     // as for an HTTP origin, a final incomplete snappy frame is discarded, not a failure of the decoded body
     @Test
     void testTruncatedSnappyBodyKeepsCompleteFrames() throws Exception {
@@ -155,7 +191,7 @@ class EmbeddedProxyRequestDecodingTest {
 
     // decoded as it arrives, not once the plugin's body has ended: an SSE event reaches Core when the plugin sends it
     @ParameterizedTest
-    @MethodSource("decoded")
+    @MethodSource("chunkedDecoded")
     void testStreamDecodedAsItArrives(String encoding) throws Exception {
         Answer answer = new Answer(TestEncodings.encode(encoding, PLAIN), context);
         answer.body.holdAfter(1);
@@ -177,7 +213,7 @@ class EmbeddedProxyRequestDecodingTest {
 
     // the reader's pause reaches the plugin: Core does not drain a body nobody reads into memory
     @ParameterizedTest
-    @MethodSource("decoded")
+    @MethodSource("chunkedDecoded")
     void testPauseHoldsThePluginBack(String encoding) throws Exception {
         List<Buffer> many = IntStream.range(0, 1000)
                 .mapToObj(i -> Buffer.buffer("data: {\"index\":" + i + ",\"content\":\"" + "x".repeat(64) + "\"}\n\n"))
@@ -206,7 +242,7 @@ class EmbeddedProxyRequestDecodingTest {
 
     // fetch(n) on a paused answer hands the reader n decoded chunks, an event each here, and no more until it asks again
     @ParameterizedTest
-    @MethodSource("decoded")
+    @MethodSource("chunkedDecoded")
     void testFetchHandsOverAsManyChunksAsAsked(String encoding) throws Exception {
         ProxyResponse response = send(new Answer(TestEncodings.encode(encoding, PLAIN), context));
         List<String> read = new ArrayList<>();

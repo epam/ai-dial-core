@@ -13,7 +13,7 @@
 - [x] 1.3 Move the hop onto the request's context from `EmbeddedProxyResponse` into `RequestContextStream`, unchanged,
   with `rejectionHandler` for `body()`'s promise; verify every `EmbeddedProxyResponseTest` test of `development` passes
   unchanged.
-- [x] 1.4 Add `DecodingStream` (one compressed stream per D3, the reader's demand per D5, encodings per D4), with the
+- [x] 1.4 Add `DecodingStream` (gzip members and one deflate stream per D3, the reader's demand per D5, encodings per D4), with the
   headers dropped and `discard` releasing the decoder in `EmbeddedProxyResponse`; build plugin body, hop, decoder in the `EmbeddedProxyResponse`
   constructor, taking the plugin's body once; verify `EmbeddedProxyRequestDecodingTest` passes.
 - [x] 1.5 Add decoded-path tests to `EmbeddedProxyResponseTest`: handlers inline on the loop, request context and class
@@ -22,9 +22,10 @@
 - [x] 1.6 Write `EmbeddedOriginCompressionApiTest`, one test per scenario of "Embedded origin answer encoding":
   "Compressed streamed answer from a plugin" (`testCompressedStreamParsedAndCounted`), "Compressed answer from a plugin"
   (`testCompressedAnswerCounted`), "Encoding Core does not decode" (`testOtherEncodingRelayedAsIs`), "Compressed stream
-  cut short" (`testCutStreamCutsTheClientOff`), "Second gzip member" (`testSecondGzipMemberCutsTheClientOff`); verify
+  cut short" (`testCutStreamCutsTheClientOff`), "Second gzip member" (`testSecondGzipMemberParsedAndCounted`),
+  "Second gzip member cut short" (`testCutSecondGzipMemberCutsTheClientOff`); verify
   they pass.
-- [x] 1.7 State the decoding, the dropped headers, the one-stream rule and the pass-through of other encodings in the
+- [x] 1.7 State the decoding, the dropped headers, gzip member support, the deflate one-stream rule and the pass-through of other encodings in the
   `Response` javadoc (`aidial-core-plugin-api`) and in "What DIAL Core does with the answer" of
   `docs/dynamic-settings/plugins.md`; verify both say the same as the spec delta.
 - [x] 1.8 Run `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test --tests "*.proxy.embedded.*"
