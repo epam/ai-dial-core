@@ -1,6 +1,7 @@
 ## What shipped
 Encoded response IDs, one caller metadata record outside interceptor hops, item authorization before interceptors,
-and asynchronous background completion ownership. OpenSpec and operator/OpenAPI documentation reflect the behavior.
+local buffered registration outcomes, and a centralized streamed terminal-row reservation. No registration future is
+stored in the context. OpenSpec and operator/OpenAPI documentation reflect the behavior.
 
 ## Verification
 Server checkstyleMain/checkstyleTest and OpenAPI regeneration passed. Strict OpenSpec validation passed.

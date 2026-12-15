@@ -16,6 +16,7 @@ import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.proxy.ProxyClient;
+import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.DeploymentService;
@@ -847,7 +848,6 @@ public class ResponsesControllerTest {
         stubBackgroundJobRequest(vertx, apiKeyStore);
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
         when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenReturn(Future.failedFuture("blob store down"));
-        doCallRealMethod().when(context).getProxyResponse();
         // no job means no poller to end the pass, so this pass ends it: its key is invalidated
         doAnswer(invocation -> {
             textContext.completeNow();
@@ -867,9 +867,7 @@ public class ResponsesControllerTest {
         ApiKeyStore apiKeyStore = mock(ApiKeyStore.class);
         stubBackgroundJobRequest(vertx, apiKeyStore);
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
-        doCallRealMethod().when(context).isBackgroundJobRecorded();
         if (!succeeds) {
-            doCallRealMethod().when(context).getProxyResponse();
             when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(true));
         }
         Promise<Void> registration = Promise.promise();
@@ -880,8 +878,8 @@ public class ResponsesControllerTest {
 
         controller.handle();
         await(testContext);
-        assertFalse(context.getBackgroundJobRegistration().isComplete());
-        assertFalse(context.isBackgroundJobRecorded());
+        assertFalse(registration.future().isComplete());
+        verify(context, never()).isBackgroundJobRecorded();
         verify(response, never()).end(any(Buffer.class));
         verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
 
@@ -891,13 +889,73 @@ public class ResponsesControllerTest {
             registration.fail("blob store down");
         }
         verify(response, org.mockito.Mockito.timeout(3000)).end(any(Buffer.class));
-        assertEquals(succeeds, context.getBackgroundJobRegistration().result());
-        assertEquals(succeeds, context.isBackgroundJobRecorded());
+        assertEquals(succeeds, registration.future().succeeded());
+        verify(context, never()).setBackgroundJobRecorded(anyBoolean());
         if (succeeds) {
             verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
         } else {
             verify(apiKeyStore, org.mockito.Mockito.timeout(3000)).invalidatePerRequestApiKey(any());
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    public void testBrokenStreamingBackgroundRegistration(boolean succeeds) throws Exception {
+        ProxyResponse proxyResponse = org.mockito.Mockito.mock(ProxyResponse.class);
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.isStreamingRequest()).thenReturn(true);
+        when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
+        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        if (!succeeds) {
+            when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        }
+        Promise<Void> registration = Promise.promise();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenReturn(registration.future());
+        var method = ResponsesController.class.getDeclaredMethod("registerBackgroundJob", String.class);
+        method.setAccessible(true);
+        Future<Boolean> result = (Future<Boolean>) method.invoke(controller, "response-id");
+
+        assertFalse(result.isComplete());
+        assertTrue(context.isBackgroundJobRecorded());
+        assertTrue(controller.saveBrokenStreamRow().succeeded());
+        verify(proxy.getLogStore(), never()).saveErrorRow(context);
+
+        if (succeeds) {
+            registration.complete();
+            assertTrue(result.succeeded());
+            assertTrue(result.result());
+            assertTrue(context.isBackgroundJobRecorded());
+            verify(proxy.getLogStore(), never()).saveErrorRow(context);
+        } else {
+            registration.fail("blob store down");
+            assertTrue(result.failed());
+            assertFalse(context.isBackgroundJobRecorded());
+            assertTrue(controller.savePendingBackgroundJobErrorRow().succeeded());
+            verify(proxy.getLogStore()).saveErrorRow(context);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testSynchronousBackgroundRegistrationFailureClearsReservation() throws Exception {
+        ProxyResponse proxyResponse = org.mockito.Mockito.mock(ProxyResponse.class);
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.isStreamingRequest()).thenReturn(true);
+        doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenThrow(new IllegalStateException("save failed"));
+        var method = ResponsesController.class.getDeclaredMethod("registerBackgroundJob", String.class);
+        method.setAccessible(true);
+
+        Future<Boolean> result = (Future<Boolean>) method.invoke(controller, "response-id");
+
+        assertTrue(result.failed());
+        assertFalse(context.isBackgroundJobRecorded());
+        verify(proxy.getLogStore(), never()).saveErrorRow(context);
     }
 
     private void stubBackgroundJobRequest(Vertx vertx, ApiKeyStore apiKeyStore) {
@@ -951,13 +1009,11 @@ public class ResponsesControllerTest {
         doCallRealMethod().when(context).setUpstreamRoute(any());
         doCallRealMethod().when(context).getUpstreamRoute();
         doCallRealMethod().when(context).setProxyResponse(any());
+        doCallRealMethod().when(context).getProxyResponse();
         doCallRealMethod().when(context).setStoreResponse(anyBoolean());
         doCallRealMethod().when(context).isStoreResponse();
         doCallRealMethod().when(context).setBackgroundJob(anyBoolean());
         doCallRealMethod().when(context).isBackgroundJob();
-        doCallRealMethod().when(context).setBackgroundJobRegistration(any());
-        doCallRealMethod().when(context).getBackgroundJobRegistration();
-        context.setBackgroundJobRegistration(Future.succeededFuture(false));
     }
 
     @Test

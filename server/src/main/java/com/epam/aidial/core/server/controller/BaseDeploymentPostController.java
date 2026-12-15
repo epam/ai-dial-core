@@ -86,6 +86,7 @@ public class BaseDeploymentPostController {
     protected final Proxy proxy;
     protected final ProxyContext context;
     protected final RouterDecisionFlow decisions;
+    private boolean backgroundJobErrorRowPending;
 
     public BaseDeploymentPostController(Proxy proxy, ProxyContext context) {
         this.proxy = proxy;
@@ -381,22 +382,26 @@ public class BaseDeploymentPostController {
 
     // a recorded background job's terminal row is written by BackgroundJobService, once the job ends. The row keeps its
     // bodies, so it first reads whether a secured pass is below this one
-    private Future<Void> saveBrokenStreamRow() {
+    protected Future<Void> saveBrokenStreamRow() {
         if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed()) {
             return Future.succeededFuture();
         }
-        if (context.isBackgroundJob()) {
-            return context.getBackgroundJobRegistration().compose(recorded -> recorded
-                    ? Future.succeededFuture() : writeBrokenStreamRow());
+        if (context.isBackgroundJobRecorded()) {
+            backgroundJobErrorRowPending = true;
+            return Future.succeededFuture();
         }
-        return writeBrokenStreamRow();
-    }
-
-    private Future<Void> writeBrokenStreamRow() {
         return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
             proxy.getLogStore().saveErrorRow(context);
             return null;
         });
+    }
+
+    protected Future<Void> savePendingBackgroundJobErrorRow() {
+        if (!backgroundJobErrorRowPending) {
+            return Future.succeededFuture();
+        }
+        backgroundJobErrorRowPending = false;
+        return saveBrokenStreamRow();
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {

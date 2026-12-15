@@ -3,7 +3,7 @@
 - [x] Preserve one ID and one metadata record through interceptors; test ResponsesInterceptorsApiTest.
 - [x] Check metadata permissions before interceptors; test ResponseItemControllerTest.
 - [x] Preserve alias/router read-back; test AliasApiTest and RouterDecisionApiTest stored-response scenarios.
-- [x] Replace mutable background handoff with a future; add delayed success/failure tests in ResponsesControllerTest
+- [x] Keep buffered registration outcomes local and streamed flag transitions in one helper; test success/failure in ResponsesControllerTest
   and BaseDeploymentResponseProcessingTest.
 - [x] Update responses-api OpenSpec, docs/dynamic-settings/models.md and OpenAPI response descriptions.
 - [x] Run server checkstyleMain/checkstyleTest and touched tests with --tests; regenerate OpenAPI.

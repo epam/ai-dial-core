@@ -5,7 +5,6 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import io.vertx.core.Future;
-import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import org.junit.jupiter.api.Test;
@@ -16,7 +15,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
@@ -28,23 +26,16 @@ import static org.mockito.Mockito.when;
 class BaseDeploymentResponseProcessingTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    @SuppressWarnings("unchecked")
-    void brokenStreamWaitsForBackgroundRegistration(boolean recorded) throws Exception {
+    void brokenStreamSkipsErrorRowForReservedBackgroundJob(boolean recorded) {
         ProxyContext context = mock(ProxyContext.class);
         Proxy proxy = mock(Proxy.class, RETURNS_DEEP_STUBS);
-        Promise<Boolean> registration = Promise.promise();
-        when(context.isBackgroundJob()).thenReturn(true);
-        when(context.getBackgroundJobRegistration()).thenReturn(registration.future());
+        when(context.isBackgroundJobRecorded()).thenReturn(recorded);
         when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
-        when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        if (!recorded) {
+            when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        }
         BaseDeploymentPostController controller = new BaseDeploymentPostController(proxy, context);
-        var method = BaseDeploymentPostController.class.getDeclaredMethod("saveBrokenStreamRow");
-        method.setAccessible(true);
-        Future<Void> completion = (Future<Void>) method.invoke(controller);
-
-        assertFalse(completion.isComplete());
-        verify(proxy.getLogStore(), never()).saveErrorRow(context);
-        registration.complete(recorded);
+        Future<Void> completion = controller.saveBrokenStreamRow();
         assertTrue(completion.succeeded());
         if (recorded) {
             verify(proxy.getLogStore(), never()).saveErrorRow(context);

@@ -60,7 +60,6 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
-import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerResponse;
@@ -535,7 +534,8 @@ public class ResponsesController extends BaseDeploymentPostController {
         }
 
         ExtractTerminalResponseFn extractFn = new ExtractTerminalResponseFn(proxy, context);
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, currentUpstream.getId(), this::onDialResponseIdAvailable);
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, currentUpstream.getId(),
+                dialId -> onDialResponseIdAvailable(dialId).mapEmpty());
         BufferingReadStream responseStream = createResponseStream(proxyResponse, () -> {
             CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
             return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(wrapFn, attachmentsFn, extractFn)));
@@ -562,18 +562,17 @@ public class ResponsesController extends BaseDeploymentPostController {
         putLimitHeaders(response, proxyResponse);
         putUpstreamAttempts(response, context.getUpstreamRoute().getAttemptCount());
         return rewriteResponseId(proxyResponse, body)
-                .compose(rewritten -> {
+                .compose(processed -> {
+                    Buffer rewritten = processed.body();
                     response.setChunked(false);
                     response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(rewritten.length()));
 
                     if (context.isBackgroundJob()) {
-                        return context.getBackgroundJobRegistration().map(recorded -> {
-                            response.end(rewritten);
-                            if (!recorded) {
-                                finalizeRequest();
-                            }
-                            return null;
-                        });
+                        response.end(rewritten);
+                        if (!processed.backgroundJobRecorded()) {
+                            finalizeRequest();
+                        }
+                        return Future.succeededFuture();
                     }
                     return collectTokenUsage(rewritten)
                             .transform(result -> {
@@ -593,36 +592,42 @@ public class ResponsesController extends BaseDeploymentPostController {
                 });
     }
 
-    private Future<Void> onDialResponseIdAvailable(String dialId) {
+    private Future<Boolean> onDialResponseIdAvailable(String dialId) {
         GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, dialId);
         return new SaveResponseMetadataFn(proxy, context, context.getDeployment().getName(), context.isStoreResponse()).save(dialId)
                 .compose(ignored -> {
                     if (!context.isBackgroundJob()) {
-                        return Future.succeededFuture();
+                        return Future.succeededFuture(false);
                     }
                     return registerBackgroundJob(dialId);
                 });
     }
 
-    private Future<Void> registerBackgroundJob(String dialId) {
-        Promise<Boolean> registration = Promise.promise();
-        // Publish before starting the save so error handling can await the handoff even while it is pending.
-        context.setBackgroundJobRegistration(registration.future());
-        return proxy.getBackgroundJobService().saveJob(dialId, context)
-                .onComplete(result -> registration.complete(result.succeeded()))
+    private Future<Boolean> registerBackgroundJob(String dialId) {
+        boolean streaming = isEventStreamResponse(context.getProxyResponse());
+        if (streaming) {
+            context.setBackgroundJobRecorded(true);
+        }
+        return Future.succeededFuture()
+                .compose(ignored -> proxy.getBackgroundJobService().saveJob(dialId, context))
+                .map(true)
                 .recover(error -> {
-                    if (isEventStreamResponse(context.getProxyResponse())) {
-                        return Future.failedFuture(error);
+                    if (streaming) {
+                        context.setBackgroundJobRecorded(false);
+                        return savePendingBackgroundJobErrorRow().compose(ignored -> Future.failedFuture(error));
                     }
                     log.warn("Failed to save background job record", error);
-                    return Future.succeededFuture();
+                    return Future.succeededFuture(false);
                 });
     }
 
-    private Future<Buffer> rewriteResponseId(ProxyResponse proxyResponse, Buffer body) {
+    private record ProcessedResponse(Buffer body, boolean backgroundJobRecorded) {
+    }
+
+    private Future<ProcessedResponse> rewriteResponseId(ProxyResponse proxyResponse, Buffer body) {
         if (proxyResponse.statusCode() != 200) {
             GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, null);
-            return Future.succeededFuture(body);
+            return Future.succeededFuture(new ProcessedResponse(body, false));
         }
         JsonNode tree = JsonUtil.tryParse(body.getBytes());
         if (!(tree instanceof ObjectNode object)) {
@@ -630,7 +635,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                     context.getDeployment().getName(),
                     context.getProxyRequestUri());
             GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, null);
-            return Future.succeededFuture(body);
+            return Future.succeededFuture(new ProcessedResponse(body, false));
         }
         JsonNode idNode = object.path("id");
         if (!idNode.isTextual()) {
@@ -638,7 +643,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                     context.getDeployment().getName(),
                     context.getProxyRequestUri());
             GenAiTraceAttributes.setResponseAttributes(context, InterfaceType.OPENAI_RESPONSES, null);
-            return Future.succeededFuture(body);
+            return Future.succeededFuture(new ProcessedResponse(body, false));
         }
 
         String upstreamId = idNode.asText();
@@ -655,7 +660,7 @@ public class ResponsesController extends BaseDeploymentPostController {
         Buffer rewritten = Buffer.buffer(JsonUtil.serialize(object));
         context.setResponseBody(rewritten);
         context.setResponseBodyTimestamp(System.currentTimeMillis());
-        return onDialResponseIdAvailable(dialId).map(rewritten);
+        return onDialResponseIdAvailable(dialId).map(recorded -> new ProcessedResponse(rewritten, recorded));
     }
 
     private void handleStreamingResponse(BufferingReadStream responseStream, String dialId, String assembledStreamingResponse) {
