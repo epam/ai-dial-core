@@ -681,7 +681,7 @@ class EmbeddedProxyRequestDecodingTest {
 
     // as for an HTTP origin, an encoding Core does not decode reaches Core's code as the plugin gave it
     @ParameterizedTest
-    @ValueSource(strings = {"br", "zstd", "compress", "identity", "identity-ish", "gzip, gzip"})
+    @ValueSource(strings = {"br", "zstd", "compress", "identity", "identity-ish", "gzip, gzip", "gzip, br", "br, gzip"})
     void testOtherEncodingReadAsGiven(String encoding) throws Exception {
         List<Buffer> opaque = List.of(Buffer.buffer(new byte[] {(byte) 0x8b, 0x00, 0x7f}), Buffer.buffer("rest"));
         TestEncodings.Encoded encoded = TestEncodings.encode(encoding, opaque);
@@ -695,20 +695,50 @@ class EmbeddedProxyRequestDecodingTest {
         assertEquals(expected, await(onContext(response::body)));
     }
 
-    // several Content-Encoding headers are not one encoding Core decodes: the answer is read as the plugin gave it
-    @Test
-    void testSeveralEncodingHeadersReadAsGiven() throws Exception {
-        TestEncodings.Encoded encoded = TestEncodings.encode("gzip", PLAIN);
+    // as for an HTTP origin, only the first Content-Encoding header selects the decoder
+    @ParameterizedTest
+    @MethodSource("decoded")
+    void testSeveralEncodingHeadersDecodeUsingFirstValue(String encoding) throws Exception {
+        TestEncodings.Encoded encoded = TestEncodings.encode(encoding, PLAIN);
         Answer answer = new Answer(encoded, context);
+        answer.headers.add(HttpHeaders.CONTENT_ENCODING, encoded.header());
+        answer.headers.add(HttpHeaders.CONTENT_ENCODING, "br");
+        answer.headers.add(HttpHeaders.CONTENT_ENCODING, "deflate");
+
+        ProxyResponse response = send(answer);
+
+        assertFalse(response.headers().contains(HttpHeaders.CONTENT_ENCODING));
+        assertFalse(response.headers().contains(HttpHeaders.CONTENT_LENGTH));
+        assertEquals(PLAIN_TEXT, await(onContext(response::body)).toString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"br", "identity", "unknown", "", "gzip, br"})
+    void testUnsupportedFirstEncodingDoesNotDecodeLaterValue(String encoding) throws Exception {
+        TestEncodings.Encoded encoded = TestEncodings.encode("gzip", PLAIN);
+        Answer answer = new Answer(new TestEncodings.Encoded(encoding, encoded.chunks()), context);
         answer.headers.add(HttpHeaders.CONTENT_ENCODING, "gzip");
 
         ProxyResponse response = send(answer);
 
-        assertEquals(List.of("gzip", "gzip"), response.headers().getAll(HttpHeaders.CONTENT_ENCODING));
+        assertEquals(List.of(encoding, "gzip"), response.headers().getAll(HttpHeaders.CONTENT_ENCODING));
         assertEquals(Integer.toString(encoded.length()), response.getHeader(HttpHeaders.CONTENT_LENGTH));
         Buffer expected = Buffer.buffer();
         encoded.chunks().forEach(expected::appendBuffer);
         assertEquals(expected, await(onContext(response::body)));
+    }
+
+    @Test
+    void testFirstEncodingValueTrimmedAndCaseInsensitive() throws Exception {
+        TestEncodings.Encoded encoded = TestEncodings.encode("gzip", PLAIN);
+        Answer answer = new Answer(new TestEncodings.Encoded(" \tGZiP\t ", encoded.chunks()), context);
+        answer.headers.add(HttpHeaders.CONTENT_ENCODING, "br");
+
+        ProxyResponse response = send(answer);
+
+        assertFalse(response.headers().contains(HttpHeaders.CONTENT_ENCODING));
+        assertFalse(response.headers().contains(HttpHeaders.CONTENT_LENGTH));
+        assertEquals(PLAIN_TEXT, await(onContext(response::body)).toString());
     }
 
     private ProxyResponse send(Response answer) throws Exception {

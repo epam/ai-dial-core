@@ -65,19 +65,19 @@ final class DecodingStream implements ReadStream<Buffer> {
     }
 
     /**
-     * The body decoded, or null when the headers name no encoding Core decodes: none, one Core does not decode (such
-     * as {@code br}), or more than one.
+     * The body decoded using the first Content-Encoding header value, as for an HTTP origin, or null when that value
+     * is absent or unsupported (such as {@code br} or a comma-separated list). Later header entries do not select decoding.
      *
      * @param body    the body to decode, emitting on {@code context}
      * @param context where the decoded body emits
      */
     @Nullable
     static DecodingStream of(MultiMap headers, ReadStream<Buffer> body, Context context) {
-        List<String> encodings = headers.getAll(HttpHeaders.CONTENT_ENCODING);
-        if (encodings.size() != 1) {
+        String encoding = headers.get(HttpHeaders.CONTENT_ENCODING);
+        if (encoding == null) {
             return null;
         }
-        return switch (encodings.getFirst().trim().toLowerCase(Locale.ROOT)) {
+        return switch (encoding.trim().toLowerCase(Locale.ROOT)) {
             case "gzip", "x-gzip" -> zlib(body, ZlibWrapper.GZIP, context);
             // 'deflate' means zlib, but some servers send raw deflate: the HTTP client accepts both
             case "deflate", "x-deflate" -> zlib(body, ZlibWrapper.ZLIB_OR_NONE, context);

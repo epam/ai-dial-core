@@ -41,7 +41,9 @@ our own for a case upstreams rarely produce.
 
 ### D4. The encodings are the HTTP client's
 `gzip`, `x-gzip`, `deflate`, `x-deflate` (zlib or raw, `ZLIB_OR_NONE`) and `snappy`, as Netty's
-`HttpContentDecompressor` picks them without native libraries, case-insensitive, for a single header value.
+`HttpContentDecompressor` picks them without native libraries. As for an HTTP origin, the first `Content-Encoding`
+header value selects the decoder, trimmed and matched case-insensitively as a whole. Later header entries are ignored
+for selection; an unsupported first value, including a comma-separated list, leaves the headers and body as given.
 **Rejected: also `br` and `zstd`** - native libraries Core does not carry, and HTTP origins would still not decode them.
 
 ### D5. The reader's demand is the plugin's body's
@@ -67,7 +69,8 @@ validation rule without guaranteeing that the whole answer was received.
 | Plugin answer with `Content-Encoding: gzip`, `deflate`, `snappy` (and `x-` forms) | Read compressed: a streamed answer reaches the client empty, no usage | Decoded; no `Content-Encoding`, `Content-Length` | Embedded origin answer encoding |
 | Plugin's gzip or deflate body cut short | Relayed as given | Fails as a broken body | Embedded origin answer encoding |
 | Plugin's body of two gzip members | Relayed as given | Fails as a broken body; an HTTP origin's is decoded | Embedded origin answer encoding |
-| Plugin answer in `br`, `zstd`, unknown, several values | Relayed as given | Same | Embedded origin answer encoding |
+| Plugin answer with repeated `Content-Encoding` headers whose first value is supported | Relayed as given | Decoded using the first value; all `Content-Encoding` and `Content-Length` removed | Embedded origin answer encoding |
+| Plugin answer whose first encoding value is `br`, `zstd`, unknown or a comma-separated list | Relayed as given | Same | Embedded origin answer encoding |
 
 ## Effect per request
 

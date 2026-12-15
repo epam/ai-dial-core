@@ -6,12 +6,14 @@ import io.vertx.core.streams.ReadStream;
 
 /**
  * A plugin's answer. Core relays it as it relays an HTTP origin's answer: the status, the headers and the body. As for
- * an HTTP origin, Core decodes a body whose single {@code Content-Encoding} value is {@code gzip}, {@code x-gzip},
- * {@code deflate}, {@code x-deflate} or {@code snappy}, in any case, and drops the {@code Content-Encoding} and
- * {@code Content-Length} headers, so a plugin can hand over an upstream's body as received. A gzip or deflate body must
- * be one whole compressed stream: one cut short, or followed by more data such as a second gzip member, fails as a body
- * that does not decode. As for an HTTP origin, an incomplete final snappy frame is discarded and decoding ends normally.
- * A body in any other encoding, or with several {@code Content-Encoding} values, is relayed as it is.
+ * an HTTP origin, Core selects decoding from the first {@code Content-Encoding} header value, trimmed and matched
+ * case-insensitively. It decodes {@code gzip}, {@code x-gzip}, {@code deflate}, {@code x-deflate} or {@code snappy} and
+ * drops all {@code Content-Encoding} and {@code Content-Length} headers, so a plugin can hand over an upstream's body
+ * as received. A gzip or deflate body must be one whole compressed stream: one cut short, or followed by more data such
+ * as a second gzip member, fails as a body that does not decode. As for an HTTP origin, an incomplete final snappy frame
+ * is discarded and decoding ends normally.
+ * Any other first value, including a comma-separated list, leaves the headers and body as given; later header entries
+ * do not select decoding.
  */
 public interface Response {
 

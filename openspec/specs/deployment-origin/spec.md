@@ -813,10 +813,10 @@ the Responses create on `/openai/v1/responses` and `/openai/responses` and its i
   and a per-request key as `API-KEY`, and `m`'s origin receives nothing until `p1` calls on
 
 ### Requirement: Embedded origin answer encoding
-Core SHALL decode a plugin's answer whose single `Content-Encoding` value is `gzip`, `x-gzip`, `deflate`, `x-deflate`
-(zlib or raw) or `snappy`, in any case, without `Content-Encoding` and `Content-Length`, under every requirement of this
-capability. Truncated gzip/deflate streams or trailing data SHALL fail. Incomplete final snappy frames SHALL be discarded
-without a decoding failure, as for HTTP origins. Other encodings SHALL be relayed as is.
+Core SHALL decode a plugin's answer whose first `Content-Encoding` header value, trimmed, is `gzip`, `x-gzip`, `deflate`,
+`x-deflate` (zlib or raw) or `snappy`, in any case, without `Content-Encoding` and `Content-Length`, under every requirement
+of this capability. Truncated gzip/deflate streams or trailing data SHALL fail. Incomplete final snappy frames SHALL be discarded
+without a decoding failure, as for HTTP origins. Other values, including comma-separated lists, SHALL pass through.
 
 #### Scenario: Compressed streamed answer from a plugin
 - **WHEN** the `test-origin` plugin serving model `m` answers a streamed chat completion `200` gzip-compressed, with

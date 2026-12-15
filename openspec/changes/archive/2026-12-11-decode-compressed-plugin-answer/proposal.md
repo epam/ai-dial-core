@@ -9,12 +9,13 @@ not. An HTTP origin's compressed answer works, because Core's HTTP client decode
 
 ## What Changes
 
-- Core decodes a plugin's answer whose `Content-Encoding` is `gzip`, `x-gzip`, `deflate`, `x-deflate` (zlib or raw
-  deflate) or `snappy`, the encodings Core's HTTP client decodes for an HTTP origin, and drops `Content-Encoding` and
+- Core decodes a plugin's answer whose first `Content-Encoding` header value is `gzip`, `x-gzip`, `deflate`, `x-deflate`
+  (zlib or raw deflate) or `snappy`, the encodings Core's HTTP client decodes for an HTTP origin, and drops `Content-Encoding` and
   `Content-Length` from it. Every part of Core that reads an origin's answer then reads it decoded: the relay, the SSE
   parse, usage, the analytics row, a router's decide verdict, an interceptor's answer, a Responses item operation.
-- A body in any other encoding (`br`, `zstd`, an unknown value, or several values) is relayed as it is, as for an HTTP
-  origin.
+- As for an HTTP origin, the first encoding header value is trimmed and matched case-insensitively as a whole; later
+  header entries do not select decoding. Any other first value (`br`, `zstd`, unknown or a comma-separated list)
+  leaves the headers and body as given.
 - One difference from an HTTP origin: a gzip or deflate body must be one whole compressed stream. A body cut before its
   stream ends, or with more data after it, such as a second gzip member, fails as a body that does not decode. An HTTP
   origin's cut stream ends quietly, and its several gzip members are decoded.

@@ -1,9 +1,10 @@
 ## What shipped
 
-- A plugin's answer whose single `Content-Encoding` value is `gzip`, `x-gzip`, `deflate`, `x-deflate` (zlib or raw)
+- A plugin's answer whose first `Content-Encoding` header value is `gzip`, `x-gzip`, `deflate`, `x-deflate` (zlib or raw)
   or `snappy`, in any case, is decoded before any of Core reads it, without `Content-Encoding` and `Content-Length`:
-  the relay, the SSE parse, usage and the analytics row see the plain body. Any other encoding, or several values, is
-  relayed as it is.
+  the relay, the SSE parse, usage and the analytics row see the plain body. The first header value is trimmed and matched
+  as a whole; later entries do not select decoding. Any other first value, including a comma-separated list, leaves the
+  headers and body as given.
 - A gzip or deflate body must be one whole compressed stream: one cut short, or with data after its end such as a second
   gzip member, fails, and the client's response is cut off with the plugin's answer cancelled. An empty encoded body
   ends normally.
