@@ -267,8 +267,8 @@ to the origin unchanged and SHALL NOT interpret it, so resuming a stream is the 
 
 ### Requirement: Delete
 Core SHALL answer `409` with body `Cannot delete response while background job is in progress` to `DELETE` while a
-job record exists for the ID. Otherwise it SHALL forward DELETE to the origin and retain metadata for housekeeping,
-including after a successful deletion.
+job record exists for the ID. Otherwise it SHALL forward DELETE to the origin and remove metadata after a successful
+deletion. Failed deletions SHALL retain metadata.
 
 #### Scenario: Job still running
 - **WHEN** the response has an active background job and the client deletes it
@@ -276,7 +276,11 @@ including after a successful deletion.
 
 #### Scenario: Delete succeeds
 - **WHEN** no job record exists and the origin answers DELETE with `200`
-- **THEN** Core relays that answer and retains metadata; a later GET reaches the origin, which determines whether the response exists
+- **THEN** Core removes metadata and relays that answer; a later GET returns `404` without invoking interceptors or the origin
+
+#### Scenario: Delete fails
+- **WHEN** the origin answers DELETE with a non-200 status
+- **THEN** Core relays that answer and retains metadata
 
 ### Requirement: Cancel
 Core SHALL forward `POST .../cancel` to the origin and relay its answer, without changing the job record or schedule;

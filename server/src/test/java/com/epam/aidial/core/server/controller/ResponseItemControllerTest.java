@@ -382,7 +382,7 @@ public class ResponseItemControllerTest {
     }
 
     @Test
-    public void testDeleteRetainsMetadataOn200(Vertx vertx, VertxTestContext testContext) throws Throwable {
+    public void testDeleteRemovesMetadataOn200(Vertx vertx, VertxTestContext testContext) throws Throwable {
         ResponseMetadata metadata = ResponseMetadata.builder()
                 .deploymentName("test-deployment")
                 .initiatorBucket("Users/test-user/")
@@ -418,7 +418,7 @@ public class ResponseItemControllerTest {
 
         await(testContext);
 
-        verify(proxy.getResponseMetadataService(), never()).deleteMetadata(anyString());
+        verify(proxy.getResponseMetadataService()).deleteMetadata(ResponseIdUtil.createResponseId("test-deployment", "upstream-id-del", "endpoint"));
         verifyPerRequestKeyUsed("http://adapter/responses/upstream-id-del", HttpMethod.DELETE);
         verifyClientResponse(null);
         assertEquals(0, sentBody().length());

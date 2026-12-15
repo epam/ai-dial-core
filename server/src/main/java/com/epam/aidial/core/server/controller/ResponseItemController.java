@@ -251,8 +251,9 @@ public class ResponseItemController implements Controller {
             }
         }
 
+        Future<Deployment> servingDeployment;
         if (!deployment.getName().equals(responseId.deploymentName())) {
-            return proxy.getTaskExecutor().submit(() -> {
+            servingDeployment = proxy.getTaskExecutor().submit(() -> {
                 if (deployment instanceof Router router && router.getMode() == Router.Mode.DECISION) {
                     String grant = DeploymentGrants.linkGrant(context.getConfig(), router.getResourceDependencies(), responseId.deploymentName());
                     if (grant != null) {
@@ -262,9 +263,11 @@ public class ResponseItemController implements Controller {
                 Deployment serving = proxy.getDeploymentService().findCallableDeployment(context, responseId.deploymentName());
                 context.setDeployment(serving);
                 return serving;
-            }).compose(serving -> forwardToUpstream(metadata, serving, responseId));
+            });
+        } else {
+            servingDeployment = Future.succeededFuture(deployment);
         }
-        return forwardToUpstream(metadata, deployment, responseId);
+        return servingDeployment.compose(serving -> forwardToUpstream(metadata, serving, responseId));
     }
 
     private Future<Void> handleInterceptor(int interceptorIndex) {
@@ -320,6 +323,12 @@ public class ResponseItemController implements Controller {
                     return proxy.getTaskExecutor()
                             .submit(() -> rewriteId(body, metadata, responseId))
                             .compose(rewritten -> {
+                                if (operation == Operation.DELETE) {
+                                    return proxy.getTaskExecutor().submit(() -> {
+                                        proxy.getResponseMetadataService().deleteMetadata(dialResponseId);
+                                        return null;
+                                    }).compose(ignored -> sendResponse(proxyResponse, rewritten));
+                                }
                                 if (operation == Operation.GET) {
                                     ResponsesApiClient.TerminalResult terminalResult = tryParseTerminalResult(rewritten);
                                     if (terminalResult != null) {
