@@ -61,9 +61,16 @@ class HttpClaimsEnricher {
             throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
         }
         try {
-            URI.create(endpoint).toURL();
+            URI uri = URI.create(endpoint);
+            if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
+                throw new IllegalArgumentException("not http or https");
+            }
+            if (uri.getHost() == null || uri.getHost().isEmpty()) {
+                throw new IllegalArgumentException("no host");
+            }
+            new RequestOptions().setAbsoluteURI(endpoint);
         } catch (Exception e) {
-            throw new IllegalArgumentException("claimsEnrichment.endpoint is not a valid URL: " + endpoint, e);
+            throw new IllegalArgumentException("claimsEnrichment.endpoint is not a valid http(s) URL: " + endpoint, e);
         }
         String onFailure = settings.getString("onFailure", "continue");
         if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
@@ -160,11 +167,17 @@ class HttpClaimsEnricher {
     }
 
     private Future<Answer> call(String accessToken) {
+        RequestOptions options;
+        try {
+            options = new RequestOptions()
+                    .setAbsoluteURI(endpoint)
+                    .setMethod(HttpMethod.GET)
+                    .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken);
+        } catch (RuntimeException e) {
+            // a failed future, not a throw: a throw would skip onFailure and reject every caller
+            return Future.failedFuture(e);
+        }
         Promise<Answer> promise = Promise.promise();
-        RequestOptions options = new RequestOptions()
-                .setAbsoluteURI(endpoint)
-                .setMethod(HttpMethod.GET)
-                .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken);
         long timer = vertx.setTimer(timeoutMs, id -> promise.tryFail("no answer within " + timeoutMs + " ms"));
         promise.future().onComplete(ignore -> vertx.cancelTimer(timer));
         client.request(options).onFailure(promise::tryFail).onSuccess(request -> {

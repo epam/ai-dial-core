@@ -127,6 +127,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         JsonObject info = new JsonObject(userInfo(token(jwt -> jwt.withClaim("oid", "u1"))).body());
 
         assertEquals("u1", info.getString("userId"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
@@ -157,6 +158,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1").withClaim("title", "Manager")));
 
         assertEquals(new JsonArray().add("Manager"), claims.getJsonArray("title"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
@@ -189,6 +191,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
         assertEquals(200, response.status());
         assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
@@ -210,6 +213,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         JsonObject info = new JsonObject(response.body());
         assertEquals(new JsonArray().add("G1"), info.getJsonArray("roles"));
         assertEquals(new JsonArray().add("G1"), info.getJsonObject("userClaims").getJsonArray("groups"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
@@ -221,6 +225,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
         assertEquals(200, response.status());
         assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
@@ -232,6 +237,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
         assertEquals(200, response.status());
         assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertEquals(1, enrichmentRequests.size());
     }
 
     @Test

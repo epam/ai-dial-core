@@ -40,7 +40,8 @@ In the static settings, inside one identity provider:
 | `cacheTtlMs`    | `60000`      | How long Core keeps a user's answer.                                                                        |
 | `onFailure`     | `continue`   | What a failed call does: `continue` with the token's claims only, or `reject` the request with `401`.        |
 
-Core does not start when the block has another `type`, no `endpoint`, an `onFailure` other than `continue` or
+Core does not start when the block has another `type`, no `endpoint` or one that is not an `http(s)` URL with a
+host, an `onFailure` other than `continue` or
 `reject`, or when the provider's `rolePath` names a function (`fn:getGoogleWorkspaceGroups`). With a function, roles
 come from that function and not from the claims, so enriched claims would never become roles.
 
