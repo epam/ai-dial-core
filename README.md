@@ -313,6 +313,7 @@ their types (Applications for now).
 | Setting                     | Default | Required | Description                                                                                                                                                                                                                                                                        |
 |-----------------------------|:-------:|:--------:|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | dependencyList.maxResources |  1000   |    No    | The most distinct resources, of any type, that the roots of one request may reach, counting the roots and the resources that do not exist or that the caller may not read. A request that reaches more is a `400`, answered as soon as a resource names the one that passes the limit. Must be at least 1 |
+| dependencyList.maxReferences | 50000   |    No    | The most references that the resources of one request may hold, counting those that are followed and those that are not, and counting a resource named many times once for each time. A request that holds more is a `400`. Must be at least 1 |
 
 </details>
 

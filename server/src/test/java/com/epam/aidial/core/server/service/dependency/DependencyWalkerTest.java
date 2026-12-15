@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
@@ -43,6 +44,7 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -63,8 +65,9 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
- * The walk on a fake storage: the list of each root holds every resource it reaches once, whatever the shape of the graph, in breadth first
- * order; a resource is read once however many roots reach it; and a reference that is not followed is one log record without its value.
+ * The walk on a fake storage: the answer holds every resource that the roots reach once, whatever the shape of the graph, in breadth first
+ * order, and one edge for each pair of resources with every pointer; a resource is read once however many roots reach it; and a reference
+ * that is not followed is one log record without its value.
  */
 @ExtendWith(MockitoExtension.class)
 public class DependencyWalkerTest {
@@ -217,22 +220,30 @@ public class DependencyWalkerTest {
 
     private DependencyWalker walker(Supplier<Config> configSource, Supplier<Config> fileConfigSource,
                                     Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities) {
+        return walker(configSource, fileConfigSource, invalidEntities,
+                new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, DependencyListSettings.DEFAULT_MAX_REFERENCES));
+    }
+
+    private DependencyWalker walker(Supplier<Config> configSource, Supplier<Config> fileConfigSource,
+                                    Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities, DependencyListSettings settings) {
         PlatformBlobPaths platformBlobPaths = PlatformBlobPathsTestSupport.createScanning(resourceService);
         return new DependencyWalker(() -> new ConfigState(configSource.get(), fileConfigSource.get(), invalidEntities, platformBlobPaths),
-                resourceService, schemaService, catalogSchemaService, encryptionService, complexResourceService, DependencyListSettings.DEFAULT_MAX_RESOURCES);
+                resourceService, schemaService, catalogSchemaService, encryptionService, complexResourceService, settings);
     }
 
     private DependencyWalker walkerWithLimit(int maxResources) {
-        PlatformBlobPaths platformBlobPaths = PlatformBlobPathsTestSupport.createScanning(resourceService);
-        return new DependencyWalker(() -> new ConfigState(new Config(), null, Map.of(), platformBlobPaths), resourceService, schemaService,
-                catalogSchemaService, encryptionService, complexResourceService, maxResources);
+        return walker(Config::new, () -> null, Map.of(), new DependencyListSettings(maxResources, DependencyListSettings.DEFAULT_MAX_REFERENCES));
     }
 
-    private DependencyListResponse walk(String... roots) {
+    private DependencyWalker walkerWithReferenceLimit(int maxReferences) {
+        return walker(Config::new, () -> null, Map.of(), new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, maxReferences));
+    }
+
+    private DependencyGraphResponse walk(String... roots) {
         return walk(walker(), ADMIN, roots);
     }
 
-    private static DependencyListResponse walk(DependencyWalker walker, DependencyAccessPolicy policy, String... roots) {
+    private static DependencyGraphResponse walk(DependencyWalker walker, DependencyAccessPolicy policy, String... roots) {
         List<ResourceDescriptor> descriptors = new ArrayList<>();
         for (String root : roots) {
             descriptors.add(platformApp(root));
@@ -240,18 +251,32 @@ public class DependencyWalkerTest {
         return walker.walk(descriptors, policy);
     }
 
-    /**
-     * The dependencies of a root as {@code type:name}, in the order of the list: an item with a URL carries nothing else, so its type and its
-     * name are read from the URL as a client would.
-     */
-    private List<String> listOf(DependencyRootEntry entry) {
-        return entry.dependencies().stream().map(item -> {
-            if (item.url() == null) {
-                return item.type() + ":" + item.name();
+    /** A node as {@code type:name}, which says what it is without a URL. */
+    private static String label(DependencyNode node) {
+        return node.type() + ":" + node.name();
+    }
+
+    /** Every node, in the order of the answer. */
+    private static List<String> nodesOf(DependencyGraphResponse response) {
+        return response.nodes().stream().map(DependencyWalkerTest::label).toList();
+    }
+
+    /** The nodes that are not roots, in the order of the answer: what the roots reach. */
+    private static List<String> dependenciesOf(DependencyGraphResponse response) {
+        List<String> dependencies = new ArrayList<>();
+        for (DependencyNode node : response.nodes()) {
+            if (!response.roots().contains(node.id())) {
+                dependencies.add(label(node));
             }
-            ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(item.url(), encryptionService);
-            return DependencyTypePolicy.resolveTypeName(DependencyTypePolicy.resolveType(descriptor)) + ":" + descriptor.getName();
-        }).toList();
+        }
+        return dependencies;
+    }
+
+    /** Each edge as {@code from -> to [pointers]}, in the order of the answer. */
+    private static List<String> edgesOf(DependencyGraphResponse response) {
+        return response.edges().stream()
+                .map(edge -> label(response.nodes().get(edge.from())) + " -> " + label(response.nodes().get(edge.to())) + " " + edge.pointers())
+                .toList();
     }
 
     private List<String> warnings() {
@@ -259,33 +284,81 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testRootNamedTwiceHasOneEntry() {
+    void testRootNamedTwiceIsOneRootAndOneNode() {
         app("a");
 
-        DependencyListResponse response = walk("a", "a");
+        DependencyGraphResponse response = walk("a", "a");
 
-        assertEquals(1, response.resources().size());
+        assertEquals(List.of(0), response.roots());
+        assertEquals(1, response.nodes().size());
     }
 
     @Test
-    void testSeveralRootsKeepTheOrderOfTheRequest() {
+    void testSeveralRootsAreTheFirstNodesInTheOrderOfTheRequest() {
         app("a");
         app("b");
 
-        DependencyListResponse response = walk("b", "a");
+        DependencyGraphResponse response = walk("b", "a");
 
-        assertEquals(List.of("applications/platform/b", "applications/platform/a"),
-                response.resources().stream().map(entry -> entry.url()).toList());
+        assertEquals(List.of(0, 1), response.roots());
+        assertEquals(List.of("applications/platform/b", "applications/platform/a"), response.nodes().stream().map(DependencyNode::url).toList());
     }
 
     @Test
-    void testApplicationWithoutDependenciesHasAnEmptyList() {
+    void testApplicationWithoutDependenciesIsOneNodeAndNoEdge() {
         app("a");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals("applications/platform/a", entry.url());
-        assertEquals(List.of(), entry.dependencies());
+        assertEquals(List.of(0), response.roots());
+        assertEquals(List.of(new DependencyNode(0, "application", "applications/platform/a", "a", "platform")), response.nodes());
+        assertEquals(List.of(), response.edges());
+    }
+
+    @Test
+    void testTwoRootsWithSharedDependenciesAreSevenNodesAndEightEdges() {
+        String schemaId = "https://dial.example/schemas/quick-app";
+        stored.put("schemas/platform/quick-app", "{\"$id\":\"" + schemaId + "\"}");
+        stored.put("applications/platform/support-bot", "{\"endpoint\":\"http://s.invalid\",\"application_type_schema_id\":\"" + schemaId + "\","
+                + "\"interceptors\":[\"pii-filter\"],\"dependencies\":[\"applications/platform/summarizer\"],"
+                + "\"icon_url\":\"files/public/team/support-bot/icon.png\"}");
+        file("team/support-bot/icon.png");
+        stored.put("applications/platform/summarizer", "{\"endpoint\":\"http://m.invalid\",\"application_type_schema_id\":\"" + schemaId + "\","
+                + "\"interceptors\":[\"pii-filter\"],\"dependencies\":[\"models/platform/gpt-4o\"],"
+                + "\"application_properties\":{\"model\":\"models/platform/gpt-4o\"}}");
+        model("gpt-4o");
+        JsonSchema applicationSchema = CATALOG_SCHEMA_FACTORY.getSchema(
+                "{\"type\":\"object\",\"properties\":{\"model\":{\"type\":\"string\",\"dial:resource\":true}}}");
+        lenient().when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class))).thenReturn(new ReferenceSchema(applicationSchema, null));
+        Interceptor piiFilter = new Interceptor();
+        piiFilter.setDependencies(List.of("gpt-4o-mini"));
+        Config merged = new Config();
+        Config file = new Config();
+        for (Config config : List.of(merged, file)) {
+            config.setInterceptors(Map.of("pii-filter", piiFilter));
+            config.setModels(Map.of("gpt-4o-mini", new Model()));
+            config.setApplicationTypeSchemas(new LinkedHashMap<>());
+            config.setCatalogSchemas(new LinkedHashMap<>());
+        }
+        // the merged configuration holds the schema of the platform blob; the file configuration does not
+        merged.getApplicationTypeSchemas().put(schemaId, "{\"$id\":\"" + schemaId + "\"}");
+
+        DependencyGraphResponse response = walk(walker(() -> merged, () -> file), ADMIN, "support-bot", "summarizer");
+
+        assertEquals(List.of(0, 1), response.roots());
+        assertEquals(List.of("application:support-bot", "application:summarizer", "application-type-schema:quick-app", "interceptor:pii-filter",
+                "file:icon.png", "model:gpt-4o", "model:gpt-4o-mini"), nodesOf(response));
+        assertEquals(List.of(
+                "application:support-bot -> application:summarizer [/dependencies/0]",
+                "application:support-bot -> application-type-schema:quick-app [/application_type_schema_id]",
+                "application:support-bot -> interceptor:pii-filter [/interceptors/0]",
+                "application:support-bot -> file:icon.png [/icon_url]",
+                "application:summarizer -> application-type-schema:quick-app [/application_type_schema_id]",
+                "application:summarizer -> interceptor:pii-filter [/interceptors/0]",
+                "application:summarizer -> model:gpt-4o [/application_properties/model, /dependencies/0]",
+                "interceptor:pii-filter -> model:gpt-4o-mini [/dependencies/0]"), edgesOf(response));
+        assertEquals(new DependencyNode(3, "interceptor", null, "pii-filter", "file"), response.nodes().get(3));
+        assertEquals(new DependencyNode(4, "file", "files/public/team/support-bot/icon.png", "icon.png", "public"), response.nodes().get(4));
     }
 
     @Test
@@ -297,9 +370,11 @@ public class DependencyWalkerTest {
         DependencyWalker walker = walker(Config::new, () -> null, Map.of(ResourceTypes.APPLICATION,
                 Map.of(canonicalId, new InvalidEntityRecord("skipped", canonicalId, "validation", List.of(), "api", null))));
 
-        assertEquals(List.of(), listOf(walk(walker, ADMIN, "a").resources().get(0)));
+        DependencyGraphResponse dependency = walk(walker, ADMIN, "a");
+        assertEquals(List.of(), dependenciesOf(dependency));
+        assertEquals(List.of(), dependency.edges(), "no edge to what was not listed");
         assertFalse(reads.contains("applications/platform/skipped"), "a skipped blob is not read");
-        assertEquals(List.of("model:m"), listOf(walk(walker, ADMIN, "skipped").resources().get(0)), "a selected Application is still examined");
+        assertEquals(List.of("model:m"), dependenciesOf(walk(walker, ADMIN, "skipped")), "a selected Application is still examined");
     }
 
     @Test
@@ -308,9 +383,11 @@ public class DependencyWalkerTest {
         stored.put("applications/platform/broken", "not json SECRET-VALUE");
         app("ok");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of("application:broken", "application:ok"), listOf(entry));
+        assertEquals(List.of("application:broken", "application:ok"), dependenciesOf(response));
+        assertEquals(List.of("application:a -> application:broken [/dependencies/0]", "application:a -> application:ok [/dependencies/1]"),
+                edgesOf(response), "listed, with nothing followed through it");
         assertFalse(logs.list.stream().anyMatch(event -> event.getFormattedMessage().contains("SECRET-VALUE")));
     }
 
@@ -321,9 +398,11 @@ public class DependencyWalkerTest {
         file("icon.png");
         model("m");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of("toolset:t", "file:icon.png", "model:m"), listOf(entry));
+        assertEquals(List.of("toolset:t", "file:icon.png", "model:m"), dependenciesOf(response));
+        assertEquals(List.of("application:a -> toolset:t [/dependencies/0]", "toolset:t -> file:icon.png [/dependencies/0]",
+                "toolset:t -> model:m [/dependencies/1]"), edgesOf(response));
         assertTrue(reads.contains("toolsets/platform/t"), "the body of a ToolSet is read to find its references");
     }
 
@@ -344,52 +423,77 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testCycleBetweenTwoApplicationsListsTheOtherOnceAndNotTheRoot() {
+    void testCycleBetweenTwoApplicationsIsTwoNodesAndAnEdgeEachWay() {
         app("a", "b");
         app("b", "a");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of("application:b"), listOf(entry));
+        assertEquals(List.of("application:a", "application:b"), nodesOf(response));
+        assertEquals(List.of("application:a -> application:b [/dependencies/0]", "application:b -> application:a [/dependencies/0]"),
+                edgesOf(response));
     }
 
+    @Test
+    void testCycleBetweenModelAndInterceptorListsEachOnce() {
+        app("a", "models/platform/m");
+        stored.put("models/platform/m", "{\"type\":\"chat\",\"displayName\":\"M\",\"endpoint\":\"http://m.invalid/v1\","
+                + dependencies("interceptors/platform/i") + "}");
+        stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"," + dependencies("models/platform/m") + "}");
+
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("application:a", "model:m", "interceptor:i"), nodesOf(response));
+        assertEquals(List.of("application:a -> model:m [/dependencies/0]", "model:m -> interceptor:i [/dependencies/0]",
+                "interceptor:i -> model:m [/dependencies/0]"), edgesOf(response));
+    }
 
     @Test
-    void testDiamondListsTheSharedResourceOnce() {
+    void testDiamondIsOneNodeWithTwoEdgesInto() {
         app("root", "left", "right");
         app("left", "models/platform/m");
         app("right", "models/platform/m");
         model("m");
 
-        DependencyRootEntry entry = walk("root").resources().get(0);
+        DependencyGraphResponse response = walk("root");
 
-        assertEquals(List.of("application:left", "application:right", "model:m"), listOf(entry));
+        assertEquals(List.of("application:root", "application:left", "application:right", "model:m"), nodesOf(response));
+        assertEquals(List.of("application:root -> application:left [/dependencies/0]", "application:root -> application:right [/dependencies/1]",
+                "application:left -> model:m [/dependencies/0]", "application:right -> model:m [/dependencies/0]"), edgesOf(response));
     }
 
     @Test
-    void testRootThatAnotherRootNeedsIsAnItemAndAlsoAnEntryWithItsOwnList() {
+    void testRootThatAnotherRootNeedsIsOneNodeWhateverTheOrderOfTheRequest() {
         app("a", "b");
         app("b", "models/platform/m");
         model("m");
 
-        DependencyListResponse response = walk("a", "b");
+        DependencyGraphResponse namedFirst = walk("a", "b");
 
-        assertEquals(List.of("application:b", "model:m"), listOf(response.resources().get(0)));
-        assertEquals("applications/platform/b", response.resources().get(1).url());
-        assertEquals(List.of("model:m"), listOf(response.resources().get(1)));
+        assertEquals(List.of(0, 1), namedFirst.roots());
+        assertEquals(List.of("application:a", "application:b", "model:m"), nodesOf(namedFirst));
+        assertEquals(List.of("application:a -> application:b [/dependencies/0]", "application:b -> model:m [/dependencies/0]"), edgesOf(namedFirst));
+
+        DependencyGraphResponse namedLast = walk("b", "a");
+
+        assertEquals(List.of(0, 1), namedLast.roots(), "the roots keep their place in the request");
+        assertEquals(List.of("application:b", "application:a", "model:m"), nodesOf(namedLast));
+        assertEquals(List.of("application:b -> model:m [/dependencies/0]", "application:a -> application:b [/dependencies/0]"), edgesOf(namedLast));
     }
 
     @Test
-    void testResourceThatTwoRootsReachIsInBothListsWhateverThePath() {
+    void testResourceThatTwoRootsReachIsOneNodeWhateverThePathAndIsReadOnce() {
         app("first", "models/platform/m");
         app("second", "via");
         app("via", "models/platform/m");
         model("m");
 
-        DependencyListResponse response = walk("first", "second");
+        DependencyGraphResponse response = walk("first", "second");
 
-        assertEquals(List.of("model:m"), listOf(response.resources().get(0)));
-        assertEquals(List.of("application:via", "model:m"), listOf(response.resources().get(1)));
+        assertEquals(1, nodesOf(response).stream().filter("model:m"::equals).count());
+        assertEquals(List.of("application:first -> model:m [/dependencies/0]", "application:second -> application:via [/dependencies/0]",
+                "application:via -> model:m [/dependencies/0]"), edgesOf(response));
+        assertEquals(1, reads.stream().filter("models/platform/m"::equals).count(), "read once: " + reads);
     }
 
     @Test
@@ -399,7 +503,7 @@ public class DependencyWalkerTest {
         app("y");
         app("z");
 
-        assertEquals(List.of("application:x", "application:y", "application:z"), listOf(walk("root").resources().get(0)));
+        assertEquals(List.of("application:root", "application:x", "application:y", "application:z"), nodesOf(walk("root")));
     }
 
     @Test
@@ -410,7 +514,12 @@ public class DependencyWalkerTest {
         stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"}");
         file("a/t.png");
 
-        assertEquals(List.of("model:m", "interceptor:i", "file:t.png"), listOf(walk("a").resources().get(0)));
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("model:m", "interceptor:i", "file:t.png"), dependenciesOf(response));
+        assertEquals(List.of("application:a -> model:m [/dependencies/0]", "model:m -> interceptor:i [/dependencies/0]",
+                "model:m -> file:t.png [/icon_url]"), edgesOf(response));
+        assertEquals(new DependencyNode(3, "file", "files/public/a/t.png", "t.png", "public"), response.nodes().get(3));
     }
 
     @Test
@@ -419,20 +528,21 @@ public class DependencyWalkerTest {
         stored.put("prompts/public/p", "{\"content\":\"" + urlOf("z") + "\"}");
         app("z");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of("prompt:p"), listOf(entry), "the text of a Prompt names no reference");
+        assertEquals(List.of("prompt:p"), dependenciesOf(response), "the text of a Prompt names no reference");
         assertFalse(reads.contains("prompts/public/p"), "the body of a leaf is not read: " + reads);
         assertTrue(existenceChecks.contains("prompts/public/p"));
     }
 
     @Test
-    void testMissingDependencyIsNotListedAndIsLoggedWithItsReferrer() {
+    void testMissingDependencyIsNotNodeHasNoEdgeAndIsLoggedWithItsReferrer() {
         app("a", "models/platform/gone", "files/public/gone.png");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of(), entry.dependencies());
+        assertEquals(List.of("application:a"), nodesOf(response));
+        assertEquals(List.of(), response.edges());
         assertEquals(2, warnings().size(), warnings().toString());
         assertTrue(warnings().get(0).contains("resource=application:platform:a pointer=/dependencies/0 reason=missing"), warnings().toString());
         assertTrue(warnings().get(1).contains("pointer=/dependencies/1 reason=missing"), warnings().toString());
@@ -443,19 +553,22 @@ public class DependencyWalkerTest {
         app("a", "b", "models/platform/gone");
         app("b", "models/platform/gone", "models/platform/gone");
 
-        walk("a");
+        DependencyGraphResponse response = walk("a");
 
         assertEquals(1, warnings().size(), warnings().toString());
         assertTrue(warnings().get(0).contains("resource=application:platform:a pointer=/dependencies/1 reason=missing"), warnings().toString());
+        assertEquals(List.of("application:a -> application:b [/dependencies/0]"), edgesOf(response));
     }
 
     @Test
-    void testExternalUrlIsLoggedAtInfoWithItsReason() {
+    void testExternalUrlIsLoggedAtInfoWithItsReasonAndProducesNoNodeAndNoEdge() {
         stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"https://example.com/x\"]}");
 
-        walk("a");
+        DependencyGraphResponse response = walk("a");
 
         assertEquals(List.of(), warnings());
+        assertEquals(1, response.nodes().size());
+        assertEquals(List.of(), response.edges());
         assertTrue(eventsAt(Level.INFO).stream()
                         .anyMatch(message -> message.contains("resource=application:platform:a pointer=/dependencies/0 reason=external")),
                 eventsAt(Level.INFO).toString());
@@ -469,9 +582,9 @@ public class DependencyWalkerTest {
         stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"application_type_schema_id\":\"https://dial.test/t\","
                 + "\"application_properties\":{\"x\":12345}}");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of(), listOf(entry));
+        assertEquals(List.of(), dependenciesOf(response));
         assertTrue(warnings().stream().anyMatch(message -> message.contains("application:platform:a")
                 && message.contains("may be incomplete") && message.contains("instance-invalid at /application_properties/x")), warnings().toString());
         assertFalse(warnings().toString().contains("12345"), "the log holds the pointer and not the value");
@@ -489,9 +602,9 @@ public class DependencyWalkerTest {
         }
         DependencyWalker limited = walkerWithLimit(most);
 
-        DependencyRootEntry entry = walk(limited, ADMIN, "n0").resources().get(0);
+        DependencyGraphResponse response = walk(limited, ADMIN, "n0");
 
-        assertEquals(most - 1, entry.dependencies().size(), "the root and what it reaches are the most resources");
+        assertEquals(most, response.nodes().size(), "the root and what it reaches are the most resources");
 
         reads.clear();
         app("n" + (most - 1), "n" + most);
@@ -537,13 +650,178 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testApplicationThatNamesItselfIsNotInItsOwnList() {
+    void testWalkThatHoldsTheMostReferencesIsAnsweredAndOneMoreIsRefused() {
+        app("b");
+        app("c");
+        app("d");
+        app("e");
+        app("atLimit", "b", "c", "d", "e");
+        app("overLimit", "b", "c", "d", "e", "b");
+        DependencyWalker limited = walkerWithReferenceLimit(4);
+
+        assertEquals(5, walk(limited, ADMIN, "atLimit").nodes().size(), "4 references are the most");
+        HttpException refused = assertThrows(HttpException.class, () -> walk(limited, ADMIN, "overLimit"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("The request holds more than 4 references", refused.getMessage());
+    }
+
+    @Test
+    void testReferencesThatAreNotFollowedCountToo() {
+        stored.put("applications/platform/atLimit", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"https://example.com/1\","
+                + "\"https://example.com/2\",\"https://example.com/3\"]}");
+        stored.put("applications/platform/overLimit", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"https://example.com/1\","
+                + "\"https://example.com/2\",\"https://example.com/3\",\"models/platform/gone\"]}");
+        DependencyWalker limited = walkerWithReferenceLimit(3);
+
+        assertEquals(1, walk(limited, ADMIN, "atLimit").nodes().size());
+        assertEquals(HttpStatus.BAD_REQUEST, assertThrows(HttpException.class, () -> walk(limited, ADMIN, "overLimit")).getStatus());
+    }
+
+    @Test
+    void testReferencesOfAllTheResourcesOfWalkAreCountedTogether() {
+        app("a", "b", "c");
+        app("b", "c", "d");
+        app("c");
+        app("d");
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithReferenceLimit(3), ADMIN, "a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "2 of a and 2 of b are 4 references");
+        assertEquals(4, walk(walkerWithReferenceLimit(4), ADMIN, "a").edges().size(), "4 references are answered, as 4 edges");
+    }
+
+    @Test
+    void testDeclaredListIsCountedBeforeAnyReferenceIsClassified() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"models/platform/g1\",\"models/platform/g2\","
+                + "\"models/platform/g3\",\"https://example.com/x\"]}");
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithReferenceLimit(2), ADMIN, "a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals(List.of(), warnings(), "no reference was classified, so none was logged as missing");
+        assertEquals(List.of(), eventsAt(Level.INFO), "nor as external");
+        assertEquals(List.of(), existenceChecks, "and nothing it names was checked");
+    }
+
+    @Test
+    void testReferencesFoundBeyondTheDeclaredListsAreCountedToo() {
+        // the targets are files, which are only checked for existence, so no later resource counts the overflow: only this check can
+        file("f1.png");
+        file("f2.png");
+        file("f3.png");
+        file("x.png");
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"icon_url\":\"files/public/x.png\","
+                + dependencies("files/public/f1.png", "files/public/f2.png", "files/public/f3.png") + "}");
+
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithReferenceLimit(3), ADMIN, "a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "3 declared references pass the first check, and the icon is the fourth");
+        assertEquals(5, walk(walkerWithReferenceLimit(4), ADMIN, "a").nodes().size());
+    }
+
+    @Test
+    void testBodyWithoutListsHoldsNoReferences() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"interceptors\":null,\"dependencies\":null}");
+
+        DependencyGraphResponse response = walk(walkerWithReferenceLimit(1), ADMIN, "a");
+
+        assertEquals(List.of("application:a"), nodesOf(response));
+        assertEquals(List.of(), response.edges());
+    }
+
+    @Test
+    void testPointersAreOfTheNormalizedEntityWhateverTheSpellingOfTheBody() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"iconUrl\":\"files/public/x.png\"}");
+        file("x.png");
+
+        assertEquals(List.of("application:a -> file:x.png [/icon_url]"), edgesOf(walk("a")));
+    }
+
+    @Test
+    void testApplicationThatNamesItselfHasAnEdgeToItself() {
         app("a", "a");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of(), listOf(entry));
+        assertEquals(List.of("application:a"), nodesOf(response));
+        assertEquals(List.of(new DependencyEdge(0, 0, List.of("/dependencies/0"))), response.edges());
         assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void testOneListThatNamesTargetTwiceGivesOneEdgeWithBothPointers() {
+        app("a", "b", "b");
+        app("b");
+
+        assertEquals(List.of("application:a -> application:b [/dependencies/0, /dependencies/1]"), edgesOf(walk("a")));
+    }
+
+    @Test
+    void testPlacesInDifferentFieldsGiveOneEdgeWithEveryPointer() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"icon_url\":\"files/public/x.png\","
+                + "\"dependencies\":[\"files/public/x.png\"]}");
+        file("x.png");
+
+        assertEquals(List.of("application:a -> file:x.png [/dependencies/0, /icon_url]"), edgesOf(walk("a")));
+    }
+
+    @Test
+    void testEdgesAreOrderedByFromAndThenToWhateverTheOrderOfTheReferences() {
+        app("r", "s", "x");
+        app("s", "y", "x");
+        app("x");
+        app("y");
+
+        DependencyGraphResponse response = walk("r");
+
+        assertEquals(List.of("application:r", "application:s", "application:x", "application:y"), nodesOf(response));
+        assertEquals(List.of("application:r -> application:s [/dependencies/0]", "application:r -> application:x [/dependencies/1]",
+                "application:s -> application:x [/dependencies/1]", "application:s -> application:y [/dependencies/0]"), edgesOf(response));
+    }
+
+    @Test
+    void testPointersOfAnEdgeAreOrderedAsTextAndNotByTheOrderInWhichTheyWereFound() {
+        Config merged = new Config();
+        merged.setInterceptors(Map.of("i", new Interceptor()));
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"interceptors\":[\"i\"],"
+                + "\"dependencies\":[\"interceptors/platform/i\"]}");
+        stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"}");
+
+        DependencyGraphResponse response = walk(walker(() -> merged, () -> null), ADMIN, "a");
+
+        assertEquals(List.of("application:a -> interceptor:i [/dependencies/0, /interceptors/0]"), edgesOf(response),
+                "the interceptors of an Application are found before its dependencies");
+    }
+
+    @Test
+    void testPointersAreComparedAsTextSoIndexTenComesBeforeIndexTwo() {
+        String[] same = new String[11];
+        for (int i = 0; i < same.length; i++) {
+            same[i] = "b";
+        }
+        app("a", same);
+        app("b");
+
+        assertEquals(List.of("/dependencies/0", "/dependencies/1", "/dependencies/10", "/dependencies/2", "/dependencies/3", "/dependencies/4",
+                "/dependencies/5", "/dependencies/6", "/dependencies/7", "/dependencies/8", "/dependencies/9"), walk("a").edges().get(0).pointers());
+    }
+
+    @Test
+    void testPointerOfMarkedPropertyIsExactInAnswerAndRenderedInLog() {
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"application_type_schema_id\":\"https://dial.test/t\","
+                + "\"application_properties\":{\"a/b~c\":\"models/platform/m\",\"ok\\nline\":\"models/platform/m\",\"bad\\nline\":\"models/platform/gone\"}}");
+        model("m");
+        ReferenceSchema schema = new ReferenceSchema(CATALOG_SCHEMA_FACTORY.getSchema(
+                "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\",\"dial:resource\":true}}"), null);
+        when(schemaService.buildReferenceSchema(any(URI.class), any(Config.class))).thenReturn(schema);
+
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("/application_properties/a~1b~0c", "/application_properties/ok\nline"), response.edges().get(0).pointers());
+        assertTrue(warnings().stream().anyMatch(message -> message.contains("pointer=/application_properties/bad{U+000A}line reason=missing")),
+                warnings().toString());
+        assertFalse(warnings().stream().anyMatch(message -> message.contains("\n")), "a record never holds the line break itself");
     }
 
     @Test
@@ -553,9 +831,10 @@ public class DependencyWalkerTest {
                 + "\"application_type_schema_id\":\"https://dial.test/t\",\"dependencies\":[\"applications/platform/hidden\"]}");
         app("hidden");
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
-        assertEquals(List.of("model:m"), listOf(entry), "the body does not bind to a Model, so it is listed and not followed");
+        assertEquals(List.of("model:m"), dependenciesOf(response), "the body does not bind to a Model, so it is listed and not followed");
+        assertEquals(List.of("application:a -> model:m [/dependencies/0]"), edgesOf(response));
         assertFalse(reads.contains("applications/platform/hidden"));
         assertEquals(1, warnings().size(), warnings().toString());
         assertTrue(warnings().get(0).contains("model:platform:m") && warnings().get(0).contains("cannot be bound"), warnings().toString());
@@ -580,9 +859,43 @@ public class DependencyWalkerTest {
         Config file = new Config();
         file.setModels(Map.of("fm", new Model()));
 
-        DependencyRootEntry entry = walk(walker(() -> file, () -> file), ADMIN, "a").resources().get(0);
+        DependencyGraphResponse response = walk(walker(() -> file, () -> file), ADMIN, "a");
 
-        assertEquals(List.of(new DependencyResource(null, "model", "fm", "file")), entry.dependencies());
+        assertEquals(new DependencyNode(1, "model", null, "fm", "file"), response.nodes().get(1));
+        assertEquals(List.of(new DependencyEdge(0, 1, List.of("/dependencies/0"))), response.edges());
+    }
+
+    @Test
+    void testSchemaOfTheFileConfigurationHasNoUrlAndIsNamedByTheDigestOfItsId() {
+        String schemaId = "https://dial.example/schemas/file-only";
+        Config file = new Config();
+        file.setApplicationTypeSchemas(new LinkedHashMap<>(Map.of(schemaId, "{\"$id\":\"" + schemaId + "\"}")));
+        stored.put("applications/platform/a", "{\"endpoint\":\"http://a.invalid\",\"application_type_schema_id\":\"" + schemaId + "\"}");
+
+        DependencyGraphResponse response = walk(walker(() -> file, () -> file), ADMIN, "a");
+
+        assertEquals(new DependencyNode(1, "application-type-schema", null, FileConfigEntities.computeSchemaDigest(schemaId), "file"),
+                response.nodes().get(1));
+        assertEquals(List.of(new DependencyEdge(0, 1, List.of("/application_type_schema_id"))), response.edges());
+    }
+
+    @Test
+    void testVersionedApplicationInPublicHasItsNameAndOrigin() {
+        stored.put("applications/public/team/bot__1.0.0", "{\"endpoint\":\"http://bot.invalid\"}");
+        ResourceDescriptor root = descriptor(ResourceTypes.APPLICATION, "public", "public/", "team/bot__1.0.0");
+
+        DependencyGraphResponse response = walker().walk(List.of(root), ADMIN);
+
+        assertEquals(List.of(new DependencyNode(0, "application", "applications/public/team/bot__1.0.0", "bot__1.0.0", "public")), response.nodes());
+    }
+
+    @Test
+    void testResourceInUserBucketHasOriginPrivateAndItsEncryptedUrl() {
+        ResourceDescriptor root = userApp("mine", "{\"endpoint\":\"http://mine.invalid\"}");
+
+        DependencyGraphResponse response = walker().walk(List.of(root), ADMIN);
+
+        assertEquals(List.of(new DependencyNode(0, "application", "applications/bucket/mine", "mine", "private")), response.nodes());
     }
 
     @Test
@@ -594,13 +907,15 @@ public class DependencyWalkerTest {
         lenient().when(catalogSchemaService.buildReferenceSchema(any(URI.class), any(Config.class)))
                 .thenReturn(new ReferenceSchema(catalogSchema, null));
 
-        DependencyRootEntry entry = walk("a").resources().get(0);
+        DependencyGraphResponse response = walk("a");
 
         List<String> markerWarnings = warnings().stream().filter(warning -> warning.contains("pointer=/catalog_properties/x")).toList();
-        assertEquals(List.of(), entry.dependencies());
+        assertEquals(List.of(), dependenciesOf(response));
+        assertEquals(List.of(), response.edges());
         assertEquals(1, markerWarnings.size(), warnings().toString());
         assertTrue(markerWarnings.get(0).contains("reason=unresolved-short-name"), warnings().toString());
         assertFalse(warnings().toString().contains("sk-abc123"), "the value never reaches the log");
+        assertFalse(response.toString().contains("sk-abc123"), "and never the answer");
     }
 
     @Test
@@ -624,7 +939,7 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testTargetThatPolicyDoesNotListIsLeftOutWithoutTrace() {
+    void testTargetThatPolicyDoesNotListIsLeftOutWithoutTraceAndHasNoEdge() {
         app("a", "models/platform/m", "models/platform/hidden");
         model("m");
         model("hidden");
@@ -634,9 +949,10 @@ public class DependencyWalkerTest {
             return kept;
         }, () -> { });
 
-        DependencyRootEntry entry = walk(walker(), policy, "a").resources().get(0);
+        DependencyGraphResponse response = walk(walker(), policy, "a");
 
-        assertEquals(List.of("model:m"), listOf(entry));
+        assertEquals(List.of("model:m"), dependenciesOf(response));
+        assertEquals(List.of("application:a -> model:m [/dependencies/0]"), edgesOf(response), "no edge to what is not listed");
         assertFalse(reads.contains("models/platform/hidden"), "a target that is not listed is not read");
         assertEquals(List.of(), warnings(), "and leaves no log record");
     }
@@ -704,13 +1020,13 @@ public class DependencyWalkerTest {
         int[] policyCalls = {0};
         DependencyAccessPolicy counting = new WrappedPolicy(allowed -> allowed, () -> policyCalls[0]++);
 
-        DependencyListResponse response = walk(walker(), counting, "r1", "r2");
+        DependencyGraphResponse response = walk(walker(), counting, "r1", "r2");
 
         assertEquals(34, reads.size(), "every Application once: " + reads);
         assertEquals(34, new HashSet<>(reads).size());
         assertEquals(16, existenceChecks.stream().filter(url -> url.startsWith("files/")).count(), "every File once");
         assertEquals(3, policyCalls[0], "the levels are the m, the n and the files");
-        assertEquals(48, response.resources().get(0).dependencies().size());
-        assertEquals(response.resources().get(0).dependencies(), response.resources().get(1).dependencies());
+        assertEquals(50, response.nodes().size(), "two roots, 16 m, 16 n and 16 files, each once");
+        assertEquals(80, response.edges().size(), "32 from the roots, 16 m to n, 16 n to m and 16 n to files");
     }
 }

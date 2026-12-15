@@ -19,12 +19,8 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceType;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
-import io.modelcontextprotocol.client.McpClient;
-import io.modelcontextprotocol.client.McpSyncClient;
-import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
 import io.modelcontextprotocol.spec.McpError;
-import io.modelcontextprotocol.spec.McpSchema;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
@@ -136,21 +132,11 @@ public class SecuredResourceService {
             return;
         }
 
-        HttpClientStreamableHttpTransport transport = McpClientUtils.transportBuilder(endpoint)
-                .clientBuilder(mcpHttpClientBuilder.httpClientBuilder())
-                .jsonMapper(McpClientUtils.MCP_JSON_MAPPER)
-                .httpRequestCustomizer((builder, method, uri, body, transportContext) ->
-                        builder.header(apiKeyHeader, apiKey))
-                .build();
-
-        try (McpSyncClient client = McpClient.sync(transport)
-                .clientInfo(new McpSchema.Implementation("DIAL", "1.0"))
-                .requestTimeout(MCP_PROBE_TIMEOUT)
-                .initializationTimeout(MCP_PROBE_TIMEOUT)
-                .jsonSchemaValidator(McpClientUtils.NOOP_SCHEMA_VALIDATOR)
-                .build()) {
-            client.initialize();
-            client.listTools(null);
+        try {
+            McpClientUtils.withSyncClient(endpoint, MCP_PROBE_TIMEOUT, MCP_PROBE_TIMEOUT,
+                    mcpHttpClientBuilder.httpClientBuilder(),
+                    (builder, body) -> builder.header(apiKeyHeader, apiKey),
+                    client -> client.listTools(null));
         } catch (Exception e) {
             McpHttpClientTransportAuthorizationException authError =
                     ExceptionUtils.throwableOfType(e, McpHttpClientTransportAuthorizationException.class);
