@@ -151,7 +151,7 @@ public class McpClientUtils {
                 throw e;
             }
             log.info("MCP server {} rejected protocol version {}, retrying initialize with {}",
-                    endpoint, rejectedVersion, fallbackVersion);
+                    describeEndpoint(endpoint), rejectedVersion, fallbackVersion);
             HttpClientStreamableHttpTransport fallback = buildTransport(endpoint, clientBuilder, requestCustomizer, fallbackVersion);
             return initializeOrClose(buildClient(fallback, timeout, initializationTimeout));
         }
@@ -189,9 +189,19 @@ public class McpClientUtils {
             client.initialize();
             return client;
         } catch (RuntimeException e) {
-            client.close();
+            try {
+                client.close();
+            } catch (RuntimeException closeError) {
+                e.addSuppressed(closeError);
+            }
             throw e;
         }
+    }
+
+    /** The endpoint without userinfo or query, either of which may carry a credential. */
+    private static String describeEndpoint(String endpoint) {
+        URI uri = URI.create(endpoint);
+        return uri.getScheme() + "://" + uri.getHost() + (uri.getPort() == -1 ? "" : ":" + uri.getPort()) + uri.getRawPath();
     }
 
     /**
