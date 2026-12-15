@@ -40,16 +40,6 @@ public class EncryptedContentAffinityUtilTest {
     }
 
     @Test
-    void isEncryptedItemDetectsFieldStructurally() {
-        ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
-        item.put("type", "reasoning");
-        assertFalse(EncryptedContentAffinityUtil.isEncryptedItem(item));
-
-        item.put("encrypted_content", "cipher-text");
-        assertTrue(EncryptedContentAffinityUtil.isEncryptedItem(item));
-    }
-
-    @Test
     void wrapAndUnwrapRoundTrip() {
         ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
         item.put("type", "reasoning");
@@ -282,6 +272,109 @@ public class EncryptedContentAffinityUtilTest {
         assertEquals("rs_b1", input.get(0).path("id").asText());
         assertEquals("rs_b2", input.get(1).path("id").asText());
         assertEquals("Continue", input.get(2).path("content").asText());
+    }
+
+    @Test
+    void compactionItemContentIsWrappedAndRestoredButItsIdIsNot() {
+        ObjectNode item = compaction("cmp_1", "cipher-cmp");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(item, "upstream-b", "deploy-x");
+        assertEquals("cmp_1", item.path("id").asText());
+        assertTrue(item.path("encrypted_content").asText().startsWith("dialenc:"));
+
+        ArrayNode input = array(item, user());
+        assertEquals("upstream-b", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
+        assertEquals(2, input.size());
+        assertEquals("cmp_1", item.path("id").asText());
+        assertEquals("cipher-cmp", item.path("encrypted_content").asText());
+    }
+
+    @Test
+    void agentMessageContentPartsAreWrappedAndRestored() {
+        ObjectNode item = agentMessage("am_1", "cipher-1", "cipher-2");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(item, "upstream-c", "deploy-x");
+        assertEquals("am_1", item.path("id").asText());
+        assertEquals("hello", item.path("content").get(0).path("text").asText());
+        assertTrue(item.path("content").get(1).path("encrypted_content").asText().startsWith("dialenc:"));
+        assertTrue(item.path("content").get(2).path("encrypted_content").asText().startsWith("dialenc:"));
+
+        ArrayNode input = array(item);
+        assertEquals("upstream-c", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
+        assertEquals(1, input.size());
+        assertEquals("cipher-1", item.path("content").get(1).path("encrypted_content").asText());
+        assertEquals("cipher-2", item.path("content").get(2).path("encrypted_content").asText());
+    }
+
+    @Test
+    void wrapEncryptedContentWrapsStreamedPartAndIgnoresMissingNode() {
+        ObjectNode part = ProxyUtil.MAPPER.createObjectNode();
+        part.put("type", "encrypted_content");
+        part.put("encrypted_content", "cipher-part");
+
+        EncryptedContentAffinityUtil.wrapEncryptedContent(part, "upstream-a", "deploy-x");
+        assertTrue(part.path("encrypted_content").asText().startsWith("dialenc:"));
+
+        EncryptedContentAffinityUtil.wrapEncryptedContent(null, "upstream-a", "deploy-x");
+        EncryptedContentAffinityUtil.wrapEncryptedContent(ProxyUtil.MAPPER.missingNode(), "upstream-a", "deploy-x");
+    }
+
+    @Test
+    void nonReasoningItemFromAnotherUpstreamIsDroppedAndCanPickTheWinner() {
+        ObjectNode compactionB = compaction("cmp_b", "cipher-b");
+        EncryptedContentAffinityUtil.wrapOutputItem(compactionB, "upstream-b", "deploy-x");
+        ObjectNode agentMessageA = agentMessage("am_a", "cipher-a");
+        EncryptedContentAffinityUtil.wrapOutputItem(agentMessageA, "upstream-a", "deploy-x");
+        ArrayNode input = array(compactionB, agentMessageA, wrapped("rs_b", "cipher-rs-b", "upstream-b"), user());
+
+        String resolved = EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL);
+
+        assertEquals("upstream-b", resolved);
+        assertEquals(3, input.size());
+        assertEquals("cipher-b", input.get(0).path("encrypted_content").asText());
+        assertEquals("rs_b", input.get(1).path("id").asText());
+        assertEquals("Continue", input.get(2).path("content").asText());
+    }
+
+    @Test
+    void itemWithPartsStampedByTwoUpstreamsIsDropped() {
+        ObjectNode partsA = agentMessage("am_a", "cipher-a");
+        EncryptedContentAffinityUtil.wrapOutputItem(partsA, "upstream-a", "deploy-x");
+        ObjectNode partsB = agentMessage("am_b", "cipher-b");
+        EncryptedContentAffinityUtil.wrapOutputItem(partsB, "upstream-b", "deploy-x");
+        ObjectNode mixed = agentMessage("am_mixed");
+        ArrayNode content = (ArrayNode) mixed.path("content");
+        content.add(partsA.path("content").get(1));
+        content.add(partsB.path("content").get(1));
+        ArrayNode input = array(mixed, wrapped("rs_b", "cipher-rs-b", "upstream-b"));
+
+        String resolved = EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL);
+
+        assertEquals("upstream-b", resolved);
+        assertEquals(1, input.size());
+        assertEquals("rs_b", input.get(0).path("id").asText());
+    }
+
+    private static ObjectNode compaction(String id, String content) {
+        ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
+        item.put("type", "compaction");
+        item.put("id", id);
+        item.put("encrypted_content", content);
+        return item;
+    }
+
+    private static ObjectNode agentMessage(String id, String... encryptedContents) {
+        ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
+        item.put("type", "agent_message");
+        item.put("id", id);
+        item.put("author", "agent-a");
+        item.put("recipient", "agent-b");
+        ArrayNode content = item.putArray("content");
+        content.addObject().put("type", "output_text").put("text", "hello");
+        for (String encryptedContent : encryptedContents) {
+            content.addObject().put("type", "encrypted_content").put("encrypted_content", encryptedContent);
+        }
+        return item;
     }
 
     private static ObjectNode wrapped(String id, String content, String upstreamId) {

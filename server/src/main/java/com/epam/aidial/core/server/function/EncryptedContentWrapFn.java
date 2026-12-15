@@ -8,8 +8,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 
 /**
- * Stamps streaming Responses API output items with the serving upstream's config id, so a client-echoed
- * encrypted item on a later turn can be routed back to the same upstream. See
+ * Stamps the encrypted content (and reasoning ids) of streaming Responses API output items and content parts with
+ * the serving upstream's config id, so a client-echoed item on a later turn can be routed back to the same upstream. See
  * {@link EncryptedContentAffinityUtil}.
  */
 public class EncryptedContentWrapFn extends BaseResponseFunction {
@@ -47,6 +47,9 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
                         || "response.reasoning_summary_text.done".equals(type)
                         || "response.reasoning_summary_part.done".equals(type))) {
             EncryptedContentAffinityUtil.wrapSseItemId(event, encryptedUpstreamId, deploymentName);
+        } else {
+            // response.content_part.added/done and any other event carrying a part of an item
+            EncryptedContentAffinityUtil.wrapEncryptedContent(tree.get("part"), encryptedUpstreamId, deploymentName);
         }
         return Future.succeededFuture(tree);
     }

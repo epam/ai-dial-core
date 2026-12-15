@@ -6,30 +6,36 @@ import com.epam.aidial.core.config.Upstream;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import lombok.SneakyThrows;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 
 /**
- * Cross-upstream affinity for OpenAI Responses API {@code reasoning} items. When a deployment has at least
- * one explicitly configured upstream, a follow-up turn that echoes an earlier turn's {@code reasoning} item
- * (by its {@code id}, its {@code encrypted_content}, or both) must be routed back to the exact upstream that
- * produced it, otherwise the provider rejects the whole request. Outgoing items are stamped with the originating
- * {@link Model#getUpstreams()} entry's {@link com.epam.aidial.core.config.Upstream#getId()} ("upstream config
- * id" below - not to be confused with the provider's own response id string); incoming items are decoded back
- * to that id to force routing, then restored to their original, provider-native shape before forwarding
- * upstream. Reasoning items the winning upstream could not decrypt are dropped.
+ * Cross-upstream affinity for OpenAI Responses API items that carry encrypted content. When a deployment has at
+ * least one explicitly configured upstream, a follow-up turn that echoes an earlier turn's item holding an
+ * {@code encrypted_content} string (a {@code reasoning}, a {@code compaction}, an {@code agent_message} part, or any
+ * other item that has the field at any depth), or a {@code reasoning} item by its {@code id}, must be routed back to
+ * the exact upstream that produced it, otherwise the provider rejects the whole request. Outgoing items are stamped
+ * with the originating {@link Model#getUpstreams()} entry's {@link com.epam.aidial.core.config.Upstream#getId()}
+ * ("upstream config id" below - not to be confused with the provider's own response id string); incoming items are
+ * decoded back to that id to force routing, then restored to their original, provider-native shape before forwarding
+ * upstream. Items the winning upstream could not decrypt are dropped.
  */
 @Slf4j
 @UtilityClass
 public class EncryptedContentAffinityUtil {
 
+    private static final String ENCRYPTED_CONTENT = "encrypted_content";
     private static final String ID_WRAP_PREFIX = "dialenc_";
     private static final String CONTENT_WRAP_PREFIX = "dialenc:";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
@@ -46,30 +52,43 @@ public class EncryptedContentAffinityUtil {
         return deployment instanceof Model model && !model.getUpstreams().isEmpty();
     }
 
-    public boolean isEncryptedItem(JsonNode item) {
-        return item != null && item.isObject() && item.path("encrypted_content").isTextual();
-    }
-
     public boolean isReasoningItem(JsonNode item) {
         return item != null && item.isObject() && "reasoning".equals(item.path("type").asText());
     }
 
     /**
-     * Wraps the {@code id} of a reasoning output item in place, and its {@code encrypted_content} too when
-     * present. The {@code id} is wrapped even without {@code encrypted_content} (e.g. when
+     * Wraps, in place, every {@code encrypted_content} string of an output item at any depth, and the {@code id} of a
+     * reasoning item. The reasoning {@code id} is wrapped even without {@code encrypted_content} (e.g. when
      * {@code include=reasoning.encrypted_content} was not requested) so a later turn that echoes the item back
-     * by id alone still carries affinity. No-op if the item is not a reasoning item.
+     * by id alone still carries affinity.
      */
     public void wrapOutputItem(JsonNode item, String encryptedUpstreamId, String deploymentName) {
-        if (!isReasoningItem(item) || !(item instanceof ObjectNode object)) {
+        if (!(item instanceof ObjectNode object)) {
             return;
         }
         JsonNode idNode = object.path("id");
-        if (idNode.isTextual()) {
+        if (isReasoningItem(object) && idNode.isTextual()) {
             object.put("id", wrapId(encryptedUpstreamId, deploymentName, idNode.asText()));
         }
-        if (isEncryptedItem(object)) {
-            object.put("encrypted_content", wrapContent(encryptedUpstreamId, deploymentName, object.path("encrypted_content").asText()));
+        wrapEncryptedContent(object, encryptedUpstreamId, deploymentName);
+    }
+
+    /**
+     * Wraps, in place, every {@code encrypted_content} string found at any depth of {@code node}.
+     */
+    public void wrapEncryptedContent(@Nullable JsonNode node, String encryptedUpstreamId, String deploymentName) {
+        if (node instanceof ObjectNode object) {
+            for (Map.Entry<String, JsonNode> field : object.properties()) {
+                if (ENCRYPTED_CONTENT.equals(field.getKey()) && field.getValue().isTextual()) {
+                    field.setValue(TextNode.valueOf(wrapContent(encryptedUpstreamId, deploymentName, field.getValue().asText())));
+                } else {
+                    wrapEncryptedContent(field.getValue(), encryptedUpstreamId, deploymentName);
+                }
+            }
+        } else if (node instanceof ArrayNode array) {
+            for (JsonNode element : array) {
+                wrapEncryptedContent(element, encryptedUpstreamId, deploymentName);
+            }
         }
     }
 
@@ -90,15 +109,16 @@ public class EncryptedContentAffinityUtil {
     }
 
     /**
-     * Unwraps every wrapped {@code id}/{@code encrypted_content} field found in {@code input}, mutating it in
-     * place back to the provider-native shape, and picks the upstream the request is routed to.
+     * Unwraps every wrapped reasoning {@code id} and every wrapped {@code encrypted_content} found at any depth of the
+     * items in {@code input}, mutating them in place back to the provider-native shape, and picks the upstream the
+     * request is routed to.
      *
-     * <p>The winner is the upstream config id of the first kept item. A {@code reasoning} item is removed from
-     * {@code input} when the winning upstream could not decrypt it: it is stamped by an upstream that is not in
-     * {@code configuredUpstreamIds}, by an upstream other than the winner, or by two different upstreams (its
-     * {@code id} and its {@code encrypted_content} disagree). This happens when a client drops reasoning items from
-     * a turn, so that turn is routed to an arbitrary upstream whose reasoning is then echoed together with the earlier
-     * turns' reasoning, or when an upstream was removed from the model. One warning is logged per request.
+     * <p>The winner is the upstream config id of the first kept stamped item. An item is removed from {@code input}
+     * when the winning upstream could not decrypt it: it is stamped by an upstream that is not in
+     * {@code configuredUpstreamIds}, by an upstream other than the winner, or by two different upstreams (its stamps
+     * disagree). This happens when a client drops reasoning items from a turn, so that turn is routed to an arbitrary
+     * upstream whose items are then echoed together with the earlier turns' items, or when an upstream was removed
+     * from the model. One warning is logged per request.
      *
      * @param model the model the request is for; its {@code upstreams} are the configured upstream ids
      * @return the upstream config id to route to; {@code null} if no kept item is stamped
@@ -113,32 +133,35 @@ public class EncryptedContentAffinityUtil {
         String winningUpstreamId = null;
         int dropped = 0;
         for (int i = 0; i < input.size(); i++) {
-            if (!(input.get(i) instanceof ObjectNode object) || !isReasoningItem(object)) {
+            if (!(input.get(i) instanceof ObjectNode object)) {
                 continue;
             }
-            ResolvedAffinity byId = unwrapId(object);
-            ResolvedAffinity byContent = unwrapContent(object);
-            String idUpstream = byId.upstreamId();
-            String contentUpstream = byContent.upstreamId();
-            boolean consistent = idUpstream == null || contentUpstream == null || idUpstream.equals(contentUpstream);
-            String stamped = idUpstream != null ? idUpstream : contentUpstream;
-            boolean keep = consistent && (stamped == null
+            List<ResolvedAffinity> stamps = new ArrayList<>();
+            if (isReasoningItem(object)) {
+                addIfStamped(stamps, unwrapId(object));
+            }
+            unwrapEncryptedContent(object, stamps);
+            Set<String> stampedUpstreamIds = stamps.stream()
+                    .map(ResolvedAffinity::upstreamId)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            String stamped = stampedUpstreamIds.isEmpty() ? null : stampedUpstreamIds.iterator().next();
+            boolean keep = stampedUpstreamIds.size() <= 1 && (stamped == null
                     || configuredUpstreamIds.contains(stamped) && (winningUpstreamId == null || winningUpstreamId.equals(stamped)));
             if (!keep) {
                 dropped++;
-                addIfNotNull(droppedUpstreamIds, idUpstream);
-                addIfNotNull(droppedUpstreamIds, contentUpstream);
+                droppedUpstreamIds.addAll(stampedUpstreamIds);
                 input.remove(i--);
                 continue;
             }
             if (stamped != null) {
                 winningUpstreamId = stamped;
-                addIfNotNull(deploymentNames, byId.deploymentName());
-                addIfNotNull(deploymentNames, byContent.deploymentName());
+                for (ResolvedAffinity stamp : stamps) {
+                    addIfNotNull(deploymentNames, stamp.deploymentName());
+                }
             }
         }
         if (dropped > 0) {
-            log.warn("Dropped {} reasoning item(s) stamped by upstreams {}: the request is routed to upstream '{}', which cannot decrypt them",
+            log.warn("Dropped {} item(s) with encrypted content stamped by upstreams {}: the request is routed to upstream '{}', which cannot decrypt them",
                     dropped, droppedUpstreamIds, winningUpstreamId);
         }
         for (String deploymentName : deploymentNames) {
@@ -153,6 +176,12 @@ public class EncryptedContentAffinityUtil {
     private void addIfNotNull(Set<String> set, @Nullable String value) {
         if (value != null) {
             set.add(value);
+        }
+    }
+
+    private void addIfStamped(List<ResolvedAffinity> stamps, ResolvedAffinity stamp) {
+        if (stamp.upstreamId() != null) {
+            stamps.add(stamp);
         }
     }
 
@@ -178,12 +207,28 @@ public class EncryptedContentAffinityUtil {
         }
     }
 
-    private ResolvedAffinity unwrapContent(ObjectNode object) {
-        JsonNode contentNode = object.path("encrypted_content");
-        if (!contentNode.isTextual() || !contentNode.asText().startsWith(CONTENT_WRAP_PREFIX)) {
+    private void unwrapEncryptedContent(JsonNode node, List<ResolvedAffinity> stamps) {
+        if (node instanceof ObjectNode object) {
+            for (Map.Entry<String, JsonNode> field : object.properties()) {
+                if (ENCRYPTED_CONTENT.equals(field.getKey()) && field.getValue().isTextual()) {
+                    addIfStamped(stamps, unwrapContent(field));
+                } else {
+                    unwrapEncryptedContent(field.getValue(), stamps);
+                }
+            }
+        } else if (node instanceof ArrayNode array) {
+            for (JsonNode element : array) {
+                unwrapEncryptedContent(element, stamps);
+            }
+        }
+    }
+
+    private ResolvedAffinity unwrapContent(Map.Entry<String, JsonNode> field) {
+        String content = field.getValue().asText();
+        if (!content.startsWith(CONTENT_WRAP_PREFIX)) {
             return ResolvedAffinity.EMPTY;
         }
-        String wrapped = contentNode.asText().substring(CONTENT_WRAP_PREFIX.length());
+        String wrapped = content.substring(CONTENT_WRAP_PREFIX.length());
         int separator = wrapped.indexOf(';');
         if (separator < 0) {
             return ResolvedAffinity.EMPTY;
@@ -197,7 +242,7 @@ public class EncryptedContentAffinityUtil {
             if (encryptedUpstreamId == null) {
                 return ResolvedAffinity.EMPTY;
             }
-            object.put("encrypted_content", originalContent);
+            field.setValue(TextNode.valueOf(originalContent));
             return new ResolvedAffinity(encryptedUpstreamId, payload.path("d").asText(null));
         } catch (Exception e) {
             // malformed/garbage wrapper - treat as not wrapped, pass through untouched
