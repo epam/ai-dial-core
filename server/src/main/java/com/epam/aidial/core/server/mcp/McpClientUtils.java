@@ -99,6 +99,11 @@ public class McpClientUtils {
      * Opens an {@link McpSyncClient} against {@code endpoint}, runs the MCP initialize handshake,
      * executes {@code action}, then closes the client.
      *
+     * <p>If the server rejects initialize with a 400 that lists the protocol versions it supports, the handshake is
+     * retried once on a new client offering only the newest of them that we also support, and {@code action} runs on
+     * that client (issue #2506). Any other failure, a 401/403 included, and any failure of {@code action} are thrown
+     * as they are, without a retry.
+     *
      * <p>{@code clientBuilder} is passed to the transport so it reuses a shared
      * {@link java.net.http.HttpClient} instead of spawning a new one per call (issue #1754).
      *
