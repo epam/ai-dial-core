@@ -395,7 +395,7 @@ call with `no_budget` with 403 and error code `no_budget`, except on the Message
 In `enforce` mode Core answers the refusal itself, so a row is written only when `analytics.collectFailedRequests` is on
 (the default): an error row with `no_budget` or `exhausted` in `spending_limits`. In `shadow` mode the call goes through
 and its row has them. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
-the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, or one of the
+the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, `cap_exhausted`, or one of the
 400 codes) and `mode` to `spendingLimits.mode`.
 
 A row has no `spending_limits` when:

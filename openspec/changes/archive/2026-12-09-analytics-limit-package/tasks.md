@@ -10,7 +10,7 @@
   an alias on the chain.
 - [x] 1.3 `BudgetCheck`: component `packageName`; `paidBy(payer, packageName)` and `exhausted(packageName)`.
   `EffectiveBudgets.resolveLimitPackage`. `BudgetEnforcer`: keep the budget or cap that decided
-  (`Outcome.decider`, and the cap of `checkStandaloneCaps`); build the coverage chain once; pass the package to the exhausted
+  (`Outcome.decider`, and the cap of `checkStandaloneCaps`); give the lookup the coverage chain the method already holds; pass the package to the exhausted
   and the paid checks. `GfLogStore`: `package` after `outcome`.
 - [x] 1.4 Add `BudgetPackageAnalyticsLogApiTest` (spec: analytics-log) with the scenarios of the delta: budget used up through a
   package, shadow mode, alias, attached cap, standalone cap, a standalone cap in shadow mode, two used-up budgets, a budget

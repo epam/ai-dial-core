@@ -13,7 +13,7 @@ The package a budget covers by is lost when `CostObjectIndex.build` expands `@na
 
 The check already holds the paying budget, the matched object and the config it ran on. Resolving there gives the
 package of the config the decision used; the row writer has no config, and a hot reload between the check and the write
-could name another package. The check passes the coverage chain it already built to the lookup.
+could name another package. The method that makes the check passes the coverage chain it already holds to the lookup.
 
 **Rejected: resolve in `GfLogStore` when the row is written** - it needs the config in the writer and can disagree with the check.
 
@@ -36,8 +36,8 @@ None: the change only adds a member to rows; no existing member, status, header 
 | Redis, blob | unchanged | unchanged |
 
 Measured by a throwaway loop over the lookup itself: about 2 ns for `"*"`, 40 to 60 ns for a list of names, about 1
-microsecond for a budget that names a package. The coverage chain the check already built is passed in, so the lookup
-builds no chain of its own.
+microsecond for a budget that names a package. The lookup is given the coverage chain of the method that calls it, so it
+builds no chain of its own; the checking methods keep building theirs, as before.
 
 ## Risks / Trade-offs
 
@@ -51,7 +51,7 @@ None.
 
 - `BudgetCheck` - component `packageName`; `paidBy(payer, packageName)` and `exhausted(packageName)`; the four-argument constructor kept for `OFF`, `started` and `noBudget`.
 - `BudgetEnforcer.next`, `BudgetEnforcer.Outcome` - keep the `BudgetInstance` that set `reported` (budget or attached cap); `checkStandaloneCaps` keeps the cap that sets `resetAt`.
-- `BudgetEnforcer.checkBudgets`, `pickAndReport` - build the coverage chain once and pass the resolved package to `started.exhausted(...)` and `paidBy(...)`.
+- `BudgetEnforcer.checkBudgets`, `pickAndReport` - give the lookup the coverage chain the method already holds, and pass the resolved package to `started.exhausted(...)` and `paidBy(...)`.
 - `EffectiveBudgets.resolveLimitPackage(instance, chain, packages)` - next to `resolveMatchedObject`, which it reuses: `null` for `"*"`, or when the matched object is in the policy's `object` by name; else the first, by name, of `PolicyObjectSet.packageNames` whose `PolicyPackage.getDeployments` has it. Package-private. Packages from `Config.getPackages`.
 - `GfLogStore.append(AnalyticsLogContext, LogEntry)` - `PACKAGE_KEY` after `OUTCOME_KEY` in `spending_limits`, via `appendField`.
 - `RouterDecisionFlow` - unchanged: it restores the refused candidate's `BudgetCheck` whole.
