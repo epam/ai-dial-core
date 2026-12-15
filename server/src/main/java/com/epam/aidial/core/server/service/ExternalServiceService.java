@@ -380,7 +380,7 @@ public class ExternalServiceService {
     }
 
     private static boolean declaresDependencies(Application app) {
-        return app.getResourceDependencies() != null && !app.getResourceDependencies().isEmpty();
+        return !ResourceDependencyValidator.requestsOf(app).isEmpty();
     }
 
     public record StoredService(ExternalService service, boolean appDeclaresDependencies) {

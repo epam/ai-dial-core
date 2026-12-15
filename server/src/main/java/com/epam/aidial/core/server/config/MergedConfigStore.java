@@ -20,6 +20,7 @@ import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.Policy;
 import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.config.policy.PolicyKind;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
@@ -28,6 +29,7 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.limiter.budget.EffectiveBudgets;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.security.KeyUid;
 import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -38,6 +40,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Counter;
@@ -67,6 +70,7 @@ import java.util.function.Function;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
+import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.readBlobBody;
 
 /**
  * {@link ConfigStore} implementation that builds the runtime {@link Config} as the
@@ -114,6 +118,7 @@ public final class MergedConfigStore implements ConfigStore {
             ResourceTypes.ROUTE,
             ResourceTypes.APPLICATION,
             ResourceTypes.TOOL_SET,
+            ResourceTypes.PACKAGE,
             ResourceTypes.POLICY,
             ResourceTypes.POLICY_ASSIGNMENT,
             ResourceTypes.ALIAS);
@@ -162,10 +167,10 @@ public final class MergedConfigStore implements ConfigStore {
     private final OnInvalidEntity onInvalidEntity;
     private final String thisPodId;
     private final PluginRegistry pluginRegistry;
+    /** What the store has published, in one piece: the merged configuration, the skipped entities and where the platform blobs are. */
+    private volatile ConfigState state;
 
     private FileConfigStore fileConfigStore;
-    private volatile Config config;
-    private volatile Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities = Map.of();
     private volatile boolean settingsFromApi;
     private volatile boolean initialized;
     private final AtomicLong pendingRebuildTimerId = new AtomicLong(NO_PENDING_TIMER);
@@ -219,16 +224,17 @@ public final class MergedConfigStore implements ConfigStore {
         this.onInvalidEntity = Objects.requireNonNull(onInvalidEntity, "onInvalidEntity must not be null");
         this.thisPodId = thisPodId == null ? "" : thisPodId;
         this.pluginRegistry = Objects.requireNonNull(pluginRegistry, "pluginRegistry must not be null");
+        this.state = new ConfigState(null, null, Map.of(), PlatformBlobPaths.createEmpty(resourceService));
 
         Gauge.builder("dial_config_skipped_entities", this, MergedConfigStore::countInvalidEntities)
                 .description("Number of entities skipped from in-memory Config (design 02 §4.1)")
                 .register(Metrics.globalRegistry);
 
-        Gauge.builder("dial_policy_assignments", this, store -> store.config == null ? 0 : store.config.getPolicyAssignments().size())
+        Gauge.builder("dial_policy_assignments", this, MergedConfigStore::countPolicyAssignments)
                 .description("Number of policy assignments in the in-memory Config")
                 .register(Metrics.globalRegistry);
 
-        Gauge.builder("dial_budget_personal_missing", this, store -> store.config != null && isPersonalBudgetMissing(store.config) ? 1 : 0)
+        Gauge.builder("dial_budget_personal_missing", this, MergedConfigStore::flagPersonalBudgetMissing)
                 .description("1 when spending limits are on and the personal cost object has no budget")
                 .register(Metrics.globalRegistry);
 
@@ -252,12 +258,18 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Returns the file-sourced {@link Config} as last loaded by {@link FileConfigStore},
-     * with no API-managed overlay applied. Used by the {@code /v1/admin/config/file/*}
+     * with no API-managed overlay applied: the live one, which a reload changes before the rebuild that follows it; {@link #getState()}
+     * holds the one that the merged configuration was built from. Used by the {@code /v1/admin/config/file/*}
      * inspection surface to project file/default values for the singleton settings
      * (which the API blob would otherwise shadow in the merged {@code Config}).
      */
     public Config getFileSourcedConfig() {
         return fileConfigStore == null ? null : fileConfigStore.get();
+    }
+
+    /** The merged configuration, the file configuration that it was merged from, the skipped entities and the platform blobs of one publication, read together without a lock. */
+    public ConfigState getState() {
+        return state;
     }
 
     /**
@@ -378,13 +390,14 @@ public final class MergedConfigStore implements ConfigStore {
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
                 return;
             }
-            String body = resourceService.getResource(descriptor);
+            Pair<ResourceItemMetadata, String> stored = resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY);
+            String body = stored == null ? null : stored.getRight();
             if (body == null) {
                 // Body race: writer deleted the resource before this replica fetched it.
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
                 return;
             }
-            JsonNode node = BLOB_MAPPER.readTree(body);
+            JsonNode node = readBlobBody(body);
             // Blob fetch + readTree above stay OUTSIDE the lock (IO). Everything that reads or
             // mutates shared in-memory state — the GLOBAL_SETTINGS dispatch, entity deserialization,
             // the prior-secret snapshot, and the ApiKeyStore/Config mutations — runs under a single
@@ -405,11 +418,12 @@ public final class MergedConfigStore implements ConfigStore {
                 String mapKey = resolveReplicaMapKey(descriptor, node, isSchema, eventMetadata);
                 if (type == ResourceTypes.PROJECT_KEY) {
                     Key key = (Key) entity;
+                    key.setUid(KeyUid.resolve(mapKey, stored.getLeft().getCreatedAt()));
                     String secret = key.getKey();
                     // Snapshot the prior secret BEFORE applyEntityWrite swaps the config (mirrors
                     // applyReplicaDelete). On rotation (secret changed) the old auth bearer must be
                     // revoked so the previous secret no longer authenticates (FINDING #2).
-                    Config snapshot = this.config;
+                    Config snapshot = this.state.config();
                     Key prior = snapshot == null ? null : snapshot.getKeys().get(mapKey);
                     String oldSecret = prior == null ? null : prior.getKey();
                     if (secret != null && !secret.isBlank()) {
@@ -473,7 +487,7 @@ public final class MergedConfigStore implements ConfigStore {
         rebuildLock.lock();
         try {
             if (type == ResourceTypes.PROJECT_KEY) {
-                Config snapshot = this.config;
+                Config snapshot = this.state.config();
                 Key existing = snapshot == null ? null : snapshot.getKeys().get(mapKey);
                 String secret = existing == null ? null : existing.getKey();
                 if (secret != null && !secret.isBlank()) {
@@ -501,6 +515,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> BLOB_MAPPER.treeToValue(node, ToolSet.class);
             case POLICY -> BLOB_MAPPER.treeToValue(node, Policy.class);
             case POLICY_ASSIGNMENT -> BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
+            case PACKAGE -> BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
             case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> node.toString();
             default -> throw new IllegalArgumentException("Unsupported replica type: " + type);
         };
@@ -533,7 +548,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     @Override
     public Config get() {
-        return config;
+        return state.config();
     }
 
     @Override
@@ -561,7 +576,7 @@ public final class MergedConfigStore implements ConfigStore {
      * entities are skipped. Returned as an unmodifiable view.
      */
     public Map<ResourceTypes, Map<String, InvalidEntityRecord>> getInvalidEntities() {
-        return invalidEntities;
+        return state.invalidEntities();
     }
 
     /** Currently-effective failure mode. */
@@ -571,7 +586,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Whether the {@code globalInterceptors} / {@code retriableErrorCodes} / {@code rateLimitSchedule} /
-     * {@code spendingLimits} fields in the current {@link Config} were sourced from the API-managed settings singleton blob
+     * {@code spendingLimits} / {@code analytics} fields in the current {@link Config} were sourced from the API-managed settings singleton blob
      * ({@code platform/settings/global}) rather than from the file-defined defaults.
      * Drives the blob-only {@code 404} path on {@code GET /v1/settings/platform/global}
      * (slice U.1): when {@code false}, the per-entity endpoint returns {@code 404} and
@@ -737,8 +752,9 @@ public final class MergedConfigStore implements ConfigStore {
         Map<String, String> failures = new LinkedHashMap<>();
         rebuildLock.lock();
         try {
-            Config next = shallowClone(this.config);
-            Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(this.invalidEntities);
+            ConfigState current = this.state;
+            Config next = shallowClone(current.config());
+            Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(current.invalidEntities());
 
             EnumSet<ResourceTypes> touched = EnumSet.noneOf(ResourceTypes.class);
             for (EntityChange change : changes) {
@@ -762,9 +778,10 @@ public final class MergedConfigStore implements ConfigStore {
                 }
             }
             refreshCostObjectIndex(next, touched);
+            requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, touched);
 
-            this.config = next;
-            this.invalidEntities = freeze(nextInvalid);
+            Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
+            this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(touched));
         } finally {
             rebuildLock.unlock();
         }
@@ -826,6 +843,7 @@ public final class MergedConfigStore implements ConfigStore {
                 // rebuild, which sees both records and applies onInvalidEntity.
                 case POLICY_ASSIGNMENT -> ConfigPostProcessor.validateSingleAssignment(next, mapKey, OnInvalidEntity.ABORT, recorderOfInvalid);
                 case ALIAS -> ConfigPostProcessor.validateSingleAlias(next, mapKey, onInvalidEntity, recorderOfInvalid);
+                case PACKAGE -> ConfigPostProcessor.validateSinglePackage(next, mapKey, onInvalidEntity, recorderOfInvalid);
                 default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
             }
         } catch (RuntimeException error) {
@@ -843,13 +861,14 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Settings singleton overlay write (slice 4S.4). Applies {@code globalInterceptors} +
-     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} fields from the supplied
+     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} + {@code analytics} fields from the supplied
      * {@link GlobalSettings}, flips {@code settingsFromApi} to {@code true}.
      */
     public Config applySettingsWrite(GlobalSettings settings) {
         rebuildLock.lock();
         try {
-            Config next = shallowClone(this.config);
+            ConfigState current = this.state;
+            Config next = shallowClone(current.config());
             next.setGlobalInterceptors(settings.getGlobalInterceptors() == null
                     ? List.of() : settings.getGlobalInterceptors());
             next.setRetriableErrorCodes(settings.getRetriableErrorCodes() == null
@@ -858,7 +877,8 @@ public final class MergedConfigStore implements ConfigStore {
                     ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             next.setSpendingLimits(settings.getSpendingLimits() == null
                     ? new SpendingLimits() : settings.getSpendingLimits());
-            this.config = next;
+            next.setAnalytics(settings.getAnalytics());
+            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths());
             this.settingsFromApi = true;
             return next;
         } finally {
@@ -868,19 +888,21 @@ public final class MergedConfigStore implements ConfigStore {
 
     /**
      * Settings singleton overlay delete (slice 4S.4). Restores {@code globalInterceptors} +
-     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} from the
+     * {@code retriableErrorCodes} + {@code rateLimitSchedule} + {@code spendingLimits} + {@code analytics} from the
      * file-derived {@link Config} and flips {@code settingsFromApi} to {@code false}.
      */
     public Config applySettingsDelete() {
         rebuildLock.lock();
         try {
             Config base = fileConfigStore.get();
-            Config next = shallowClone(this.config);
+            ConfigState current = this.state;
+            Config next = shallowClone(current.config());
             next.setGlobalInterceptors(base.getGlobalInterceptors());
             next.setRetriableErrorCodes(base.getRetriableErrorCodes());
             next.setRateLimitSchedule(base.getRateLimitSchedule());
             next.setSpendingLimits(base.getSpendingLimits());
-            this.config = next;
+            next.setAnalytics(base.getAnalytics());
+            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths());
             this.settingsFromApi = false;
             return next;
         } finally {
@@ -889,8 +911,9 @@ public final class MergedConfigStore implements ConfigStore {
     }
 
     private Config applyEntityWriteLocked(ResourceTypes type, String mapKey, Object decryptedEntity) {
-        Config next = shallowClone(this.config);
-        Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(this.invalidEntities);
+        ConfigState current = this.state;
+        Config next = shallowClone(current.config());
+        Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(current.invalidEntities());
 
         // Clone the touched type-map once so the previous Config (still visible to readers via
         // volatile config) keeps its reference-shared map instance intact. An INTERCEPTOR delete also
@@ -904,15 +927,17 @@ public final class MergedConfigStore implements ConfigStore {
         EntityChange change = new EntityChange(type, mapKey, decryptedEntity);
         applyChangeInPlace(next, nextInvalid, change, recorderOfInvalid);
         refreshCostObjectIndex(next, EnumSet.of(type));
+        requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
-        this.config = next;
-        this.invalidEntities = freeze(nextInvalid);
+        Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
+        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)));
         return next;
     }
 
     private Config applyEntityDeleteLocked(ResourceTypes type, String mapKey) {
-        Config next = shallowClone(this.config);
-        Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(this.invalidEntities);
+        ConfigState current = this.state;
+        Config next = shallowClone(current.config());
+        Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(current.invalidEntities());
 
         cloneTypeMap(next, type);
         if (type == ResourceTypes.INTERCEPTOR) {
@@ -924,20 +949,110 @@ public final class MergedConfigStore implements ConfigStore {
         EntityChange change = new EntityChange(type, mapKey, null);
         applyChangeInPlace(next, nextInvalid, change, recorderOfInvalid);
         refreshCostObjectIndex(next, EnumSet.of(type));
+        requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
-        this.config = next;
-        this.invalidEntities = freeze(nextInvalid);
+        Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
+        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)));
         return next;
     }
 
     /**
-     * Rebuilds the index of {@code next} when a policy or an assignment changed. Cost is linear in the
-     * number of records, like the clone of their map that the change already paid.
+     * Rebuilds the index of {@code next} when a policy, an assignment, a package or a key, whose binding derives an
+     * instance, changed. Cost is linear in the number of records, like the clone of their map that the change already
+     * paid.
      */
     private static void refreshCostObjectIndex(Config next, Set<ResourceTypes> touched) {
-        if (touched.contains(ResourceTypes.POLICY) || touched.contains(ResourceTypes.POLICY_ASSIGNMENT)) {
-            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments()));
+        if (touched.contains(ResourceTypes.POLICY) || touched.contains(ResourceTypes.POLICY_ASSIGNMENT)
+                || touched.contains(ResourceTypes.PACKAGE) || touched.contains(ResourceTypes.PROJECT_KEY)) {
+            next.setCostObjectIndex(CostObjectIndex.build(next.getPolicies(), next.getPolicyAssignments(), next.getPackages(),
+                    next.getKeys().values()));
         }
+    }
+
+    /**
+     * A package change can make a policy valid that an earlier rebuild dropped, or leave a policy naming a package
+     * that no longer exists; only a full rebuild reads such policies back and applies {@code config.onInvalidEntity}.
+     */
+    private void requestRebuildIfPoliciesDependOnPackages(Config next, Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid,
+                                                          Set<ResourceTypes> touched) {
+        if (!touched.contains(ResourceTypes.PACKAGE)) {
+            return;
+        }
+        Map<String, InvalidEntityRecord> invalidPolicies = nextInvalid.get(ResourceTypes.POLICY);
+        if ((invalidPolicies != null && !invalidPolicies.isEmpty()) || ConfigPostProcessor.hasPolicyNamingMissingPackage(next)) {
+            requestRebuild();
+        }
+    }
+
+    /**
+     * A blob key keeps its id over a file key that declares the same one: the file key loses it, in the merged keys and
+     * in the partition fed to {@link ApiKeyStore}, so that its calls never reach the blob key's budget. The file
+     * store's own {@link Key} instances are shared, so they are copied rather than changed.
+     *
+     * @return the file keys by secret, with the clashing ones replaced
+     */
+    private static Map<String, Key> releaseFileKeyIdsHeldByBlobKeys(Map<String, Key> mergedKeys, Map<String, Key> fileKeysBySecret,
+                                                                    Set<String> blobKeyIds) {
+        Map<String, Key> released = null;
+        for (Map.Entry<String, Key> entry : fileKeysBySecret.entrySet()) {
+            Key fileKey = entry.getValue();
+            if (fileKey == null || fileKey.getId() == null || !blobKeyIds.contains(fileKey.getId())) {
+                continue;
+            }
+            log.warn("File key of project {} declares id {}, which a key managed by the API holds; the file key gets no id",
+                    fileKey.getProject(), fileKey.getId());
+            Key withoutId = copyWithoutId(fileKey);
+            if (released == null) {
+                released = new HashMap<>(fileKeysBySecret);
+            }
+            released.put(entry.getKey(), withoutId);
+            // the merged map keeps a file key under its secret, as the file does
+            mergedKeys.computeIfPresent(entry.getKey(), (secret, merged) -> merged == fileKey ? withoutId : merged);
+        }
+        return released == null ? fileKeysBySecret : released;
+    }
+
+    private static Key copyWithoutId(Key key) {
+        Key copy = new Key();
+        copy.setKey(key.getKey());
+        copy.setProject(key.getProject());
+        copy.setRole(key.getRole());
+        copy.setRoles(key.getRoles());
+        copy.setSecured(key.isSecured());
+        copy.setAllowedIpAddressRanges(key.getAllowedIpAddressRanges());
+        return copy;
+    }
+
+    /**
+     * Why the settings cannot be taken: they turn {@code enforce} on while a key is bound to no budget.
+     *
+     * @return null when they can
+     */
+    public String findEnforceBlocker(GlobalSettings settings) {
+        if (settings.getSpendingLimits() == null || settings.getSpendingLimits().getMode() != SpendingLimitMode.ENFORCE) {
+            return null;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(get().getKeys());
+        return unbound.isEmpty() ? null : "Spending limits mode enforce needs a budget on every key; bound to none: " + unbound;
+    }
+
+    /**
+     * In {@code enforce} every key must be bound, so a config with an unbound key is refused before it is taken; in
+     * {@code shadow} the unbound keys are listed.
+     */
+    static void checkUnboundKeys(Config merged) {
+        SpendingLimitMode mode = merged.getSpendingLimits().getMode();
+        if (mode == SpendingLimitMode.OFF) {
+            return;
+        }
+        List<String> unbound = KeyValidator.findUnboundKeys(merged.getKeys());
+        if (unbound.isEmpty()) {
+            return;
+        }
+        if (mode == SpendingLimitMode.ENFORCE) {
+            throw new IllegalStateException("Spending limits mode is enforce, but these keys are bound to no budget: " + unbound);
+        }
+        log.warn("Spending limits mode is shadow, and these keys are bound to no budget: {}", unbound);
     }
 
     static boolean isPersonalBudgetMissing(Config config) {
@@ -1007,10 +1122,12 @@ public final class MergedConfigStore implements ConfigStore {
         next.setGlobalInterceptors(base.getGlobalInterceptors());
         next.setRateLimitSchedule(base.getRateLimitSchedule());
         next.setSpendingLimits(base.getSpendingLimits());
+        next.setAnalytics(base.getAnalytics());
         next.setTranslators(base.getTranslators());
         next.setPlugins(base.getPlugins());
         next.setPolicies(base.getPolicies());
         next.setPolicyAssignments(base.getPolicyAssignments());
+        next.setPackages(base.getPackages());
         next.setCostObjectIndex(base.getCostObjectIndex());
         next.setOrgUnitRoles(base.getOrgUnitRoles());
         return next;
@@ -1060,6 +1177,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.setToolsets(new LinkedHashMap<>(config.getToolsets()));
             case POLICY -> config.setPolicies(new HashMap<>(config.getPolicies()));
             case POLICY_ASSIGNMENT -> config.setPolicyAssignments(new HashMap<>(config.getPolicyAssignments()));
+            case PACKAGE -> config.setPackages(new HashMap<>(config.getPackages()));
             case ALIAS -> config.setAliases(new LinkedHashMap<>(config.getAliases()));
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1081,6 +1199,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().get(mapKey);
             case POLICY -> config.getPolicies().get(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().get(mapKey);
+            case PACKAGE -> config.getPackages().get(mapKey);
             case ALIAS -> config.getAliases().get(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         };
@@ -1094,7 +1213,12 @@ public final class MergedConfigStore implements ConfigStore {
             case TRANSLATOR -> config.getTranslators().put(mapKey, (Translator) entity);
             case PLUGIN -> config.getPlugins().put(mapKey, (Plugin) entity);
             case ROLE -> config.getRoles().put(mapKey, (Role) entity);
-            case PROJECT_KEY -> config.getKeys().put(mapKey, (Key) entity);
+            case PROJECT_KEY -> {
+                // a blob key's id is its canonical id, whatever its body says
+                Key key = (Key) entity;
+                key.setId(mapKey);
+                config.getKeys().put(mapKey, key);
+            }
             case ROUTE -> config.getRoutes().put(mapKey, (Route) entity);
             case APP_TYPE_SCHEMA -> config.getApplicationTypeSchemas().put(mapKey, schemaBody(entity));
             case CATALOG_SCHEMA  -> config.getCatalogSchemas().put(mapKey, schemaBody(entity));
@@ -1102,6 +1226,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().put(mapKey, (ToolSet) entity);
             case POLICY -> config.getPolicies().put(mapKey, (Policy) entity);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().put(mapKey, (PolicyAssignment) entity);
+            case PACKAGE -> config.getPackages().put(mapKey, (PolicyPackage) entity);
             case ALIAS -> config.getAliases().put(mapKey, (Alias) entity);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1123,6 +1248,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().remove(mapKey);
             case POLICY -> config.getPolicies().remove(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().remove(mapKey);
+            case PACKAGE -> config.getPackages().remove(mapKey);
             case ALIAS -> config.getAliases().remove(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
         }
@@ -1209,11 +1335,13 @@ public final class MergedConfigStore implements ConfigStore {
         Map<String, Plugin> plugins = new LinkedHashMap<>(base.getPlugins());
         Map<String, Policy> policies = new HashMap<>();
         Map<String, PolicyAssignment> policyAssignments = new HashMap<>();
+        Map<String, PolicyPackage> packages = new HashMap<>();
         merged.setRetriableErrorCodes(base.getRetriableErrorCodes());
         merged.setGlobalInterceptors(base.getGlobalInterceptors());
         merged.setRateLimitSchedule(base.getRateLimitSchedule());
         merged.setOrgUnitRoles(base.getOrgUnitRoles());
         merged.setSpendingLimits(base.getSpendingLimits());
+        merged.setAnalytics(base.getAnalytics());
         // Wire the (still-being-populated) local maps onto merged now rather than after the blob
         // scan below — same references either way, but it lets addBlobEntity/removeAddedEntity
         // dispatch off a single Config parameter instead of a positional map per type (they used
@@ -1233,6 +1361,7 @@ public final class MergedConfigStore implements ConfigStore {
         merged.setAliases(aliases);
         merged.setPolicies(policies);
         merged.setPolicyAssignments(policyAssignments);
+        merged.setPackages(packages);
 
         Map<String, JsonNode> blobBodies = new HashMap<>();
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> pendingInvalid = new EnumMap<>(ResourceTypes.class);
@@ -1248,6 +1377,9 @@ public final class MergedConfigStore implements ConfigStore {
         // interceptors, translators, and toolsets actually reach the recorder (roles, schemas, keys,
         // routes do not), but we track all short-name-keyed types for completeness.
         Map<ResourceTypes, Set<String>> apiSourcedKeys = new EnumMap<>(ResourceTypes.class);
+        // The platform blob paths by key (a schema's $id, any other entity's short name), kept for PlatformBlobPaths: this scan has read every
+        // blob already, so the paths cost nothing here and the first reader of the published Config scans nothing.
+        Map<ResourceTypes, Map<String, List<String>>> platformBlobPathsByType = new EnumMap<>(ResourceTypes.class);
 
         for (ResourceTypes type : MANAGED_TYPES) {
             for (String scope : locationStrategy.listScopes(type)) {
@@ -1267,17 +1399,23 @@ public final class MergedConfigStore implements ConfigStore {
                         continue;
                     }
                     String canonicalId = canonicalId(type, bucket, name);
+                    if (!PlatformBlobPaths.isSchema(type)) {
+                        indexPlatformBlob(platformBlobPathsByType, type, bucket, name, null);
+                    }
                     JsonNode node;
                     try {
                         // Parse once into JsonNode; reused below for typed deserialization and as the
                         // payload echoed back through the invalid-entity sibling store on semantic failures.
-                        node = BLOB_MAPPER.readTree(body);
+                        node = readBlobBody(body);
                     } catch (Exception parseError) {
                         recordInvalid(pendingInvalid, type, canonicalId, name,
                                 "JSON parse failure: " + parseError.getMessage(),
                                 List.of(new ValidationWarning("body", parseError.getMessage())),
                                 null, REASON_PARSE, "api");
                         continue;
+                    }
+                    if (PlatformBlobPaths.isSchema(type)) {
+                        indexPlatformBlob(platformBlobPathsByType, type, bucket, name, node);
                     }
 
                     ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
@@ -1315,7 +1453,9 @@ public final class MergedConfigStore implements ConfigStore {
                             continue;
                         }
                         if (type == ResourceTypes.PROJECT_KEY) {
-                            apiKeysByCanonicalId.put(canonicalId, (Key) added);
+                            Key key = (Key) added;
+                            key.setUid(KeyUid.resolve(canonicalId, item.getKey().getCreatedAt()));
+                            apiKeysByCanonicalId.put(canonicalId, key);
                         }
                         if (isShortNameKeyed(type) || isPathKeyed(type)) {
                             apiSourcedKeys.computeIfAbsent(type, t -> new HashSet<>()).add(mapKey);
@@ -1351,23 +1491,24 @@ public final class MergedConfigStore implements ConfigStore {
         // File partition = base file keys (keyed by secret); API partition = PROJECT_KEY blob entries
         // collected above (keyed by canonical id). The merged Config.getKeys() folds both for config
         // consumers, but the ApiKeyStore feed stays explicitly source-classified (FINDING #7).
+        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         ConfigPostProcessor.processPlugins(merged, pluginRegistry, onInvalidEntity, recorderOfInvalid);
-        ConfigPostProcessor.processSemantic(merged, apiKeyStore, base.getKeys(), apiKeysByCanonicalId,
+        Map<String, Key> fileKeysBySecret = releaseFileKeyIdsHeldByBlobKeys(keys, base.getKeys(), apiKeysByCanonicalId.keySet());
+        checkUnboundKeys(merged);
+        ConfigPostProcessor.processSemantic(merged, apiKeyStore, fileKeysBySecret, apiKeysByCanonicalId,
                 onInvalidEntity, recorderOfInvalid);
         ConfigPostProcessor.processPolicies(merged, onInvalidEntity, recorderOfInvalid);
-        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments));
+        merged.setCostObjectIndex(CostObjectIndex.build(policies, policyAssignments, packages, keys.values()));
 
         // ConfigPostProcessor sets entity.name = mapKey. For models/interceptors/roles/
         // applications/toolsets the map key is the short name ("gpt-4"); for schemas it is
         // the $id — in both cases file- and blob-sourced entries share the same map key.
         // Keys and routes are unaffected — their map key stays the canonical id, as before.
 
-        boolean overlayFromApi = applySettingsOverlay(merged, pendingInvalid);
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> finalInvalid =
                 pendingInvalid.isEmpty() ? Map.of() : Collections.unmodifiableMap(pendingInvalid);
         warnIfPersonalBudgetMissing(merged);
-        this.config = merged;
-        this.invalidEntities = finalInvalid;
+        this.state = new ConfigState(merged, base, finalInvalid, PlatformBlobPaths.createSeeded(resourceService, platformBlobPathsByType));
         this.settingsFromApi = overlayFromApi;
         return merged;
     }
@@ -1376,7 +1517,7 @@ public final class MergedConfigStore implements ConfigStore {
      * Singleton overlay (design 02 §4): when the API-managed settings blob exists at
      * {@code platform/settings/global}, its fields replace the file-derived
      * {@code globalInterceptors} / {@code retriableErrorCodes} / {@code rateLimitSchedule} /
-     * {@code spendingLimits} on the merged {@link Config}.
+     * {@code spendingLimits} / {@code analytics} on the merged {@link Config}.
      * GlobalSettings is intentionally NOT in {@link #MANAGED_TYPES} — it is a singleton overlay,
      * not a union-by-key like other types. Returns {@code true} iff the blob is present and
      * parses; on parse failure records an {@link InvalidEntityRecord} under {@code GLOBAL_SETTINGS}
@@ -1395,7 +1536,7 @@ public final class MergedConfigStore implements ConfigStore {
         String canonicalId = canonicalId(ResourceTypes.GLOBAL_SETTINGS, ResourceDescriptor.PLATFORM_BUCKET, "global");
         JsonNode payload;
         try {
-            payload = BLOB_MAPPER.readTree(body);
+            payload = readBlobBody(body);
         } catch (Exception parseError) {
             log.warn("Failed to parse settings singleton blob as JSON", parseError);
             recordInvalid(pendingInvalid, ResourceTypes.GLOBAL_SETTINGS, canonicalId, "global",
@@ -1414,6 +1555,7 @@ public final class MergedConfigStore implements ConfigStore {
                     settings.getRateLimitSchedule() == null ? new RateLimitSchedule() : settings.getRateLimitSchedule());
             merged.setSpendingLimits(
                     settings.getSpendingLimits() == null ? new SpendingLimits() : settings.getSpendingLimits());
+            merged.setAnalytics(settings.getAnalytics());
             return true;
         } catch (Exception parseError) {
             log.warn("Failed to bind settings singleton blob to GlobalSettings", parseError);
@@ -1425,9 +1567,20 @@ public final class MergedConfigStore implements ConfigStore {
         }
     }
 
+    /** The configuration is read once, because a gauge is scraped while publications go on. */
+    private static int countPolicyAssignments(MergedConfigStore store) {
+        Config current = store.state.config();
+        return current == null ? 0 : current.getPolicyAssignments().size();
+    }
+
+    private static int flagPersonalBudgetMissing(MergedConfigStore store) {
+        Config current = store.state.config();
+        return current != null && isPersonalBudgetMissing(current) ? 1 : 0;
+    }
+
     private static int countInvalidEntities(MergedConfigStore self) {
         int total = 0;
-        for (Map<String, InvalidEntityRecord> perType : self.invalidEntities.values()) {
+        for (Map<String, InvalidEntityRecord> perType : self.state.invalidEntities().values()) {
             total += perType.size();
         }
         return total;
@@ -1443,7 +1596,7 @@ public final class MergedConfigStore implements ConfigStore {
         // Counter is pre-registered for the closed set {REASON_PARSE, REASON_VALIDATION,
         // REASON_DECRYPTION} × {MANAGED_TYPES + GLOBAL_SETTINGS}. Guard so an unforeseen
         // (type, reason) pair logs a warning and skips the metric instead of NPE'ing the
-        // rebuild, which would leave this.config at a stale value with no observable cause.
+        // rebuild, which would leave the state at a stale value with no observable cause.
         Map<String, Counter> perReason = skipCounters.get(type);
         Counter counter = perReason == null ? null : perReason.get(reasonClass);
         if (counter != null) {
@@ -1458,6 +1611,23 @@ public final class MergedConfigStore implements ConfigStore {
     private static String lastSegment(String key) {
         int slash = key.lastIndexOf('/');
         return slash < 0 ? key : key.substring(slash + 1);
+    }
+
+    /**
+     * Notes a platform blob of an indexed type for {@link PlatformBlobPaths}: under the short name for a Deployment type, whether or not its
+     * body is valid, and under its {@code $id} for a schema, which has to parse and carry one.
+     *
+     * @param schemaBody the parsed body of a schema; {@code null} for any other type
+     */
+    private static void indexPlatformBlob(Map<ResourceTypes, Map<String, List<String>>> platformBlobPathsByType, ResourceTypes type, String bucket,
+                                          String blobPath, @Nullable JsonNode schemaBody) {
+        if (!PlatformBlobPaths.isIndexed(type) || !ResourceDescriptor.PLATFORM_BUCKET.equals(bucket)) {
+            return;
+        }
+        String key = schemaBody == null ? PlatformBlobPaths.shortNameKey(blobPath) : extractSchemaId(schemaBody);
+        if (key != null) {
+            platformBlobPathsByType.computeIfAbsent(type, t -> new HashMap<>()).computeIfAbsent(key, k -> new ArrayList<>()).add(blobPath);
+        }
     }
 
     public static String canonicalId(ResourceTypes type, String bucket, String name) {
@@ -1498,7 +1668,7 @@ public final class MergedConfigStore implements ConfigStore {
         return relativePath(descriptor.getParentPath(), descriptor.getName());
     }
 
-    private static String relativePath(@Nullable String parentPath, String name) {
+    public static String relativePath(@Nullable String parentPath, String name) {
         return parentPath == null ? name : parentPath + ResourceDescriptor.PATH_SEPARATOR + name;
     }
 
@@ -1567,7 +1737,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     public static boolean isShortNameKeyed(ResourceTypes type) {
         return switch (type) {
-            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS -> true;
+            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE -> true;
             default -> false;
         };
     }
@@ -1618,6 +1788,7 @@ public final class MergedConfigStore implements ConfigStore {
             }
             case PROJECT_KEY -> {
                 Key entity = BLOB_MAPPER.treeToValue(node, Key.class);
+                entity.setId(mapKey);
                 Object previous = config.getKeys().put(mapKey, entity);
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);
@@ -1659,6 +1830,12 @@ public final class MergedConfigStore implements ConfigStore {
             case POLICY_ASSIGNMENT -> {
                 PolicyAssignment entity = BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
                 Object previous = config.getPolicyAssignments().put(mapKey, entity);
+                warnIfReplaced(type, mapKey, previous);
+                return new BlobPutResult(entity, previous);
+            }
+            case PACKAGE -> {
+                PolicyPackage entity = BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
+                Object previous = config.getPackages().put(mapKey, entity);
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);
             }
@@ -1709,6 +1886,7 @@ public final class MergedConfigStore implements ConfigStore {
             case ROUTER -> restore(config.getRouters(), mapKey, (Router) previous);
             case POLICY -> restore(config.getPolicies(), mapKey, (Policy) previous);
             case POLICY_ASSIGNMENT -> restore(config.getPolicyAssignments(), mapKey, (PolicyAssignment) previous);
+            case PACKAGE -> restore(config.getPackages(), mapKey, (PolicyPackage) previous);
             case ALIAS -> restore(config.getAliases(), mapKey, (Alias) previous);
             default -> { /* no-op */ }
         }

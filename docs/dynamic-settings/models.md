@@ -23,7 +23,7 @@ A list of deployed models and their [parameters](#modelsmodel_name).
 
 An object containing parameters for each [model](#models).
 
-* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema.
+* `type`: A string defining the model type (chat or embedding). DIAL Core uses this to choose the correct API endpoint and a payload schema. Two more values describe what a chat model is for: `moderation` and `transcription`. DIAL Core serves them exactly as `chat` (chat completions, cost and limits, the `chat` interface of the deployment listing); the model listing reports them with `capabilities.chat_completion` and `capabilities.moderation` or `capabilities.transcription` set to `true`. Older DIAL Core versions cannot read a config that uses these two values, so set them only after every instance runs a version that supports them.
 * `iconUrl`: A string with the URL with the icon location to display for the model on UI.
 * `description`: A string with a brief model description.
 * `intro`: A string with a short introductory/onboarding text for the model, shown to end users separately from `description`.
@@ -56,6 +56,7 @@ An object containing parameters for each [model](#models).
 * `defaultHeaders`: HTTP headers DIAL Core adds to a request that doesn't already carry them, for every interface the model serves. Refer to [models.<model_name>.defaultHeaders](#modelsmodel_namedefaultheaders).
 * `baseUrl`: The root URL shared by every `interfaces` entry that declares no `base_url` of its own. Refer to [models.<model_name>.interfaces](#modelsmodel_nameinterfaces).
 * `interfaces`: An alternative to the flat `endpoint`/`responsesEndpoint` fields for declaring routing targets, keyed by interface type. Both shapes are first-class — pick whichever you prefer per model. Refer to [models.<model_name>.interfaces](#modelsmodel_nameinterfaces).
+* `analyticsSecured` (or `analytics_secured`): A boolean, default `false`. When `true`, the analytics log rows of the calls to the model, of the calls its interceptors make, and of the callers above it in the same trace are written without request and response bodies, as for a [secured key](keys.md#keyscore_key). Refer to [Secured deployments](analytics.md#secured-deployments).
 * `interceptors`: A list of interceptors to be triggered for the given model. Refer to [Interceptors](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/6.interceptors.md) to learn more.
   An interceptor name that no interceptor has leaves the model invalid, on every rebuild and for a model in the config file, whatever `config.onInvalidEntity`: Core does not serve the model, `GET /v1/models/platform/<name>` answers `status: "invalid"` with a warning on `interceptors[<index>]`, and `GET /v1/admin/health/config` answers `degraded`. The model is served again within seconds of the interceptor being created. Deleting an interceptor leaves the models that use it invalid in the same way.
   A write that names an unknown interceptor, `PUT /v1/models/platform/<name>` or `POST /v1/admin/apply`, is refused with `422`. Add the query parameter `softValidation=true` to save the model anyway, as an invalid model; `POST /v1/admin/validate` takes the same parameter. The server setting `config.write.softValidation` is no longer read, and Core logs a warning at start when it is set.
@@ -375,7 +376,7 @@ Unlike `defaultHeaders`, the model-level defaults are **not** shared by every in
 | `openaiResponses` | `responsesDefaults` | `interfaces.openaiResponses.defaults` |
 | `anthropicMessages` | *none* | `interfaces.anthropicMessages.defaults` |
 
-`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere.
+`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere. On `/anthropic/v1/messages/count_tokens` every default is added except the message fields Anthropic's token count does not take (`max_tokens`, `temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo` and `diagnostics`), so a generation default such as `max_tokens` or `temperature` is left out of a count.
 
 Unlike `defaultHeaders`, the two levels are **not** merged. An interface entry declaring `defaults` states the whole set for that interface, and the model-level source is not laid under it — a key it does not name is simply not defaulted. The model-level source applies only where the entry declares no `defaults` at all.
 
@@ -473,8 +474,15 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   token. Each is either a flat rate string (same convention as `prompt`/`completion`) or a
   decision-tree object that picks a rate based on the call's own usage data — the field is
   either a standard name (`cachedReadTokens`, `cachedWriteTokens`, `promptTokens`, `serviceTier`,
-  `ttl`) or a `$`-prefixed JSON Path expression. Left unset, cache tokens are billed at the
-  `prompt` rate, exactly as if caching weren't split out at all.
+  `ttl`) or a `$`-prefixed JSON Path expression. `ttl` is defined only in `cacheWrite`, where it is
+  evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
+  `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
+  own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
+  billed as if `ttl` were unresolved. The analytics log entry carries this split as
+  `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl` (see [tracing](../tracing.md)). In `prompt`, `completion` and `cacheRead`, `ttl` is never
+  resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.
+  Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
+  all.
 
 **Example**
 
@@ -629,7 +637,7 @@ Upstreams configurations. Use to configure [load balancing](https://docs.dialx.a
 * `responsesEndpoint`: The upstream backend URL for the Responses API. Passed to the model adapter in the `X-UPSTREAM-ENDPOINT` header when routing Responses API requests.
 * `interfaces`: A typed alternative to `endpoint`/`responsesEndpoint`, declaring one upstream backend URL per LLM API. Refer to [models.<model_name>.upstreams.interfaces](#modelsmodel_nameupstreamsinterfaces).
 * `baseUrl`: The provider root that completes every `interfaces` entry declaring no `endpoint` of its own. Refer to [models.<model_name>.upstreams.interfaces](#modelsmodel_nameupstreamsinterfaces).
-* `id`: A stable identifier for this upstream. Clients can set the `X-UPSTREAM-ID` request header to this value to pin a request to a specific upstream (supported in chat completions and Responses API). When the Responses API is enabled (via the model-level `responsesEndpoint`), `id` is required — it is used to route Responses API follow-up requests (retrieve, cancel, delete) back to the same upstream that handled the initial request. `id` is also required on any upstream declaring `interfaces`, because that shape has no `endpoint` to fall back on as an identifier.
+* `id`: A stable identifier for this upstream. Clients can set the `X-UPSTREAM-ID` request header to this value to pin a request to a specific upstream (supported in chat completions and Responses API). When the Responses API is enabled (via the model-level `responsesEndpoint`), `id` is required — it is used to route Responses API follow-up requests (retrieve, cancel, delete) back to the same upstream that handled the initial request. `id` is also required on any upstream declaring `interfaces`, because that shape has no `endpoint` to fall back on as an identifier. The analytics log entry of a request carries the chosen upstream's `id` as `response.upstream_id` (see [Upstream in analytics](../tracing.md#upstream-in-analytics)), so set it on upstreams that have no `endpoint`, or differ only in `extraData`, to tell their entries apart.
 * `key`: API key, token, or credential passed to the upstream.
 * `weight`: Weight for upstream endpoint; positive number represents an endpoint capacity, zero or negative disables this endpoint from routing. Higher = more traffic share. Default value: 1.
 * `tier`: Specifies tier group for the endpoint. Only positive numbers allowed. All requests will be routed to the endpoints with the highest tier (the lowest tier value), other endpoints (with lower tier/higher tier value) may be used only if the highest tier endpoints are unavailable. Default value: 0 - highest tier. Refer to [load balancing](https://docs.dialx.ai/platform/core/load-balancer) to learn more.

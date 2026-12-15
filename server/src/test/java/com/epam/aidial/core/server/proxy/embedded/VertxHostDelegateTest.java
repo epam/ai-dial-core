@@ -7,11 +7,14 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
+import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.core.impl.ContextInternal;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -20,16 +23,22 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -39,6 +48,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class VertxHostDelegateTest {
+
+    private static final int MAX_BODY_SIZE = 64;
 
     private static Vertx vertx;
 
@@ -66,6 +77,12 @@ class VertxHostDelegateTest {
             dispatched.add(invocation.getArgument(0));
             return Future.succeededFuture();
         });
+        AsyncTaskExecutor executor = mock(AsyncTaskExecutor.class);
+        when(executor.submit(any())).thenAnswer(invocation -> Future.succeededFuture(invocation.<Callable<?>>getArgument(0).call()));
+        when(proxy.getTaskExecutor()).thenReturn(executor);
+        ResourceService resourceService = mock(ResourceService.class);
+        when(resourceService.getMaxSize()).thenReturn(MAX_BODY_SIZE);
+        when(proxy.getResourceService()).thenReturn(resourceService);
         ApiKeyData key = new ApiKeyData();
         key.setOriginalKey(new Key());
         key.setPerRequestKey("per-request-key");
@@ -74,7 +91,7 @@ class VertxHostDelegateTest {
         parent = mock(ProxyContext.class);
         when(parent.getProxyApiKeyData()).thenReturn(key);
         when(parent.getTraceFlags()).thenReturn("01");
-        host = new VertxHostDelegate(proxy, parent, pluginContext);
+        host = new VertxHostDelegate(proxy, parent, pluginContext, pluginContext);
     }
 
     // alias-in-process-hop: the target pass of an alias hop writes on the alias's span, unless that span is a plugin's
@@ -96,12 +113,26 @@ class VertxHostDelegateTest {
     }
 
     @Test
-    void testCallOutsideTheCreateRoutesFails() {
-        ExecutionException error = assertThrows(ExecutionException.class,
-                () -> await(call("/v1/ops/resource/share/list", body())));
+    void testAliasHopServesTheCreateRoutesOnly() throws Exception {
+        VertxHostDelegate aliasHop = VertxHostDelegate.forAliasHop(proxy, parent, pluginContext, pluginContext);
 
-        assertInstanceOf(IllegalArgumentException.class, error.getCause());
-        verify(proxy, never()).dispatch(any());
+        assertThrows(ExecutionException.class, () -> await(on(pluginContext,
+                () -> aliasHop.call(new Call("/v1/toolset/search/mcp", MultiMap.caseInsensitiveMultiMap(), body())))));
+        on(pluginContext, () -> aliasHop.call(new Call("/openai/deployments/m/chat/completions", MultiMap.caseInsensitiveMultiMap(), body())));
+
+        awaitCondition(() -> dispatched.size() == 1);
+        assertEquals("/openai/deployments/m/chat/completions", dispatched.get(0).getRequest().path());
+    }
+
+    @Test
+    void testCallOutsideTheCreateRoutesTakesTheBodyAsBytes() throws Exception {
+        call(HttpMethod.PUT, "/v1/conversations/b/c", body());
+
+        awaitCondition(() -> dispatched.size() == 1);
+        ProxyContext child = dispatched.get(0);
+        assertNull(child.getCallTree());
+        assertEquals("application/json", child.getRequest().getHeader("content-type"));
+        assertEquals("{\"model\":\"m\"}", await(child.getRequest().body()).toString());
     }
 
     @Test
@@ -127,6 +158,8 @@ class VertxHostDelegateTest {
         assertEquals(16, child.getSpanId().length());
         assertNotEquals(dispatched.get(1).getSpanId(), child.getSpanId());
         assertEquals("/openai/deployments/m/chat/completions", child.getRequest().path());
+        assertNotNull(child.getCallTree());
+        assertEquals(0, await(child.getRequest().body()).length());
     }
 
     @Test
@@ -156,7 +189,7 @@ class VertxHostDelegateTest {
         decideKey.setPerRequestKey("decide-key");
         decideKey.setTraceId("trace-2");
         decideKey.setSpanId("span-2");
-        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, decideKey);
+        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, pluginContext, decideKey);
 
         call("/openai/v1/chat/completions", body());
 
@@ -168,7 +201,7 @@ class VertxHostDelegateTest {
 
     @Test
     void testRouterHostWithoutKeyIsClosed() throws Exception {
-        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, null);
+        host = VertxHostDelegate.forRouter(proxy, parent, pluginContext, pluginContext, null);
 
         Response answer = await(call("/openai/v1/chat/completions", body()));
 
@@ -235,8 +268,150 @@ class VertxHostDelegateTest {
         assertEquals("done", read.get(5, TimeUnit.SECONDS));
     }
 
+    // deployment-origin "Core's API through the host"
+
+    @Test
+    void testUserInfoCallDispatchedAsChildPass() throws Exception {
+        call(HttpMethod.GET, "/v1/user/info", null);
+
+        awaitCondition(() -> dispatched.size() == 1);
+        ProxyContext child = dispatched.get(0);
+        assertEquals(HttpMethod.GET, child.getRequest().method());
+        assertEquals("/v1/user/info", child.getRequest().path());
+        assertTrue(child.isChildPass());
+        assertNull(child.getCallTree());
+    }
+
+    @Test
+    void testUserInfoCallPastTheDepthLimit() throws Exception {
+        parent.getProxyApiKeyData().setExecutionPath(Collections.nCopies(VertxHostDelegate.MAX_CALL_DEPTH, "app"));
+
+        Response answer = await(call(HttpMethod.GET, "/v1/user/info", null));
+
+        assertEquals(400, answer.statusCode());
+        verify(proxy, never()).dispatch(any());
+    }
+
+    @Test
+    void testCallWithoutMethodOrUriFails() {
+        assertThrows(ExecutionException.class, () -> await(call(null, "/openai/v1/chat/completions", body())));
+        assertThrows(ExecutionException.class, () -> await(call(HttpMethod.GET, null, null)));
+        verify(proxy, never()).dispatch(any());
+    }
+
+    @Test
+    void testAnyMethodAndRouteDispatched() throws Exception {
+        call(HttpMethod.GET, "/v1/user/limits", null);
+        call(HttpMethod.DELETE, "/v1/conversations/b/c", null);
+        call(HttpMethod.POST, "/v1/ops/resource/share/list", body());
+        call(HttpMethod.GET, "/v1/user/info", body());
+
+        awaitCondition(() -> dispatched.size() == 4);
+    }
+
+    @Test
+    void testCreateCallWithoutBodyFails() {
+        assertThrows(ExecutionException.class, () -> await(call("/openai/v1/chat/completions", null)));
+        verify(proxy, never()).dispatch(any());
+    }
+
+    @Test
+    void testBodyOverTheSizeLimitAnswers413() throws Exception {
+        ObjectNode large = body().put("text", "x".repeat(MAX_BODY_SIZE));
+
+        Response answer = await(call(HttpMethod.PUT, "/v1/conversations/b/c", large));
+
+        assertEquals(413, answer.statusCode());
+        verify(proxy, never()).dispatch(any());
+        // a create operation's tree is not measured
+        call("/openai/v1/chat/completions", large);
+        awaitCondition(() -> dispatched.size() == 1);
+    }
+
+    @Test
+    void testUploadOrWebSocketCallFails() {
+        MultiMap upload = MultiMap.caseInsensitiveMultiMap().add("Content-Type", "multipart/form-data; boundary=b");
+        MultiMap webSocket = MultiMap.caseInsensitiveMultiMap().add("Upgrade", "websocket");
+
+        assertThrows(ExecutionException.class, () -> await(on(pluginContext,
+                () -> host.call(new Call(HttpMethod.PUT, "/v1/files/b/f.txt", upload, null)))));
+        assertThrows(ExecutionException.class, () -> await(on(pluginContext,
+                () -> host.call(new Call(HttpMethod.GET, "/v1/route/r", webSocket, null)))));
+        verify(proxy, never()).dispatch(any());
+    }
+
+    // plugin-call-user-info design D5: the call's own fields first, then the closed host's 401
+
+    @Test
+    void testChecksAfterCloseKeepTheirOrder() throws Exception {
+        host.close();
+
+        assertThrows(ExecutionException.class, () -> await(call(null, "/v1/user/info", null)));
+        assertEquals(401, await(call(HttpMethod.GET, "/v1/user/limits", null)).statusCode());
+        verify(proxy, never()).dispatch(any());
+    }
+
+    @Test
+    void testCallOffTheEventLoopRunsOnIt() throws Exception {
+        // this test thread is not the request's event loop: the attempt's state is touched there only
+        AtomicBoolean dispatchedOnLoop = new AtomicBoolean();
+        AtomicBoolean dispatchedAtAll = new AtomicBoolean();
+        when(proxy.dispatch(any())).thenAnswer(invocation -> {
+            dispatchedOnLoop.set(pluginContext.inThread());
+            dispatchedAtAll.set(true);
+            return Future.succeededFuture();
+        });
+
+        Future<Response> answer = host.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null));
+        assertThrows(ExecutionException.class, () -> await(host.call(new Call(null, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null))));
+
+        awaitCondition(dispatchedAtAll::get);
+        assertTrue(dispatchedOnLoop.get());
+        // the answer is the one the pass on the loop gives: closing the attempt cancels it
+        host.close();
+        assertThrows(ExecutionException.class, () -> await(answer));
+    }
+
+    @Test
+    void testRerouteFailsTheAnswerOnAnError() {
+        // a host of its own, built after the stub: the error fires whether the host reads the key when built or per call
+        ProxyContext failingParent = mock(ProxyContext.class);
+        when(failingParent.getProxyApiKeyData()).thenThrow(new LinkageError("Core class missing"));
+        VertxHostDelegate failingHost = new VertxHostDelegate(proxy, failingParent, pluginContext, pluginContext);
+
+        // this test thread is not the event loop: the call is rerouted to it
+        Future<Response> answer = failingHost.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null));
+
+        // the cause pins the path: only the error thrown by the rerouted call may fail the plugin's future
+        ExecutionException error = assertThrows(ExecutionException.class, () -> await(answer), "the plugin's call future did not fail");
+        assertInstanceOf(LinkageError.class, error.getCause());
+        assertEquals("Core class missing", error.getCause().getMessage());
+    }
+
+    @Test
+    void testRerouteFailsTheAnswerWhenTheLoopIsShutDown() throws Exception {
+        // a Vert.x of its own: closing it leaves the class's instance to the other tests
+        Vertx closing = Vertx.vertx();
+        ContextInternal dead = (ContextInternal) closing.getOrCreateContext();
+        closing.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        VertxHostDelegate deadHost = new VertxHostDelegate(proxy, parent, dead, dead);
+
+        // this test thread is not the event loop: the reroute's runOnContext is rejected, synchronously
+        Future<Response> answer = assertDoesNotThrow(
+                () -> deadHost.call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null)),
+                "the rejected reroute threw to the plugin instead of failing its future");
+
+        // read at once, not awaited: the future's listeners would run on the dead loop, but its state is set already
+        assertTrue(answer.failed(), "the plugin's call future did not fail");
+        assertInstanceOf(RejectedExecutionException.class, answer.cause());
+    }
+
     private Future<Response> call(String uri, ObjectNode body) {
-        return on(pluginContext, () -> host.call(new Call(uri, MultiMap.caseInsensitiveMultiMap(), body)));
+        return call(HttpMethod.POST, uri, body);
+    }
+
+    private Future<Response> call(HttpMethod method, String uri, ObjectNode body) {
+        return on(pluginContext, () -> host.call(new Call(method, uri, MultiMap.caseInsensitiveMultiMap(), body)));
     }
 
     private static ObjectNode body() {

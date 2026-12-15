@@ -5,16 +5,19 @@ import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.BackgroundJobRecord;
 import com.epam.aidial.core.server.data.RouteType;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
+import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.UsagePerModel;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
+import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.MergeChunks;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Scanner;
+import java.util.regex.Pattern;
 import javax.annotation.Nullable;
 
 @Slf4j
@@ -39,21 +43,34 @@ import javax.annotation.Nullable;
 @Builder(toBuilder = true)
 public class AnalyticsLogContext {
 
+    private static final Pattern SSE_COMMENT_LINE = Pattern.compile("^:.*$", Pattern.MULTILINE);
+
     private final String traceId;
     private final String spanId;
     private final String parentSpanId;
 
     private final String project;
+    // the cost object of the caller that started the chain, and where it came from
+    private final String costObject;
+    private final CostObject.Source costObjectSource;
+    // the id of the API key that started the chain; null when a token did
+    private final String apiKeyId;
+    // the uid of that key, see Key.uid; null when it has none
+    private final String apiKeyUid;
     private final String userHash;
     private final String conversationId;
     private final String sessionId;
     private final String jobTitle;
     private final boolean securedApiKey;
+    // the pass is secured or above a secured one (see ProxyContext#isAnalyticsSecured): written without bodies
+    private final boolean securedDeployment;
     // what the pre-call budget check found for a JWT caller's model call; null when budgets were not considered
     private final BudgetCheck budgetCheck;
 
     private final String userId;
     private final List<String> userRoles;
+    // what an email rule of analytics.securedSubject matches; not written to the row
+    private final String userEmail;
     private final String userDisplayName;
     // the whole claim payload as the identity provider returned it; filtered by analytics.claimsAllowlist on write
     private final ObjectNode userClaims;
@@ -61,9 +78,13 @@ public class AnalyticsLogContext {
 
     private final String deploymentName;
     private final String parentDeployment;
+    // the deployment or route the client called in the request that started the chain, see ApiKeyData.resolveRootDeployment
+    private final String rootDeployment;
     private final List<String> executionPath;
     // set on the router row of a decided request only
     private final RouterDecision.AnalyticsDecision decision;
+    // set on the row of the deployment that served a decided request only
+    private final RouterDecision.Selection selection;
 
     private final String requestProtocol;
     private final String requestMethod;
@@ -72,15 +93,23 @@ public class AnalyticsLogContext {
     private final Buffer requestBody;
 
     private final String upstreamEndpoint;
+    // the id of the model upstream Core chose for the pass, see resolveUpstreamId(ProxyContext)
+    private final String upstreamId;
 
     private final String routeName;
     private final String routeType;
+
+    // the JSON-RPC method and the tools/call tool name of an MCP pass, for the row's mcp field (see ToolTrace)
+    private final McpCall mcpCall;
 
     private final int responseStatusCode;
     private final Buffer responseBody;
     private final String assembledStreamingResponse;
     // true for a copy made by withoutBodies(); the row is then written like one for a secured key
     private final boolean bodiesOmitted;
+    // a secured MCP row's mcp field, read from its answer by ToolTrace#readTrace before the bodies are dropped; null on
+    // other rows, which read it when they are written
+    private final ToolTrace.Mcp tracedMcp;
 
     private final TokenUsage tokenUsage;
     private final List<UsagePerModel> usagePerModel;
@@ -108,14 +137,20 @@ public class AnalyticsLogContext {
                 // the pass that asked the router is the router row's child
                 .parentSpanId(context.getDecision() != null ? context.getDecision().getHop().spanId() : context.getParentSpanId())
                 .project(context.getProject())
+                .costObject(context.getCostObject())
+                .costObjectSource(context.getCostObjectSource())
+                .apiKeyId(context.getKeyId())
+                .apiKeyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
+                .securedDeployment(context.isAnalyticsSecured() || context.isSecuredBelow())
                 .budgetCheck(context.getBudgetCheck())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(toHeadersMap(context.getRequest().headers()))
@@ -123,7 +158,9 @@ public class AnalyticsLogContext {
                 .parentDeployment(context.getDecision() != null
                         ? context.getDecision().getRouterName()
                         : getParentDeployment(context.getSourceDeployment(), context.getInterceptors(), context.getExecutionPath()))
+                .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .executionPath(context.getExecutionPath())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())
@@ -133,8 +170,10 @@ public class AnalyticsLogContext {
                         .map(UpstreamRoute::get)
                         .map(Upstream::getEndpoint)
                         .orElse(null))
+                .upstreamId(resolveUpstreamId(context))
                 .routeName(route == null ? null : route.getName())
                 .routeType(routeType == null ? null : routeType.getValue())
+                .mcpCall(context.getMcpCall())
                 .responseStatusCode(context.getResponse().getStatusCode())
                 .responseBody(responseBody)
                 .assembledStreamingResponse(assembledStreamingResponse)
@@ -146,36 +185,66 @@ public class AnalyticsLogContext {
         return context.getDeployment() instanceof AliasPass ? row.withoutBodies() : row;
     }
 
-    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel) {
+    /**
+     * The row of a background job, written when it ends.
+     *
+     * @param securedBelow the usage read before the row found the job's span marked by a secured pass at or below it
+     */
+    public static AnalyticsLogContext from(BackgroundJobRecord record, ResponsesApiClient.TerminalResult result, List<UsagePerModel> usagePerModel,
+                                           boolean securedBelow) {
         return AnalyticsLogContext.builder()
                 .traceId(record.traceId())
                 .spanId(record.spanId())
                 .parentSpanId(record.routerHop() != null ? record.routerHop().spanId() : record.parentSpanId())
                 .project(record.project())
+                .costObject(record.costObject())
+                .costObjectSource(record.costObjectSource())
+                .apiKeyId(record.keyId())
+                .apiKeyUid(record.keyUid())
                 .userHash(record.userHash())
                 .conversationId(record.conversationId())
                 .sessionId(record.sessionId())
                 .jobTitle(record.jobTitle())
                 .securedApiKey(record.securedApiKey())
+                .securedDeployment(record.analyticsSecured() || securedBelow)
                 .userId(record.userId())
                 .userRoles(record.userRoles())
+                .userEmail(record.userEmail())
                 .userDisplayName(record.userDisplayName())
                 .userClaims(record.userClaims())
                 .requestHeaders(record.requestHeaders())
                 .deploymentName(record.deploymentName())
                 .parentDeployment(record.parentDeployment())
+                .rootDeployment(record.rootDeployment())
                 .executionPath(record.executionPath())
+                // a record an older Core wrote has no selection, but its decision names the serving deployment
+                .selection(record.selection() != null ? record.selection() : record.decision() == null ? null : record.decision().toSelection())
                 .requestProtocol(record.requestProtocol())
                 .requestMethod(record.requestMethod())
                 .requestUri(record.requestUri())
                 .requestTimestamp(record.requestTimestamp())
                 .requestBody(Buffer.buffer(record.requestBody()))
                 .upstreamEndpoint(record.upstreamEndpoint())
+                .upstreamId(record.upstreamId())
                 .responseStatusCode(result == null ? 500 : 200) // 500 when expired
                 .responseBody(result == null ? null : result.body())
                 .tokenUsage(result == null ? null : result.usage())
                 .usagePerModel(usagePerModel)
                 .operationDurationMs(operationDurationMs(record))
+                .build();
+    }
+
+    /**
+     * The row of a pass that ended in an error. When Core refused a resolved deployment before the pass had its key (its own
+     * {@code 429}), the parent comes from the path that key would have had.
+     */
+    static AnalyticsLogContext fromError(ProxyContext context) {
+        AnalyticsLogContext row = from(context, null);
+        if (context.getDecision() != null || context.getExecutionPath() != null || context.getDeployment() == null) {
+            return row;
+        }
+        return row.toBuilder()
+                .parentDeployment(getParentDeployment(context.getSourceDeployment(), context.getInterceptors(), ApiKeyData.pathOf(context)))
                 .build();
     }
 
@@ -225,6 +294,7 @@ public class AnalyticsLogContext {
                 .parentDeployment(hop.parentDeployment())
                 .executionPath(hop.executionPath())
                 .decision(decision)
+                .selection(null)
                 // the router pays nothing, and its price rolls up the model's, which the model's row names the budget of
                 .budgetCheck(null)
                 .requestBody(null)
@@ -232,11 +302,28 @@ public class AnalyticsLogContext {
                 .assembledStreamingResponse(null)
                 .bodiesOmitted(true)
                 .upstreamEndpoint(null)
+                .upstreamId(null)
                 .routeName(null)
                 .routeType(null)
                 .tokenUsage(usage)
                 .usagePerModel(usagePerModel)
                 .build();
+    }
+
+    /**
+     * The id of the model upstream Core chose for the pass, or null when the upstream has no id or a blank one, or
+     * the deployment declares no upstreams: the synthetic upstream Core builds then has its endpoint as its id, which
+     * the row already carries as the upstream uri.
+     */
+    @Nullable
+    public static String resolveUpstreamId(ProxyContext context) {
+        UpstreamRoute route = context.getUpstreamRoute();
+        Upstream upstream = route == null ? null : route.get();
+        if (upstream == null || !EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
+            return null;
+        }
+        String id = upstream.getId();
+        return id == null || id.isBlank() ? null : id;
     }
 
     public static String getParentDeployment(String sourceDeployment, List<String> interceptors, List<String> executionPath) {
@@ -281,7 +368,10 @@ public class AnalyticsLogContext {
             // chunks may contain `data:` inside chunk data, which may lead to incorrect parsing
             scanner.useDelimiter("(^data: *|\n+data: *)");
             while (scanner.hasNext()) {
-                String chunk = scanner.next();
+                String chunk = SSE_COMMENT_LINE.matcher(scanner.next()).replaceAll("");
+                if (chunk.isBlank()) {
+                    continue;
+                }
                 if (chunk.startsWith("[DONE]")) {
                     break;
                 }

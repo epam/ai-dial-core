@@ -8,6 +8,7 @@ import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.MultiMap;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpMethod;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
@@ -18,13 +19,11 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -200,20 +199,17 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testCallOutsideTheCreateOperations() {
+    void testBackgroundResponseCallRefused() {
         servedApp();
         servedModel("m2", "openaiResponses");
 
-        Response list = chat("/openai/deployments/app/chat/completions", CHAT_BODY, "X-Test-Call", "/v1/ops/resource/share/list");
         Response background = chat("/openai/deployments/app/chat/completions",
                 "{\"background\":true,\"input\":\"hi\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
                 "X-Test-Call", "/openai/v1/responses", "X-Test-Call-Model", "m2");
 
-        for (Response response : List.of(list, background)) {
-            assertEquals(502, response.status(), response.body());
-            assertTrue(response.body().contains("No route"), response.body());
-        }
-        assertEquals(2, TestOriginPluginProvider.REQUESTS.size());
+        assertEquals(502, background.status(), background.body());
+        assertTrue(background.body().contains("No route"), background.body());
+        assertEquals(1, TestOriginPluginProvider.REQUESTS.size());
         analyticsRows.forEach(row -> assertEquals("app", row.getDeploymentName()));
     }
 
@@ -365,6 +361,23 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         assertTrue(app.getResponseBody().toString().contains("[DONE]"));
     }
 
+    // analytics-log "Secured deployments", scenario "Secured application served by an origin plugin"
+
+    @Test
+    void testCallFromSecuredApplicationServedByOriginPlugin() {
+        plugin("p1", "{}");
+        String body = interfaces("p1");
+        verify(adminPut("/v1/applications/platform/app", "{\"analyticsSecured\": true, " + body.substring(body.indexOf('{') + 1)), 200);
+        servedModel(LIMITED_MODEL);
+
+        verify(chat("/openai/deployments/app/chat/completions", STREAM_BODY,
+                "X-Test-Call", "/openai/deployments/" + LIMITED_MODEL + "/chat/completions"), 200);
+
+        List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
+        assertTrue(analyticsStore.isSecured(rowOf(rows, "app")));
+        assertTrue(analyticsStore.isSecured(rowOf(rows, LIMITED_MODEL)));
+    }
+
     // deployment-origin "Client gone before the plugin answers"
 
     @Test
@@ -428,7 +441,7 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
 
         TestOriginPluginProvider.Host kept = TestOriginPluginProvider.HOSTS.get(TestOriginPluginProvider.HOSTS.size() - 1);
         // the item operation ends a moment after its answer: its calls get 401 from then on
-        awaitCondition(() -> callThrough(kept, "/openai/deployments/missing/chat/completions") == 401);
+        awaitCondition(() -> callThrough(kept) == 401);
     }
 
     // deployment-origin "Translator plugin request"
@@ -548,7 +561,7 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         assertTrue(item.uri().startsWith("/openai/v1/responses/"), item.uri());
     }
 
-    // deployment-interfaces-config "No embedded interceptors"
+    // deployment-origin "Interceptor plugin request", scenario "Interceptor naming a translator with a plugin"
 
     @Test
     void testInterceptorNamingTranslatorWithPlugin() {
@@ -567,8 +580,12 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
 
         Response response = chat("/openai/deployments/m-int2/chat/completions", CHAT_BODY);
 
-        assertEquals(502, response.status(), response.body());
-        assertTrue(TestOriginPluginProvider.REQUESTS.isEmpty());
+        verify(response, 200);
+        assertTrue(response.body().contains("\"content\":\"ok\""), response.body());
+        List<Request> requests = TestOriginPluginProvider.REQUESTS;
+        assertEquals(1, requests.size());
+        assertEquals(HttpMethod.POST, requests.get(0).method());
+        assertEquals("/openai/deployments/i-tr/chat/completions", requests.get(0).uri());
     }
 
     // deployment-origin "Caller in the plugin request"
@@ -595,6 +612,90 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         Caller caller = TestOriginPluginProvider.REQUESTS.get(0).caller();
         assertEquals("user", caller.userId());
         assertEquals(List.of("user"), caller.roles());
+        assertNull(caller.project());
+    }
+
+    @Test
+    void testCallerWithJwtProject() {
+        servedApp();
+
+        verify(send(HttpMethod.POST, "/openai/deployments/app/chat/completions", null, CHAT_BODY,
+                "content-type", "application/json", "authorization", "user@projA"), 200);
+
+        Caller caller = TestOriginPluginProvider.REQUESTS.get(0).caller();
+        assertEquals("user", caller.userId());
+        assertEquals(List.of("user"), caller.roles());
+        assertEquals("projA", caller.project());
+    }
+
+    // deployment-origin "Core's API through the host"
+
+    @Test
+    void testUserInfoOfCallerWithApiKey() {
+        servedApp();
+
+        Response response = chat("/openai/deployments/app/chat/completions", CHAT_BODY,
+                "X-Test-Call", "/v1/user/info", "X-Test-Call-Method", "GET");
+
+        verify(response, 200, """
+                {"roles":["default"],"project":"EPM-RTC-GPT","costObject":"EPM-RTC-GPT","costObjectSource":"key","userDisplayName":"EPM-RTC-GPT"}""");
+    }
+
+    @Test
+    void testUserInfoOfCallerWithJwt() {
+        servedApp();
+
+        Response response = send(HttpMethod.POST, "/openai/deployments/app/chat/completions", null, CHAT_BODY,
+                "content-type", "application/json", "authorization", "user",
+                "X-Test-Call", "/v1/user/info", "X-Test-Call-Method", "GET");
+
+        verify(response, 200, """
+                {"roles":["user"],"userId":"user","userClaims":{"title":["Manager"]},"costObject":"ORG","costObjectSource":"default",\
+                "userDisplayName":"user user"}""");
+    }
+
+    @Test
+    @SneakyThrows
+    void testUserInfoAfterThePluginsPassEnded() {
+        servedApp();
+        verify(chat("/openai/deployments/app/chat/completions", CHAT_BODY), 200);
+        // Core saves the row and ends the pass in one task, so the pass has ended once the row is there
+        awaitAnalyticsRows(1);
+
+        TestOriginPluginProvider.Host kept = TestOriginPluginProvider.HOSTS.get(0);
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        kept.context().runOnContext(ignored -> kept.host()
+                .call(new Call(HttpMethod.GET, "/v1/user/info", MultiMap.caseInsensitiveMultiMap(), null))
+                .onComplete(result -> {
+                    if (result.failed()) {
+                        answer.completeExceptionally(result.cause());
+                        return;
+                    }
+                    Buffer body = Buffer.buffer();
+                    result.result().body().handler(body::appendBuffer).exceptionHandler(answer::completeExceptionally)
+                            .endHandler(end -> answer.complete(result.result().statusCode() + " " + body));
+                }));
+
+        assertEquals("401 Unknown api key", answer.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void testWriteReadAndDeleteThroughTheHost() {
+        servedApp();
+        // the per-request key of app's pass may write the caller's appdata folder of app
+        String conversation = "/v1/conversations/" + bucket + "/appdata/app/c1";
+
+        verify(chat("/openai/deployments/app/chat/completions", CONVERSATION_BODY,
+                "X-Test-Call", conversation, "X-Test-Call-Method", "PUT", "X-Test-Call-With-Body", "true"), 200);
+        verify(send(HttpMethod.GET, conversation), 200, CONVERSATION_BODY);
+
+        verify(chat("/openai/deployments/app/chat/completions", CHAT_BODY,
+                "X-Test-Call", conversation, "X-Test-Call-Method", "GET"), 200, CONVERSATION_BODY);
+
+        verify(chat("/openai/deployments/app/chat/completions", CHAT_BODY,
+                "X-Test-Call", conversation, "X-Test-Call-Method", "DELETE"), 200);
+        verify(send(HttpMethod.GET, conversation), 404);
+        assertEquals(3, TestOriginPluginProvider.REQUESTS.size());
     }
 
     @BeforeEach
@@ -602,11 +703,13 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
         TestOriginPluginProvider.reset();
     }
 
-    private static final String CRLF = "\r\n";
     private static final HttpClient CLIENT = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     // the shared test config gives role default token limits on this model
     private static final String LIMITED_MODEL = "chat-gpt-35-turbo";
     private static final String CHAT_BODY = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+    // a chat completion that is a conversation too, for a plugin that writes its request's body as one
+    private static final String CONVERSATION_BODY = "{\"id\":\"c1\",\"folderId\":\"f\",\"name\":\"c1\",\"prompt\":\"\","
+            + "\"temperature\":1,\"model\":{\"id\":\"m\"},\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
     private static final String STREAM_BODY = "{\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
     private static final String GREETING_P2 = "{\"greeting\": \"from-p2\"}";
     private static final String INLINE_TRANSLATOR = "{\"out\": \"openaiChatCompletions\", \"baseUrl\": \"dial-plugin://p1\"}";
@@ -665,47 +768,12 @@ public class EmbeddedCallApiTest extends ResourceBaseTest {
     }
 
     private void plugin(String name, String settings) {
-        verify(adminPut("/v1/plugins/platform/" + name, "{\"type\": \"" + TestOriginPluginProvider.TYPE + "\", \"settings\": " + settings + "}"), 200);
+        verify(adminPut("/v1/plugins/platform/" + name, "{\"pluginId\": \"" + TestOriginPluginProvider.ID + "\", \"settings\": " + settings + "}"), 200);
     }
 
     private static AnalyticsLogContext rowOf(List<AnalyticsLogContext> rows, String deployment) {
         return rows.stream().filter(row -> deployment.equals(row.getDeploymentName())).findFirst()
                 .orElseThrow(() -> new AssertionError("no row for " + deployment + " in " + rows.stream().map(AnalyticsLogContext::getDeploymentName).toList()));
-    }
-
-    @SneakyThrows
-    private static int callThrough(TestOriginPluginProvider.Host kept, String uri) {
-        CompletableFuture<com.epam.aidial.core.plugin.Response> answer = new CompletableFuture<>();
-        kept.context().runOnContext(ignored -> kept.host()
-                .call(new Call(uri, MultiMap.caseInsensitiveMultiMap(), ProxyUtil.MAPPER.createObjectNode().put("model", "m2")))
-                .onComplete(result -> {
-                    if (result.succeeded()) {
-                        result.result().cancel();
-                        answer.complete(result.result());
-                    } else {
-                        answer.completeExceptionally(result.cause());
-                    }
-                }));
-        return answer.get(5, TimeUnit.SECONDS).statusCode();
-    }
-
-    /**
-     * A request sent over a socket of its own, so that closing the socket is a client going away at once.
-     */
-    @SneakyThrows
-    private Socket openRequest(String path, String body, String... headers) {
-        Socket socket = new Socket("localhost", serverPort);
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        StringBuilder head = new StringBuilder("POST " + path + " HTTP/1.1" + CRLF + "Host: localhost" + CRLF + "api-key: proxyKey1" + CRLF
-                + "content-type: application/json" + CRLF + "content-length: " + bytes.length + CRLF);
-        for (int i = 0; i < headers.length; i += 2) {
-            head.append(headers[i]).append(": ").append(headers[i + 1]).append(CRLF);
-        }
-        OutputStream out = socket.getOutputStream();
-        out.write(head.append(CRLF).toString().getBytes(StandardCharsets.UTF_8));
-        out.write(bytes);
-        out.flush();
-        return socket;
     }
 
     /**

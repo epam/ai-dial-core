@@ -147,7 +147,7 @@ class ToolSetServiceTest {
                 .thenReturn(mock(ResourceItemMetadata.class));
 
         // WHEN
-        toolSetService.putToolSet(resource, etag, author, toolSet, false);
+        toolSetService.putToolSet(resource, etag, author, toolSet, false, AdminManagedFieldsWriteMode.INHERIT_ONLY);
         lambdaCaptor.getValue().apply("input");
 
         // THEN

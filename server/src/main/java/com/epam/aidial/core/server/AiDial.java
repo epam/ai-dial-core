@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.credentials.data.configuration.EncryptionSettings;
 import com.epam.aidial.core.credentials.data.configuration.KmsSettings;
 import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
@@ -42,9 +43,11 @@ import com.epam.aidial.core.server.data.ApiKeyValidation;
 import com.epam.aidial.core.server.http.HttpProxySelector;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterSweepService;
+import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.log.AnalyticsSettings;
 import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.RequestLogRecordProcessor;
 import com.epam.aidial.core.server.mcp.McpAuthorizationChallengeProvider;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.plugin.PluginManager;
@@ -90,12 +93,14 @@ import com.epam.aidial.core.server.service.ToolSetRepairService;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
 import com.epam.aidial.core.server.service.UserExternalServiceService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.VertxTimerService;
 import com.epam.aidial.core.server.service.WellKnownResourceMetadataService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.codeinterpreter.CodeInterpreterService;
 import com.epam.aidial.core.server.service.config.ConfigApplyService;
 import com.epam.aidial.core.server.service.config.ConfigValidationService;
+import com.epam.aidial.core.server.service.dependency.DependencyListSettings;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.service.resource.ComplexResourceSweepService;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
@@ -234,6 +239,7 @@ public class AiDial {
             BlockingCallTracer blockingCallTracer = new BlockingCallTracer(setupTracing(vertxOptions));
 
             vertx = Vertx.vertx(vertxOptions);
+            vertx.exceptionHandler(new UnhandledExceptionHandler());
             BackgroundOperationTracer backgroundTracer = new BackgroundOperationTracer(vertx);
             // bound to the registries, not the global composite: it would keep the gauges of the first vertx after a restart
             NettyEventExecutorMetrics eventLoopMetrics = new NettyEventExecutorMetrics(vertx.nettyEventLoopGroup());
@@ -252,8 +258,6 @@ public class AiDial {
             webSocketClient = vertx.createWebSocketClient(webSocketClientOptions);
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
-
-            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")));
 
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
@@ -311,8 +315,7 @@ public class AiDial {
             ExternalServiceService externalServiceService = new ExternalServiceService(resourceService,
                     resourceAuthSettingsEncryptionService, resourceCredentialsService, secretFieldProcessor, resourceAuthSettingsService);
 
-            // Before the config stores: they validate every plugins entry against the provider of its type
-            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"));
+            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"), taskExecutor.workerPool());
             OnInvalidEntity onInvalidEntity = OnInvalidEntity.fromSetting(settings("config").getString("onInvalidEntity"));
             if (settings("config").getJsonObject("write", new JsonObject()).containsKey("softValidation")) {
                 log.warn("config.write.softValidation is no longer read; send the query parameter softValidation=true on a config write instead");
@@ -325,6 +328,7 @@ public class AiDial {
                     vertx, settings("config"), null, pluginRegistry,
                     List.of(cfg -> mergedConfigStore.requestRebuild()));
             mergedConfigStore.init(fileConfigStore);
+            LogStore logStore = createLogStore(AnalyticsSettings.from(settings("analytics")), mergedConfigStore::get);
             ApplicationOperatorService operatorService = new ApplicationOperatorService(client, settings("applications"));
 
             // Hoisted ahead of ApplicationSchemaService construction: SKILL resource existence
@@ -407,8 +411,10 @@ public class AiDial {
             DeploymentService deploymentService = new DeploymentService(encryptionService, applicationService, accessService,
                     toolSetService, resourceService, applicationSchemaService, aliasService);
 
-            ConsentService consentService = new ConsentService(deploymentService, resourceService);
             AdminConsentService adminConsentService = new AdminConsentService(deploymentService, resourceService, clock);
+            UserResourceConsentService userResourceConsentService = new UserResourceConsentService(resourceService, deploymentService);
+            ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService,
+                    applicationSchemaService);
             applicationService.setAdminConsentService(adminConsentService);
 
             HealthCheckController healthCheckController = new HealthCheckController(redis, taskExecutor);
@@ -472,7 +478,8 @@ public class AiDial {
                     storage, encryptionService, apiKeyStore, tokenStatsTracker, resourceService, invitationService,
                     shareService, publicationService, accessService, lockService, resourceOperationService, ruleService,
                     notificationService, applicationService, externalServiceService, userExternalServiceService, codeInterpreterService, heartbeatService, upstreamCacheService,
-                    consentService, adminConsentService, deploymentService, healthCheckController, wellKnownResourceMetadataService, resourceMetadataController,
+                    consentService, adminConsentService, userResourceConsentService, deploymentService, healthCheckController,
+                    wellKnownResourceMetadataService, resourceMetadataController,
                     toolSetService, securedResourceService, mcpHttpClientBuilder, toolSetRepairService, applicationSchemaService,
                     catalogSchemaService, authorizationHeaderProvider,
                     resourceAuthSettingsService, resourceCredentialsService,
@@ -483,7 +490,8 @@ public class AiDial {
                     configAuthService, configApplyService, configValidationService,
                     TracingSettings.from(settings("tracing")), blockingCallTracer,
                     adminSystemExportService, adminSystemExportSettings, orgUnitService,
-                    adminSystemImportService, adminSystemImportSettings, proxyClient);
+                    adminSystemImportService, adminSystemImportSettings, proxyClient,
+                    new DefaultBudgetService(resourceService), DependencyListSettings.from(settings("dependencyList")));
 
             HttpServerOptions serverOptions = new HttpServerOptions(serverSettings);
             // each instance listens on the same port from its own event loop; Vert.x hands new connections to them in turn
@@ -671,8 +679,8 @@ public class AiDial {
     /**
      * The store analytics rows are written to. Integration tests override it to read the rows.
      */
-    protected LogStore createLogStore(AnalyticsSettings settings) {
-        return new GfLogStore(settings);
+    protected LogStore createLogStore(AnalyticsSettings settings, Supplier<Config> config) {
+        return new GfLogStore(settings, config);
     }
 
     private static String version() {
@@ -824,6 +832,7 @@ public class AiDial {
         OpenTelemetry openTelemetry = AutoConfiguredOpenTelemetrySdk.builder()
                 .addTracerProviderCustomizer((tracerProvider, configProperties) ->
                         tracerProvider.addSpanProcessor(new PathNormalizerSpanProcessor()))
+                .addLoggerProviderCustomizer(RequestLogRecordProcessor::addTo)
                 .build()
                 .getOpenTelemetrySdk();
 

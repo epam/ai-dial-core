@@ -1,0 +1,19 @@
+{
+  "applications": {
+    "spaced app%": {
+      "endpoint": "http://localhost:4860/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "all", "target": {"url": "*"}, "access": ["read"]}
+      ]
+    }
+  },
+  "roles": {
+    "default": {}
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "consent-project",
+      "role": "default"
+    }
+  }
+}

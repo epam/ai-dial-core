@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.data;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
@@ -25,6 +26,13 @@ public record BackgroundJobRecord(
         String spanId,
         String parentSpanId,
         String project,
+        // absent from a record an older Core wrote
+        String costObject,
+        CostObject.Source costObjectSource,
+        // the id of the API key that started the chain; absent from a record an older Core wrote
+        String keyId,
+        // the uid of that key, see Key.uid; absent from a record an older Core wrote
+        String keyUid,
         String userHash,
         String conversationId,
         String sessionId,
@@ -41,12 +49,22 @@ public record BackgroundJobRecord(
         // the router's verdict and the router row's place when a router in decision mode chose the deployment
         RouterDecision.AnalyticsDecision decision,
         RouterDecision.Hop routerHop,
+        // the router pick of the deployment, also behind its own interceptors; absent from a record an older Core wrote
+        RouterDecision.Selection selection,
         String requestProtocol,
         String requestMethod,
         String requestUri,
         long requestTimestamp,
         String requestBody,
-        String upstreamEndpoint) {
+        String upstreamEndpoint,
+        // absent from a record an older Core wrote
+        String upstreamId,
+        // absent from a record an older Core wrote
+        String rootDeployment,
+        // absent from a record an older Core wrote: an email rule of analytics.securedSubject then matches nobody
+        String userEmail,
+        // the pass was secured at submit (ProxyContext.isAnalyticsSecured); absent from a record an older Core wrote
+        boolean analyticsSecured) {
 
     public static BackgroundJobRecord from(ProxyContext context, UnaryOperator<String> keyEncryptor) {
         return BackgroundJobRecord.builder()
@@ -56,13 +74,19 @@ public record BackgroundJobRecord(
                 .spanId(context.getSpanId())
                 .parentSpanId(context.getParentSpanId())
                 .project(context.getProject())
+                .costObject(context.getCostObject())
+                .costObjectSource(context.getCostObjectSource())
+                .keyId(context.getKeyId())
+                .keyUid(context.getKeyUid())
                 .userHash(context.getUserHash())
                 .conversationId(context.getRequestHeader(Proxy.HEADER_CONVERSATION_ID))
                 .sessionId(GenAiTraceAttributes.resolveConversationId(context))
                 .jobTitle(context.getRequestHeader(Proxy.HEADER_JOB_TITLE))
                 .securedApiKey(context.isSecuredApiKey())
+                .analyticsSecured(context.isAnalyticsSecured())
                 .userId(context.getUserId())
                 .userRoles(context.getUserRoles())
+                .userEmail(context.getUserEmail())
                 .userDisplayName(context.getUserDisplayName())
                 .userClaims(context.getUserClaims())
                 .requestHeaders(AnalyticsLogContext.toHeadersMap(context.getRequest().headers()))
@@ -74,6 +98,7 @@ public record BackgroundJobRecord(
                 .executionPath(context.getExecutionPath())
                 .decision(context.getDecision() == null ? null : context.getDecision().toAnalyticsDecision())
                 .routerHop(context.getDecision() == null ? null : context.getDecision().getHop())
+                .selection(ApiKeyData.resolveSelection(context))
                 .requestProtocol(context.getRequest().version().alpnName().toUpperCase())
                 .requestMethod(context.getRequest().method().name())
                 .requestUri(context.getRequest().uri())
@@ -83,6 +108,8 @@ public record BackgroundJobRecord(
                         .map(UpstreamRoute::get)
                         .map(Upstream::getEndpoint)
                         .orElse(null))
+                .upstreamId(AnalyticsLogContext.resolveUpstreamId(context))
+                .rootDeployment(ApiKeyData.resolveRootDeployment(context))
                 .build();
     }
 }

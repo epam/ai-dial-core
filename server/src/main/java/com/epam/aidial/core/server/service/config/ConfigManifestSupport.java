@@ -12,6 +12,7 @@ import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Translator;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.server.config.ConfigPostProcessor;
 import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.config.ValidationWarning;
@@ -21,6 +22,7 @@ import com.epam.aidial.core.server.data.config.manifest.AdminInterceptorManifest
 import com.epam.aidial.core.server.data.config.manifest.AdminKeyManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminModelManifest;
+import com.epam.aidial.core.server.data.config.manifest.AdminPackageManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPluginManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyAssignmentManifest;
 import com.epam.aidial.core.server.data.config.manifest.AdminPolicyManifest;
@@ -70,13 +72,15 @@ public class ConfigManifestSupport {
             Map.entry("Interceptor", 4),
             Map.entry("Router", 5),
             Map.entry("Role", 6),
-            Map.entry("Key", 7),
-            Map.entry("Route", 8),
-            Map.entry("Model", 9),
-            Map.entry("ToolSet", 10),
-            Map.entry("Application", 11),
+            Map.entry("Route", 7),
+            Map.entry("Model", 8),
+            Map.entry("ToolSet", 9),
+            Map.entry("Application", 10),
+            Map.entry("Package", 11),
             Map.entry("Policy", 12),
-            Map.entry("PolicyAssignment", 13));
+            // a key's budget names a policy
+            Map.entry("Key", 13),
+            Map.entry("PolicyAssignment", 14));
 
     /**
      * Sorts a manifest list so a kind that other kinds can reference (e.g. {@code Interceptor})
@@ -101,6 +105,7 @@ public class ConfigManifestSupport {
             Map.entry("Model", "models"),
             Map.entry("ToolSet", "toolsets"),
             Map.entry("Application", "applications"),
+            Map.entry("Package", "packages"),
             Map.entry("Policy", "policies"),
             Map.entry("PolicyAssignment", "policy_assignments"));
 
@@ -127,6 +132,7 @@ public class ConfigManifestSupport {
             scratch.setRetriableErrorCodes(live.getRetriableErrorCodes());
             scratch.setRateLimitSchedule(live.getRateLimitSchedule());
             scratch.setSpendingLimits(live.getSpendingLimits());
+            scratch.setAnalytics(live.getAnalytics());
         }
         return scratch;
     }
@@ -140,6 +146,7 @@ public class ConfigManifestSupport {
                     scratch.setRetriableErrorCodes(settings.spec().getRetriableErrorCodes());
                     scratch.setRateLimitSchedule(settings.spec().getRateLimitSchedule());
                     scratch.setSpendingLimits(settings.spec().getSpendingLimits());
+                    scratch.setAnalytics(settings.spec().getAnalytics());
                 }
                 case AdminInterceptorManifest interceptor ->
                         scratch.getInterceptors().put(parsed.name().name(), interceptor.spec());
@@ -167,7 +174,9 @@ public class ConfigManifestSupport {
                         scratch.getToolsets().put(parsed.name().name(), toolSet.spec());
                     }
                 }
-                // policies and assignments are not part of the scratch config: a batch sees them through PolicyAssignmentPrecheck
+                // packages, policies and assignments are not part of the scratch config: a batch sees them through
+                // PolicyAssignmentPrecheck
+                case AdminPackageManifest policyPackage -> { }
                 case AdminPolicyManifest policy -> { }
                 case AdminPolicyAssignmentManifest assignment -> { }
                 case AdminSchemaManifest schema ->
@@ -285,6 +294,8 @@ public class ConfigManifestSupport {
                     ConfigEntityCodec.treeToEntity(entry.spec(), ToolSet.class));
             case "Application" -> new AdminApplicationManifest(entry.kind(), entry.name(),
                     ConfigEntityCodec.treeToEntity(entry.spec(), Application.class));
+            case "Package" -> new AdminPackageManifest(entry.kind(), entry.name(),
+                    ConfigEntityCodec.treeToEntity(entry.spec(), PolicyPackage.class));
             case "Policy" -> new AdminPolicyManifest(entry.kind(), entry.name(),
                     PolicyRecordCodec.parsePolicy(entry.spec()));
             case "PolicyAssignment" -> new AdminPolicyAssignmentManifest(entry.kind(), entry.name(),

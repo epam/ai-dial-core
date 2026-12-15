@@ -76,6 +76,7 @@ tags:
 - name: Code interpreter
 - name: Config
 - name: Conversations
+- name: Dependencies
 - name: Deployment Feature
 - name: Deployment listing
 - name: Deployments
@@ -90,6 +91,7 @@ tags:
 - name: Models
 - name: Notifications
 - name: Org units
+- name: Packages
 - name: Plugins
 - name: Policies
 - name: Policy Assignments
@@ -220,6 +222,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+        "402":
+          description: "With enforced budgets, no budget for the model, to the client's own request, directly or through an alias: `billing_error` with a message naming the model and the cost object, `x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnthropicErrorData"
         "403":
           description: Forbidden
           content:
@@ -283,7 +291,7 @@ paths:
         required: true
       responses:
         "200":
-          description: Success
+          description: "Success. With an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers, any status"
           headers:
             X-UPSTREAM-ATTEMPTS:
               description: Number of upstream attempts performed before returning the response
@@ -1554,11 +1562,20 @@ paths:
               schema:
                 type: string
         "400":
-          description: Bad request
+          description: "Bad request. With enforced budgets, no budget for the model gives the client's own request, directly or through an alias (not a background one), a `text/plain` message naming the model and the cost object, with `x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            x-should-retry:
+              description: '`false` on the no-budget refusal'
+              required: false
+              schema:
+                type: string
         "403":
           description: Forbidden
           content:
@@ -1578,7 +1595,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "429":
-          description: Rate limit exceeded
+          description: "DIAL limit reached. A reached day/week/month spend cap, or with enforced budgets used-up budgets for the model, gives an error of type `usage_limit_reached` with `resets_at` (Unix seconds) and `limit_window_minutes`, `retry-after` and the `x-codex-primary-*` headers at 100; an unreadable spend counter of a caller with a cost limit gives an error without `retry-after`; a token, request or per-minute cost limit gives an error with `retry-after`; with enforced budgets, no budget for the model gives a call made with a per-request key an error naming the model and the cost object, with `x-should-retry: false` and no `retry-after`"
           content:
             application/json:
               schema:
@@ -1925,11 +1942,20 @@ paths:
               schema:
                 type: string
         "400":
-          description: Bad request
+          description: "Bad request. With enforced budgets, no budget for the model gives the client's own request, directly or through an alias (not a background one), a `text/plain` message naming the model and the cost object, with `x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, global interceptors included, the client gets what the interceptor answers"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+            text/plain:
+              schema:
+                type: string
+          headers:
+            x-should-retry:
+              description: '`false` on the no-budget refusal'
+              required: false
+              schema:
+                type: string
         "401":
           description: Invalid Authentication
           content:
@@ -1960,7 +1986,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "429":
-          description: Rate limit reached.
+          description: "DIAL limit reached. A reached day/week/month spend cap, or with enforced budgets used-up budgets for the model, gives an error of type `usage_limit_reached` with `resets_at` (Unix seconds) and `limit_window_minutes`, `retry-after` and the `x-codex-primary-*` headers at 100; an unreadable spend counter of a caller with a cost limit gives an error without `retry-after`; a token, request or per-minute cost limit gives an error with `retry-after`; with enforced budgets, no budget for the model gives a call made with a per-request key an error naming the model and the cost object, with `x-should-retry: false` and no `retry-after`"
           content:
             application/json:
               schema:
@@ -3470,6 +3496,26 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/admin/plugin-providers:
+    get:
+      tags:
+      - Admin
+      summary: /v1/admin/plugin-providers
+      operationId: listPluginProviders
+      responses:
+        "200":
+          description: "The plugin providers loaded at start, ordered by id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListPluginProviderItem"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/admin/system-export:
     post:
       tags:
@@ -4546,7 +4592,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -5195,6 +5241,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/consent:
+    get:
+      tags:
+      - User Consent
+      summary: /v1/consent
+      description: Lists the caller's consents to applications' resource entries. Only a user's own token is served; a project API key and a per-request key get 403.
+      operationId: listUserResourceConsents
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourceConsentList"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/consent/{deployment_id}:
     get:
       tags:
@@ -5254,7 +5326,7 @@ paths:
       tags:
       - User Consent
       summary: "/v1/consent/{deployment_id}"
-      description: "Call this endpoint to accept user's consent for the deployment id.      \n"
+      description: "Call this endpoint to accept user's consent for the deployment id. With `resourceConsent`, records the user's consent to the application's resource entries: `*` (the star) for any application, any other entry as the application declares it, within the declared rights. Only a user's own token may send `resourceConsent`; both parts are checked before either is written.      \n"
       operationId: acceptUserConsent
       parameters:
       - name: deployment_id
@@ -5306,6 +5378,40 @@ paths:
       - lang: cURL
         label: CURL
         source: "curl -X POST https://chat.<company>.com/v1/consent/{deployment_id} \\\n  -H \"Api-Key: DIAL_API_KEY\"            \n"
+    delete:
+      tags:
+      - User Consent
+      summary: "/v1/consent/{deployment_id}"
+      description: "Revokes the caller's consent to an application's resource entries, or only the entry named by `url`. `deployment_id` is the record name as `GET /v1/consent` lists it, URL-encoded as a path segment; it is not resolved as an alias. Answers 200 also when nothing was stored, so an id with no record removes nothing; the deployment consent is kept."
+      operationId: revokeUserResourceConsent
+      parameters:
+      - name: deployment_id
+        in: path
+        description: "The application's name as `GET /v1/consent` lists it, URL-encoded as a path segment; an id with no record answers 200 and removes nothing"
+        required: true
+        schema:
+          type: string
+      - name: url
+        in: query
+        description: "Only this entry, `*` for the star"
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/conversations/{bucket}/{conversation_path}:
     get:
       tags:
@@ -5354,7 +5460,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -5456,7 +5562,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -5519,7 +5625,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -6276,6 +6382,8 @@ paths:
                 format: binary
         "401":
           description: Invalid Authentication
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
       x-codeSamples:
       - lang: cURL
         label: CURL
@@ -6361,7 +6469,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -6423,7 +6531,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -7429,7 +7537,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -7612,7 +7720,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -7697,7 +7805,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -7936,6 +8044,74 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /v1/metadata/packages/{bucket}/{path}:
+    get:
+      tags:
+      - Packages
+      summary: "/v1/metadata/packages/{bucket}/{path}"
+      operationId: getPackageMetadata
+      parameters:
+      - name: bucket
+        in: path
+        description: The target bucket.
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: "Empty to list the packages, or a package name."
+        required: true
+        schema:
+          type: string
+      - name: token
+        in: query
+        description: The token from the previous request to request next items.
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: Limit on the number of items in the response.
+        required: false
+        schema:
+          type: integer
+      - name: recursive
+        in: query
+        description: "If true, returns items recursively without nested folder metadata."
+        required: false
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetadataBase"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/metadata/plugins/{bucket}/{path}:
     get:
       tags:
@@ -8141,6 +8317,85 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /v1/metadata/projects/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/metadata/projects/{bucket}/{path}/files/{filePath}"
+      operationId: getProjectFileMetadataV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path or folder ending in /
+        required: true
+        schema:
+          type: string
+      - name: token
+        in: query
+        description: Continuation token from the previous folder listing
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: "Page size, default 100, range 0..1000"
+        required: false
+        schema:
+          type: integer
+      - name: recursive
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: permissions
+        in: query
+        description: Include owning-resource permissions on every node
+        required: false
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "File metadata with file ETag and owning resource reference, or a folder listing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/metadata/prompts/{bucket}/{path}:
     get:
       tags:
@@ -8208,7 +8463,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -8591,6 +8846,85 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /v1/metadata/skills/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/metadata/skills/{bucket}/{path}/files/{filePath}"
+      operationId: getSkillFileMetadataV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path or folder ending in /
+        required: true
+        schema:
+          type: string
+      - name: token
+        in: query
+        description: Continuation token from the previous folder listing
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        description: "Page size, default 100, range 0..1000"
+        required: false
+        schema:
+          type: integer
+      - name: recursive
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: permissions
+        in: query
+        description: Include owning-resource permissions on every node
+        required: false
+        schema:
+          type: boolean
+      responses:
+        "200":
+          description: "File metadata with file ETag and owning resource reference, or a folder listing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/metadata/toolsets/platform/{path}:
     get:
       tags:
@@ -8717,7 +9051,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -11084,6 +11418,8 @@ paths:
       - Prompts
       - Applications
       - Toolsets
+      - Skills
+      - Projects
       summary: /v1/ops/resource/copy
       description: |
         Copies the source resource to the destination.
@@ -11129,6 +11465,8 @@ paths:
                 $ref: "#/components/schemas/ErrorData"
         "409":
           description: The copy would put a skill or project on an org unit's folder
+        "413":
+          description: A complex file operation exceeds a configured file or total byte limit
         "500":
           description: The server had an error while processing your request.
           content:
@@ -11139,6 +11477,40 @@ paths:
     - lang: cURL
       label: CURL
       source: "curl -X POST https://chat.<company>.com/v1/ops/resource/copy \\\n  -H \"Api-Key: DIAL_API_KEY\" \\\n  -d '{\n    \"sourceUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/file.txt\",\n    \"destinationUrl\": \"files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/folder/file.txt\",\n    \"overwrite\": true\n  }'            \n"
+  /v1/ops/resource/list-dependencies:
+    post:
+      tags:
+      - Dependencies
+      summary: /v1/ops/resource/list-dependencies
+      operationId: listDependencies
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DependencyRequestBody"
+        required: true
+      responses:
+        "200":
+          description: "For each selected Application, the flat list of the resources it reaches"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DependencyListResponse"
+        "400":
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default)"
+        "403":
+          description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
+        "404":
+          description: A selected Application does not exist
+        "413":
+          description: The body is larger than 409600 bytes
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/ops/resource/move:
     post:
       tags:
@@ -11147,6 +11519,8 @@ paths:
       - Prompts
       - Applications
       - Toolsets
+      - Skills
+      - Projects
       summary: /v1/ops/resource/move
       operationId: moveResource
       requestBody:
@@ -11190,6 +11564,8 @@ paths:
                 $ref: "#/components/schemas/ErrorData"
         "409":
           description: "A move inside the shared space would change which org unit owns the resource (into, out of or between units), or put a skill or project on an org unit's folder"
+        "413":
+          description: A complex file operation exceeds a configured file or total byte limit
         "500":
           description: The server had an error while processing your request.
           content:
@@ -12294,6 +12670,213 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/packages/{bucket}/{path}:
+    get:
+      tags:
+      - Packages
+      summary: "/v1/packages/{bucket}/{path}"
+      operationId: getPackage
+      parameters:
+      - name: bucket
+        in: path
+        description: The target bucket.
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Package name
+        required: true
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: ETag precondition.
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Entity tag for the package
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: "#/components/schemas/PolicyPackage"
+                - $ref: "#/components/schemas/EntityMetadata"
+        "304":
+          description: Not Modified
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "405":
+          description: Method Not Allowed
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
+    put:
+      tags:
+      - Packages
+      summary: "/v1/packages/{bucket}/{path}"
+      operationId: savePackage
+      parameters:
+      - name: bucket
+        in: path
+        description: The target bucket.
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Package name
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: ETag precondition.
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: Conditional creation precondition.
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PolicyPackage"
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Entity tag for the saved package
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConfigResourceControllerConfigWriteResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "405":
+          description: Method Not Allowed
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
+    delete:
+      tags:
+      - Packages
+      summary: "/v1/packages/{bucket}/{path}"
+      operationId: deletePackage
+      parameters:
+      - name: bucket
+        in: path
+        description: The target bucket.
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Package name
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: ETag precondition.
+        required: false
+        schema:
+          type: string
+      responses:
+        "204":
+          description: Success
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "405":
+          description: Method Not Allowed
+        "409":
+          description: A policy names the package
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/plugins/{bucket}/{path}:
     get:
       tags:
@@ -12903,6 +13486,269 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/projects/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: downloadProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag cache condition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag
+              required: false
+              schema:
+                type: string
+            Content-Type:
+              description: Stored file MIME type
+              required: false
+              schema:
+                type: string
+            Content-Length:
+              description: File size
+              required: false
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not Modified
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    put:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: uploadProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Existing owning resource path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: "File ETag precondition, not the resource ETag"
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: Use * to create only an absent file
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              required:
+              - file
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Written file ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Committed owning resource ETag
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Create the owning resource with its whole-resource v2 PUT API first
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "413":
+          description: Payload Too Large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    delete:
+      tags:
+      - Files
+      - Projects
+      summary: "/v1/projects/{bucket}/{path}/files/{filePath}"
+      operationId: deleteProjectFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Empty success response
+          headers:
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag after deletion
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/prompts/{bucket}/{prompt_path}:
     get:
       tags:
@@ -12956,7 +13802,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -13073,7 +13919,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -13138,7 +13984,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -14391,6 +15237,269 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/skills/{bucket}/{path}/files/{filePath}:
+    get:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: downloadSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Owning resource path before the first files segment
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        description: Relative file path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag cache condition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag
+              required: false
+              schema:
+                type: string
+            Content-Type:
+              description: Stored file MIME type
+              required: false
+              schema:
+                type: string
+            Content-Length:
+              description: File size
+              required: false
+              schema:
+                type: integer
+                format: int64
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+        "304":
+          description: Not Modified
+          headers:
+            ETag:
+              description: File ETag
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    put:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: uploadSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        description: Existing owning resource path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: "File ETag precondition, not the resource ETag"
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: Use * to create only an absent file
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              required:
+              - file
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            ETag:
+              description: Written file ETag
+              required: false
+              schema:
+                type: string
+            X-Resource-ETag:
+              description: Committed owning resource ETag
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileMetadata"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Create the owning resource with its whole-resource v2 PUT API first
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "413":
+          description: Payload Too Large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    delete:
+      tags:
+      - Files
+      - Skills
+      summary: "/v1/skills/{bucket}/{path}/files/{filePath}"
+      operationId: deleteSkillFileV1
+      parameters:
+      - name: bucket
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: path
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: filePath
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      - name: If-None-Match
+        in: header
+        description: File ETag precondition
+        required: false
+        schema:
+          type: string
+      responses:
+        "200":
+          description: Empty success response; entrypoint deletion remains subject to resource validation
+          headers:
+            X-Resource-ETag:
+              description: Owning resource aggregate ETag after deletion
+              required: false
+              schema:
+                type: string
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "412":
+          description: Precondition Failed - ETag mismatch
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/toolset/{toolset_name}/allowed-tools:
     get:
       tags:
@@ -14966,7 +16075,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -15431,6 +16540,104 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/user/budgets:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets
+      operationId: getUserBudgets
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserBudgets"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+  /v1/user/budgets/default:
+    get:
+      tags:
+      - Limits
+      summary: /v1/user/budgets/default
+      operationId: getUserDefaultBudget
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefaultBudget"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+    put:
+      tags:
+      - Limits
+      summary: /v1/user/budgets/default
+      operationId: putUserDefaultBudget
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DefaultBudget"
+        required: true
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DefaultBudget"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "401":
+          description: Invalid Authentication
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/user/info:
     get:
       summary: /v1/user/info
@@ -15999,7 +17206,7 @@ paths:
         "400":
           description: Bad request - limit out of range
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16066,7 +17273,7 @@ paths:
         "400":
           description: Bad request - limit out of range
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16129,7 +17336,7 @@ paths:
         "400":
           description: Bad request - limit out of range
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16196,7 +17403,7 @@ paths:
         "400":
           description: Bad request - limit out of range
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16256,7 +17463,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16318,7 +17525,7 @@ paths:
         "400":
           description: Bad request - invalid content type or malformed request
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16374,7 +17581,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16413,7 +17620,7 @@ paths:
         "400":
           description: Path is a folder; use metadata listing
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16455,7 +17662,7 @@ paths:
         "400":
           description: Bad request - the folder already exists or a resource/folder name collision was detected
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16507,7 +17714,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16576,7 +17783,7 @@ paths:
                 type: string
                 format: binary
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16644,7 +17851,7 @@ paths:
         "400":
           description: Bad request - invalid content type or malformed request
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16710,7 +17917,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16780,7 +17987,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16860,7 +18067,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16930,7 +18137,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -16969,7 +18176,7 @@ paths:
         "400":
           description: Path is a folder; use metadata listing
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17011,7 +18218,7 @@ paths:
         "400":
           description: Bad request - the folder already exists or a resource/folder name collision was detected
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17063,7 +18270,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17138,7 +18345,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17212,7 +18419,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17284,7 +18491,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: Forbidden
+          description: "Forbidden. A read, write or listing with the per-request key of an application, in a user's call, that a consent of the user to the application would allow gives an error with `error.code` `resource_consent_required` and `error.applications`, the id to send to `POST /v1/consent/{id}`"
           content:
             application/json:
               schema:
@@ -17307,11 +18514,15 @@ components:
       properties:
         consent:
           $ref: "#/components/schemas/Consent"
+        resourceConsent:
+          $ref: "#/components/schemas/ResourceConsentDecision"
     AdminApplicationManifest:
       type: object
       properties:
         kind:
           type: string
+          enum:
+          - Application
         name:
           type: string
         spec:
@@ -17357,6 +18568,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - CatalogSchema
         name:
           type: string
         spec:
@@ -17386,6 +18599,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Interceptor
         name:
           type: string
         spec:
@@ -17395,6 +18610,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Key
         name:
           type: string
         spec:
@@ -17420,6 +18637,7 @@ components:
           PolicyAssignment: "#/components/schemas/AdminPolicyAssignmentManifest"
           Plugin: "#/components/schemas/AdminPluginManifest"
           Router: "#/components/schemas/AdminRouterManifest"
+          Package: "#/components/schemas/AdminPackageManifest"
       oneOf:
       - $ref: "#/components/schemas/AdminSettingsManifest"
       - $ref: "#/components/schemas/AdminSchemaManifest"
@@ -17434,6 +18652,7 @@ components:
       - $ref: "#/components/schemas/AdminModelManifest"
       - $ref: "#/components/schemas/AdminToolSetManifest"
       - $ref: "#/components/schemas/AdminApplicationManifest"
+      - $ref: "#/components/schemas/AdminPackageManifest"
       - $ref: "#/components/schemas/AdminPolicyManifest"
       - $ref: "#/components/schemas/AdminPolicyAssignmentManifest"
     AdminModelManifest:
@@ -17441,15 +18660,30 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Model
         name:
           type: string
         spec:
           $ref: "#/components/schemas/Model"
+    AdminPackageManifest:
+      type: object
+      properties:
+        kind:
+          type: string
+          enum:
+          - Package
+        name:
+          type: string
+        spec:
+          $ref: "#/components/schemas/PolicyPackage"
     AdminPluginManifest:
       type: object
       properties:
         kind:
           type: string
+          enum:
+          - Plugin
         name:
           type: string
         spec:
@@ -17459,6 +18693,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - PolicyAssignment
         name:
           type: string
         spec:
@@ -17468,6 +18704,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Policy
         name:
           type: string
         spec:
@@ -17477,6 +18715,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Role
         name:
           type: string
         spec:
@@ -17486,6 +18726,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Route
         name:
           type: string
         spec:
@@ -17495,6 +18737,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Router
         name:
           type: string
         spec:
@@ -17504,6 +18748,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Schema
         name:
           type: string
         spec:
@@ -17513,6 +18759,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Settings
         name:
           type: string
         spec:
@@ -17522,6 +18770,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - ToolSet
         name:
           type: string
         spec:
@@ -17531,6 +18781,8 @@ components:
       properties:
         kind:
           type: string
+          enum:
+          - Translator
         name:
           type: string
         spec:
@@ -17622,6 +18874,8 @@ components:
           type: array
           items:
             type: string
+        analyticsSecured:
+          type: boolean
     AliasPresentation:
       type: string
       enum:
@@ -17645,6 +18899,13 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/McpTool"
+    AnalyticsConfig:
+      type: object
+      properties:
+        securedSubject:
+          type: array
+          items:
+            $ref: "#/components/schemas/Rule"
     AnthropicErrorData:
       type: object
       properties:
@@ -17825,6 +19086,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ResourceDependency"
+        analyticsSecured:
+          type: boolean
     ApplicationData:
       type: object
       properties:
@@ -17877,6 +19140,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - application
         owner:
           type: string
         reference:
@@ -18005,6 +19270,16 @@ components:
           type: string
         object:
           $ref: "#/components/schemas/PolicyObjectSet"
+        per:
+          type: array
+          items:
+            type: string
+        slice:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
     CacheBreakpoint:
       type: object
       properties:
@@ -18029,6 +19304,10 @@ components:
           type: array
           items:
             type: string
+        moderation:
+          type: boolean
+        transcription:
+          type: boolean
     CatalogSchema:
       required:
       - $id
@@ -19026,10 +20305,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -19101,6 +20382,8 @@ components:
           $ref: "#/components/schemas/MapStringAlias"
         routers:
           $ref: "#/components/schemas/MapStringRouter"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     ConfigFileMigrateRequest:
       type: object
       properties:
@@ -19412,6 +20695,11 @@ components:
       - GLOBAL
       - APPLICATION
       - USER
+    DefaultBudget:
+      type: object
+      properties:
+        budget:
+          type: string
     DeleteNotificationRequest:
       type: object
       properties:
@@ -19430,6 +20718,41 @@ components:
       type: object
       properties:
         removed:
+          type: string
+    DependencyListResponse:
+      type: object
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyRootEntry"
+    DependencyRequestBody:
+      type: object
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceLink"
+    DependencyResource:
+      type: object
+      properties:
+        name:
+          type: string
+        origin:
+          type: string
+        type:
+          type: string
+        url:
+          type: string
+          nullable: true
+    DependencyRootEntry:
+      type: object
+      properties:
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyResource"
+        url:
           type: string
     DeploymentData:
       required:
@@ -19814,10 +21137,12 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
           $ref: "#/components/schemas/NodeType"
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -19834,6 +21159,15 @@ components:
             $ref: "#/components/schemas/ShareMetadata"
         updatedAt:
           type: integer
+        url:
+          type: string
+        resource:
+          $ref: "#/components/schemas/FileMetadataResourceReference"
+    FileMetadataResourceReference:
+      type: object
+      properties:
+        etag:
+          type: string
         url:
           type: string
     FunctionMapping:
@@ -19893,6 +21227,8 @@ components:
           $ref: "#/components/schemas/RateLimitSchedule"
         spendingLimits:
           $ref: "#/components/schemas/SpendingLimits"
+        analytics:
+          $ref: "#/components/schemas/AnalyticsConfig"
     GrantAdminConsentRequest:
       type: object
       properties:
@@ -19982,6 +21318,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     InterfaceConfigData:
       type: object
       properties:
@@ -20088,6 +21426,18 @@ components:
             type: string
         secured:
           type: boolean
+        budget:
+          $ref: "#/components/schemas/KeyBudget"
+        id:
+          type: string
+          writeOnly: true
+    KeyBudget:
+      type: object
+      properties:
+        costObject:
+          type: string
+        policy:
+          type: string
     Limit:
       type: object
       properties:
@@ -20197,6 +21547,10 @@ components:
       enum:
       - ME
       - OTHERS
+    ListPluginProviderItem:
+      type: array
+      items:
+        $ref: "#/components/schemas/PluginProviderItem"
     ListPublication:
       type: array
       items:
@@ -20286,6 +21640,11 @@ components:
       type: object
       additionalProperties:
         $ref: "#/components/schemas/Plugin"
+    MapStringResourceConsentStatus:
+      type: object
+      description: "What covers the resource entries of each application of the declared chain other than this one and its alias target, that the caller may call with their own rights. Keyed by the id the chain declares the application under, an alias's included: the id to post the consent to. Absent when there is none."
+      additionalProperties:
+        $ref: "#/components/schemas/ResourceConsentStatus"
     MapStringRole:
       type: object
       additionalProperties:
@@ -20460,6 +21819,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ModelData:
       type: object
       properties:
@@ -20513,6 +21874,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - model
         owner:
           type: string
         pricing:
@@ -20548,6 +21911,8 @@ components:
       - CHAT
       - COMPLETION
       - EMBEDDING
+      - MODERATION
+      - TRANSCRIPTION
     MoveResourcesRequest:
       type: object
       properties:
@@ -20737,7 +22102,24 @@ components:
       properties:
         settings:
           $ref: "#/components/schemas/ObjectNode"
-        type:
+        pluginId:
+          type: string
+    PluginProviderItem:
+      type: object
+      properties:
+        description:
+          type: string
+        directory:
+          type: string
+        id:
+          type: string
+        settingsSchema:
+          $ref: "#/components/schemas/ObjectNode"
+        targets:
+          type: array
+          items:
+            type: string
+        version:
           type: string
     Policy:
       type: object
@@ -20802,16 +22184,32 @@ components:
             $ref: "#/components/schemas/PolicySubjectRule"
         ticket:
           type: string
+        attachedTo:
+          type: string
+        displayName:
+          type: string
     PolicyKind:
       type: string
       enum:
       - budget
+      - cap
     PolicyObjectSet:
       type: object
       oneOf:
       - type: string
       - type: array
         items:
+          type: string
+    PolicyPackage:
+      type: object
+      properties:
+        deployments:
+          type: array
+          items:
+            type: string
+        description:
+          type: string
+        name:
           type: string
     PolicyQuantity:
       type: string
@@ -20884,9 +22282,13 @@ components:
       type: object
       properties:
         ifFalse:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         ifTrue:
-          $ref: "#/components/schemas/PricingRate"
+          oneOf:
+          - type: string
+          - $ref: "#/components/schemas/PricingRate"
         rate:
           type: string
         test:
@@ -21115,6 +22517,77 @@ components:
       - SIGNED_IN
       - SIGNED_OUT
       - FAILED
+    ResourceConsentDecision:
+      description: The resource entries a user consents to; a later decision sets the rights of the URLs it names.
+      type: object
+      properties:
+        entries:
+          description: "Each entry's `url` as the application declares it, or `*` for the star, with the rights consented."
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentResourceEntry"
+    ResourceConsentList:
+      description: The caller's resource consents.
+      type: object
+      properties:
+        resourceConsents:
+          description: One per application consented to.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceConsentListItem"
+    ResourceConsentListItem:
+      type: object
+      properties:
+        application:
+          description: "The application's name, as `DELETE /v1/consent/{deployment_id}` takes it."
+          type: string
+        entries:
+          description: The consented entries.
+          type: array
+          items:
+            $ref: "#/components/schemas/ConsentResourceEntry"
+        stale:
+          description: "The record covers no call: its application is gone or re-created."
+          type: boolean
+    ResourceConsentStatus:
+      description: What covers the application's resource entries for the caller.
+      type: object
+      properties:
+        adminConsented:
+          description: The administrator's approval of the application's current list holds.
+          type: boolean
+        entries:
+          description: "One per declared request entry, and one for a consented star the list does not declare."
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceConsentStatusEntry"
+        application:
+          description: "The application's name, in a status of `dependencyResourceConsentStatus`; absent in `resourceConsentStatus`."
+          type: string
+    ResourceConsentStatusEntry:
+      type: object
+      properties:
+        access:
+          description: "The rights declared; for a star the list does not declare, the rights consented."
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        consented:
+          description: The rights the caller consented to.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        covered:
+          description: The rights the application gets for the caller.
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceAccessType"
+        url:
+          description: "As declared, or `*`."
+          type: string
+        required:
+          description: True for an entry the application declares `required`; absent otherwise.
+          type: boolean
     ResourceDependency:
       description: |
         A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
@@ -21137,6 +22610,8 @@ components:
           type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
+        delegate:
+          type: boolean
     ResourceDependencyTarget:
       type: object
       properties:
@@ -21174,14 +22649,19 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MetadataBase"
+          nullable: true
         name:
           type: string
+          nullable: true
         nextToken:
           type: string
         nodeType:
-          $ref: "#/components/schemas/NodeType"
+          type: string
+          enum:
+          - FOLDER
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21211,10 +22691,14 @@ components:
           type: string
         name:
           type: string
+          nullable: true
         nodeType:
-          $ref: "#/components/schemas/NodeType"
+          type: string
+          enum:
+          - ITEM
         parentPath:
           type: string
+          nullable: true
         permissions:
           type: array
           items:
@@ -21336,6 +22820,8 @@ components:
       - CODE_INTERPRETER_SESSION
       - USER_CONSENT
       - ADMIN_CONSENT
+      - USER_RESOURCE_CONSENT
+      - USER_BUDGET_DEFAULT
       - TOOL_SET
       - CREDENTIALS
       - EXTERNAL_SERVICE
@@ -21352,6 +22838,7 @@ components:
       - PROJECT_KEY
       - POLICY
       - POLICY_ASSIGNMENT
+      - PACKAGE
       - ROUTE
       - GLOBAL_SETTINGS
       - RESPONSE_MAPPING
@@ -21415,9 +22902,14 @@ components:
       type: object
       properties:
         accepted:
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"
+        resourceConsentStatus:
+          $ref: "#/components/schemas/ResourceConsentStatus"
+        dependencyResourceConsentStatus:
+          $ref: "#/components/schemas/MapStringResourceConsentStatus"
     RevokeResourcesRequest:
       type: object
       properties:
@@ -21592,6 +23084,12 @@ components:
           $ref: "#/components/schemas/RouterMode"
         editorUrl:
           type: string
+        resourceDependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/ResourceDependency"
+        analyticsSecured:
+          type: boolean
     RouterData:
       type: object
       properties:
@@ -21642,6 +23140,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - router
         owner:
           type: string
         reference:
@@ -21793,6 +23293,10 @@ components:
           type: string
         mode:
           $ref: "#/components/schemas/SpendingLimitMode"
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
     SubjectAny-1:
       type: object
     SubjectAny-2:
@@ -22040,6 +23544,8 @@ components:
           $ref: "#/components/schemas/MapStringString"
         baseUrl:
           type: string
+        analyticsSecured:
+          type: boolean
     ToolSetData:
       type: object
       properties:
@@ -22087,6 +23593,8 @@ components:
           type: string
         object:
           type: string
+          enum:
+          - toolset
         owner:
           type: string
         reference:
@@ -22147,15 +23655,12 @@ components:
           $ref: "#/components/schemas/InterfaceType"
         out:
           $ref: "#/components/schemas/InterfaceType"
+      required:
+      - out
     TranslatorRef:
-      type: object
-      properties:
-        definition:
-          $ref: "#/components/schemas/Translator"
-        name:
-          type: string
-        inline:
-          $ref: "#/components/schemas/Translator"
+      oneOf:
+      - type: string
+      - $ref: "#/components/schemas/Translator"
     TruncatePromptError:
       required:
       - error
@@ -22263,6 +23768,85 @@ components:
         secretExtraData:
           type: string
           writeOnly: true
+    UserBudgets:
+      type: object
+      properties:
+        autoBudgetSelection:
+          type: boolean
+        budgetMandatory:
+          type: boolean
+        budgets:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsBudget"
+        defaultBudget:
+          type: string
+    UserBudgetsBudget:
+      type: object
+      properties:
+        budget:
+          type: string
+        caps:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsCap"
+        costObject:
+          type: string
+        default:
+          type: boolean
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsCap:
+      type: object
+      properties:
+        attached:
+          type: boolean
+        cap:
+          type: string
+        displayName:
+          type: string
+        packages:
+          type: array
+          items:
+            type: string
+        per:
+          type: array
+          items:
+            type: string
+        slices:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserBudgetsSlice"
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsSlice:
+      type: object
+      properties:
+        slice:
+          type: string
+        windows:
+          $ref: "#/components/schemas/UserBudgetsWindows"
+    UserBudgetsWindows:
+      type: object
+      properties:
+        day:
+          $ref: "#/components/schemas/CostItemLimitStats"
+        month:
+          $ref: "#/components/schemas/CostItemLimitStats"
     UserInfoResponse:
       type: object
       properties:
@@ -22273,21 +23857,27 @@ components:
             type: string
         project:
           type: string
-          description: Present only if authenticated via an API Key. Represents the target project scope.
+          description: The caller's project. For API key authentication it is the key's project. For user-based session authentication it is present only when the identity provider's configured projectPath resolves a string claim.
         userId:
           type: string
           description: The user id as DIAL resolves it from the identity provider configuration (not necessarily the token's sub claim). Present only for user-based session authentication. Use this value as owner_user_id when retrieving credentials on behalf of the user.
         userClaims:
           type: object
-          additionalProperties:
-            type: array
-            description: Array representation of a specific claim value (normalized for backward compatibility)
-            items:
-              type: string
+          additionalProperties: true
           description: Normalized token claims. Present only for user-based session authentication.
         userDisplayName:
           type: string
           description: Human-readable caller name. For user-based session authentication it is resolved from the identity provider's configured userDisplayName claim path; for API key authentication it is the key's project name. Absent when not configured.
+        costObject:
+          type: string
+          description: The cost object the caller's calls are charged to.
+        costObjectSource:
+          type: string
+          description: "Where costObject came from - claim is the token's claim at the identity provider's costObjectPath, key is the API key's project, default is spendingLimits.defaultCostObject."
+          enum:
+          - claim
+          - key
+          - default
     UserLimitStats:
       type: object
       properties:

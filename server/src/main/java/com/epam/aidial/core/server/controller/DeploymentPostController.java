@@ -20,8 +20,10 @@ import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -72,7 +74,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionResponse"), contentTypes = {"application/json"}),
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionStreamResponse"), contentTypes = {"text/event-stream"}),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -103,7 +105,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionResponse")),
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "CreateChatCompletionStreamResponse"), contentTypes = {"text/event-stream"}),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -128,7 +130,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
             responses = {
                     @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "EmbeddingResponse")),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -151,8 +153,15 @@ public class DeploymentPostController extends BaseChatCompletionController {
     }
 
     private Future<?> handleDeployment(String deploymentId) {
+        if (context.getDecision() != null) {
+            // the path of embeddings re-enters here per candidate
+            decisions.grantCurrentCandidate();
+        }
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> {
+            BudgetHeaders.verifyRootCall(context);
             Deployment dep = proxy.getDeploymentService().findCallableDeployment(context, deploymentId);
+            // secured from here on: an error row written before setDeployment must not keep the bodies either
+            context.markAnalyticsSecured(dep);
             proxy.getConsentService().verifyUserConsent(context, dep, requestedInterface());
             return dep;
         }))
@@ -160,7 +169,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
                     Features features = dep.resolveFeatures(requestedInterface());
                     boolean isPerRequestKey = context.getApiKeyData().getPerRequestKey() != null;
                     if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                            && !DeploymentService.isLent(context, dep)) {
+                            && !DeploymentService.isGranted(context, dep)) {
                         throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", deploymentId, context.getApiKeyData().getSourceDeployment()));
                     }
 
@@ -175,7 +184,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
                     context.setTraceOperation("Send request to %s deployment".formatted(dep.getName()));
                     context.setDeployment(dep);
-                    List<String> interceptors = resolveInterceptors(dep);
+                    List<String> interceptors = resolveInterceptors(dep, InterfaceType.OPENAI_CHAT_COMPLETIONS);
                     context.setInterceptors(interceptors);
                     return dep;
                 })
@@ -248,10 +257,14 @@ public class DeploymentPostController extends BaseChatCompletionController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof HttpException e) {
             respond(e);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (e.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, e.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
@@ -265,6 +278,8 @@ public class DeploymentPostController extends BaseChatCompletionController {
 
         setupProxyApiKeyData(new ApiKeyData());
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            context.getProxyApiKeyData().setAnalyticsSecured(context.isAnalyticsSecured());
             readRequestBody()
                     .onSuccess(body -> proxy.getTaskExecutor().submit(() -> {
                         handleRequestBody(body);
@@ -282,7 +297,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
     private Future<Buffer> readRequestBody() {
         if (requestBodyFuture == null) {
             requestBodyFuture = context.getRequest().body()
-                    .compose(body -> body.length() == 0 && context.isChildPass() && context.getDeployment() instanceof Router
+                    .compose(body -> body.length() == 0 && context.getCallTree() != null && context.getDeployment() instanceof Router
                             // an in-process call has a tree and no bytes: its serialization, made before any candidate
                             // changes the tree, stands in for the client's bytes
                             ? proxy.getTaskExecutor().submit(() -> Buffer.buffer(ProxyUtil.MAPPER.writeValueAsBytes(context.getCallTree())))
@@ -307,7 +322,7 @@ public class DeploymentPostController extends BaseChatCompletionController {
         try {
             result.throwIfError();
         } catch (HttpException e) {
-            log.warn("Rate limit error {}. Deployment: {}", result.errorMessage(), deploymentId);
+            log.info("Rate limit error {}. Deployment: {}", result.errorMessage(), deploymentId);
             Throwable error = decisions.nextCandidateOrError(e, failure -> respond((HttpException) failure));
             if (error != null) {
                 respond((HttpException) error);
@@ -339,6 +354,10 @@ public class DeploymentPostController extends BaseChatCompletionController {
             GenAiTraceAttributes.setRequestAttributes(context, requestedInterface(), requestTree);
             processChatCompletionsRequestBody(request, false);
         } catch (Throwable e) {
+            if (e instanceof ResourceConsentRequiredException refusal) {
+                respondConsentRequired(context.getDeployment().getName(), refusal);
+                return;
+            }
             if (e instanceof HttpException httpException) {
                 respond(httpException.getStatus(), httpException.getMessage());
             } else {

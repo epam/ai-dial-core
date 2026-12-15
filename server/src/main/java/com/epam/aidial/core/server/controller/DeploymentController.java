@@ -29,6 +29,7 @@ import com.epam.aidial.core.server.data.RouterData;
 import com.epam.aidial.core.server.data.ToolSetData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
+import com.epam.aidial.core.server.service.DeploymentGrants;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ToolSetService;
@@ -117,7 +118,8 @@ public class DeploymentController {
             return context.respond(HttpStatus.NOT_FOUND);
         }
 
-        if (!model.hasAccess(context.getUserRoles())) {
+        DeploymentService.grantByHolderLink(context, model.getName());
+        if (!model.hasAccess(context.getUserRoles()) && !DeploymentGrants.isGrantedByLink(context, model)) {
             return context.respond(HttpStatus.FORBIDDEN);
         }
 
@@ -328,7 +330,7 @@ public class DeploymentController {
     )
     public Future<?> getDeploymentInfo(String deploymentId) {
         proxy.getTaskExecutor()
-                .submit(() -> toDeploymentData(deploymentService.findDeployment(context, deploymentId)))
+                .submit(() -> toDeploymentData(deploymentService.findViewedDeployment(context, deploymentId)))
                 .onSuccess(deployment -> context.respond(HttpStatus.OK, deployment))
                 .onFailure(error -> respondError(deploymentId, error));
 
@@ -397,7 +399,7 @@ public class DeploymentController {
                     plan.useModels = true;
                     plan.useApplications = true;
                     plan.appFilters.add(app -> DeploymentEndpointUtil.isInterfaceDeclared(app, InterfaceType.OPENAI_CHAT_COMPLETIONS));
-                    plan.modelFilters.add(model -> model.getType() == ModelType.CHAT);
+                    plan.modelFilters.add(model -> ModelType.isServedAsChat(model.getType()));
                     plan.useRouters = true;
                     plan.routerFilters.add(router -> DeploymentEndpointUtil.isInterfaceDeclared(router, InterfaceType.OPENAI_CHAT_COMPLETIONS));
                     break;
@@ -563,7 +565,7 @@ public class DeploymentController {
     private static DeploymentData to(Model model) {
         DeploymentData deployment = createModel(model);
         List<String> interfaces = new ArrayList<>();
-        if (model.getType() == ModelType.CHAT) {
+        if (ModelType.isServedAsChat(model.getType())) {
             interfaces.add(CHAT_IFACE);
         } else {
             interfaces.add(EMBEDDING_IFACE);

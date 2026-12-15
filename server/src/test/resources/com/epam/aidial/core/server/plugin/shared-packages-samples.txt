@@ -1,0 +1,21 @@
+# A class name, then the entry of shared-packages.txt that shares it, as written there, or none.
+# Checked against SharedPackages by SharedPackagesTest, and against the BOM's matcher by
+# :aidial-core-plugin-bom:checkSharedMatcher: both must give the same answers.
+com.epam.aidial.core.plugin.PluginProvider com.epam.aidial.core.plugin
+com.epam.aidial.core.plugin.PluginProvider$Problem com.epam.aidial.core.plugin
+com.epam.aidial.core.plugin.samples.ForwardOriginPluginProvider none
+com.epam.aidial.core.pluginx.Example none
+io.vertx.core.Vertx io.vertx.core.*
+io.vertx.core.json.jackson.DatabindCodec io.vertx.core.*
+io.vertx.core.Future$Inner io.vertx.core.*
+io.vertx.corex.Example none
+io.vertx.ext.web.Router none
+io.netty.buffer.ByteBuf io.netty.*
+io.netty.internal.tcnative.SSL io.netty.*
+com.fasterxml.jackson.databind.ObjectMapper com.fasterxml.jackson.databind.*
+com.fasterxml.jackson.datatype.jsr310.JavaTimeModule none
+org.slf4j.Logger org.slf4j.*
+io.opentelemetry.api.incubator.trace.ExtendedTracer io.opentelemetry.api.*
+io.opentelemetry.sdk.OpenTelemetrySdk none
+com.google.common.collect.ImmutableList none
+Example none

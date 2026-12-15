@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.token;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
@@ -37,9 +38,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -414,6 +419,109 @@ public class TokenStatsTrackerTest {
         assertEquals(1, secondStats.aggregatedCosts().size());
         assertEquals("router-app", secondStats.aggregatedCosts().get(0).deploymentName());
         assertEquals(new BigDecimal("0.10"), secondStats.aggregatedCosts().get(0).cost());
+    }
+
+    @Test
+    public void testSecuredSpanMarksItselfAndEveryAncestor() {
+        final String traceId = "trace-id-secured";
+        tracker.startSpan(span(traceId, "chat", null, false));
+        tracker.startSpan(span(traceId, "app", "chat", false));
+        ProxyContext before = span(traceId, "model-0", "app", false);
+        tracker.startSpan(before);
+        tracker.startSpan(span(traceId, "model", "app", true));
+
+        assertTrue(tracker.getUsageStats(traceId, "model").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "app").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "chat").result().securedBelow());
+        // a sibling started before the secured call is not below it
+        assertFalse(tracker.getUsageStats(traceId, "model-0").result().securedBelow());
+        verify(before, never()).markCallerSecuredBelow();
+
+        TokenUsage usage = new TokenUsage();
+        usage.setTotalTokens(10);
+        assertTrue(tracker.updateDeploymentStats(traceId, "app", "app", usage).result().securedBelow());
+        assertFalse(tracker.updateDeploymentStats(traceId, "model-0", "m0", usage).result().securedBelow());
+    }
+
+    @Test
+    public void testSpanStartedUnderMarkedCallerIsSecured() {
+        final String traceId = "trace-id-secured-sibling";
+        tracker.startSpan(span(traceId, "chat", null, false));
+        tracker.startSpan(span(traceId, "app", "chat", false));
+        tracker.startSpan(span(traceId, "model", "app", true));
+        ProxyContext sibling = span(traceId, "model-2", "app", false);
+        // the caller of the caller has seen the secured answer as well
+        ProxyContext uncle = span(traceId, "model-3", "chat", false);
+        tracker.startSpan(sibling);
+        tracker.startSpan(uncle);
+
+        verify(sibling).markCallerSecuredBelow();
+        verify(uncle).markCallerSecuredBelow();
+        assertTrue(tracker.getUsageStats(traceId, "model-2").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "model-3").result().securedBelow());
+    }
+
+    @Test
+    public void testReadSecuredBelowSetsTheMark() {
+        final String traceId = "trace-id-read-secured";
+        tracker.startSpan(span(traceId, "app", null, false));
+        tracker.startSpan(span(traceId, "model", "app", true));
+        ProxyContext app = reader(traceId, "app");
+        when(app.getProxyApiKeyData()).thenReturn(new ApiKeyData());
+
+        assertTrue(tracker.readSecuredBelow(app).succeeded());
+        verify(app).addSecuredBelow(true);
+    }
+
+    @Test
+    public void testReadSecuredBelowSkipsPassWithoutPerRequestKey() {
+        final String traceId = "trace-id-read-no-key";
+        tracker.startSpan(span(traceId, "app", null, false));
+        tracker.startSpan(span(traceId, "model", "app", true));
+        ProxyContext app = mock(ProxyContext.class);
+
+        assertTrue(tracker.readSecuredBelow(app).succeeded());
+        verify(app, never()).addSecuredBelow(anyBoolean());
+    }
+
+    // a pass that reads the record before it writes its row
+    private static ProxyContext reader(String traceId, String spanId) {
+        ProxyContext context = mock(ProxyContext.class);
+        when(context.getTraceId()).thenReturn(traceId);
+        when(context.getSpanId()).thenReturn(spanId);
+        return context;
+    }
+
+    @Test
+    public void testSpanWithoutSecuredDescendantIsNotMarked() {
+        final String traceId = "trace-id-not-secured";
+        tracker.startSpan(span(traceId, "chat", null, false));
+        tracker.startSpan(span(traceId, "model", "chat", false));
+
+        assertFalse(tracker.getUsageStats(traceId, "chat").result().securedBelow());
+        assertFalse(tracker.getUsageStats(traceId, "model").result().securedBelow());
+    }
+
+    @Test
+    public void testSecuredMarkStopsAtSpanThatIsItsOwnAncestor() {
+        final String traceId = "trace-id-secured-cycle";
+        tracker.startSpan(span(traceId, "a", "b", false));
+        tracker.startSpan(span(traceId, "b", "a", false));
+
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> tracker.startSpan(span(traceId, "c", "a", true)));
+
+        assertTrue(tracker.getUsageStats(traceId, "a").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "b").result().securedBelow());
+        assertTrue(tracker.getUsageStats(traceId, "c").result().securedBelow());
+    }
+
+    private static ProxyContext span(String traceId, String spanId, String parentSpanId, boolean analyticsSecured) {
+        ProxyContext context = mock(ProxyContext.class);
+        when(context.getTraceId()).thenReturn(traceId);
+        when(context.getSpanId()).thenReturn(spanId);
+        when(context.getParentSpanId()).thenReturn(parentSpanId);
+        when(context.isAnalyticsSecured()).thenReturn(analyticsSecured);
+        return context;
     }
 
     @Test

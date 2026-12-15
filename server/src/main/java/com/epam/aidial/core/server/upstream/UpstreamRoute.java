@@ -170,7 +170,7 @@ public class UpstreamRoute {
         cacheBreakpointPath = breakpointPath;
         String hash = upstreamCacheContext == null ? null : upstreamCacheContext.getPrefixToHash().get(breakpointPath);
         if (hash == null) {
-            if (model.getType() == ModelType.CHAT) {
+            if (ModelType.isServedAsChat(model.getType())) {
                 log.warn("prefix is not found: {}", breakpointPath);
             }
             return;

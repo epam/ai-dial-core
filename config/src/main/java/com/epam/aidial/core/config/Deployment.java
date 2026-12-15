@@ -59,6 +59,14 @@ public abstract class Deployment extends RoleBasedEntity {
      */
     @JsonAlias({"forwardAuthToken", "forward_auth_token"})
     private boolean forwardAuthToken = false;
+    /**
+     * The analytics rows of a pass serving this deployment, of the passes below it and of those above it in the same
+     * trace are written without bodies, as for a secured key. On a custom application or toolset only an admin sets it.
+     * Left out when false, so payloads of deployments without it do not change.
+     */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    @JsonAlias({"analyticsSecured", "analytics_secured"})
+    private boolean analyticsSecured = false;
     private Features features;
     @JsonAlias({"inputAttachmentTypes", "input_attachment_types"})
     private List<String> inputAttachmentTypes;

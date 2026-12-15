@@ -12,7 +12,8 @@ import java.util.Set;
 /**
  * A declared resource dependency: a request, not a grant. The record carries no access of its
  * own — at request start Core verifies the initiator's reach and the required consent,
- * and only then bakes the grant into the per-request key the app already holds.
+ * and only then bakes the grant into the per-request key the app already holds. A delegated link
+ * ({@link #delegate}) is the exception: a grant by the holder's own authority.
  */
 @Data
 @Accessors(chain = true)
@@ -39,6 +40,13 @@ public class ResourceDependency {
      */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean required;
+
+    /**
+     * When {@code true}, the entry is a delegated link: a right the holder gives its callers to call the target,
+     * whatever their rights on it. It is never resolved as a request.
+     */
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean delegate;
 
     @Data
     @Accessors(chain = true)

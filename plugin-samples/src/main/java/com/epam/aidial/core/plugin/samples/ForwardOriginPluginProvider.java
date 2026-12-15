@@ -16,25 +16,24 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Origin plugins of type {@code forward}: each request goes on to one deployment, in process, through
+ * Origin plugins of id {@code forward}: each request goes on to one deployment, in process, through
  * {@link HostDelegate#call}. Settings: {@code {"deployment": "<name>"}}.
  * <ul>
  *   <li>A deployments-POST action goes to the same action of that deployment.</li>
  *   <li>Chat completions, Responses and Messages keep their path, with {@code model} set to that deployment.</li>
- *   <li>Anything else fails, a call reaching the create operations only: the item operations of Responses and
- *   Messages {@code count_tokens}.</li>
+ *   <li>Anything else fails: the item operations of Responses and Messages {@code count_tokens}.</li>
  * </ul>
  * The call's answer is the plugin's answer, so a cancel of it reaches the call.
  */
 public class ForwardOriginPluginProvider implements PluginProvider {
 
-    public static final String TYPE = "forward";
+    public static final String ID = "forward";
 
     private static final Pattern DEPLOYMENT_ACTION = Pattern.compile("^/+openai/deployments/.+?/(completions|chat/completions|embeddings)$");
 
     @Override
-    public String type() {
-        return TYPE;
+    public String id() {
+        return ID;
     }
 
     @Override

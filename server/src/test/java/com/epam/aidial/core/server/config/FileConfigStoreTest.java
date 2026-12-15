@@ -197,6 +197,74 @@ public class FileConfigStoreTest {
         assertTrue(rootMessage(error).contains("duplicate is found x"), rootMessage(error));
     }
 
+    @Test
+    public void testLoad_EmptyFileRejected(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("aidial.config.json"), "");
+
+        assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
+    }
+
+    @Test
+    public void testLoad_SectionRepeatedInOneFileMerges(@TempDir Path dir) throws Exception {
+        Path file = Files.writeString(dir.resolve("aidial.config.json"), "{\"roles\": {\"r1\": {}}, \"roles\": {\"r2\": {}}}");
+
+        Config config = new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()).get();
+
+        assertTrue(config.getRoles().keySet().containsAll(Set.of("r1", "r2")), config.getRoles().keySet().toString());
+    }
+
+    @Test
+    public void testOverlayPluginIdReplacesBaseType(@TempDir Path dir) throws Exception {
+        Path base = Files.writeString(dir.resolve("base.json"),
+                "{\"plugins\": {\"p1\": {\"type\": \"test-echo\", \"settings\": {\"greeting\": \"hi\"}}}}");
+        Path overlay = Files.writeString(dir.resolve("overlay.json"), "{\"plugins\": {\"p1\": {\"pluginId\": \"test-origin\"}}}");
+        JsonObject settings = new JsonObject().put("files", new JsonArray().add(base.toString()).add(overlay.toString())).put("reload", 1000);
+
+        Config config = new FileConfigStore(vertx, settings, apiKeyStore, PluginRegistry.EMPTY, List.of()).get();
+
+        assertEquals("test-origin", config.getPlugins().get("p1").getPluginId());
+        assertEquals("hi", config.getPlugins().get("p1").getSettings().path("greeting").asText());
+    }
+
+    @Test
+    public void testLoad_FileKeyWithIdLoads(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"proxyKey1": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"},
+                          "proxyKey2": {"project": "EDU", "role": "basic"}}}
+                """);
+
+        Config config = new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()).get();
+
+        assertEquals("keys/platform/imf-app", config.getKeys().get("proxyKey1").getId());
+        assertNull(config.getKeys().get("proxyKey2").getId());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"imf-app", "keys/platform/a/b", "keys/public/imf-app", "keys/platform/a%20b"})
+    public void testLoad_MalformedKeyIdRejected(String id, @TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"proxyKey1": {"id": "%s", "project": "IMF", "role": "basic"}}}
+                """.formatted(id));
+
+        Exception error = assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
+        assertTrue(rootMessage(error).contains(id), rootMessage(error));
+    }
+
+    @Test
+    public void testLoad_TwoFileKeysWithOneIdRejected(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("aidial.config.json");
+        Files.writeString(file, """
+                {"keys": {"k1": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"},
+                          "k2": {"id": "keys/platform/imf-app", "project": "IMF", "role": "basic"}}}
+                """);
+
+        Exception error = assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
+        assertTrue(rootMessage(error).contains("keys/platform/imf-app"), rootMessage(error));
+        assertTrue(!rootMessage(error).contains("k1") && !rootMessage(error).contains("k2"), "the secret must not be named");
+    }
+
     private static JsonObject fileSettings(Path file) {
         return new JsonObject().put("files", new JsonArray().add(file.toString())).put("reload", 1000);
     }

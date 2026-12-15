@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.server.data.Rule;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;

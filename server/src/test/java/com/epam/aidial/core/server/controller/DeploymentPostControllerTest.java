@@ -134,6 +134,8 @@ public class DeploymentPostControllerTest {
     void stubConfig() {
         // the controller resolves translator references against the request's config on every routing step
         lenient().when(context.getConfig()).thenReturn(new Config());
+        // a real context always has the key it was called with; the analytics row reads its root from it
+        lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         lenient().when(proxy.getProxyClient()).thenAnswer(invocation -> new ProxyClient(proxy.getClient(), null, null));
         lenient().when(proxy.getBlockingCallTracer()).thenReturn(BlockingCallTracer.NOOP);
     }
@@ -266,6 +268,30 @@ public class DeploymentPostControllerTest {
         String expected = """
                 {"id":"3c9c699a-d1ef-4ec2-82ff-47a07206fa99","object":"chat.completion","created":1724242846,"model":null,"choices":[{"index":0,"finish_reason":null,"message":{"role":"assistant","custom_content":{"attachments":[{"type":"text/markdown","title":"[0] 'Architecture'","data":"data","reference_url":"url1"},{"type":"text/markdown","title":"[1] 'User Guide'","data":"data","reference_url":"url2"},{"type":"text/markdown","title":"[2] 'Knowledge Base'","data":"data","reference_url":"url3"},{"type":"text/markdown","title":"[3] 'Documentation'","data":"you can pick one of three formats to copy its data: CSV, Markdown or Text.\\n\\n","reference_url":"url4"}]},"content":"A B C"}}]}""";
         assertEquals(expected, res);
+    }
+
+    @SuppressWarnings("checkstyle:LineLength")
+    @Test
+    public void testAssembleStreamingResponseWithComments() {
+        String streamingResponse = """
+                : heartbeat
+
+                data: {"choices":[{"index":0,"finish_reason":null,"delta":{"role":"assistant","content":"A"}}],"id":"chatcmpl-1","created":1724242846,"object":"chat.completion.chunk"}
+
+                : heartbeat
+
+                data: {"choices":[{"index":0,"finish_reason":"stop","delta":{"content":" B"}}],"id":"chatcmpl-1","created":1724242846,"object":"chat.completion.chunk"}
+
+                data: [DONE]
+
+                """;
+
+        String res = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(Buffer.buffer(streamingResponse));
+        String withoutComments = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(Buffer.buffer(streamingResponse.replace(": heartbeat\n\n", "")));
+        String expected = """
+                {"id":"chatcmpl-1","object":"chat.completion","created":1724242846,"model":null,"choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"A B"}}]}""";
+        assertEquals(expected, withoutComments);
+        assertEquals(withoutComments, res);
     }
 
     @Test

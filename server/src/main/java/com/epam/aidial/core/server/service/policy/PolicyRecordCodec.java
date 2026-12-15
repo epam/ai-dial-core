@@ -45,6 +45,11 @@ public class PolicyRecordCodec {
             if (error != null) {
                 throw new IllegalArgumentException("Failed to parse PolicyAssignment: " + error);
             }
+            // a number or a boolean would otherwise be read as its text
+            JsonNode displayName = node.get("displayName");
+            if (displayName != null && !displayName.isNull() && !displayName.isTextual()) {
+                throw new IllegalArgumentException("Failed to parse PolicyAssignment: 'displayName' must be a string");
+            }
         }
         return parse(node, PolicyAssignment.class);
     }

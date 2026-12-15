@@ -198,6 +198,27 @@ class ResponsesApiRequestTest {
     }
 
     @Test
+    void testCollectAttachmentsWithStringInput() throws JsonProcessingException {
+        String body = """
+                {
+                    "input": "describe the picture",
+                    "tools": [
+                        {
+                            "type": "image_generation",
+                            "input_image_mask": {
+                                "image_url": "https://example.com/mask.png"
+                            }
+                        }
+                    ]
+                }
+                """;
+
+        Set<String> actual = request(body).collectAttachments();
+
+        assertEquals(Set.of("https://example.com/mask.png"), actual);
+    }
+
+    @Test
     void testCollectAppAttachments() throws JsonProcessingException {
         String body = """
                 {

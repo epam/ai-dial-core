@@ -30,9 +30,20 @@ public class AnalyticsSettingsTest {
 
     @Test
     public void testMaxPendingBodyHeapPercent() {
-        assertEquals(-1.0, AnalyticsSettings.from(new JsonObject()).maxPendingBodyHeapPercent());
+        assertEquals(10.0, AnalyticsSettings.from(new JsonObject()).maxPendingBodyHeapPercent());
         assertEquals(10.0, AnalyticsSettings.from(new JsonObject().put("maxPendingBodyHeapPercent", 10)).maxPendingBodyHeapPercent());
         assertEquals(2.5, AnalyticsSettings.from(new JsonObject().put("maxPendingBodyHeapPercent", 2.5)).maxPendingBodyHeapPercent());
+    }
+
+    @Test
+    public void testErrorRowsDefaultsToTrue() {
+        assertTrue(AnalyticsSettings.from(new JsonObject()).collectFailedRequests());
+        assertFalse(AnalyticsSettings.from(new JsonObject().put("collectFailedRequests", false)).collectFailedRequests());
+    }
+
+    @Test
+    public void testErrorRowsRead() {
+        assertTrue(AnalyticsSettings.from(new JsonObject().put("collectFailedRequests", true)).collectFailedRequests());
     }
 
     @Test

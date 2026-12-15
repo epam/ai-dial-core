@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.Router;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.MultiMap;
 import lombok.Getter;
 import lombok.Setter;
@@ -53,6 +54,11 @@ public class RouterDecision {
      */
     private boolean exhausted;
     /**
+     * True once the current candidate failed and is in {@link #attempts}: no new verdict replaced it, so it is the
+     * last attempt rather than one more.
+     */
+    private boolean currentFailed;
+    /**
      * The key of the first decide request, invalidated once that request ended. A later decide request's key is a
      * copy of it, with the caller's identity, the execution path up to the router and the attachment grants.
      */
@@ -64,6 +70,12 @@ public class RouterDecision {
      */
     @Setter
     private Runnable reenter;
+    /**
+     * The client's tree as it was before the first candidate, when the router was reached by an in-process call that
+     * has no bytes to fall back to: each candidate that replaces a failed one starts from a copy of it. Null otherwise.
+     */
+    @Setter
+    private ObjectNode clientTree;
     // where the router row sits in the call tree, fixed when the router answered
     @Setter
     private Hop hop;
@@ -113,6 +125,7 @@ public class RouterDecision {
     public void skip(int status, String reason, boolean received) {
         fail(status, reason, received);
         index++;
+        currentFailed = false;
         resolving = true;
     }
 
@@ -121,6 +134,7 @@ public class RouterDecision {
      */
     public void fail(int status, String reason, boolean received) {
         attempts.add(new Attempt(current(), status, reason, received, false));
+        currentFailed = true;
     }
 
     /**
@@ -131,6 +145,7 @@ public class RouterDecision {
         candidates.addAll(next);
         decideMs += ms;
         decisions++;
+        currentFailed = false;
         resolving = true;
     }
 
@@ -163,11 +178,33 @@ public class RouterDecision {
     }
 
     /**
+     * The {@code selection} object of the row of the deployment serving the current candidate: the candidates tried before
+     * it, and it. A current candidate that failed with no new verdict to replace it is already among the attempts.
+     */
+    public Selection toSelection() {
+        return new Selection(router.getName(), attempts.size() + (currentFailed ? 0 : 1));
+    }
+
+    /**
      * The {@code decision} object of the analytics row. {@code decisions} only when the request needed more than one.
      */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record AnalyticsDecision(String router, String api, List<String> candidates, String deployment, long decideMs,
                                     List<Attempt> attempts, @JsonInclude(JsonInclude.Include.NON_NULL) Integer decisions) {
+
+        /**
+         * The {@code selection} object of the row of the deployment this decision names.
+         */
+        public Selection toSelection() {
+            return new Selection(router, (attempts == null ? 0 : attempts.size()) + 1);
+        }
+    }
+
+    /**
+     * The {@code selection} object of the serving row: the router that decided and how many candidates were tried, across
+     * every verdict, up to and including the one that served. 1 is the router's first pick; more is a fallback.
+     */
+    public record Selection(String router, int attempt) {
     }
 
     /**

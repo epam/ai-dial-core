@@ -49,7 +49,7 @@ public class AdminConsentService {
      */
     public ConsentGrant grantAdminConsent(ProxyContext context, String deploymentId, List<Consent.ResourceEntry> reviewed) {
         Application application = requireDeclaringApplication(context, deploymentId);
-        List<Consent.ResourceEntry> declared = Consent.toResourceEntries(application.getResourceDependencies());
+        List<Consent.ResourceEntry> declared = Consent.toResourceEntries(ResourceDependencyValidator.requestsOf(application));
         if (!declared.equals(reviewed)) {
             throw new HttpException(CONFLICT, "The declaration changed since it was reviewed: " + deploymentId);
         }
@@ -78,7 +78,7 @@ public class AdminConsentService {
         if (stored == null) {
             return new AdminConsentStatus().setConsented(false);
         }
-        boolean matches = matches(stored, application.getResourceDependencies());
+        boolean matches = matches(stored, ResourceDependencyValidator.requestsOf(application));
         return new AdminConsentStatus()
                 .setConsented(matches)
                 .setStale(!matches)
@@ -134,12 +134,23 @@ public class AdminConsentService {
         return consent;
     }
 
-    /** One record per application in the public bucket. A config name is decoded already; an application url is not. */
+    /** One record per application in the public bucket. */
     public static ResourceDescriptor adminConsentDescriptor(String applicationName) {
-        String path = applicationName.contains(ResourceDescriptor.PATH_SEPARATOR)
-                ? applicationName : UrlUtil.encodePathSegment(applicationName);
         return ResourceDescriptorFactory.fromEntityPath(ResourceTypes.ADMIN_CONSENT,
-                ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION, path);
+                ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION, recordPath(applicationName));
+    }
+
+    /**
+     * The path of an application's consent record: a config name is decoded already and is encoded, an application url
+     * is kept. The inverse is {@link #applicationNameOf}.
+     */
+    public static String recordPath(String applicationName) {
+        return applicationName.contains(ResourceDescriptor.PATH_SEPARATOR)
+                ? applicationName : UrlUtil.encodePathSegment(applicationName);
+    }
+
+    public static String applicationNameOf(String recordPath) {
+        return recordPath.contains(ResourceDescriptor.PATH_SEPARATOR) ? recordPath : UrlUtil.decodePath(recordPath);
     }
 
     /** Null when the name builds no valid record path (too long, say): such an application can never be approved. */
@@ -163,7 +174,8 @@ public class AdminConsentService {
         if (!deploymentService.isApprovableLocation(context, deploymentId)) {
             throw new HttpException(FORBIDDEN, "Only an application in the public, a review or your own bucket can be approved: " + deploymentId);
         }
-        if (application.getResourceDependencies() == null || application.getResourceDependencies().isEmpty()) {
+        // a delegated link needs no approval, so an application with links only declares nothing to approve
+        if (ResourceDependencyValidator.requestsOf(application).isEmpty()) {
             throw new HttpException(BAD_REQUEST, "Application declares no resource dependencies: " + deploymentId);
         }
         return application;

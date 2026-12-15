@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -42,6 +43,7 @@ public class OrgUnitSkillApiTest extends ResourceBaseTest {
 
     @BeforeEach
     void units() {
+        installFilesystemRetries();
         Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
                 {"targetFolder": "public/Acme/", "resources": [], "rules": [{"source": "title", "function": "EQUAL", "targets": ["Manager"]}]}
                 """, "authorization", "admin");
@@ -98,20 +100,60 @@ public class OrgUnitSkillApiTest extends ResourceBaseTest {
         assertFalse(left.body().contains("Risk"), "the unit's grouping folders go with it: " + left.body());
     }
 
+    @Test
+    void testComplexFileMoveAcrossUnitOwners() {
+        for (String path : List.of("public/loose", "public/Acme/acme-skill", "public/Acme/Risk/risk-skill")) {
+            assertEquals(200, uploadSkill(path, true).status());
+        }
+        assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/plain.txt", null, "plain", "authorization", "admin").status());
+        String loose = "skills/public/loose/files/a.txt";
+        String acme = "skills/public/Acme/acme-skill/files/a.txt";
+        String risk = "skills/public/Acme/Risk/risk-skill/files/a.txt";
+        for (String[] pair : List.of(new String[]{loose, acme}, new String[]{acme, loose}, new String[]{acme, risk},
+                new String[]{risk, acme}, new String[]{"files/public/plain.txt", acme}, new String[]{acme, "files/public/plain.txt"})) {
+            String destination = pair[1].replace("a.txt", "copied.txt");
+            String request = new JsonObject().put("sourceUrl", pair[0]).put("destinationUrl", destination).put("overwrite", true).encode();
+            Response previousTarget = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
+            Response refused = send(HttpMethod.POST, "/v1/ops/resource/move", null, request, "authorization", "admin");
+            assertEquals(409, refused.status(), refused.body());
+            assertTrue(refused.body().contains("org unit"), refused.body());
+            Response unchangedTarget = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
+            assertEquals(previousTarget.status(), unchangedTarget.status());
+            assertEquals(previousTarget.body(), unchangedTarget.body());
+            Response original = send(HttpMethod.GET, "/v1/" + pair[0], null, null, "authorization", "admin");
+            assertEquals(200, original.status(), original.body());
+            Response copied = send(HttpMethod.POST, "/v1/ops/resource/copy", null, request, "authorization", "admin");
+            assertEquals(200, copied.status(), copied.body());
+            Response target = send(HttpMethod.GET, "/v1/" + destination, null, null, "authorization", "admin");
+            assertEquals(200, target.status(), target.body());
+            assertEquals(original.body(), target.body());
+        }
+        String withinUnit = new JsonObject().put("sourceUrl", acme).put("destinationUrl", acme.replace("a.txt", "renamed.txt")).encode();
+        assertEquals(200, send(HttpMethod.POST, "/v1/ops/resource/move", null, withinUnit, "authorization", "admin").status());
+        assertEquals(404, send(HttpMethod.GET, "/v1/" + acme, null, null, "authorization", "admin").status());
+    }
+
     private Response publish(String targetUrl) {
         return send(HttpMethod.POST, "/v1/ops/publication/create", null, new JsonObject().put("targetFolder", "public/Acme/")
                 .put("resources", new JsonArray().add(new JsonObject().put("action", "ADD").put("sourceUrl", "skills/" + bucket + "/mine")
                         .put("targetUrl", targetUrl))).encode(), "authorization", "admin");
     }
 
-    @SneakyThrows
     private Response uploadSkill(String path) {
+        return uploadSkill(path, false);
+    }
+
+    @SneakyThrows
+    private Response uploadSkill(String path, boolean extraFile) {
         HttpUriRequest request = new HttpUriRequestBase(HttpMethod.PUT.name(), URI.create("http://127.0.0.1:" + serverPort + "/v2/skills/" + path));
         request.setHeader("authorization", "admin");
         MultipartEntityBuilder builder = MultipartEntityBuilder.create();
         builder.setMode(HttpMultipartMode.LEGACY);
         builder.setCharset(StandardCharsets.UTF_8);
         builder.addBinaryBody("SKILL.md", MANIFEST.getBytes(StandardCharsets.UTF_8), ContentType.DEFAULT_BINARY, "SKILL.md");
+        if (extraFile) {
+            builder.addBinaryBody("a.txt", "skill file".getBytes(StandardCharsets.UTF_8), ContentType.TEXT_PLAIN, "a.txt");
+        }
         request.setEntity(builder.build());
         return client.execute(request, ResourceBaseTest::toResponse);
     }

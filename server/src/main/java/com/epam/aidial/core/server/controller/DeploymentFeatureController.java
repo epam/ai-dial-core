@@ -229,7 +229,7 @@ public class DeploymentFeatureController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
@@ -368,11 +368,13 @@ public class DeploymentFeatureController {
     private void respond(HttpStatus status, String errorMessage) {
         finalizeRequest();
         context.respond(status, errorMessage);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     private void respond(HttpStatus status) {
         finalizeRequest();
         context.respond(status);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     private void finalizeRequest() {

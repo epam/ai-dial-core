@@ -7,8 +7,11 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
@@ -32,6 +35,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,6 +80,16 @@ class AliasServiceTest {
         assertEquals("gpt-4", pass.getTargetName());
         assertFalse(pass.isResourceTarget());
         assertInstanceOf(AliasApplicationPass.class, pass);
+        assertTargetDependency(pass, "models/platform/gpt-4");
+    }
+
+    private static void assertTargetDependency(AliasPass pass, String url) {
+        assertEquals(1, pass.getTargetDependencies().size());
+        ResourceDependency dependency = pass.getTargetDependencies().getFirst();
+        assertEquals(ResourceDependency.KIND, dependency.getKind());
+        assertEquals(url, dependency.getTarget().getUrl());
+        assertEquals(ResourceAccessType.READ_ONLY, dependency.getAccess());
+        assertTrue(dependency.isRequired());
     }
 
     @Test
@@ -99,6 +113,7 @@ class AliasServiceTest {
 
         assertEquals("applications/public/app", pass.getTargetName());
         assertTrue(pass.isResourceTarget());
+        assertTargetDependency(pass, "applications/public/app");
     }
 
     @Test
@@ -245,6 +260,31 @@ class AliasServiceTest {
                 Pair.of(new ResourceItemMetadata(flat), body), Pair.of(new ResourceItemMetadata(nested), body)));
 
         assertEquals(List.of("aliases/public/pub-v1"), service.listStoredAliases().stream().map(Alias::getName).toList());
+    }
+
+    @Test
+    void grantedAliasPassesTheResolveCheckByTheLinkOnly() {
+        Application application = new Application();
+        application.setName("applications/public/app");
+        application.setEndpoint("http://app/chat");
+        when(applicationService.getApplication(any())).thenReturn(Pair.of(null, application));
+        when(accessService.hasReadAccess(any(), any())).thenReturn(false);
+        Alias alias = alias(null, "applications/public/app");
+        alias.setUserRoles(Set.of());
+        // a READ entry on the alias's url, which the per-request permission API can write for a stored alias
+        ApiKeyData key = new ApiKeyData();
+        key.setPerRequestKey("prk");
+        key.grant("assistant-v1", ResourceAccessType.READ_ONLY);
+        when(context.getApiKeyData()).thenReturn(key);
+        HttpException forbidden = assertThrows(HttpException.class, () -> service.toPass(context, alias));
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatus());
+
+        // the pass's grant by a delegated link opens it, and its view, whatever it takes from its target
+        when(context.getLinkGrant()).thenReturn("assistant-v1");
+        assertInstanceOf(AliasPass.class, service.toPass(context, alias));
+        alias.setUserRoles(null);
+        assertInstanceOf(AliasPass.class, service.toPass(context, alias));
+        assertNotNull(service.toView(context, alias));
     }
 
     private static Alias alias(AliasPresentation presentation, String path) {

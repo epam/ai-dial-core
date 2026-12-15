@@ -16,6 +16,7 @@ import com.epam.aidial.core.config.Translator;
 import com.epam.aidial.core.config.TranslatorRef;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
+import com.epam.aidial.core.server.plugin.TestPlugins;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
@@ -67,7 +68,7 @@ public class MergedConfigStorePartialUpdateTest {
     private static final String INTERCEPTOR_ID = "interceptors/platform/chain-a";
     private static final String ROLE_ID = "roles/platform/admin";
     private static final String KEY_ID = "keys/platform/proj-a";
-    private static final PluginRegistry PLUGINS = PluginRegistry.load(new JsonObject().put("dir", "no-plugins-dir"));
+    private static final PluginRegistry PLUGINS = TestPlugins.load(new JsonObject().put("dir", "no-plugins-dir"));
 
     @Mock
     private Vertx vertx;
@@ -460,7 +461,7 @@ public class MergedConfigStorePartialUpdateTest {
     }
 
     private static Plugin echoPlugin() {
-        return new Plugin(TestEchoPluginProvider.TYPE, JsonNodeFactory.instance.objectNode().put("greeting", "hi"));
+        return new Plugin(TestEchoPluginProvider.ID, JsonNodeFactory.instance.objectNode().put("greeting", "hi"));
     }
 
     private static Config newConfig() {
@@ -481,4 +482,5 @@ public class MergedConfigStorePartialUpdateTest {
         map.put(key, value);
         return map;
     }
+
 }

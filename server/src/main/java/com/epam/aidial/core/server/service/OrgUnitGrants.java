@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.data.orgunit.OrgUnit;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import lombok.RequiredArgsConstructor;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,7 +19,9 @@ import java.util.Set;
  * unit's folder with only its child units in it. A caller also lists the folder of each unit above one where they hold a
  * role, with only the child units on the way there. A resource belongs to the nearest unit above it, so a child unit's
  * content needs roles at the child unit. Inside a unit roles are all there is: the read rules decide only what lies
- * under no unit. An application reads through its user's roles and gets nothing else.
+ * under no unit. An application reads through its user's roles and gets nothing else, unless its user is an admin,
+ * when it reads every unit; what its user reaches through the roles, writes included, decides which resource-dependency
+ * entries its key is granted.
  */
 @RequiredArgsConstructor
 public class OrgUnitGrants {
@@ -47,19 +50,53 @@ public class OrgUnitGrants {
     }
 
     /**
+     * The shared-space content units own, which roles decide; none while org units are off.
+     */
+    public Set<ResourceDescriptor> insideUnits(Set<ResourceDescriptor> resources) {
+        Set<ResourceDescriptor> inside = new HashSet<>(candidates(resources));
+        inside.removeAll(outsideUnits(Set.copyOf(inside)));
+        return inside;
+    }
+
+    /**
+     * Whether any of the folder keys, such as {@code public/a/b/}, is owned by no unit, which the read rules decide; all
+     * of them are while org units are off. Reads the unit tree once, and not at all for no keys.
+     */
+    public boolean anyOutsideUnits(Collection<String> folderKeys) {
+        if (folderKeys.isEmpty()) {
+            return false;
+        }
+        if (!isEnabled()) {
+            return true;
+        }
+        Map<String, OrgUnit> units = orgUnits.getUnitList().units();
+        return folderKeys.stream().anyMatch(key -> OrgUnitService.ownerOf(units, key).equals(OrgUnitService.SHARED_SPACE_KEY));
+    }
+
+    /**
+     * As {@link #access}, with writes also for an application acting for its user.
+     */
+    public Map<ResourceDescriptor, Set<ResourceAccessType>> initiatorAccess(ProxyContext context, Set<ResourceDescriptor> resources) {
+        return access(context, resources, false);
+    }
+
+    /**
      * The access per resource. Reads the unit tree at most once and each unit's policy at most once, every unit's
      * policy only for a unit folder the caller's roles there don't open, and nothing at all when no resource is
      * shared-space content.
      */
     public Map<ResourceDescriptor, Set<ResourceAccessType>> access(ProxyContext context, Set<ResourceDescriptor> resources) {
-        List<ResourceDescriptor> candidates = candidates(context, resources);
+        return access(context, resources, !OrgUnitSubjects.isRoleHolder(context));
+    }
+
+    private Map<ResourceDescriptor, Set<ResourceAccessType>> access(ProxyContext context, Set<ResourceDescriptor> resources, boolean readOnly) {
+        List<ResourceDescriptor> candidates = candidates(resources);
         if (candidates.isEmpty()) {
             return Map.of();
         }
 
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
         CallerUnitRoles caller = orgUnits.callerRoles(context, units);
-        boolean readOnly = !OrgUnitSubjects.isRoleHolder(context);
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         for (ResourceDescriptor resource : candidates) {
             String key = OrgUnitService.ownerOf(units, resource);
@@ -86,18 +123,33 @@ public class OrgUnitGrants {
      * when no unit owns anything there, which leaves the folder to the rules.
      */
     public boolean readsEveryUnitUnder(ProxyContext context, ResourceDescriptor folder) {
+        return accessInEveryUnitUnder(context, folder).contains(ResourceAccessType.READ);
+    }
+
+    /**
+     * What roles grant on the folder's content in every unit it spans, as a grant on the folder reaches them all. Every
+     * right when no unit owns anything there, which leaves the folder to the rules.
+     */
+    public Set<ResourceAccessType> accessInEveryUnitUnder(ProxyContext context, ResourceDescriptor folder) {
         if (!isEnabled() || !folder.isPublic()) {
-            return true;
+            return ResourceAccessType.ALL;
         }
 
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
         List<String> spanned = spanned(units, folder);
         if (spanned.isEmpty()) {
-            return true;
+            return ResourceAccessType.ALL;
         }
 
         CallerUnitRoles caller = orgUnits.callerRoles(context, units);
-        return spanned.stream().allMatch(key -> granted(caller, key, folder).contains(ResourceAccessType.READ));
+        Set<ResourceAccessType> access = new HashSet<>(ResourceAccessType.ALL);
+        for (String key : spanned) {
+            access.retainAll(granted(caller, key, folder));
+            if (access.isEmpty()) {
+                break;
+            }
+        }
+        return Set.copyOf(access);
     }
 
     /**
@@ -105,7 +157,7 @@ public class OrgUnitGrants {
      * held in units below. False when no unit owns it.
      */
     public boolean readsWithoutRolesBelow(ProxyContext context, ResourceDescriptor resource) {
-        if (candidates(context, Set.of(resource)).isEmpty()) {
+        if (candidates(Set.of(resource)).isEmpty()) {
             return false;
         }
         Map<String, OrgUnit> units = orgUnits.getUnitList().units();
@@ -138,7 +190,7 @@ public class OrgUnitGrants {
      * stays when a role reads it.
      */
     public Set<ResourceDescriptor> visibleInListing(ProxyContext context, Set<ResourceDescriptor> items) {
-        List<ResourceDescriptor> candidates = candidates(context, items);
+        List<ResourceDescriptor> candidates = candidates(items);
         if (candidates.isEmpty()) {
             return Set.of();
         }
@@ -165,7 +217,7 @@ public class OrgUnitGrants {
         return resource.isFolder() && OrgUnitService.keyOf(resource).equals(key);
     }
 
-    private List<ResourceDescriptor> candidates(ProxyContext context, Set<ResourceDescriptor> resources) {
+    private List<ResourceDescriptor> candidates(Set<ResourceDescriptor> resources) {
         if (!isEnabled()) {
             return List.of();
         }

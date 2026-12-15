@@ -139,7 +139,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the application", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500),
                             @ApiResponse(code = 502),
@@ -182,7 +182,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500)
                     }
@@ -207,7 +207,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved conversation", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 413),
                             @ApiResponse(code = 500)
@@ -229,7 +229,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the conversation", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500),
                             @ApiResponse(code = 502),
@@ -250,7 +250,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success"),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 500)
@@ -273,7 +273,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500)
                     }
@@ -297,7 +297,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the saved prompt", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 413),
                             @ApiResponse(code = 500)
@@ -318,7 +318,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the prompt", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500),
                             @ApiResponse(code = 502),
@@ -338,7 +338,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success"),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 500)
@@ -360,7 +360,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500)
                     }
@@ -405,7 +405,7 @@ public class ResourceController extends AccessControlBaseController {
                                             @ApiHeader(name = "ETag", description = "Entity tag for the toolset", required = true)
                                     }),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500),
                             @ApiResponse(code = 502),
@@ -447,7 +447,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 500)
                     }
@@ -466,7 +466,7 @@ public class ResourceController extends AccessControlBaseController {
                     responses = {
                             @ApiResponse(code = 200, description = "Success"),
                             @ApiResponse(code = 400),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 412),
                             @ApiResponse(code = 500)
@@ -680,7 +680,7 @@ public class ResourceController extends AccessControlBaseController {
 
     private void validateCustomApplication(Application application) {
         try {
-            ResourceDependencyValidator.validateShape(application);
+            ResourceDependencyValidator.validateShape(application, false);
             checkCreateCodeApp(application);
             validateSchemaBasedApplication(application);
             for (String dependency : application.getDependencies()) {
@@ -695,7 +695,7 @@ public class ResourceController extends AccessControlBaseController {
         } catch (IllegalArgumentException | ValidationException e) {
             throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.getMessage()), e);
         } catch (ApplicationTypeSchemaValidationException e) {
-            throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.validationMessages), e);
+            throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.getValidationMessages()), e);
         } catch (ApplicationTypeResourceException e) {
             throw new HttpException(FORBIDDEN, "Failed to access application resource " + e.getResourceUri(), e);
         } catch (ApplicationTypeSchemaProcessingException e) {
@@ -800,9 +800,13 @@ public class ResourceController extends AccessControlBaseController {
                 if (toolSet == null) {
                     throw new HttpException(BAD_REQUEST, "ToolSet can't be empty");
                 }
+                // only an admin's write to public reads the body for the fields it names
+                AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = adminPublicWrite
+                        ? AdminManagedFieldsWriteMode.of(true, ProxyUtil.parseTree(pair.getValue()))
+                        : AdminManagedFieldsWriteMode.INHERIT_ONLY;
                 return taskExecutor.submit(() -> isUnitRoleWrite(descriptor, adminPublicWrite)
                         ? toolSetService.putToolSetByUnitRole(descriptor, etag, author, toolSet).getKey()
-                        : toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite).getKey());
+                        : toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite, adminManagedFieldsWriteMode).getKey());
             });
         } else {
             responseFuture = requestFuture.compose(pair -> {

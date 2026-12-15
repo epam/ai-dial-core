@@ -95,10 +95,25 @@ processResources {
     }
 }
 
+// The sample plugin jar, for PluginRegistryTest to load as a real plugin directory
+configurations {
+    samplePlugins {
+        canBeConsumed = false
+        transitive = false
+    }
+}
+
+dependencies {
+    samplePlugins project(':plugin-samples')
+}
+
 test {
     testLogging {
         events "passed", "skipped", "failed", "standardOut", "standardError"
         exceptionFormat = "full"
     }
     useJUnitPlatform()
+    def samplePluginJars = configurations.samplePlugins
+    inputs.files(samplePluginJars).withPropertyName('samplePlugins')
+    jvmArgumentProviders.add({ ["-Daidial.test.samplePluginJar=${samplePluginJars.singleFile.absolutePath}".toString()] } as CommandLineArgumentProvider)
 }

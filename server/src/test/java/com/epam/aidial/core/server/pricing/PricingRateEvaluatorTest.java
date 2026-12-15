@@ -63,7 +63,7 @@ class PricingRateEvaluatorTest {
                 }
                 """);
 
-        assertEquals(Optional.of("0.000012"), PricingRateEvaluator.evaluate(tree, ctx));
+        assertEquals(Optional.of("0.000012"), PricingRateEvaluator.evaluate(tree, ctx.forBucket(ctx.cacheWriteBuckets().get(0))));
     }
 
     @Test

@@ -96,7 +96,7 @@ by that plugin only (deployment-origin), never by `endpoint` or `responsesEndpoi
 
 #### Scenario: Embedded interface goes to the plugin
 - **WHEN** an application declares `baseUrl: http://app` and
-  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of type `test-origin`, and a
+  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of id `test-origin`, and a
   client sends `POST /openai/deployments/<application>/chat/completions`
 - **THEN** the `test-origin` plugin answers the request and nothing is sent to `http://app`
 
@@ -423,33 +423,6 @@ the plugin url rules to models, applications, interceptors and routers.
   {"base_url": "dial-plugin://"}`
 - **THEN** Core answers `422` and `GET /v1/applications/platform/a` answers `404`
 
-### Requirement: No embedded interceptors
-Core SHALL reject an interceptor with a plugin url in its `baseUrl`, in an `interfaces.<type>.base_url`, or in an
-inline translator's `baseUrl` (`A plugin is not supported for an interceptor`). A request through an interceptor
-whose named translator resolves to one with a plugin url SHALL be answered as one whose interceptor cannot be
-reached, and SHALL call no plugin.
-
-#### Scenario: Interceptor with an inline translator plugin
-- **WHEN** an admin sends `PUT /v1/interceptors/platform/i` declaring `interfaces.openaiChatCompletions:
-  {"mode": "translator", "translator": {"out": "openaiResponses", "baseUrl": "dial-plugin://p1"}}`
-- **THEN** Core answers `422` with a body containing `A plugin is not supported for an interceptor`
-
-#### Scenario: Interceptor naming a translator with a plugin
-- **WHEN** interceptor `i` declares `interfaces.openaiChatCompletions: {"mode": "translator", "translator": "t1"}`,
-  `translators.t1` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of type `test-origin`, and a client sends a chat
-  completion for a model with interceptor `i`
-- **THEN** the client gets the answer of a request whose interceptor cannot be reached, and the plugin is not called
-
-#### Scenario: Embedded interceptor
-- **WHEN** an admin sends `PUT /v1/interceptors/platform/i` declaring `interfaces.openaiChatCompletions:
-  {"base_url": "dial-plugin://p1"}`
-- **THEN** Core answers `422` with a body containing `A plugin is not supported for an interceptor`
-
-#### Scenario: Interceptor with a plugin baseUrl
-- **WHEN** an admin sends `PUT /v1/interceptors/platform/i` with `{"baseUrl": "dial-plugin://p1", "interfaces":
-  {"openaiChatCompletions": {}}}`
-- **THEN** Core answers `422` with a body containing `A plugin is not supported for an interceptor`
-
 ### Requirement: Plugins are for platform deployments
 Core SHALL serve an interface by a plugin, through its own plugin url or its translator's, only for a deployment of
 the platform config (the config files and the `platform` bucket). A custom application written to any other bucket
@@ -459,7 +432,7 @@ be answered `502` without calling a plugin.
 
 #### Scenario: Custom application naming a translator with a plugin
 - **WHEN** a custom application in a user bucket declares `interfaces.anthropicMessages: {"mode": "translator",
-  "translator": "a2c"}`, `translators.a2c` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of type `test-origin`, and
+  "translator": "a2c"}`, `translators.a2c` has `baseUrl: dial-plugin://p1`, `plugins.p1` is of id `test-origin`, and
   its owner sends `POST /anthropic/v1/messages` for it
 - **THEN** Core answers `502` and the plugin is not called
 
@@ -483,7 +456,7 @@ be answered `502` without calling a plugin.
 
 #### Scenario: Stored custom application not served by a plugin
 - **WHEN** a custom application blob in a user bucket declares
-  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of type `test-origin`, and its
+  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of id `test-origin`, and its
   owner sends a chat completion for it
 - **THEN** Core answers `502` and the plugin is not called
 
@@ -507,7 +480,7 @@ make the deployment invalid.
 
 #### Scenario: Deployment-level plugin url serves the entries without a base url
 - **WHEN** application `a` declares `baseUrl: dial-plugin://p1` and `interfaces: {"openaiChatCompletions": {},
-  "openaiEmbeddings": {"base_url": "http://app"}}`, `plugins.p1` is of type `test-origin`, and a client sends a chat
+  "openaiEmbeddings": {"base_url": "http://app"}}`, `plugins.p1` is of id `test-origin`, and a client sends a chat
   completion and then an embeddings request for `a`
 - **THEN** the `test-origin` plugin answers the chat completion, and the embeddings request is sent to
   `http://app/openai/deployments/a/embeddings`
@@ -575,3 +548,262 @@ leave out a field that is not set.
 #### Scenario: Listing of a model without the fields
 - **WHEN** a model sets none of the three and a caller sends `GET /openai/models`
 - **THEN** the entry has none of `provider`, `deprecation_date` and `end_of_service`
+
+### Requirement: Interceptors on the other routes
+On chat completions, embeddings and the Responses API, Core SHALL skip the interceptors that do not declare the
+interface Core calls them on there, chat completions for a chat or embeddings request and the Responses API for a
+Responses request, as the Anthropic Messages route does. An interceptor declares it with a URL for it, from its flat
+field or its `interfaces` entry, or with an entry in translator mode.
+
+#### Scenario: Anthropic-only interceptor on chat completions
+- **WHEN** model `m` declares `interfaces.openaiChatCompletions.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares only `interfaces.anthropicMessages`, and a client sends
+  `POST /openai/deployments/m/chat/completions`
+- **THEN** Core sends the request to `http://adapter/openai/deployments/m/chat/completions`, and `i1` receives nothing
+
+#### Scenario: Chat and Anthropic interceptor on the Responses API
+- **WHEN** model `m` declares `interfaces.openaiResponses.base_url: http://adapter` and `interceptors: ["g"]`, `g`
+  declares `endpoint` and `interfaces.anthropicMessages` but no Responses endpoint, and a client sends
+  `POST /openai/v1/responses` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/openai/v1/responses`, and `g` receives nothing
+
+#### Scenario: Chat-only interceptor on the Responses API
+- **WHEN** model `m` declares `interfaces.openaiResponses.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /openai/v1/responses` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/openai/v1/responses`, and `chat-only` receives nothing
+
+### Requirement: An interceptor whose translator is not registered still runs
+On chat completions, embeddings and the Responses API, Core SHALL run an interceptor whose entry for the interface Core
+calls it on is in translator mode with a translator no `translators` entry registers, and its pass SHALL answer `503`
+instead of letting the request reach the deployment without it.
+
+#### Scenario: Chat interceptor whose translator is not registered
+- **WHEN** model `m` declares `interfaces.openaiChatCompletions.base_url: http://adapter` and `interceptors: ["g"]`, `g`
+  declares `interfaces.openaiChatCompletions` in `translator` mode with a translator name no `translators` entry
+  registers, and a client sends `POST /openai/deployments/m/chat/completions`
+- **THEN** Core answers `503`, and `http://adapter` receives nothing
+
+### Requirement: Skipped interceptors are logged
+On every route, Core SHALL log at INFO each interceptor of the called deployment that the route skips, naming the
+interceptor, the deployment and the interface Core calls interceptors on there, each time it resolves the deployment's
+chain.
+
+#### Scenario: Chat-only interceptor skipped on the Responses API
+- **WHEN** model `m` declares `interfaces.openaiResponses.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /openai/v1/responses` with body `model: m`
+- **THEN** Core logs at INFO a line naming `chat-only`, `m` and `openaiResponses`
+
+### Requirement: Anthropic interface of an interceptor
+An interceptor SHALL serve `anthropicMessages` only when that entry is pass-through, an omitted `mode` included, and
+resolves to a URL from its own `base_url` or the interceptor's `baseUrl`. A translator-mode entry SHALL NOT serve
+it, whether or not its translator resolves. This rule SHALL NOT change which interceptors chat completions,
+embeddings and the Responses API skip.
+
+#### Scenario: Translated and unserved entries are skipped before a shared-base guard
+- **WHEN** `m` has interceptors with a resolved translator-mode entry, an unresolved translator-mode entry, a
+  pass-through Anthropic entry with no URL, and a pass-through guard with shared `baseUrl: http://guard`, in that order
+- **THEN** an Anthropic request runs only the shared-base guard, followed by `m`, and makes no translator request
+
+### Requirement: Plugin url on an interceptor
+Core SHALL accept a plugin url on an interceptor wherever it accepts one on a model or an application ("Plugin url in
+a base url"): the interceptor's `baseUrl`, an `interfaces.<type>.base_url` and a translator's `baseUrl`, inline or
+named, on every write and on a reload. A name no `plugins` entry has SHALL be accepted, and a blank name SHALL be
+rejected as "Plugin url with a blank name" states.
+
+#### Scenario: Interceptor with a plugin interface base url
+- **WHEN** an admin sends `PUT /v1/interceptors/platform/pi` with
+  `{"interfaces": {"openaiChatCompletions": {"base_url": "dial-plugin://p1"}}}`
+- **THEN** Core answers `200`, and `GET /v1/interceptors/platform/pi` returns
+  `interfaces.openaiChatCompletions.base_url: dial-plugin://p1`
+
+#### Scenario: Interceptor with a plugin baseUrl
+- **WHEN** an admin sends `PUT /v1/interceptors/platform/pi` with `{"baseUrl": "dial-plugin://p1", "interfaces":
+  {"openaiChatCompletions": {}}}`
+- **THEN** Core answers `200` and stores the interceptor
+
+#### Scenario: Interceptor with an inline translator plugin
+- **WHEN** an admin sends `PUT /v1/interceptors/platform/pi` declaring `interfaces.openaiChatCompletions:
+  {"mode": "translator", "translator": {"out": "openaiResponses", "baseUrl": "dial-plugin://p1"}}`
+- **THEN** Core answers `200` and stores the interceptor
+
+#### Scenario: Config file with a plugin interceptor
+- **WHEN** a config file declares `interceptors.pi: {"interfaces": {"anthropicMessages": {"base_url":
+  "dial-plugin://p1"}}}`
+- **THEN** the config loads and `pi` is an interceptor of it
+
+#### Scenario: Interceptor plugin not registered yet
+- **WHEN** an admin sends `PUT /v1/interceptors/platform/pi` with
+  `{"interfaces": {"openaiChatCompletions": {"base_url": "dial-plugin://later"}}}` and no `plugins.later` exists
+- **THEN** Core answers `200` and stores the interceptor
+
+#### Scenario: Interceptor plugin url with a blank name
+- **WHEN** an admin sends `PUT /v1/interceptors/platform/pi` with `{"baseUrl": "dial-plugin:///v1", "interfaces":
+  {"openaiChatCompletions": {}}}`
+- **THEN** Core answers `422` with a body containing `A plugin name cannot be blank`, and
+  `GET /v1/interceptors/platform/pi` answers `404`
+
+### Requirement: Route rules for a plugin interceptor
+On every route, Core SHALL run or skip an interceptor whose interface resolves to a plugin url by the rules it applies
+to one with an HTTP url ("Interceptors on Anthropic messages and token counting", "Interceptors on the other routes",
+"Anthropic interface of an interceptor"). An interceptor whose plugin url names no `plugins` entry SHALL run, and its
+pass SHALL fail as "Interceptor plugin failure" (deployment-origin) states.
+
+#### Scenario: Chat-only plugin interceptor on the Responses API
+- **WHEN** model `m` declares `interfaces.openaiChatCompletions.base_url: http://adapter`,
+  `interfaces.openaiResponses.base_url: http://adapter` and `interceptors: ["pi"]`, `pi` declares only
+  `interfaces.openaiChatCompletions: {"base_url": "dial-plugin://p1"}`, `plugins.p1` is of id `test-origin`, and a
+  client sends `POST /openai/v1/responses` with `"model": "m"`
+- **THEN** Core sends the request to `http://adapter/openai/v1/responses`, and the plugin receives nothing
+
+#### Scenario: Translated Anthropic entry with a plugin is skipped
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["pi"]`, `pi`
+  declares `interfaces.anthropicMessages: {"mode": "translator", "translator": {"out": "openaiChatCompletions",
+  "baseUrl": "dial-plugin://p1"}}`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and the plugin receives nothing
+
+### Requirement: Interceptors on Anthropic messages and token counting
+On `POST /anthropic/v1/messages` and `POST /anthropic/v1/messages/count_tokens`, Core SHALL run the called
+deployment's interceptors that serve `anthropicMessages`, in chain order, and skip the others. Core SHALL send each one
+the request body as `POST` to its Anthropic URL plus the ingress path or its override path, with `X-DIAL-DEPLOYMENT-ID`
+naming the called deployment, a per-request key as `API-KEY`, and the client's `Authorization` only when the interceptor sets
+`forwardAuthToken`.
+
+#### Scenario: Interceptor with an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, and `http://adapter` receives nothing until `i1` calls Core back
+
+#### Scenario: Interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and `chat-only` receives nothing
+
+#### Scenario: Skipped interceptor in the middle of a chain
+- **WHEN** model `m` has `interceptors: ["i1", "chat-only", "i2"]`, `i1` and `i2` declare pass-through
+  `interfaces.anthropicMessages` with a URL and `chat-only` declares only `endpoint`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** the request reaches `i1`, then `i2` when `i1` calls Core back, then `m` when `i2` calls Core back
+
+#### Scenario: Client's bearer token stays with Core
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` serves `anthropicMessages` and does not set `forwardAuthToken`,
+  and a client sends `POST /anthropic/v1/messages` with body `model: m` and `Authorization: Bearer <DIAL API key>`
+- **THEN** `i1` receives the request with a per-request key as `API-KEY` and no `Authorization` header
+
+#### Scenario: Interceptor that asks for the bearer token
+- **WHEN** the same request is sent for a model whose Anthropic interceptor sets `forwardAuthToken: true`
+- **THEN** that interceptor receives the client's `Authorization` header
+
+#### Scenario: Token counting is intercepted
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages/count_tokens` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, `http://adapter` receives nothing until `i1` calls Core back, and
+  the client gets the answer `i1` relays
+
+#### Scenario: Token counting skips an interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages/count_tokens` with body
+  `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages/count_tokens`, and `chat-only` receives
+  nothing
+
+#### Scenario: Interceptor's override path for token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "overridePaths": {"postAnthropicMessagesCountTokens": "/v1/count"}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/v1/count`
+
+#### Scenario: Interceptor's defaults on token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded"}}`, and a client sends `POST /anthropic/v1/messages/count_tokens`
+  with body `model: m` and no `system`
+- **THEN** `i1` receives the body with `system: "guarded"`
+
+### Requirement: Defaults on a token count
+On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add every field of `anthropicMessages.defaults`, the
+interceptor's and the deployment's, except the message fields Anthropic's token count does not take: `max_tokens`,
+`temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo`
+and `diagnostics`.
+
+#### Scenario: A generation default stays out of a count
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded", "temperature": 0.5}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m` and neither `system` nor `temperature`
+- **THEN** `i1` receives the body with `system: "guarded"` and no `temperature`
+
+### Requirement: Author of an application or toolset on create
+An application or toolset created through the Resource API, the Configuration API, `/v1/admin/apply` or file migration
+SHALL store `author` in its body as sent, `""` included. When the body has none, Core SHALL store the caller's name: the
+user display name of a JWT, the project of an API key, the display name of an admin. This `author` is a business value,
+apart from the audit author that `GET /v1/metadata/` reports as `author`.
+
+#### Scenario: Created without author
+- **WHEN** a user sends `PUT /v1/applications/<bucket>/app` without `author`, then `GET`s it
+- **THEN** the answer has `author` `EPM-RTC-GPT`, the caller's display name
+
+#### Scenario: Created with another author
+- **WHEN** a user sends `PUT /v1/toolsets/<bucket>/copy` with `"author": "original-dev"`, then `GET`s it and lists
+  `GET /v1/metadata/toolsets/<bucket>/`
+- **THEN** the `GET` has `author` `original-dev` and the listing item has `author` `EPM-RTC-GPT`
+
+#### Scenario: Created with an empty author
+- **WHEN** a user sends `PUT /v1/applications/<bucket>/anon` with `"author": ""`, then `GET`s it
+- **THEN** the answer has `author` `""`
+
+#### Scenario: Configuration API write without author
+- **WHEN** an admin sends `PUT /v1/toolsets/platform/t` without `author`, then `GET`s it
+- **THEN** the answer has `author` equal to the admin's display name
+
+#### Scenario: Apply
+- **WHEN** an admin applies an `Application` manifest `applications/public/a1` without `spec.author` and a `ToolSet`
+  manifest `toolsets/public/t1` with `"spec": {"author": "team-x"}`
+- **THEN** `GET /v1/applications/public/a1` has `author` equal to the admin's display name and
+  `GET /v1/toolsets/public/t1` has `author` `team-x`
+
+### Requirement: Author of an application or toolset on update
+An update of an application or toolset that sends `author` SHALL store it as sent, `""` included. An update that sends
+none SHALL keep the stored one. The audit author SHALL not change with the body.
+
+#### Scenario: Update without author keeps it
+- **WHEN** a user saves a toolset with `"author": "team-x"`, then sends `PUT` of it again without `author`
+- **THEN** a `GET` of it has `author` `team-x`
+
+#### Scenario: Update with author replaces it
+- **WHEN** a user saves an application with `"author": "team-x"`, then sends `PUT` of it again with `"author": "team-y"`
+- **THEN** a `GET` of it has `author` `team-y`
+
+### Requirement: Author of an application or toolset on read
+A read of an application or toolset (a `GET` of the resource or the Configuration API read) SHALL return the stored
+`author`, `""` included. When none is stored, as for an entity saved before this requirement, it SHALL return the audit
+author instead; with neither, no `author`.
+
+#### Scenario: Entity saved before the change
+- **WHEN** a stored application has no `author` in its body and the audit author `legacy-user`, and a caller with `READ`
+  sends `GET` of it
+- **THEN** the answer has `author` `legacy-user`
+
+#### Scenario: Entity with no author at all
+- **WHEN** a stored toolset has no `author` in its body and no audit author, and a caller with `READ` sends `GET` of it
+- **THEN** the answer has no `author`
+
+### Requirement: Owner of an application or toolset in the OpenAI-style API
+The `owner` of an application or toolset in `GET /openai/applications`, `GET /openai/applications/{id}`,
+`GET /openai/toolsets`, `GET /openai/toolsets/{id}` and `GET /v1/deployments` SHALL be the `author` a read of it
+returns, `""` included, and absent when a read returns none.
+
+#### Scenario: Listings show the stored author
+- **WHEN** a user saved a toolset in the own bucket with `"author": "original-dev"`, and sends `GET /openai/toolsets`
+  and `GET /v1/deployments`
+- **THEN** the entry of the toolset has `owner` `original-dev` in both
+
+#### Scenario: Empty author in a listing
+- **WHEN** a user saved an application in the own bucket with `"author": ""` and sends `GET /openai/applications`
+- **THEN** the entry of the application has `owner` `""`
+
+#### Scenario: Entity saved before the change in a listing
+- **WHEN** a stored application has no `author` in its body and the audit author `legacy-user`, and a caller with `READ`
+  sends `GET /openai/applications/{id}` for it
+- **THEN** the answer has `owner` `legacy-user`

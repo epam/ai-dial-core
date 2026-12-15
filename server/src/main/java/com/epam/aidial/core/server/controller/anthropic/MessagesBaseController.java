@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.controller.BaseDeploymentPostController;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
@@ -18,16 +19,20 @@ import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSe
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.epam.aidial.core.server.limiter.NoBudgetException;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.Future;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
@@ -56,7 +61,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     /**
-     * The chain of {@code count_tokens}; {@link MessagesController} declares its own.
+     * The chain of the {@code count_tokens} pass that calls the deployment; {@link MessagesController} declares its own.
      */
     protected List<BaseRequestFunction<RequestObject>> buildEnhancementFunctions() {
         return List.of(new CollectRequestStandardAttachmentsFn(proxy, context),
@@ -64,7 +69,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 new EnhanceDeploymentRequestFn(proxy, context),
                 new CollectRequestApplicationFilesFn(proxy, context),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
     }
 
     public Future<?> handle() {
@@ -74,17 +79,44 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         }
         context.getRequest().body()
                 .map(this::parseBody)
-                .compose(request -> {
-                    String model = request.getModel();
-                    return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
-                            .compose(ignore -> decisions.decideIfRouter(InterfaceType.ANTHROPIC_MESSAGES,
-                                    Future.succeededFuture(context.getOriginalRequestBody()), request.getTree(), this::reenterWithCandidate))
-                            .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request))
-                            .otherwise(error -> handleRequestError(model, error));
-                })
+                .compose(this::dispatch)
                 .onFailure(this::handleRequestBodyError);
 
         return Future.succeededFuture();
+    }
+
+    /**
+     * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
+     * leads to goes on along the chain when the key's chain is an Anthropic one, made on either path. Otherwise it calls
+     * the deployment with its Anthropic interceptors, as a path does on {@code /openai/deployments/{id}/...}.
+     */
+    private Future<Void> dispatch(MessagesApiRequest request) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        boolean fromInterceptor = apiKeyData.isInterceptor();
+        if (fromInterceptor) {
+            context.setInitialDeployment(apiKeyData.getInitialDeployment());
+        }
+        String model = request.getModel();
+        return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
+                .compose(ignore -> {
+                    if (fromInterceptor && context.isChainContinuation(InterfaceType.ANTHROPIC_MESSAGES)) {
+                        int nextIndex = apiKeyData.getInterceptorIndex() + 1;
+                        if (nextIndex < apiKeyData.getInterceptors().size()) {
+                            return handleInterceptor(nextIndex);
+                        }
+                    } else if (!context.getInterceptors().isEmpty()) {
+                        context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
+                        return handleInterceptor(0);
+                    }
+                    return decisions.decideIfRouter(InterfaceType.ANTHROPIC_MESSAGES,
+                                    Future.succeededFuture(context.getOriginalRequestBody()), request.getTree(), this::reenterWithCandidate)
+                            .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request));
+                })
+                .otherwise(error -> handleRequestError(model, error));
+    }
+
+    private Future<Void> handleInterceptor(int interceptorIndex) {
+        return new MessagesInterceptorController(proxy, context, interceptorIndex).handle().mapEmpty();
     }
 
     /**
@@ -93,16 +125,23 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
      */
     private Future<Void> serveCandidate(MessagesApiRequest request) {
         String candidate = context.getDecision().current();
+        decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
+                    if (context.hasNextInterceptor()) {
+                        decisions.handOffToInterceptors(request, candidate);
+                        context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
+                        return handleInterceptor(0);
+                    }
                     return proceedToDeployment(request);
                 })
                 .otherwise(error -> handleRequestError(candidate, error));
     }
 
     private void reenterWithCandidate() {
-        // the chain of the failed candidate rewrote the parsed request, so the fallback starts from the client's bytes
+        // the chain of the failed candidate rewrote the parsed request, so the fallback starts from the client's bytes,
+        // or, in an in-process call without them, from a copy of the call's tree taken before the first candidate
         serveCandidate(parseBody(context.getOriginalRequestBody()));
     }
 
@@ -145,13 +184,16 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     protected Void setupDeployment(String model) {
+        BudgetHeaders.verifyRootCall(context);
         Deployment deployment = proxy.getDeploymentService().findCallableDeployment(context, model);
+        // secured from here on: an error row written before setDeployment must not keep the bodies either
+        context.markAnalyticsSecured(deployment);
         proxy.getConsentService().verifyUserConsent(context, deployment, InterfaceType.ANTHROPIC_MESSAGES);
 
         Features features = deployment.resolveFeatures(InterfaceType.ANTHROPIC_MESSAGES);
         boolean isPerRequestKey = context.getApiKeyData().getPerRequestKey() != null;
         if (features != null && Boolean.FALSE.equals(features.getAccessibleByPerRequestKey()) && isPerRequestKey
-                && !DeploymentService.isLent(context, deployment)) {
+                && !DeploymentService.isGranted(context, deployment)) {
             throw new PermissionDeniedException(String.format("Deployment %s is not accessible by %s", model, context.getApiKeyData().getSourceDeployment()));
         }
 
@@ -169,6 +211,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
+        context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
 
         return null;
     }
@@ -182,6 +225,8 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
+        // on /messages the target pass is served in process and gets this very object; nothing reads the flag on count_tokens
+        proxyApiKeyData.setMadeByAliasPass(context.getDeployment() instanceof AliasPass);
 
         ProxyUtil.processChain(request, enhancementFunctions);
         // Enhancement functions update the api key, and it should be saved after that
@@ -196,7 +241,6 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                         dep -> DeploymentEndpointUtil.resolveServingEndpoint(dep, InterfaceType.ANTHROPIC_MESSAGES,
                                 context.getConfig().getTranslators()), upstreamId);
 
-        context.setRequestBodyTimestamp(System.currentTimeMillis());
         context.setUpstreamRoute(upstreamRoute);
     }
 
@@ -271,10 +315,24 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
+        } else if (error instanceof NoBudgetException noBudget) {
+            respondNoBudget(noBudget, rejection -> {
+                finalizeRequest();
+                Buffer body = AnthropicLimitResponses.putNoBudget(context.getResponse().headers(), rejection.getReason());
+                context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED, body);
+                saveErrorResponse();
+            });
+            log.info("Deployment error {}: no budget", deploymentId);
+        } else if (error instanceof ResourceConsentRequiredException refusal) {
+            respondConsentRequired(deploymentId, refusal, answer -> respond(AnthropicLimitResponses.consentRequired(answer)));
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (httpException.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, httpException.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);

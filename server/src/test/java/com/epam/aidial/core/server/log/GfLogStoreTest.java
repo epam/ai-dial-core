@@ -4,8 +4,10 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.Policy;
@@ -14,6 +16,7 @@ import com.epam.aidial.core.server.data.BackgroundJobRecord;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
+import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
@@ -36,8 +39,10 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -760,6 +765,90 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSecuredMcpRowWritesTheToolTraceOnly() {
+        JsonNode log = logOf(ToolTrace.readTrace(
+                mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Unknown tool: search\"}}")
+                        .securedApiKey(true)
+                        .build()));
+
+        JsonNode mcp = log.get("mcp");
+        assertEquals("tools/call", mcp.get("method").asText());
+        assertEquals("search", mcp.get("tool").asText());
+        assertEquals("error", mcp.get("outcome").asText());
+        assertEquals(-32602, mcp.get("error_code").asLong());
+        assertEquals(4, mcp.size());
+        assertFalse(log.get("request").has("body"));
+        assertFalse(log.get("response").has("body"));
+        assertFalse(log.toString().contains("Unknown tool"), log::toString);
+    }
+
+    @Test
+    public void testSecuredMcpRowWithoutOutcome() {
+        JsonNode mcp = logOf(ToolTrace.readTrace(mcpRow("{}").securedApiKey(true).responseStatusCode(500).build())).get("mcp");
+
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", mcp.toString());
+    }
+
+    @Test
+    public void testMcpRowWithBodiesWritesTheMcpCallToo() {
+        JsonNode log = logOf(mcpRow("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"isError\":true}}").build());
+
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"tool_error\"}", log.get("mcp").toString());
+        assertTrue(log.get("request").has("body"));
+        assertTrue(log.get("response").has("body"));
+    }
+
+    @Test
+    public void testSecuredTracedRowIsQueuedWithItsTraceAndNoBodies() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext secured = mcpRow("{\"result\":{}}").securedApiKey(true).build();
+
+        AnalyticsLogContext queued = store.admit(secured);
+
+        assertNull(queued.getRequestBody());
+        assertNull(queued.getResponseBody());
+        assertEquals("success", logOf(queued).get("mcp").get("outcome").asText());
+        assertEquals(0, pendingBodyBytes());
+    }
+
+    @Test
+    public void testSecuredTracedRowOfFailedCallKeepsNoBody() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext queued = store.admit(mcpRow("Internal error").securedApiKey(true).responseStatusCode(500).build());
+
+        assertNull(queued.getResponseBody());
+        assertEquals(0, pendingBodyBytes());
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\"}", logOf(queued).get("mcp").toString());
+    }
+
+    @Test
+    public void testSecuredRowWithoutTraceDropsItsBodies() {
+        GfLogStore store = store(percentOfHeap(10));
+        AnalyticsLogContext queued = store.admit(row("e", "{\"input\":[]}").requestUri("/openai/deployments/e/embeddings")
+                .responseBody(Buffer.buffer("{}")).securedApiKey(true).build());
+
+        assertNull(queued.getRequestBody());
+        assertNull(queued.getResponseBody());
+        assertEquals(0, pendingBodyBytes());
+    }
+
+    @Test
+    public void testSecuredRowWhileWriterBehindKeepsItsTrace() {
+        GfLogStore store = store(percentOfHeap(10));
+        store.admit(row("a", "x".repeat(2000)).build());
+
+        AnalyticsLogContext queued = store.admit(mcpRow("{\"result\":{}}").securedApiKey(true).build());
+
+        JsonNode log = logOf(queued);
+        assertEquals("{\"method\":\"tools/call\",\"tool\":\"search\",\"outcome\":\"success\"}", log.get("mcp").toString());
+        assertFalse(log.get("request").has("body"));
+        assertFalse(log.get("response").has("body"));
+        // the secured row lost no body it would have written, so it is not counted
+        assertEquals(0, bodiesSkipped());
+        assertEquals(2000, pendingBodyBytes());
+    }
+
+    @Test
     public void testRowsWithoutBodiesWhileWriterBehind() {
         GfLogStore store = store(percentOfHeap(10));
         AnalyticsLogContext a = row("a", "x".repeat(2000)).build();
@@ -860,9 +949,19 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testLimitIsTenPercentWhenAbsent() {
+        // 10 percent of the heap is 1,000 bytes, and 2,000 are waiting
+        GfLogStore store = store(AnalyticsSettings.from(new JsonObject()));
+        store.admit(row("a", "x".repeat(2000)).build());
+
+        assertNull(store.admit(row("b", "y".repeat(2000)).build()).getRequestBody());
+        assertEquals(1, bodiesSkipped());
+    }
+
+    @Test
     public void testRowsKeepBodiesWithoutLimit() {
-        // no setting reads as -1; 0 means no limit as well
-        for (AnalyticsSettings settings : List.of(AnalyticsSettings.from(new JsonObject()), percentOfHeap(0))) {
+        // -1, like any value of 0 or below, means no limit
+        for (AnalyticsSettings settings : List.of(percentOfHeap(-1), percentOfHeap(0))) {
             GfLogStore store = store(settings);
             AnalyticsLogContext a = row("a", "x".repeat(2000)).build();
             AnalyticsLogContext b = row("b", "y".repeat(2000)).build();
@@ -903,6 +1002,53 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSecuredSubjectQueuedWithoutBodies() {
+        Config config = config(rule("roles", Rule.Function.EQUAL, "legal"), rule("email", Rule.Function.EQUAL, "boss@example.com"),
+                rule("groups", Rule.Function.CONTAIN, "secure"));
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), () -> config, Long.MAX_VALUE);
+
+        assertNull(store.admit(row("a", "{}").userRoles(List.of("legal")).build()).getRequestBody());
+        assertNull(store.admit(row("a", "{}").userEmail("BOSS@example.com").build()).getRequestBody());
+        ObjectNode claims = ProxyUtil.MAPPER.createObjectNode();
+        claims.putArray("groups").add("dev").add("Team-Secure-Ops");
+        assertNull(store.admit(row("a", "{}").userClaims(claims).build()).getRequestBody());
+
+        AnalyticsLogContext other = row("a", "{}").userRoles(List.of("dev")).userEmail("dev@example.com").build();
+        assertSame(other, store.admit(other));
+        assertFalse(store.isSecured(other));
+    }
+
+    @Test
+    public void testEmptySecuredSubjectMatchesNobody() {
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), Config::new, Long.MAX_VALUE);
+
+        assertFalse(store.isSecured(row("a", "{}").userRoles(List.of("legal")).build()));
+        assertTrue(store.isSecured(row("a", "{}").securedApiKey(true).build()));
+    }
+
+    @Test
+    public void testNullAnalyticsSecuresNobody() {
+        // an explicit "analytics": null in a file or a manifest reads as the default
+        Config config = new Config();
+        config.setAnalytics(null);
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), () -> config, Long.MAX_VALUE);
+
+        assertFalse(store.isSecured(row("a", "{}").userRoles(List.of("legal")).build()));
+    }
+
+    @Test
+    public void testSecuredSubjectFollowsTheConfigWhenTheRowIsSaved() {
+        AtomicReference<Config> config = new AtomicReference<>(new Config());
+        GfLogStore store = new GfLogStore(AnalyticsSettings.from(new JsonObject()), config::get, Long.MAX_VALUE);
+        AnalyticsLogContext row = row("a", "{}").userRoles(List.of("legal")).build();
+        assertFalse(store.isSecured(row));
+
+        // the same row, e.g. a background job's built from its record, is decided by the config in force when it is saved
+        config.set(config(rule("roles", Rule.Function.EQUAL, "legal")));
+        assertTrue(store.isSecured(row));
+    }
+
+    @Test
     public void testRowOfDecidedRequest() {
         RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 12);
         decision.skip(502, "upstream");
@@ -935,7 +1081,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        AnalyticsLogContext serving = AnalyticsLogContext.from(record, null, null);
+        AnalyticsLogContext serving = AnalyticsLogContext.from(record, null, null, false);
         JsonNode servingLog = logOf(serving);
         assertNull(servingLog.get("decision"));
         assertEquals("routerspan", servingLog.get("trace").get("core_parent_span_id").asText());
@@ -959,7 +1105,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertFalse(logOf(AnalyticsLogContext.from(record, null, null)).has("decision"));
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("decision"));
     }
 
     @Test
@@ -969,7 +1115,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertEquals("session-1", AnalyticsLogContext.from(record, null, null).getSessionId());
+        assertEquals("session-1", AnalyticsLogContext.from(record, null, null, false).getSessionId());
     }
 
     @Test
@@ -997,6 +1143,69 @@ public class GfLogStoreTest {
         List<String> fields = new ArrayList<>();
         log.fieldNames().forEachRemaining(fields::add);
         assertEquals(fields.indexOf("project") + 1, fields.indexOf("spending_limits"));
+    }
+
+    @Test
+    public void testCostObjectFollowsSpendingLimits() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getProject()).thenReturn("projA");
+        when(context.getCostObject()).thenReturn("pro\"jA");
+        when(context.getCostObjectSource()).thenReturn(CostObject.Source.CLAIM);
+        when(context.getBudgetCheck()).thenReturn(paid("projA", "projA-a1", "projA/a1", new PolicyAssignment()));
+
+        JsonNode log = logOf(context);
+
+        JsonNode costObject = log.get("cost_object");
+        assertEquals("pro\"jA", costObject.get("id").asText());
+        assertEquals("claim", costObject.get("source").asText());
+        assertEquals(2, costObject.size());
+        List<String> fields = new ArrayList<>();
+        log.fieldNames().forEachRemaining(fields::add);
+        assertEquals(fields.indexOf("project") + 1, fields.indexOf("spending_limits"));
+        assertEquals(fields.indexOf("spending_limits") + 1, fields.indexOf("cost_object"));
+    }
+
+    @Test
+    public void testCostObjectFollowsProjectWithoutSpendingLimits() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getProject()).thenReturn("spend");
+        when(context.getCostObject()).thenReturn("spend");
+        when(context.getCostObjectSource()).thenReturn(CostObject.Source.KEY);
+
+        JsonNode log = logOf(context);
+
+        assertEquals("spend", log.get("cost_object").get("id").asText());
+        assertEquals("key", log.get("cost_object").get("source").asText());
+        List<String> fields = new ArrayList<>();
+        log.fieldNames().forEachRemaining(fields::add);
+        assertEquals(fields.indexOf("project") + 1, fields.indexOf("cost_object"));
+    }
+
+    @Test
+    public void testNoCostObjectWhenUnknown() {
+        assertFalse(logOf(mock(AnalyticsLogContext.class)).has("cost_object"));
+    }
+
+    @Test
+    public void testCostObjectFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .costObject("ORG")
+                .costObjectSource(CostObject.Source.DEFAULT)
+                .requestBody("{}")
+                .build();
+
+        AnalyticsLogContext row = AnalyticsLogContext.from(record, null, null, false);
+
+        assertEquals("ORG", row.getCostObject());
+        assertEquals(CostObject.Source.DEFAULT, row.getCostObjectSource());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutCostObjectLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\"}", BackgroundJobRecord.class);
+
+        assertNull(record.costObject());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("cost_object"));
     }
 
     @Test
@@ -1063,14 +1272,274 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        AnalyticsLogContext context = AnalyticsLogContext.from(record, null, null);
+        AnalyticsLogContext context = AnalyticsLogContext.from(record, null, null, false);
 
         assertNull(context.getBudgetCheck());
         assertFalse(logOf(context).has("spending_limits"));
     }
 
+    @Test
+    public void testUpstreamIdIsWrittenAfterUpstreamUri() {
+        JsonNode response = logOf(row("m", "{}").upstreamEndpoint("http://up-a/v1").upstreamId("a").build()).get("response");
+
+        assertEquals("http://up-a/v1", response.get("upstream_uri").asText());
+        assertEquals("a", response.get("upstream_id").asText());
+        assertEquals(List.of("status", "upstream_uri", "upstream_id"), fieldNames(response).subList(0, 3));
+    }
+
+    @Test
+    public void testUpstreamIdIsWrittenAfterStatusWithoutUpstreamUri() {
+        JsonNode response = logOf(row("m", "{}").upstreamId("a").build()).get("response");
+
+        assertFalse(response.has("upstream_uri"));
+        assertEquals(List.of("status", "upstream_id"), fieldNames(response).subList(0, 2));
+    }
+
+    @Test
+    public void testUpstreamIdIsOmittedWhenNull() {
+        JsonNode response = logOf(row("m", "{}").upstreamEndpoint("http://up-a/v1").build()).get("response");
+
+        assertEquals("http://up-a/v1", response.get("upstream_uri").asText());
+        assertFalse(response.has("upstream_id"));
+    }
+
+    @Test
+    public void testUpstreamIdIsEscaped() {
+        JsonNode response = logOf(row("m", "{}").upstreamId("a\"b\\c").build()).get("response");
+
+        assertEquals("a\"b\\c", response.get("upstream_id").asText());
+    }
+
+    @Test
+    public void testRouterRowHasNoUpstreamId() {
+        RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1"), 3);
+        RouterDecision.Hop hop = new RouterDecision.Hop("routerspan", null, null, List.of("r1"));
+        AnalyticsLogContext serving = row("m1", "{}").upstreamId("a").build();
+
+        AnalyticsLogContext router = AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), hop, TokenStatsTracker.UsageStats.EMPTY);
+
+        assertNull(router.getUpstreamId());
+        assertFalse(logOf(router).get("response").has("upstream_id"));
+    }
+
+    @Test
+    public void testRootDeploymentFollowsTheParent() {
+        JsonNode log = logOf(row("m", "{}").parentDeployment("app").rootDeployment("app")
+                .executionPath(List.of("app", "m")).build());
+
+        List<String> fields = fieldNames(log);
+        assertEquals(List.of("deployment", "parent_deployment", "root_deployment", "execution_path"),
+                fields.subList(fields.indexOf("deployment"), fields.indexOf("execution_path") + 1));
+        assertEquals("app", log.get("root_deployment").asText());
+    }
+
+    @Test
+    public void testRootDeploymentFollowsTheDeploymentOfRootRow() {
+        JsonNode log = logOf(row("m", "{}").rootDeployment("m").executionPath(List.of("m")).build());
+
+        List<String> fields = fieldNames(log);
+        assertEquals(List.of("deployment", "root_deployment", "execution_path"),
+                fields.subList(fields.indexOf("deployment"), fields.indexOf("execution_path") + 1));
+    }
+
+    @Test
+    public void testNoRootDeploymentWhenTheRowHasNone() {
+        assertFalse(logOf(row("m", "{}").build()).has("root_deployment"));
+    }
+
+    @Test
+    public void testRootDeploymentFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("gpt-4")
+                .rootDeployment("r3")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("r3", logOf(AnalyticsLogContext.from(record, null, null, false)).get("root_deployment").asText());
+    }
+
+    @Test
+    public void testUpstreamIdFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .upstreamId("a")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("a", logOf(AnalyticsLogContext.from(record, null, null, false)).get("response").get("upstream_id").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutUpstreamIdLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\",\"upstreamEndpoint\":\"http://up-a/v1\"}",
+                BackgroundJobRecord.class);
+
+        assertNull(record.upstreamId());
+        JsonNode response = logOf(AnalyticsLogContext.from(record, null, null, false)).get("response");
+        assertEquals("http://up-a/v1", response.get("upstream_uri").asText());
+        assertFalse(response.has("upstream_id"));
+    }
+
+    @SneakyThrows
+    @Test
+    public void testCacheWriteTokensByTtlIsWrittenAfterCacheWriteTokens() {
+        PromptTokensDetails promptDetails = new PromptTokensDetails();
+        promptDetails.setCacheWriteTokens(500);
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(515);
+        tokenUsage.setCompletionTokens(5);
+        tokenUsage.setTotalTokens(520);
+        tokenUsage.setPromptTokensDetails(promptDetails);
+        Map<String, Long> byTtl = new LinkedHashMap<>();
+        byTtl.put("1h", 300L);
+        byTtl.put("5m", 200L);
+        tokenUsage.setCacheWriteTokensByTtl(byTtl);
+
+        assertEquals("""
+                {"completion_tokens":5,"prompt_tokens":515,"total_tokens":520,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":500,"cache_write_tokens_by_ttl":{"1h":300,"5m":200}}}""",
+                logTokenUsage(tokenUsage));
+    }
+
+    @SneakyThrows
+    @Test
+    public void testNoCacheWriteTokensByTtlWithoutSplit() {
+        PromptTokensDetails promptDetails = new PromptTokensDetails();
+        promptDetails.setCacheWriteTokens(100);
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokensDetails(promptDetails);
+
+        assertEquals("""
+                {"completion_tokens":0,"prompt_tokens":0,"total_tokens":0,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":100}}""",
+                logTokenUsage(tokenUsage));
+    }
+
+    @Test
+    public void testApiKeyIsWrittenAfterCostObject() {
+        JsonNode log = logOf(row("m", "{}").costObject("projA").costObjectSource(CostObject.Source.KEY)
+                .apiKeyId("keys/platform/k1").build());
+
+        assertEquals("keys/platform/k1", log.get("api_key").get("id").asText());
+        List<String> fields = fieldNames(log);
+        assertEquals(fields.indexOf("cost_object") + 1, fields.indexOf("api_key"));
+    }
+
+    @Test
+    public void testApiKeyIsOmittedWhenNull() {
+        assertFalse(logOf(row("m", "{}").build()).has("api_key"));
+    }
+
+    @Test
+    public void testApiKeyIsEscaped() {
+        assertEquals("keys/platform/a\"b\\c", logOf(row("m", "{}").apiKeyId("keys/platform/a\"b\\c").build()).get("api_key").get("id").asText());
+    }
+
+    @Test
+    public void testApiKeyFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/k1")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("keys/platform/k1", logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key").get("id").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyIdLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\"}", BackgroundJobRecord.class);
+
+        assertNull(record.keyId());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("api_key"));
+    }
+
+    @Test
+    public void testApiKeyUidIsWrittenAfterId() {
+        JsonNode log = logOf(row("m", "{}").apiKeyId("keys/platform/k1").apiKeyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6").build());
+
+        assertEquals("""
+                {"id":"keys/platform/k1","uid":"0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6"}""", log.get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidIsOmittedWhenNull() {
+        assertEquals("{\"id\":\"keys/platform/k1\"}", logOf(row("m", "{}").apiKeyId("keys/platform/k1").build()).get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/k1")
+                .keyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6")
+                .requestBody("{}")
+                .build();
+
+        JsonNode apiKey = logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key");
+        assertEquals("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6", apiKey.get("uid").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyUidLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\",\"keyId\":\"keys/platform/k1\"}",
+                BackgroundJobRecord.class);
+
+        assertNull(record.keyUid());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key").has("uid"));
+    }
+
+    @Test
+    public void testSelectionIsWrittenAndTheRouterRowHasNone() {
+        RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 3);
+        decision.skip(502, "upstream");
+        RouterDecision.Hop hop = new RouterDecision.Hop("routerspan", null, null, List.of("r1"));
+        AnalyticsLogContext serving = row("m2", "{}").selection(decision.toSelection()).build();
+
+        JsonNode selection = logOf(serving).get("selection");
+        assertEquals("r1", selection.get("router").asText());
+        assertEquals(2, selection.get("attempt").asInt());
+
+        AnalyticsLogContext router = AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), hop, TokenStatsTracker.UsageStats.EMPTY);
+        assertNull(router.getSelection());
+        assertFalse(logOf(router).has("selection"));
+    }
+
+    @Test
+    public void testSelectionFromBackgroundJobRecord() {
+        RouterDecision decision = new RouterDecision(router("r3"), InterfaceType.OPENAI_RESPONSES, List.of("gpt-4"), 3);
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("gpt-4")
+                .decision(decision.toAnalyticsDecision())
+                .routerHop(new RouterDecision.Hop("routerspan", null, null, List.of("r3")))
+                .requestBody("{}")
+                .build();
+
+        JsonNode selection = logOf(AnalyticsLogContext.from(record, null, null, false)).get("selection");
+        assertEquals("r3", selection.get("router").asText());
+        assertEquals(1, selection.get("attempt").asInt());
+    }
+
+    @Test
+    public void testSelectionKeptInBackgroundJobRecordWithoutDecision() {
+        // a job of a candidate behind its own interceptors: the pass that recorded it had no decision, only the chain's pick
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m-int")
+                .selection(new RouterDecision.Selection("r1", 2))
+                .requestBody("{}")
+                .build();
+
+        assertEquals(new RouterDecision.Selection("r1", 2), AnalyticsLogContext.from(record, null, null, false).getSelection());
+    }
+
+    private static List<String> fieldNames(JsonNode node) {
+        List<String> fields = new ArrayList<>();
+        node.fieldNames().forEachRemaining(fields::add);
+        return fields;
+    }
+
     private static BudgetCheck paid(String costObject, String policyPath, String id, PolicyAssignment assignment) {
-        BudgetPayer payer = new BudgetPayer(costObject, new BudgetInstance(id, policyPath, new Policy(), assignment, List.of()), "user");
+        BudgetPayer payer = new BudgetPayer(costObject, new BudgetInstance(id, policyPath, new Policy(), assignment, List.of()), "user", null);
         return new BudgetCheck(SpendingLimitMode.SHADOW, costObject, BudgetCheck.Outcome.PAID, payer);
     }
 
@@ -1088,7 +1557,7 @@ public class GfLogStoreTest {
                 .requestBody("{}")
                 .build();
 
-        assertTrue(AnalyticsLogContext.from(record, null, null).getOperationDurationMs() >= 60_000);
+        assertTrue(AnalyticsLogContext.from(record, null, null, false).getOperationDurationMs() >= 60_000);
     }
 
     @Test
@@ -1099,7 +1568,38 @@ public class GfLogStoreTest {
                 .build();
         ResponsesApiClient.TerminalResult result = new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null);
 
-        assertTrue(AnalyticsLogContext.from(record, result, null).getOperationDurationMs() >= 600_000);
+        assertTrue(AnalyticsLogContext.from(record, result, null, false).getOperationDurationMs() >= 600_000);
+    }
+
+    @SneakyThrows
+    @Test
+    public void testRowWithoutResponseBodyHasEmptyBody() {
+        // an error answer Core gives itself that keeps its bodies, a 400: a request body, a status, no response body and no tokens
+        AnalyticsLogContext context = AnalyticsLogContext.builder()
+                .deploymentName("m")
+                .traceId("trace-m")
+                .requestBody(Buffer.buffer("{\"messages\":[]}"))
+                .responseStatusCode(400)
+                .build();
+
+        String line = line(context);
+        JsonNode row = ProxyUtil.MAPPER.readTree(line);
+
+        assertEquals("{\"messages\":[]}", row.get("request").get("body").asText());
+        assertEquals("400", row.get("response").get("status").asText());
+        assertEquals("", row.get("response").get("body").asText());
+        assertFalse(row.get("response").has("upstream_uri"));
+        assertFalse(row.has("token_usage"));
+        assertFalse(row.has("error"));
+        // the line ends exactly as the line of any row did before this setting existed
+        assertTrue(line.endsWith("\"response\":{\"status\":\"400\",\"body\":\"\"}}"), line);
+    }
+
+    @SneakyThrows
+    private static String line(AnalyticsLogContext context) {
+        StringBuilder buffer = new StringBuilder();
+        new GfLogStore(settings(false)).append(context, capturingEntry(buffer));
+        return buffer.toString();
     }
 
     /**
@@ -1117,6 +1617,20 @@ public class GfLogStoreTest {
         return ProxyUtil.MAPPER.readTree(buffer.toString()).get("token_usage").toString();
     }
 
+    private static Config config(Rule... securedSubject) {
+        Config config = new Config();
+        config.getAnalytics().setSecuredSubject(List.of(securedSubject));
+        return config;
+    }
+
+    private static Rule rule(String source, Rule.Function function, String... targets) {
+        Rule rule = new Rule();
+        rule.setSource(source);
+        rule.setFunction(function);
+        rule.setTargets(List.of(targets));
+        return rule;
+    }
+
     private static AnalyticsLogContext.AnalyticsLogContextBuilder row(String deployment, String requestBody) {
         TokenUsage tokenUsage = new TokenUsage();
         tokenUsage.setTotalTokens(7);
@@ -1126,6 +1640,13 @@ public class GfLogStoreTest {
                 .tokenUsage(tokenUsage)
                 .requestBody(Buffer.buffer(requestBody))
                 .responseStatusCode(200);
+    }
+
+    private static AnalyticsLogContext.AnalyticsLogContextBuilder mcpRow(String answer) {
+        return row("t", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"search\",\"arguments\":{\"q\":\"x\"}}}")
+                .requestUri("/v1/toolset/t/mcp")
+                .mcpCall(new McpCall("tools/call", "search"))
+                .responseBody(Buffer.buffer(answer));
     }
 
     private static AnalyticsSettings percentOfHeap(double maxPendingBodyHeapPercent) {

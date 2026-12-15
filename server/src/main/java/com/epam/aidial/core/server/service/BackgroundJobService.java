@@ -256,8 +256,9 @@ public class BackgroundJobService {
                             return Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY);
                         }
                         if (!hasUsage) {
-                            // the router row's cost is what the job's span rolled up
-                            return jobRecord.routerHop() == null
+                            // the router row's cost is what the job's span rolled up, and a secured pass below the
+                            // job's span hides the job row's bodies: a secured job without a router row needs neither
+                            return (jobRecord.securedApiKey() || jobRecord.analyticsSecured()) && jobRecord.routerHop() == null
                                     ? Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY)
                                     : tokenStatsTracker.getUsageStats(traceId, spanId).otherwise(TokenStatsTracker.UsageStats.EMPTY);
                         }
@@ -277,9 +278,9 @@ public class BackgroundJobService {
                             .onComplete(ignored -> {
                                 TokenStatsTracker.UsageStats stats = finalStatsFuture.succeeded()
                                         ? finalStatsFuture.result() : TokenStatsTracker.UsageStats.EMPTY;
-                                // without usage of its own, the span was only read for the router row
+                                // without usage of its own, the span was only read for the router row and the secured mark
                                 AnalyticsLogContext serving = AnalyticsLogContext.from(jobRecord, result,
-                                        hasUsage ? stats.usagePerModel() : List.of());
+                                        hasUsage ? stats.usagePerModel() : List.of(), stats.securedBelow());
                                 logStore.save(serving);
                                 if (jobRecord.routerHop() != null) {
                                     logStore.save(AnalyticsLogContext.routerRow(serving, jobRecord.decision(), jobRecord.routerHop(), stats));

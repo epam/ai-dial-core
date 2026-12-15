@@ -1,0 +1,33 @@
+{
+  "models": {
+    "m": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m/chat/completions"
+    }
+  },
+  "roles": {
+    "apps": {
+      "limits": {
+        "m": {}
+      }
+    },
+    "default": {
+      "limits": {}
+    }
+  },
+  "keys": {
+    "imf-file-secret": {
+      "id": "keys/platform/imf-app",
+      "project": "IMF",
+      "role": "apps"
+    },
+    "edu-file-secret": {
+      "project": "EDU",
+      "role": "apps"
+    },
+    "proxyKey1": {
+      "project": "test",
+      "role": "default"
+    }
+  }
+}

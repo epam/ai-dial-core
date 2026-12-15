@@ -102,8 +102,10 @@
     "connectTimeout": 10000
   },
   "applications": {
-    "includeCustomApps": true,
-    "allowUserAuthoredDependencies": false
+    "includeCustomApps": true
+  },
+  "dependencyList": {
+    "maxResources": 1000
   },
   "access": {
     "admin": {
@@ -149,7 +151,9 @@
     "collectClaims": false,
     "claimsAllowlist": [],
     "collectHeaders": false,
-    "headersBlacklist": ["authorization", "api-key", "cookie", "proxy-authorization"]
+    "headersBlacklist": ["authorization", "api-key", "cookie", "proxy-authorization"],
+    "maxPendingBodyHeapPercent": 10,
+    "collectFailedRequests": true
   },
   "proxy": {
     "additionalHopByHopHeaders": []

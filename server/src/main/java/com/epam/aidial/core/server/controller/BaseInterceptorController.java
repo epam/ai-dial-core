@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
+import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
@@ -18,6 +19,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.annotations.VisibleForTesting;
 import io.vertx.core.Future;
+import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
@@ -57,6 +59,13 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
     protected abstract BufferingReadStream.BaseEventListener createListener(Proxy proxy, ProxyContext context);
 
+    /**
+     * Removes from the interceptor's answer the headers that only Core may set on this route.
+     */
+    protected void removeCoreHeaders(MultiMap headers) {
+        // none by default
+    }
+
     public Future<?> handle() {
         List<String> interceptors = context.getInterceptors();
         String interceptorName = interceptors.get(interceptorIndex);
@@ -65,20 +74,34 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
             log.warn("Interceptor is not found: {}", interceptorName);
             return respond(HttpStatus.NOT_FOUND, "Interceptor is not found");
         }
+        if (DeploymentEndpointUtil.resolveServingEndpoint(interceptor, interfaceType(), context.getConfig().getTranslators()) == null) {
+            // it declares the interface but nothing serves it, e.g. a translator that is not registered: fail, never bypass it
+            log.warn("Interceptor {} has nothing serving {}", interceptorName, interfaceType().getValue());
+            return respond(HttpStatus.SERVICE_UNAVAILABLE, "Interceptor is not available");
+        }
         context.setTraceOperation("Send request to %s interceptor".formatted(interceptorName));
+        // read while the pass still holds what the client called: once it serves the interceptor, the interceptor comes first
+        String rootDeployment = ApiKeyData.resolveRootDeployment(context);
+        // the router's pick of the deployment the chain is in front of, which an interceptor has none of
+        RouterDecision.Selection selection = ApiKeyData.resolveSelection(context);
         context.setDeployment(interceptor);
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setInterceptorIndex(interceptorIndex);
         proxyApiKeyData.setInterceptors(interceptors);
         proxyApiKeyData.setInitialDeployment(context.getInitialDeployment());
+        proxyApiKeyData.setInitialDeploymentApi(interfaceType().getValue());
+        proxyApiKeyData.setSelection(selection);
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
+        proxyApiKeyData.setRootDeployment(rootDeployment);
 
         log.info("Received request from client. Deployment: {}. Headers: {}",
                 context.getDeployment().getName(),
                 context.getRequest().headers().size());
 
         return proxy.getTokenStatsTracker().startSpan(context).map(ignore -> {
+            // the key is minted before the span starts, which can find the pass secured (a secured pass below its caller)
+            proxyApiKeyData.setAnalyticsSecured(context.isAnalyticsSecured());
             // an in-process call's pass has its tree instead of a body until the chain below serialises it
             Future<Buffer> body = context.getRequestBody() == null && context.getCallTree() == null
                     ? context.getRequest().body()
@@ -92,6 +115,11 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
                     }).onFailure(this::handleError));
             return null;
         });
+    }
+
+    @Override
+    protected boolean isErrorRowAllowed() {
+        return false;
     }
 
     private void handleError(Throwable error) {
@@ -122,11 +150,9 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
     private void sendRequest() {
         String uri = buildUri(context);
-        // an interceptor hop is always an HTTP request: a translator whose baseUrl is a plugin url cannot serve it
-        Future<ProxyRequest> proxyRequest = uri != null && uri.startsWith(DeploymentEndpointUtil.PLUGIN_URL_PREFIX)
-                ? Future.failedFuture("A plugin is not supported for an interceptor: " + context.getDeployment().getName())
-                : createProxyRequest(uri);
-        proxyRequest.onSuccess(this::handleProxyRequest)
+        String plugin = DeploymentEndpointUtil.resolvePlugin(context.getDeployment(), interfaceType(), context.getConfig().getTranslators());
+        createProxyRequest(uri, plugin)
+                .onSuccess(this::handleProxyRequest)
                 .onFailure(this::handleProxyConnectionError);
     }
 
@@ -189,6 +215,7 @@ public abstract class BaseInterceptorController extends BaseDeploymentPostContro
 
         HttpServerResponse response = context.getResponse();
         ProxyUtil.handleChunkedResponse(response, proxyResponse);
+        removeCoreHeaders(response.headers());
 
         responseStream.pipe()
                 .endOnFailure(false)

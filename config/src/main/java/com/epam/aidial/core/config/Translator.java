@@ -31,6 +31,7 @@ public class Translator {
      * Core back on that interface to have the completion served. Typed for the same reason {@link #in} is —
      * Core has to check the deployment serves it, and serves it pass-through.
      */
+    @JsonProperty(required = true)
     private final InterfaceType out;
 
     /**

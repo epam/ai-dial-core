@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.service.config;
 
 import com.epam.aidial.core.server.util.EncryptedFieldAnnotationIntrospector;
 import com.epam.aidial.core.server.util.EncryptedFieldBlobModifier;
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,6 +27,14 @@ public final class ConfigEntityCodec {
             .build();
 
     private ConfigEntityCodec() {
+    }
+
+    public static JsonNode readBlobBody(String body) throws JsonProcessingException {
+        JsonNode node = BLOB_MAPPER.readTree(body);
+        if (node.isMissingNode() || node.isNull()) {
+            throw new JsonParseException(null, "The blob holds no JSON content");
+        }
+        return node;
     }
 
     public static <T> T treeToEntity(JsonNode node, Class<T> cls) {

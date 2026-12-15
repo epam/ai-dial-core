@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.data.orgunit.OrgUnit;
 import com.epam.aidial.core.server.data.orgunit.OrgUnitData;
 import com.epam.aidial.core.server.data.orgunit.OrgUnitList;
@@ -150,7 +150,14 @@ public class OrgUnitService {
         if (!resource.isPublic()) {
             return SHARED_SPACE_KEY;
         }
-        String key = keyOf(resource.isFolder() ? resource : resource.getParent());
+        return ownerOf(units, keyOf(resource.isFolder() ? resource : resource.getParent()));
+    }
+
+    /**
+     * The key of the unit that owns the folder with the key, or {@link #SHARED_SPACE_KEY} when no unit is above it.
+     */
+    static String ownerOf(Map<String, OrgUnit> units, String folderKey) {
+        String key = folderKey;
         while (!key.equals(SHARED_SPACE_KEY)) {
             if (units.containsKey(key)) {
                 return key;

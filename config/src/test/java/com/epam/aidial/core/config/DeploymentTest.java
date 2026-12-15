@@ -363,4 +363,17 @@ public class DeploymentTest {
         assertEquals("http://host/chat/completions", restored.getEndpoint());
         assertEquals("http://adapter", restored.getInterfaces().get(OPENAI_RESPONSES.getValue()).getBaseUrl());
     }
+
+    @Test
+    void analyticsSecuredParsesInBothSpellings() throws Exception {
+        assertTrue(MAPPER.readValue("{\"analyticsSecured\": true}", Model.class).isAnalyticsSecured());
+        assertTrue(MAPPER.readValue("{\"endpoint\": \"http://app\", \"analytics_secured\": true}", Application.class).isAnalyticsSecured());
+    }
+
+    @Test
+    void analyticsSecuredDefaultsToFalse() throws Exception {
+        assertFalse(MAPPER.readValue("{}", Model.class).isAnalyticsSecured());
+        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://app\"}", Application.class).isAnalyticsSecured());
+        assertFalse(MAPPER.readValue("{\"endpoint\": \"http://tools/mcp\"}", ToolSet.class).isAnalyticsSecured());
+    }
 }

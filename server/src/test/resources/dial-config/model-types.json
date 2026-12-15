@@ -1,0 +1,26 @@
+{
+  "models": {
+    "gpt-4": {
+      "type": "chat",
+      "endpoint": "http://localhost:7001/openai/deployments/gpt-4/chat/completions"
+    },
+    "guard": {
+      "type": "moderation",
+      "endpoint": "http://localhost:7001/openai/deployments/guard/chat/completions"
+    },
+    "whisper": {
+      "type": "transcription",
+      "endpoint": "http://localhost:7001/openai/deployments/whisper/chat/completions"
+    },
+    "ada": {
+      "type": "embedding",
+      "endpoint": "http://localhost:7001/openai/deployments/ada/embeddings"
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "EPM-RTC-GPT",
+      "role": "default"
+    }
+  }
+}

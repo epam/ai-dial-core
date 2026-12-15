@@ -294,6 +294,7 @@ public class ChatCompletionInterceptorControllerTest {
     void handle_bodyReadFailure_respondsUnprocessableEntity() {
         Interceptor interceptor = new Interceptor();
         interceptor.setName("interceptor1");
+        interceptor.setEndpoint("http://interceptor1/chat/completions");
         Config config = new Config();
         config.setInterceptors(Map.of("interceptor1", interceptor));
 

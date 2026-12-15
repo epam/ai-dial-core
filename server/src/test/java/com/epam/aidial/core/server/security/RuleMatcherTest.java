@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.security;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Assertions;

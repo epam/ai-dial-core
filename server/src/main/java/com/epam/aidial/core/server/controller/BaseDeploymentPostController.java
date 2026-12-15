@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
@@ -18,11 +19,16 @@ import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.CollectResponseAttachmentsFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
+import com.epam.aidial.core.server.token.ResponseEnding;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
@@ -39,12 +45,15 @@ import com.epam.aidial.core.server.util.UsagePerModelInjector;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpServerRequest;
@@ -55,9 +64,12 @@ import org.apache.commons.lang3.Strings;
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
@@ -66,6 +78,7 @@ import static com.epam.aidial.core.server.Proxy.HEADER_APPLICATION_PROPERTIES;
 
 @Slf4j
 public class BaseDeploymentPostController {
+    private static final String NO_BUDGET_REFUSAL = "no_budget";
     private static final Set<Integer> DEFAULT_RETRIABLE_HTTP_CODES = Set.of(HttpStatus.TOO_MANY_REQUESTS.getCode(),
             HttpStatus.BAD_GATEWAY.getCode(), HttpStatus.GATEWAY_TIMEOUT.getCode(),
             HttpStatus.SERVICE_UNAVAILABLE.getCode());
@@ -108,23 +121,124 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<?> respond(HttpStatus status, String errorMessage) {
-        finalizeRequest();
-        return context.respond(status, errorMessage);
+        return respondWithErrorRow(() -> context.respond(status, errorMessage));
     }
 
     protected void respond(HttpException exception) {
-        finalizeRequest();
-        context.respond(exception);
+        respondWithErrorRow(() -> context.respond(exception));
     }
 
     protected void respond(HttpStatus status) {
-        finalizeRequest();
-        context.respond(status);
+        respondWithErrorRow(() -> context.respond(status));
     }
 
     protected void respond(HttpStatus status, Object result) {
-        finalizeRequest();
-        context.respond(status, result);
+        respondWithErrorRow(() -> context.respond(status, result));
+    }
+
+    /** Answers the call that needs the user's consent first in the OpenAI shape; an expected refusal, logged without a stack. */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal) {
+        respondConsentRequired(deploymentId, refusal, answer -> respond(answer));
+    }
+
+    /**
+     * @param clientAnswer answers the call, the route's way
+     */
+    protected void respondConsentRequired(String deploymentId, ResourceConsentRequiredException refusal,
+                                          Consumer<ResourceConsentRequiredException> clientAnswer) {
+        clientAnswer.accept(refusal);
+        refusal.logRefusal(deploymentId);
+    }
+
+    // the span ends after the error row has read the trace's record, which the root's endSpan deletes
+    private Future<?> respondWithErrorRow(Supplier<Future<?>> respond) {
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        Future<?> answered = respond.get();
+        saveErrorResponse().onComplete(rowSaved);
+        return answered;
+    }
+
+    /**
+     * Saves the error row of an answer Core gave itself; call it right after {@code context.respond(...)}. A row that
+     * keeps its bodies first reads whether a secured pass is below this one.
+     */
+    protected Future<Void> saveErrorResponse() {
+        LogStore logStore = proxy.getLogStore();
+        // the setting first: with it off, an error answer reads one boolean
+        if (!logStore.isErrorRowsEnabled() || !isErrorRowAllowed()) {
+            return Future.succeededFuture();
+        }
+        Future<Void> read = logStore.isErrorResponseWithBodies(context)
+                ? proxy.getTokenStatsTracker().readSecuredBelow(context) : Future.succeededFuture();
+        return read.map(ignore -> {
+            logStore.saveErrorResponse(context);
+            return null;
+        });
+    }
+
+    /**
+     * False for an interceptor call, an undecided decision-mode router, and a decided pass whose current candidate was not
+     * resolved (router-deployment "Decision failures"): their specs say they write no error row.
+     */
+    protected boolean isErrorRowAllowed() {
+        Deployment deployment = context.getDeployment();
+        if (deployment instanceof Interceptor) {
+            return false;
+        }
+        RouterDecision decision = context.getDecision();
+        if (decision == null) {
+            return !(deployment instanceof Router router && router.getMode() == Router.Mode.DECISION);
+        }
+        if (deployment == null) {
+            return false;
+        }
+        // a candidate names a resource deployment by its decoded url, and the deployment's name is the encoded one
+        String candidate = decision.current();
+        return candidate.equals(deployment.getName()) || candidate.equals(UrlUtil.tryDecodePath(deployment.getName()));
+    }
+
+    /**
+     * Answers the no-budget refusal once no decision is left. Inside Core it stays a 429, which an alias pass and a router
+     * fall back on, and only the client's own request gets the route's answer. An alias's target pass marks its 429, so
+     * that its alias pass answers its client as this pass would.
+     *
+     * @param clientAnswer answers the client's own request, the route's way
+     */
+    protected void respondNoBudget(NoBudgetException rejection, Consumer<NoBudgetException> clientAnswer) {
+        if (context.isOriginalRequest()) {
+            clientAnswer.accept(rejection);
+        } else if (context.getApiKeyData().isMadeByAliasPass()) {
+            Map<String, String> headers = new HashMap<>(rejection.getHeaders());
+            headers.put(Proxy.HEADER_DIAL_REFUSAL, NO_BUDGET_REFUSAL);
+            respond(new HttpException(rejection.getStatus(), rejection.getMessage(), headers));
+        } else {
+            respond(rejection);
+        }
+    }
+
+    /**
+     * An alias pass answering its client with the no-budget refusal its target pass marked.
+     */
+    protected boolean isNoBudgetOfTarget(ProxyResponse proxyResponse) {
+        return context.getDeployment() instanceof AliasPass && context.isOriginalRequest()
+                && proxyResponse.statusCode() == HttpStatus.TOO_MANY_REQUESTS.getCode()
+                && NO_BUDGET_REFUSAL.equals(proxyResponse.headers().get(Proxy.HEADER_DIAL_REFUSAL));
+    }
+
+    /** Only Core's own refusal is marked, and it always has the DIAL error body. */
+    protected static String readNoBudgetMessage(Buffer markedBody) {
+        return JsonUtil.tryParse(markedBody.getBytes()).path("error").path("message").asText();
+    }
+
+    /**
+     * The refusal mark goes only from an alias's target pass to its alias pass, so every other answer loses it, whoever
+     * sent it.
+     */
+    protected void removeRefusalMark(MultiMap headers) {
+        if (!(context.getDeployment() instanceof AliasPass) || !context.getApiKeyData().isMadeByAliasPass()) {
+            headers.remove(Proxy.HEADER_DIAL_REFUSAL);
+        }
     }
 
     /**
@@ -161,6 +275,13 @@ public class BaseDeploymentPostController {
     }
 
     protected void finalizeRequest() {
+        finalizeRequest(Future.succeededFuture());
+    }
+
+    /**
+     * @param rowSaved completes when the pass's error row is saved: the root's endSpan deletes the record it reads
+     */
+    private void finalizeRequest(Future<Void> rowSaved) {
         // every terminal path of all four LLM surfaces reaches here, including the respond(...) helpers above;
         // ResponseItemController, which is not one of them, closes its child passes in its own finalizeRequest
         context.closeHostDelegates();
@@ -168,8 +289,8 @@ public class BaseDeploymentPostController {
         // the router row reads the span's stats, which a root's endSpan deletes
         decisions.writeRouterRow()
                 .onFailure(error -> log.warn("Router row is not written", error))
-                .onComplete(ignore -> proxy.getTokenStatsTracker().endSpan(context)
-                        .onFailure(error -> log.error("Error occurred at completing span", error)));
+                .onComplete(ignore -> rowSaved.onComplete(ignored -> proxy.getTokenStatsTracker().endSpan(context)
+                        .onFailure(error -> log.error("Error occurred at completing span", error))));
         ApiKeyData proxyApiKeyData = context.getProxyApiKeyData();
         if (proxyApiKeyData != null) {
             proxy.getApiKeyStore().invalidatePerRequestApiKey(proxyApiKeyData)
@@ -225,13 +346,22 @@ public class BaseDeploymentPostController {
                 decisions.noticeRouter();
             }
         }
+        boolean clientGone = context.getResponse().closed();
         context.getResponse().reset();     // drop connection, so that partial client response won't seem complete
-        log.warn("Can't send response to client. Error:", error);
+        if (clientGone) {
+            log.info("Can't send response to client. Deployment: {}. Error: {}", context.getDeployment().getName(), error.toString());
+        } else {
+            log.warn("Can't send response to client. Deployment: {}. Error:", context.getDeployment().getName(), error);
+        }
         Deployment deployment = context.getDeployment();
         if (deployment instanceof Model) {
             // make sure we collect token usage in case if client accidentally closed the connection
             responseStream.endStreamFuture()
-                    .onFailure(ignore -> context.getProxyRequest().reset()) // drop connection to stop origin response
+                    .recover(streamError -> {
+                        context.getProxyRequest().reset(); // drop connection to stop origin response
+                        // the span ends after the row has read the trace's record
+                        return saveBrokenStreamRow().compose(ignore -> Future.failedFuture(streamError));
+                    })
                     .compose(ignore -> {
                         Buffer responseBody = responseStream.getContent();
                         context.setResponseBody(responseBody);
@@ -243,9 +373,22 @@ public class BaseDeploymentPostController {
         } else {
             // drop connection to stop application responding
             context.getProxyRequest().reset();
+            saveBrokenStreamRow();
             // the pass keeps its key and span to their TTLs, but the router row is written
             decisions.writeRouterRow().onFailure(e -> log.warn("Router row is not written", e));
         }
+    }
+
+    // a recorded background job's terminal row is written by BackgroundJobService, once the job ends. The row keeps its
+    // bodies, so it first reads whether a secured pass is below this one
+    private Future<Void> saveBrokenStreamRow() {
+        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed() || context.isBackgroundJobRecorded()) {
+            return Future.succeededFuture();
+        }
+        return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
+            proxy.getLogStore().saveErrorRow(context);
+            return null;
+        });
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
@@ -272,21 +415,33 @@ public class BaseDeploymentPostController {
             TokenUsage tokenUsage = parseTokenUsage(responseBody);
             if (tokenUsage == null) {
                 Pricing pricing = model.getPricing();
-                if (pricing == null || "token".equals(pricing.getUnit())) {
+                if ((pricing == null || "token".equals(pricing.getUnit())) && log.isWarnEnabled()) {
                     Upstream currentUpstream = context.getUpstreamRoute().get();
-                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Upstream.extraData: {}",
+                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Streaming: {}. Ending: {}. Upstream.extraData: {}",
                             context.getDeployment().getName(),
                             context.getProxyRequestUri(),
                             currentUpstream == null ? "N/A" : currentUpstream.getEndpoint(),
                             context.getResponseBody().length(),
+                            context.isStreamingRequest(),
+                            ResponseEnding.describe(context.getResponseBody(),
+                                    context.getProxyResponse() != null && isEventStreamResponse(context.getProxyResponse())),
                             currentUpstream == null ? "N/A" : currentUpstream.getExtraData());
                 }
                 tokenUsage = new TokenUsage();
             }
+            // a streamed answer's usage was accumulated live; a buffered one is parsed here only for a split, and pricing
+            // then reads the same node instead of parsing the body again
+            JsonNode usageNode = context.getPricingUsageNode();
+            if (CacheWriteSplit.hasCacheWrites(tokenUsage)) {
+                if (usageNode == null) {
+                    usageNode = responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
+                }
+                tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(interfaceType(), tokenUsage, usageNode));
+            }
             context.setTokenUsage(tokenUsage);
             GenAiTraceAttributes.setUsageAttributes(context, tokenUsage);
             TokenUsage usage = context.getTokenUsage();
-            return increaseLimits(usage)
+            return increaseLimits(usage, usageNode)
                     .transform(result -> {
                         if (result.failed()) {
                             log.warn("Failed to increase limit", result.cause());
@@ -327,15 +482,17 @@ public class BaseDeploymentPostController {
     /**
      * Charges the request's usage to the initiator's token and cost limits. Skipped on the same terms
      * {@link #checkLimits} is, so the two can never disagree about what a mode exempts.
+     *
+     * @param usageNode the usage pricing reads: accumulated from a stream, or the body already parsed; null to parse the body
      */
-    private Future<Void> increaseLimits(TokenUsage usage) {
+    private Future<Void> increaseLimits(TokenUsage usage, @Nullable JsonNode usageNode) {
         Deployment deployment = context.getDeployment();
         if (!isSubjectToLimits(deployment)) {
             return Future.succeededFuture();
         }
         return proxy.getRateLimiter().increase(
                 deployment, BucketBuilder.buildInitiatorBucket(context), usage,
-                context.getRequestBody(), context.getResponseBody(), interfaceType(), context.getPricingUsageNode(),
+                context.getRequestBody(), context.getResponseBody(), interfaceType(), usageNode,
                 context.getBudgetPayer()
         );
     }
@@ -366,6 +523,7 @@ public class BaseDeploymentPostController {
             }
             TokenStatsTracker.UsageStats stats = result.result();
             context.setUsagePerModel(stats.usagePerModel());
+            context.addSecuredBelow(stats.securedBelow());
             if (context.getDecision() != null) {
                 context.setSpanUsageStats(stats);
             }
@@ -448,13 +606,6 @@ public class BaseDeploymentPostController {
     }
 
     /**
-     * Low-level: build and issue the proxy request to an already-resolved absolute URI, over HTTP.
-     */
-    protected Future<ProxyRequest> createProxyRequest(String absoluteUri) {
-        return createProxyRequest(absoluteUri, null);
-    }
-
-    /**
      * Low-level: build and issue the proxy request to an already-resolved absolute URI: a call to {@code plugin} when an
      * interface names one, an HTTP request otherwise.
      */
@@ -491,14 +642,14 @@ public class BaseDeploymentPostController {
     /**
      * Whether the alias pass's request to its target is served in process; otherwise it goes over HTTP to Core's own
      * address. In process when the deployment is an alias pass, the pass is not a background job, and the request's
-     * path is one an in-process call serves (Messages {@code count_tokens} is not). The request's path classifies as the
-     * target's does: an override path keeps the action, and {@code count_tokens} stays {@code count_tokens}. The send and
-     * the body follow this one check: an HTTP send of bytes the alias pass did not serialize from the tree would name
-     * the alias in {@code model} and reach the alias again.
+     * path is a create operation's, whose pass takes the body as a tree (Messages {@code count_tokens} is not). The
+     * request's path classifies as the target's does: an override path keeps the action, and {@code count_tokens} stays
+     * {@code count_tokens}. The send and the body follow this one check: an HTTP send of bytes the alias pass did not
+     * serialize from the tree would name the alias in {@code model} and reach the alias again.
      */
     private boolean isInProcessAliasHop() {
         return context.getDeployment() instanceof AliasPass && !context.isBackgroundJob()
-                && VertxHostDelegate.servesCall(context.getRequest().path());
+                && VertxHostDelegate.takesBodyTree(context.getRequest().path());
     }
 
     protected Future<ProxyResponse> sendProxyRequest(ProxyRequest proxyRequest, InterfaceType type) {
@@ -592,13 +743,20 @@ public class BaseDeploymentPostController {
     }
 
     /**
-     * The deployment's interceptors for this pass. In the pass an interceptor chain hands to a router, the chosen
-     * deployment skips the interceptors that chain already ran, as a direct call runs them once.
+     * The deployment's interceptors for this pass, called on {@code hop}. In the pass an interceptor chain hands to a
+     * router, the chosen deployment skips the interceptors that chain already ran, as a direct call runs them once. In
+     * the pass a chain of this hop hands to the deployment it is in front of, the chain's own list, which the parent
+     * deployment of the pass's row is read past: behind a router it lacks the interceptors that ran before the decision.
      */
-    protected List<String> resolveInterceptors(Deployment deployment) {
-        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment);
-        if (context.getDecision() != null && context.getApiKeyData().isInterceptor()) {
-            List<String> ran = context.getApiKeyData().getInterceptors();
+    protected List<String> resolveInterceptors(Deployment deployment, InterfaceType hop) {
+        ApiKeyData key = context.getApiKeyData();
+        if (context.getDecision() == null && key.isInterceptor() && hop.getValue().equals(key.getInitialDeploymentApi())
+                && UrlUtil.tryDecodePath(deployment.getName()).equals(context.getInitialDeployment())) {
+            return key.getInterceptors();
+        }
+        List<String> interceptors = proxy.getDeploymentService().getInterceptors(context, deployment, hop);
+        if (context.getDecision() != null && key.isInterceptor()) {
+            List<String> ran = key.getInterceptors();
             return interceptors.stream().filter(interceptor -> !ran.contains(interceptor)).toList();
         }
         return interceptors;
