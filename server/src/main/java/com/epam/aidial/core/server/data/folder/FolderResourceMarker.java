@@ -57,7 +57,8 @@ public class FolderResourceMarker {
     private Map<String, Object> metadata;
 
     /**
-     * Per-file size and etag, keyed by relative path in {@link #fileMetadata}.
+     * Per-file size, etag, timestamps and author, keyed by relative path in {@link #fileMetadata}. The timestamps
+     * and the author are null in a marker written before they were stored; readers then use the blob's values.
      */
     @Data
     @NoArgsConstructor
@@ -65,5 +66,13 @@ public class FolderResourceMarker {
     public static class ResourceFileMetadata {
         private long size;
         private String etag;
+        private Long createdAt;
+        private Long updatedAt;
+        private String author;
+
+        public ResourceFileMetadata(long size, String etag) {
+            this.size = size;
+            this.etag = etag;
+        }
     }
 }

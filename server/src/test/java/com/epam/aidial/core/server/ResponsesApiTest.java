@@ -343,6 +343,161 @@ public class ResponsesApiTest extends ResourceBaseTest {
         }
     }
 
+    @Test
+    public void testAgentMessageAndCompactionAffinityPinsSecondTurnToSameUpstream() throws IOException {
+        AtomicReference<String> firstUpstreamKey = new AtomicReference<>();
+        AtomicReference<String> secondUpstreamKey = new AtomicReference<>();
+        AtomicReference<String> secondRequestBody = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> {
+                String upstreamKey = request.getHeader("X-UPSTREAM-KEY");
+                if (firstUpstreamKey.get() == null) {
+                    firstUpstreamKey.set(upstreamKey);
+                } else {
+                    secondUpstreamKey.set(upstreamKey);
+                    secondRequestBody.set(request.getBody().readUtf8());
+                }
+                return TestWebServer.createResponse(200,
+                        "{\"id\":\"resp_1\",\"object\":\"response\",\"output\":["
+                                + "{\"type\":\"compaction\",\"id\":\"cmp_1\",\"encrypted_content\":\"cipher-cmp\"},"
+                                + "{\"type\":\"agent_message\",\"id\":\"am_1\",\"author\":\"a\",\"recipient\":\"b\",\"content\":["
+                                + "{\"type\":\"output_text\",\"text\":\"hi\"},{\"type\":\"encrypted_content\",\"encrypted_content\":\"cipher-am\"}]}],"
+                                + "\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}",
+                        "Content-Type", "application/json");
+            });
+
+            String firstTurn = "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false,"
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Hello\"}]}";
+            Response first = post(client, firstTurn);
+            assertEquals(200, first.status());
+
+            JsonNode output = ProxyUtil.MAPPER.readTree(first.body()).path("output");
+            JsonNode compaction = output.get(0);
+            JsonNode agentMessage = output.get(1);
+            assertEquals("cmp_1", compaction.path("id").asText());
+            assertTrue(compaction.path("encrypted_content").asText().startsWith("dialenc:"));
+            assertEquals("am_1", agentMessage.path("id").asText());
+            assertEquals("hi", agentMessage.path("content").get(0).path("text").asText());
+            assertTrue(agentMessage.path("content").get(1).path("encrypted_content").asText().startsWith("dialenc:"));
+
+            String secondTurn = "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false,"
+                    + "\"input\":[" + compaction + "," + agentMessage + ",{\"role\":\"user\",\"content\":\"Continue\"}]}";
+            Response second = post(client, secondTurn);
+            assertEquals(200, second.status());
+
+            assertNotNull(firstUpstreamKey.get());
+            assertEquals(firstUpstreamKey.get(), secondUpstreamKey.get());
+
+            JsonNode forwardedInput = ProxyUtil.MAPPER.readTree(secondRequestBody.get()).path("input");
+            assertEquals(3, forwardedInput.size());
+            assertEquals("cipher-cmp", forwardedInput.get(0).path("encrypted_content").asText());
+            assertEquals("cipher-am", forwardedInput.get(1).path("content").get(1).path("encrypted_content").asText());
+        }
+    }
+
+    @Test
+    public void testStreamedEncryptedContentIsStamped() throws IOException {
+        String sse = """
+                event: response.output_item.done
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"compaction","id":"cmp_1","encrypted_content":"cipher-cmp"}}
+
+                event: response.content_part.done
+                data: {"type":"response.content_part.done","item_id":"am_1","output_index":1,"content_index":0,\
+                "part":{"type":"encrypted_content","encrypted_content":"cipher-part"}}
+
+                event: response.future_event.done
+                data: {"type":"response.future_event.done","item_id":"am_1","encrypted_content":"cipher-top"}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","output":[\
+                {"type":"compaction","id":"cmp_1","encrypted_content":"cipher-cmp"}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}
+
+                """;
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> TestWebServer.createResponse(200, sse,
+                    "Content-Type", "text/event-stream"));
+
+            Response response = post(client, "{\"model\":\"responses-cache\",\"stream\":true,\"store\":false,"
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Hello\"}]}");
+            assertEquals(200, response.status());
+
+            JsonNode itemDone = null;
+            JsonNode partDone = null;
+            JsonNode futureEvent = null;
+            JsonNode completed = null;
+            for (String line : response.body().split("\n")) {
+                if (!line.startsWith("data: {")) {
+                    continue;
+                }
+                JsonNode event = ProxyUtil.MAPPER.readTree(line.substring("data: ".length()));
+                switch (event.path("type").asText()) {
+                    case "response.output_item.done" -> itemDone = event;
+                    case "response.content_part.done" -> partDone = event;
+                    case "response.future_event.done" -> futureEvent = event;
+                    case "response.completed" -> completed = event;
+                    default -> { }
+                }
+            }
+            assertNotNull(itemDone);
+            assertNotNull(partDone);
+            assertNotNull(futureEvent);
+            assertNotNull(completed);
+            assertEquals("cmp_1", itemDone.path("item").path("id").asText());
+            assertTrue(itemDone.path("item").path("encrypted_content").asText().startsWith("dialenc:"));
+            assertEquals("am_1", partDone.path("item_id").asText());
+            assertTrue(partDone.path("part").path("encrypted_content").asText().startsWith("dialenc:"));
+            assertEquals("am_1", futureEvent.path("item_id").asText());
+            assertTrue(futureEvent.path("encrypted_content").asText().startsWith("dialenc:"));
+            assertTrue(completed.path("response").path("output").get(0).path("encrypted_content").asText().startsWith("dialenc:"));
+        }
+    }
+
+    @Test
+    public void testItemsOfOtherTypesFromAnotherUpstreamDropped() throws IOException {
+        AtomicReference<String> upstreamKey = new AtomicReference<>();
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> {
+                upstreamKey.set(request.getHeader("X-UPSTREAM-KEY"));
+                requestBody.set(request.getBody().readUtf8());
+                return TestWebServer.createResponse(200,
+                        "{\"id\":\"resp_1\",\"object\":\"response\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}",
+                        "Content-Type", "application/json");
+            });
+
+            ObjectNode compaction = ProxyUtil.MAPPER.createObjectNode();
+            compaction.put("type", "compaction");
+            compaction.put("id", "cmp_1");
+            compaction.put("encrypted_content", "cipher-cmp");
+            EncryptedContentAffinityUtil.wrapOutputItem(compaction, "up-b", "responses-cache");
+
+            ObjectNode agentMessage = ProxyUtil.MAPPER.createObjectNode();
+            agentMessage.put("type", "agent_message");
+            agentMessage.put("id", "am_1");
+            agentMessage.putArray("content").addObject().put("type", "encrypted_content").put("encrypted_content", "cipher-am");
+            EncryptedContentAffinityUtil.wrapOutputItem(agentMessage, "up-a", "responses-cache");
+
+            ObjectNode reasoning = ProxyUtil.MAPPER.createObjectNode();
+            reasoning.put("type", "reasoning");
+            reasoning.put("id", "rs_1");
+            reasoning.put("encrypted_content", "cipher-rs");
+            EncryptedContentAffinityUtil.wrapOutputItem(reasoning, "up-b", "responses-cache");
+
+            String body = "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false,\"input\":["
+                    + compaction + "," + agentMessage + "," + reasoning + ",{\"role\":\"user\",\"content\":\"Continue\"}]}";
+            Response response = post(client, body);
+            assertEquals(200, response.status());
+
+            assertEquals("keyB", upstreamKey.get());
+            JsonNode forwardedInput = ProxyUtil.MAPPER.readTree(requestBody.get()).path("input");
+            assertEquals(3, forwardedInput.size());
+            assertEquals("cipher-cmp", forwardedInput.get(0).path("encrypted_content").asText());
+            assertEquals("rs_1", forwardedInput.get(1).path("id").asText());
+            assertEquals("cipher-rs", forwardedInput.get(1).path("encrypted_content").asText());
+            assertEquals("Continue", forwardedInput.get(2).path("content").asText());
+        }
+    }
+
     private Response post(CloseableHttpClient client, String body) throws IOException {
         String uri = "http://127.0.0.1:" + serverPort + "/openai/v1/responses";
         HttpUriRequestBase request = new HttpUriRequestBase(HttpMethod.POST.name(), URI.create(uri));

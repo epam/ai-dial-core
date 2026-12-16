@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -3021,6 +3022,59 @@ public class ToolSetApiTest extends ResourceBaseTest {
         Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
         assertEquals(200, response.status());
         assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    @Test
+    void testSignInWithApiKeyOnServerRejectingTheProtocolVersion() {
+        createApiKeyToolSet();
+
+        String mcpToolsListResponse = """
+                {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "branch", "description": "Manage branches"}]}}
+                """;
+        List<String> versions = new CopyOnWriteArrayList<>();
+        try (TestWebServer ignore = new TestWebServer(9876, protocolVersionStrictHandler(mcpToolsHandler(mcpToolsListResponse), versions))) {
+            Response response = signInWithApiKey("valid-key");
+            verify(response, 200, "true");
+        }
+        assertEquals("2025-11-25", versions.getFirst());
+        assertTrue(versions.contains("2025-03-26"), versions.toString());
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_IN\""), response.body());
+    }
+
+    @Test
+    void testSignInWithInvalidApiKeyOnServerRejectingTheProtocolVersion() {
+        createApiKeyToolSet();
+
+        List<String> versions = new CopyOnWriteArrayList<>();
+        try (TestWebServer ignore = new TestWebServer(9876, protocolVersionStrictHandler(mcpAuthErrorHandler(401), versions))) {
+            Response response = signInWithApiKey("invalid-key");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("MCP server rejected the provided API key"), response.body());
+        }
+        assertEquals(List.of("2025-11-25", "2025-03-26"), versions);
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    /** Records the MCP-Protocol-Version of each POST and rejects every value but 2025-03-26, as a C# SDK server pinned to it does. */
+    private static TestWebServer.Handler protocolVersionStrictHandler(TestWebServer.Handler accepted, List<String> versions) {
+        return request -> {
+            String version = request.getHeader("MCP-Protocol-Version");
+            if ("POST".equals(request.getMethod())) {
+                versions.add(version);
+            }
+            if (!"GET".equals(request.getMethod()) && !"2025-03-26".equals(version)) {
+                return new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""
+                        {"error":{"code":-32022,"message":"Bad Request: The MCP-Protocol-Version header value '%s' is not supported.",\
+                        "data":{"supported":["2025-03-26"],"requested":"%s"}},"jsonrpc":"2.0"}""".formatted(version, version));
+            }
+            return accepted.map(request);
+        };
     }
 
     @Test

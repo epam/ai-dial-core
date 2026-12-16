@@ -322,6 +322,101 @@ public class ProjectResourceApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @SneakyThrows
+    void testFileTimestampsFollowTheFileWrite() {
+        verify(uploadProject("/ts", Map.of("PROJECT.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8))), 200);
+        verify(putProjectFile("/ts", "conversations/a.json", "{}".getBytes(StandardCharsets.UTF_8)), 200);
+        JsonNode a = fileTimestamps("/ts", "conversations/a.json");
+        assertNotNull(a.get("createdAt"));
+        assertNotNull(a.get("author"));
+        Thread.sleep(50);
+        verify(putProjectFile("/ts", "conversations/b.json", "{}".getBytes(StandardCharsets.UTF_8)), 200);
+
+        // another file's write leaves a.json alone, and both APIs agree
+        assertEquals(a, fileTimestamps("/ts", "conversations/a.json"));
+        JsonNode b = fileTimestamps("/ts", "conversations/b.json");
+        assertTrue(b.get("updatedAt").asLong() > a.get("updatedAt").asLong());
+
+        // a rewrite keeps createdAt, moves updatedAt
+        Thread.sleep(50);
+        verify(putProjectFile("/ts", "conversations/a.json", "{\"x\":1}".getBytes(StandardCharsets.UTF_8)), 200);
+        JsonNode rewritten = fileTimestamps("/ts", "conversations/a.json");
+        assertEquals(a.get("createdAt"), rewritten.get("createdAt"));
+        assertTrue(rewritten.get("updatedAt").asLong() > b.get("updatedAt").asLong());
+        assertEquals(a.get("author"), rewritten.get("author"));
+    }
+
+    @Test
+    @SneakyThrows
+    void testWholePutKeepsTimestampsOfUnchangedFiles() {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("PROJECT.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8));
+        files.put("keep.txt", "keep".getBytes(StandardCharsets.UTF_8));
+        files.put("change.txt", "one".getBytes(StandardCharsets.UTF_8));
+        verify(uploadProject("/whole", files), 200);
+        JsonNode keep = fileTimestamps("/whole", "keep.txt");
+        JsonNode change = fileTimestamps("/whole", "change.txt");
+        Thread.sleep(50);
+
+        files.put("change.txt", "two".getBytes(StandardCharsets.UTF_8));
+        verify(uploadProject("/whole", files), 200);
+
+        assertEquals(keep, fileTimestamps("/whole", "keep.txt"));
+        JsonNode changed = fileTimestamps("/whole", "change.txt");
+        assertEquals(change.get("createdAt"), changed.get("createdAt"));
+        assertTrue(changed.get("updatedAt").asLong() > change.get("updatedAt").asLong());
+    }
+
+    @Test
+    @SneakyThrows
+    void testMoveAndCopyKeepFileTimestamps() {
+        verify(uploadProject("/ts-src", Map.of("PROJECT.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8))), 200);
+        verify(putProjectFile("/ts-src", "conversations/a.json", "{}".getBytes(StandardCharsets.UTF_8)), 200);
+        Thread.sleep(50);
+        verify(putProjectFile("/ts-src", "conversations/b.json", "{}".getBytes(StandardCharsets.UTF_8)), 200);
+        JsonNode a = fileTimestamps("/ts-src", "conversations/a.json");
+        JsonNode b = fileTimestamps("/ts-src", "conversations/b.json");
+        Thread.sleep(50);
+
+        verify(operationRequest("/v1/ops/resource/copy", """
+                {"sourceUrl": "projects/%s/ts-src", "destinationUrl": "projects/%s/ts-copy", "overwrite": false}
+                """.formatted(bucket, bucket)), 200);
+        verify(operationRequest("/v1/ops/resource/move", """
+                {"sourceUrl": "projects/%s/ts-src", "destinationUrl": "projects/%s/ts-moved", "overwrite": false}
+                """.formatted(bucket, bucket)), 200);
+
+        for (String target : new String[] {"/ts-copy", "/ts-moved"}) {
+            assertEquals(a, fileTimestamps(target, "conversations/a.json"));
+            assertEquals(b, fileTimestamps(target, "conversations/b.json"));
+        }
+    }
+
+    /** createdAt, updatedAt and author of a file; fails when the v1 metadata and the v2 listing disagree. */
+    @SneakyThrows
+    private JsonNode fileTimestamps(String projectPath, String filePath) {
+        Response v1 = send(HttpMethod.GET, "/v1/metadata/projects/" + bucket + projectPath + "/files/" + filePath, null, "");
+        verify(v1, 200);
+        int slash = filePath.lastIndexOf('/');
+        String folder = slash < 0 ? "" : filePath.substring(0, slash + 1);
+        Response v2 = send(HttpMethod.GET, "/v2/metadata/projects/" + bucket + projectPath + "/files/" + folder, null, "");
+        verify(v2, 200);
+        JsonNode fromV1 = ProxyUtil.MAPPER.readTree(v1.body());
+        JsonNode fromV2 = null;
+        for (JsonNode item : ProxyUtil.MAPPER.readTree(v2.body()).get("items")) {
+            if (item.get("name").asText().equals(filePath.substring(slash + 1))) {
+                fromV2 = item;
+            }
+        }
+        assertNotNull(fromV2);
+        var result = ProxyUtil.MAPPER.createObjectNode();
+        for (String field : new String[] {"createdAt", "updatedAt", "author"}) {
+            assertEquals(fromV1.get(field), fromV2.get(field), field);
+            result.set(field, fromV1.get(field));
+        }
+        return result;
+    }
+
+    @Test
     void testMovePrivateProject() {
         Map<String, byte[]> files = Map.of("README.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8));
         verify(uploadProject("/move-from", files), 200);

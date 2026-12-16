@@ -49,6 +49,24 @@ final class DependencyResourceNames {
         return value.name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
+    /**
+     * A pointer as a log record writes it. A control character or a line separator in a property name is written as {@code {U+000A}}, with its
+     * own code, so that a pointer never splits a record. The answer carries the exact pointer.
+     */
+    static String formatPointer(String pointer) {
+        StringBuilder rendered = new StringBuilder(pointer.length());
+        for (int i = 0; i < pointer.length(); i++) {
+            char symbol = pointer.charAt(i);
+            int type = Character.getType(symbol);
+            if (type == Character.CONTROL || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
+                rendered.append("{U+").append(String.format("%04X", (int) symbol)).append('}');
+            } else {
+                rendered.append(symbol);
+            }
+        }
+        return rendered.toString();
+    }
+
     private static String resolvePath(ResourceDescriptor descriptor) {
         return FileConfigEntities.isFile(descriptor) ? descriptor.getName()
                 : MergedConfigStore.relativePath(descriptor.getParentPath(), descriptor.getName());

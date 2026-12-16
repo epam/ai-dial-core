@@ -9,7 +9,7 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EncryptionService;
-import com.epam.aidial.core.server.service.dependency.DependencyListResponse;
+import com.epam.aidial.core.server.service.dependency.DependencyGraphResponse;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
 import com.epam.aidial.core.server.service.dependency.DependencyWalker;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
@@ -131,7 +131,7 @@ public class DependencyListControllerSelectionTest {
     @Test
     public void testFailureThatIsNotAnHttpExceptionIsLoggedByItsClassOnlyAndAnsweredWithTheFallback() {
         deliverBody(Buffer.buffer("{\"resources\":[{\"url\":\"applications/platform/x\"}]}"));
-        when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyListResponse>>any()))
+        when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyGraphResponse>>any()))
                 .thenReturn(Future.failedFuture(new IllegalStateException("SECRET-MARKER")));
 
         controller.handle();
@@ -201,12 +201,12 @@ public class DependencyListControllerSelectionTest {
         String selection = "{\"resources\":[{\"url\":\"applications/platform/x\"}]}";
         String body = selection + " ".repeat(DependencyRequestParser.MAX_BODY_BYTES - selection.length());
         deliverChunks(Buffer.buffer(body.substring(0, 1000)), Buffer.buffer(body.substring(1000)));
-        when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyListResponse>>any()))
+        when(taskExecutor.submit(ArgumentMatchers.<Callable<DependencyGraphResponse>>any()))
                 .thenReturn(Future.failedFuture(new IllegalStateException("the walk is not the matter of this test")));
 
         controller.handle();
 
-        verify(taskExecutor).submit(ArgumentMatchers.<Callable<DependencyListResponse>>any());
+        verify(taskExecutor).submit(ArgumentMatchers.<Callable<DependencyGraphResponse>>any());
         verify(httpResponse, never()).putHeader(HttpHeaders.CONNECTION, HttpHeaders.CLOSE);
     }
 
