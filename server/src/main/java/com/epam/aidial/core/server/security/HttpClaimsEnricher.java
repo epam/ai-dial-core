@@ -14,7 +14,9 @@ import io.vertx.core.json.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.http.HttpHeaders;
 
+import java.net.MalformedURLException;
 import java.net.URI;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 class HttpClaimsEnricher {
 
-    static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final int MAX_BODY_BYTES = 64 * 1024;
 
     private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
 
@@ -46,11 +48,7 @@ class HttpClaimsEnricher {
 
     private final ConcurrentHashMap<String, Future<Answer>> answers = new ConcurrentHashMap<>();
 
-    /**
-     * @param settings      the provider's {@code claimsEnrichment} block
-     * @param identityPaths the provider's paths to the user id, email, display name, cost object and logging key;
-     *                      the first segment of each is never taken from the service
-     */
+    /** The first segment of each of {@code identityPaths} is never taken from the service. */
     HttpClaimsEnricher(JsonObject settings, List<String[]> identityPaths, Vertx vertx, HttpClient client) {
         String type = settings.getString("type");
         if (!"http".equals(type)) {
@@ -60,18 +58,7 @@ class HttpClaimsEnricher {
         if (endpoint == null || endpoint.isBlank()) {
             throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
         }
-        try {
-            URI uri = URI.create(endpoint);
-            if (!"http".equalsIgnoreCase(uri.getScheme()) && !"https".equalsIgnoreCase(uri.getScheme())) {
-                throw new IllegalArgumentException("not http or https");
-            }
-            if (uri.getHost() == null || uri.getHost().isEmpty()) {
-                throw new IllegalArgumentException("no host");
-            }
-            new RequestOptions().setAbsoluteURI(endpoint);
-        } catch (Exception e) {
-            throw new IllegalArgumentException("claimsEnrichment.endpoint is not a valid http(s) URL: " + endpoint, e);
-        }
+        checkEndpoint(endpoint);
         String onFailure = settings.getString("onFailure", "continue");
         if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
             throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
@@ -92,6 +79,21 @@ class HttpClaimsEnricher {
         this.vertx = vertx;
         this.client = client;
         vertx.setPeriodic(cacheTtlMs, cacheTtlMs, id -> evictExpired());
+    }
+
+    private static void checkEndpoint(String endpoint) {
+        String error = "claimsEnrichment.endpoint is not an http(s) URL with a host: " + endpoint;
+        URL url;
+        try {
+            // URL, not URI: URI has no host for a name with '_' (docker-compose service names), which Vert.x accepts
+            url = URI.create(endpoint).toURL();
+        } catch (IllegalArgumentException | MalformedURLException e) {
+            throw new IllegalArgumentException(error, e);
+        }
+        boolean http = "http".equalsIgnoreCase(url.getProtocol()) || "https".equalsIgnoreCase(url.getProtocol());
+        if (!http || url.getHost().isEmpty()) {
+            throw new IllegalArgumentException(error);
+        }
     }
 
     private static List<String> readAllowedClaims(JsonObject settings) {
@@ -231,16 +233,17 @@ class HttpClaimsEnricher {
             if (!allowedClaims.contains(name) || reservedClaims.contains(name)) {
                 continue;
             }
-            List<String> values = stringValues(serviceClaims.getValue(name));
+            Object serviceValue = serviceClaims.getValue(name);
+            List<String> values = stringValues(serviceValue);
             if (values == null) {
                 continue;
             }
             Object tokenValue = merged.get(name);
             if (tokenValue == null) {
-                merged.put(name, serviceClaims.getValue(name) instanceof String string ? string : values);
+                merged.put(name, serviceValue instanceof String ? serviceValue : values);
             } else if (tokenValue instanceof List<?> tokenList) {
                 merged.put(name, union(tokenList, values));
-            } else if (tokenValue instanceof String tokenString && serviceClaims.getValue(name) instanceof JsonArray) {
+            } else if (tokenValue instanceof String tokenString && serviceValue instanceof JsonArray) {
                 merged.put(name, union(List.of(tokenString), values));
             }
         }
@@ -275,7 +278,7 @@ class HttpClaimsEnricher {
     }
 
     /** The enrichment service answered 401: the caller's request is rejected whatever {@code onFailure} is. */
-    static class EnrichmentRejectedException extends RuntimeException {
+    private static class EnrichmentRejectedException extends RuntimeException {
         EnrichmentRejectedException(String message) {
             super(message);
         }

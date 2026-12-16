@@ -149,8 +149,9 @@ accept the token and return its claims), Core SHALL send the enrichment request 
 
 ### Requirement: Enrichment settings are checked at start
 Core SHALL refuse to start when an identity provider's `claimsEnrichment` block has a `type` other than `http`, has
-no `endpoint` or one that is not an `http` or `https` URL with a host, has an `onFailure` other than `continue` or `reject`, or is set together with a `rolePath` that names a
-function (`fn:`).
+no `endpoint` or one that is not an `http` or `https` URL with a host, has an `allowedClaims` that is not an array of
+claim names, a `timeoutMs` or `cacheTtlMs` that is not a positive number, or an `onFailure` other than `continue` or
+`reject`, or is set together with a `rolePath` that names a function (`fn:`).
 
 #### Scenario: Missing endpoint
 - **WHEN** an identity provider has `claimsEnrichment: {"type": "http"}`

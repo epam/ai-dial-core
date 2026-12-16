@@ -14,8 +14,9 @@ on the Azure provider in `sample/aidial.settings.json`.
 - `ClaimsEnrichmentApiTest` covers every scenario of the spec delta, plus an answer over 64 KiB. With the hook turned
   off, the tests that expect enriched claims, a `401` or a call count fail; the tests that expect the token's claims
   only pass either way.
-- `IdentityProviderTest` covers the start-up checks (missing endpoint, `fn:` role path, unknown `type`, unknown
-  `onFailure`) and a provider without the block.
+- `HttpClaimsEnricherTest` covers the settings checks (endpoint, `type`, `onFailure`, `allowedClaims`, `timeoutMs`,
+  `cacheTtlMs`), the uncached caller without a user id, the reserved names, a token value of another type and a
+  non-JSON answer. `IdentityProviderTest` covers the `fn:` role path refusal and a provider without the block.
 - `./gradlew checkstyleMain checkstyleTest` and `:server:test` for `ClaimsEnrichmentApiTest`, `security.*` and
   `UserInfoApiTest`: pass.
 

@@ -34,7 +34,6 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     private final List<RecordedRequest> enrichmentRequests = new CopyOnWriteArrayList<>();
     private volatile MockResponse enrichmentAnswer = json("{}");
     private volatile MockResponse userInfoAnswer = json("{}");
-    private AccessTokenValidator realValidator;
 
     @BeforeEach
     void startServices() throws Exception {
@@ -59,8 +58,8 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
     @Test
     void testSendsCallerAuthorization() {
-        useJwtProvider(enrichment -> { });
-        String token = token(jwt -> jwt.withClaim("sub", "u1"));
+        useJwtProvider();
+        String token = token("u1");
 
         assertEquals(200, userInfo(token).status());
 
@@ -73,9 +72,9 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     @Test
     void testProviderWithoutEnrichment() {
         useValidator(new JsonObject().put("disableJwtVerification", true).put("rolePath", "groups"));
-        String token = token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"}));
+        String token = token("u1", "G1");
 
-        JsonObject info = new JsonObject(userInfo(token).body());
+        JsonObject info = userInfoJson(token);
 
         assertEquals(new JsonArray().add("G1"), info.getJsonArray("roles"));
         assertEquals(0, enrichmentRequests.size());
@@ -83,12 +82,12 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
     @Test
     void testDefaultAllowlist() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"], \"department\": \"Sales\"}");
 
-        JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1")));
+        JsonObject claims = userClaims(token("u1"));
 
-        assertEquals(new JsonArray().add("OU_A"), claims.getJsonArray("groups"));
+        assertGroups(claims, "OU_A");
         assertFalse(claims.containsKey("department"));
     }
 
@@ -97,20 +96,20 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         useJwtProvider(enrichment -> enrichment.put("allowedClaims", new JsonArray().add("groups").add("department")));
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"], \"department\": \"Sales\"}");
 
-        JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1")));
+        JsonObject claims = userClaims(token("u1"));
 
-        assertEquals(new JsonArray().add("OU_A"), claims.getJsonArray("groups"));
+        assertGroups(claims, "OU_A");
         assertEquals(new JsonArray().add("Sales"), claims.getJsonArray("department"));
     }
 
     @Test
     void testEmailNeverTaken() throws Exception {
-        useJwtProvider(enrichment -> enrichment.put("allowedClaims", new JsonArray().add("groups").add("email")));
+        AccessTokenValidator real = useJwtProvider(enrichment -> enrichment.put("allowedClaims", new JsonArray().add("groups").add("email")));
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"], \"email\": \"boss@example.com\"}");
-        String token = token(jwt -> jwt.withClaim("sub", "u1"));
+        String token = token("u1");
 
         JsonObject claims = userClaims(token);
-        ExtractedClaims extracted = realValidator.extractClaims("Bearer " + token).toCompletionStage().toCompletableFuture()
+        ExtractedClaims extracted = real.extractClaims("Bearer " + token).toCompletionStage().toCompletableFuture()
                 .get(5, TimeUnit.SECONDS);
 
         assertFalse(claims.containsKey("email"));
@@ -124,7 +123,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
                 provider -> provider.put("userIdPath", "oid"));
         enrichmentAnswer = json("{\"oid\": \"other-user\"}");
 
-        JsonObject info = new JsonObject(userInfo(token(jwt -> jwt.withClaim("oid", "u1"))).body());
+        JsonObject info = userInfoJson(token(jwt -> jwt.withClaim("oid", "u1")));
 
         assertEquals("u1", info.getString("userId"));
         assertEquals(1, enrichmentRequests.size());
@@ -132,22 +131,22 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
     @Test
     void testUnionOfArrays() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"OU_A\", \"OU_B\"]}");
 
         JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1", "OU_A"})));
 
-        assertEquals(new JsonArray().add("G1").add("OU_A").add("OU_B"), claims.getJsonArray("groups"));
+        assertGroups(claims, "G1", "OU_A", "OU_B");
     }
 
     @Test
     void testTokenStringAndServiceArray() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
 
         JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1").withClaim("groups", "G1")));
 
-        assertEquals(new JsonArray().add("G1").add("OU_A"), claims.getJsonArray("groups"));
+        assertGroups(claims, "G1", "OU_A");
     }
 
     @Test
@@ -166,53 +165,50 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         useJwtProvider(enrichment -> enrichment.put("allowedClaims", new JsonArray().add("groups").add("level")));
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"], \"level\": 3}");
 
-        JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1")));
+        JsonObject claims = userClaims(token("u1"));
 
-        assertEquals(new JsonArray().add("OU_A"), claims.getJsonArray("groups"));
+        assertGroups(claims, "OU_A");
         assertFalse(claims.containsKey("level"));
     }
 
     @Test
     void testRolesFromBothSources() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
 
-        JsonObject info = new JsonObject(userInfo(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"}))).body());
+        JsonObject info = userInfoJson(token("u1", "G1"));
 
         assertEquals(new JsonArray().add("G1").add("OU_A"), info.getJsonArray("roles"));
     }
 
     @Test
     void testNoContent() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(204);
 
-        Response response = userInfo(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"})));
+        JsonObject claims = userClaims(token("u1", "G1"));
 
-        assertEquals(200, response.status());
-        assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertGroups(claims, "G1");
         assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
     void testServiceRejectsToken() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(401);
 
-        assertEquals(401, userInfo(token(jwt -> jwt.withClaim("sub", "u1"))).status());
+        assertEquals(401, userInfo(token("u1")).status());
     }
 
     @Test
     void testServiceErrorContinue() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(500);
 
-        Response response = userInfo(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"})));
+        JsonObject info = userInfoJson(token("u1", "G1"));
 
-        assertEquals(200, response.status());
-        JsonObject info = new JsonObject(response.body());
         assertEquals(new JsonArray().add("G1"), info.getJsonArray("roles"));
-        assertEquals(new JsonArray().add("G1"), info.getJsonObject("userClaims").getJsonArray("groups"));
+        assertGroups(info.getJsonObject("userClaims"), "G1");
         assertEquals(1, enrichmentRequests.size());
     }
 
@@ -221,22 +217,20 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         useJwtProvider(enrichment -> enrichment.put("timeoutMs", 300));
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}").setHeadersDelay(2, TimeUnit.SECONDS);
 
-        Response response = userInfo(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"})));
+        JsonObject claims = userClaims(token("u1", "G1"));
 
-        assertEquals(200, response.status());
-        assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertGroups(claims, "G1");
         assertEquals(1, enrichmentRequests.size());
     }
 
     @Test
     void testOversizedAnswerContinue() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"" + "x".repeat(70 * 1024) + "\"]}");
 
-        Response response = userInfo(token(jwt -> jwt.withClaim("sub", "u1").withArrayClaim("groups", new String[] {"G1"})));
+        JsonObject claims = userClaims(token("u1", "G1"));
 
-        assertEquals(200, response.status());
-        assertEquals(new JsonArray().add("G1"), new JsonObject(response.body()).getJsonObject("userClaims").getJsonArray("groups"));
+        assertGroups(claims, "G1");
         assertEquals(1, enrichmentRequests.size());
     }
 
@@ -245,25 +239,25 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         useJwtProvider(enrichment -> enrichment.put("onFailure", "reject"));
         enrichmentAnswer = new MockResponse().setResponseCode(500);
 
-        assertEquals(401, userInfo(token(jwt -> jwt.withClaim("sub", "u1"))).status());
+        assertEquals(401, userInfo(token("u1")).status());
     }
 
     @Test
     void testSecondRequestWithinTtl() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
 
         userInfo(token(jwt -> jwt.withClaim("sub", "u1").withClaim("n", 1)));
         JsonObject claims = userClaims(token(jwt -> jwt.withClaim("sub", "u1").withClaim("n", 2)));
 
         assertEquals(1, enrichmentRequests.size());
-        assertEquals(new JsonArray().add("OU_A"), claims.getJsonArray("groups"));
+        assertGroups(claims, "OU_A");
     }
 
     @Test
     void testRequestAfterTtl() throws Exception {
         useJwtProvider(enrichment -> enrichment.put("cacheTtlMs", 300));
-        String token = token(jwt -> jwt.withClaim("sub", "u1"));
+        String token = token("u1");
 
         userInfo(token);
         Thread.sleep(400);
@@ -274,9 +268,9 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
     @Test
     void testFailureNotKept() {
-        useJwtProvider(enrichment -> { });
+        useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(500);
-        String token = token(jwt -> jwt.withClaim("sub", "u1"));
+        String token = token("u1");
 
         userInfo(token);
         userInfo(token);
@@ -293,18 +287,22 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         userInfoAnswer = json("{\"sub\": \"u1\"}");
         enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
 
-        JsonObject info = new JsonObject(userInfo("opaque-token").body());
+        JsonObject info = userInfoJson("opaque-token");
 
         assertEquals("u1", info.getString("userId"));
-        assertEquals(new JsonArray().add("OU_A"), info.getJsonObject("userClaims").getJsonArray("groups"));
+        assertGroups(info.getJsonObject("userClaims"), "OU_A");
         assertEquals("Bearer opaque-token", enrichmentRequests.getFirst().getHeader("Authorization"));
     }
 
-    private void useJwtProvider(Consumer<JsonObject> enrichment) {
-        useJwtProvider(enrichment, provider -> { });
+    private void useJwtProvider() {
+        useJwtProvider(enrichment -> { });
     }
 
-    private void useJwtProvider(Consumer<JsonObject> enrichment, Consumer<JsonObject> provider) {
+    private AccessTokenValidator useJwtProvider(Consumer<JsonObject> enrichment) {
+        return useJwtProvider(enrichment, provider -> { });
+    }
+
+    private AccessTokenValidator useJwtProvider(Consumer<JsonObject> enrichment, Consumer<JsonObject> provider) {
         JsonObject block = enrichmentBlock();
         enrichment.accept(block);
         JsonObject settings = new JsonObject()
@@ -312,19 +310,28 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
                 .put("rolePath", "groups")
                 .put("claimsEnrichment", block);
         provider.accept(settings);
-        useValidator(settings);
+        return useValidator(settings);
     }
 
     private JsonObject enrichmentBlock() {
         return new JsonObject().put("type", "http").put("endpoint", services.url("/claims").toString());
     }
 
-    private void useValidator(JsonObject provider) {
-        realValidator = new AccessTokenValidator(new JsonObject().put("idp", provider), dial.getVertx(),
+    private AccessTokenValidator useValidator(JsonObject provider) {
+        AccessTokenValidator real = new AccessTokenValidator(new JsonObject().put("idp", provider), dial.getVertx(),
                 new AsyncTaskExecutor(dial.getVertx(), new JsonObject()), dial.getClient(), "DEBUG");
-        AccessTokenValidator real = realValidator;
         Mockito.doAnswer(invocation -> real.extractClaims(invocation.getArgument(0)))
                 .when(validator).extractClaims(ArgumentMatchers.startsWith("Bearer "));
+        return real;
+    }
+
+    private static String token(String sub, String... groups) {
+        return token(jwt -> {
+            jwt.withClaim("sub", sub);
+            if (groups.length > 0) {
+                jwt.withArrayClaim("groups", groups);
+            }
+        });
     }
 
     private static String token(Consumer<JWTCreator.Builder> claims) {
@@ -337,10 +344,18 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         return send(HttpMethod.GET, "/v1/user/info", null, null, "Authorization", "Bearer " + token);
     }
 
-    private JsonObject userClaims(String token) {
+    private JsonObject userInfoJson(String token) {
         Response response = userInfo(token);
         assertEquals(200, response.status(), response.body());
-        return new JsonObject(response.body()).getJsonObject("userClaims");
+        return new JsonObject(response.body());
+    }
+
+    private JsonObject userClaims(String token) {
+        return userInfoJson(token).getJsonObject("userClaims");
+    }
+
+    private static void assertGroups(JsonObject claims, String... groups) {
+        assertEquals(new JsonArray(List.of(groups)), claims.getJsonArray("groups"));
     }
 
     private static MockResponse json(String body) {

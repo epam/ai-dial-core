@@ -1432,26 +1432,6 @@ public class IdentityProviderTest {
     }
 
     @Test
-    public void testEnrichmentWithoutEndpointRefused() {
-        settings.put("claimsEnrichment", new JsonObject().put("type", "http"));
-
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
-        assertTrue(error.getMessage().contains("claimsEnrichment.endpoint"), error.getMessage());
-    }
-
-    @Test
-    public void testEnrichmentWithUnusableEndpointRefused() {
-        for (String endpoint : List.of("ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url")) {
-            settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", endpoint));
-
-            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                    () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"), endpoint);
-            assertTrue(error.getMessage().contains("claimsEnrichment.endpoint"), error.getMessage());
-        }
-    }
-
-    @Test
     public void testEnrichmentWithFunctionRolePathRefused() {
         settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
         settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
@@ -1462,26 +1442,7 @@ public class IdentityProviderTest {
     }
 
     @Test
-    public void testEnrichmentWithUnknownTypeRefused() {
-        settings.put("claimsEnrichment", new JsonObject().put("type", "grpc").put("endpoint", "http://enrich/claims"));
-
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
-        assertTrue(error.getMessage().contains("claimsEnrichment.type"), error.getMessage());
-    }
-
-    @Test
-    public void testEnrichmentWithUnknownOnFailureRefused() {
-        settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims")
-                .put("onFailure", "ignore"));
-
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
-        assertTrue(error.getMessage().contains("claimsEnrichment.onFailure"), error.getMessage());
-    }
-
-    @Test
-    public void testProviderWithoutEnrichmentBuilds() {
+    public void testProviderWithoutEnrichmentMakesNoCall() {
         settings.remove("jwksUrl");
         settings.put("disableJwtVerification", true);
         IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");

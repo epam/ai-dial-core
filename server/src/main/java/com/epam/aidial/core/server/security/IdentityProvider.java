@@ -133,7 +133,7 @@ public class IdentityProvider {
      */
     private final Level claimsLogLevel;
 
-    // adds claims from the customer's enrichment service; null without a claimsEnrichment block
+    // null without a claimsEnrichment block
     private final HttpClaimsEnricher enricher;
 
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client,
