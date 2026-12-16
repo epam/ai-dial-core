@@ -241,12 +241,16 @@ class ClaimsEnricher {
                     promise.tryFail("answer is not a JSON object");
                     return;
                 }
-                promise.tryComplete(new Answer(type == Type.HTTP ? answer : groupsAnswer(answer), expiry()));
+                try {
+                    promise.tryComplete(new Answer(type == Type.HTTP ? answer : toGroupsClaims(answer), expiry()));
+                } catch (RuntimeException e) {
+                    promise.tryFail("answer is not a Cloud Identity memberships list");
+                }
             }
         });
     }
 
-    private JsonObject groupsAnswer(JsonObject cloudIdentityAnswer) {
+    private JsonObject toGroupsClaims(JsonObject cloudIdentityAnswer) {
         List<String> groups = extractGroups(cloudIdentityAnswer);
         return groups.isEmpty() ? new JsonObject() : new JsonObject().put(groupsClaim, new JsonArray(groups));
     }

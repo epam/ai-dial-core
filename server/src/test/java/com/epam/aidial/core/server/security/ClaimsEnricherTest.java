@@ -171,6 +171,16 @@ class ClaimsEnricherTest {
         assertEquals(Map.of("email", "u1@example.com"), claims);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"memberships\": \"x\"}", "{\"memberships\": [\"x\"]}"})
+    void testGoogleAnswerOfAnotherShapeFails(String body) {
+        answer(200, body);
+
+        Future<Map<String, Object>> claims = enricher(googleBlock().put("onFailure", "reject")).enrich(Map.of("email", "u1@example.com"), "u1", "token");
+
+        assertTrue(claims.failed());
+    }
+
     @Test
     void testGoogleCallerWithoutEmailSendsNothing() {
         Future<Map<String, Object>> claims = enricher(googleBlock().put("onFailure", "reject")).enrich(Map.of("sub", "u1"), "u1", "token");
