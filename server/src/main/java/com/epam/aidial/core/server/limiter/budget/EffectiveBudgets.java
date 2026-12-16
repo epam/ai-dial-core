@@ -261,12 +261,11 @@ public class EffectiveBudgets {
             return null;
         }
         return object.packageNames().stream()
-                .sorted()
                 .filter(name -> {
                     PolicyPackage policyPackage = packagesByName.get(name);
                     return policyPackage != null && policyPackage.getDeployments() != null && policyPackage.getDeployments().contains(matched);
                 })
-                .findFirst()
+                .min(Comparator.naturalOrder())
                 .orElse(null);
     }
 

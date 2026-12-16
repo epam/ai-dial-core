@@ -1,5 +1,8 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.RateLimitSchedule;
+import com.epam.aidial.core.server.limiter.CalendarPeriod;
+import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -18,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * The package of an exhausted budget or cap in the analytics row (spec: analytics-log). {@code strong} is an alias of
@@ -184,6 +188,70 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, chat("m").status());
 
             assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testTwoUsedUpBudgetsTheLowerPriorityOneResetsFirst() {
+        assumeDayAndMonthEndApart();
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        // a is first by priority and used up for the month, b is used up for the day, which resets sooner
+        budget("projA/a", 10, "\"@pa\"", "10", "0.5");
+        budget("projA/b", 20, "\"@pb\"", "0.5", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/a/_/m/costs", "0.5");
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/b/_/m/costs", "0.5");
+
+            assertEquals(429, chat("m").status());
+
+            assertEquals("pb", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testAttachedCapUsedUpUntilLaterThanItsBudget() {
+        assumeDayAndMonthEndApart();
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        // the budget is used up for the day and its cap for the month, which resets later: the cap decides
+        budget("projA/pool", 10, "\"@pa\"", "0.5", "10");
+        attachedCap("projA/limit", "projA/pool", "\"@pb\"", "10", "0.5");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/pool/_/m/costs", "0.5");
+            awaitSpent("projA/budgets/pool/caps/limit/_/costs", "0.5");
+
+            assertEquals(429, chat("m").status());
+
+            assertEquals("pb", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testStandaloneCapThatResetsLastDecides() {
+        assumeDayAndMonthEndApart();
+        pack("c1", "[\"m\"]");
+        pack("c2", "[\"m\"]");
+        budget("projA/own", 10, "\"*\"", "10", "10");
+        // the caps are checked by id: a is used up for the day, b for the month, which resets later
+        standaloneCap("projA/ceiling-a", "\"@c1\"", "0.5", "10");
+        standaloneCap("projA/ceiling-b", "\"@c2\"", "10", "0.5");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/caps/ceiling-a/_/costs", "0.5");
+            awaitSpent("projA/caps/ceiling-b/_/costs", "0.5");
+
+            Response refused = chat("m");
+
+            assertEquals(429, refused.status(), refused.body());
+            assertEquals("cap_exhausted", errorCode(refused));
+            assertEquals("c2", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
         }
     }
 
@@ -562,11 +630,27 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     }
 
     private void standaloneCap(String path, String object, String amount) {
+        standaloneCap(path, object, amount, amount);
+    }
+
+    private void standaloneCap(String path, String object, String day, String month) {
         String costObject = path.substring(0, path.indexOf('/'));
         verify(send(HttpMethod.PUT, "/v1/policies/platform/" + path, null, """
                 { "kind": "cap", "quantity": "cost", "object": %s, "per": [], "cost": { "day": %s, "month": %s },
                   "subject": %s, "costObject": "%s" }
-                """.formatted(object, amount, amount, EVERYONE, costObject), "authorization", "admin"), 200);
+                """.formatted(object, day, month, EVERYONE, costObject), "authorization", "admin"), 200);
+    }
+
+    /**
+     * The day and the month windows end together on the last day of a month, and a tie keeps the first candidate, so a test
+     * that needs the day to reset before the month does not run then.
+     */
+    private void assumeDayAndMonthEndApart() {
+        RateLimitSchedule schedule = dial.getProxy().getConfigStore().get().getRateLimitSchedule();
+        long now = System.currentTimeMillis();
+        assumeTrue(CalendarWindowCalculator.nextPeriodStart(CalendarPeriod.DAY, now, schedule)
+                != CalendarWindowCalculator.nextPeriodStart(CalendarPeriod.MONTH, now, schedule),
+                "the day and the month windows end together");
     }
 
     private BigDecimal spent(String path) {
