@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * Adds claims from an enrichment service to the claims of an accepted token: {@code GET {endpoint}} with the caller's
@@ -37,6 +38,11 @@ class HttpClaimsEnricher {
     private static final int MAX_BODY_BYTES = 64 * 1024;
 
     private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
+
+    private static final String LABEL = "[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?";
+    // a host name or a bracketed IPv6 literal, then an optional numeric port
+    private static final Pattern AUTHORITY = Pattern.compile(
+            "(" + LABEL + "(\\." + LABEL + ")*\\.?|\\[[0-9A-Fa-f:.]+])(:[0-9]{1,5})?");
 
     private final Vertx vertx;
     private final HttpClient client;
@@ -83,7 +89,7 @@ class HttpClaimsEnricher {
     }
 
     private static void checkEndpoint(String endpoint) {
-        String error = "claimsEnrichment.endpoint is not an http(s) URL with a host: " + endpoint;
+        String error = "claimsEnrichment.endpoint is not an http(s) URL with a valid host and port: " + endpoint;
         URL url;
         try {
             // URL, not URI: URI has no host for a name with '_' (docker-compose service names), which Vert.x accepts
@@ -92,7 +98,7 @@ class HttpClaimsEnricher {
             throw new IllegalArgumentException(error, e);
         }
         boolean http = "http".equalsIgnoreCase(url.getProtocol()) || "https".equalsIgnoreCase(url.getProtocol());
-        if (!http || url.getHost().isEmpty() || url.getPort() > 65535) {
+        if (!http || !AUTHORITY.matcher(url.getAuthority()).matches() || url.getPort() > 65535) {
             throw new IllegalArgumentException(error);
         }
     }
@@ -208,12 +214,12 @@ class HttpClaimsEnricher {
             if (status == 401) {
                 promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
             } else if (status == 204) {
-                promise.tryComplete(new Answer(new JsonObject(), expiry()));
+                promise.tryComplete(new Answer(new JsonObject(), computeExpiry()));
             } else if (status != 200) {
                 promise.tryFail("status " + status);
             } else {
                 try {
-                    promise.tryComplete(new Answer(body.toJsonObject(), expiry()));
+                    promise.tryComplete(new Answer(body.toJsonObject(), computeExpiry()));
                 } catch (Exception e) {
                     promise.tryFail("answer is not a JSON object");
                 }
@@ -221,7 +227,7 @@ class HttpClaimsEnricher {
         });
     }
 
-    private long expiry() {
+    private long computeExpiry() {
         return System.currentTimeMillis() + cacheTtlMs;
     }
 
@@ -235,7 +241,7 @@ class HttpClaimsEnricher {
                 continue;
             }
             Object serviceValue = serviceClaims.getValue(name);
-            List<String> values = stringValues(serviceValue);
+            List<String> values = toStringValues(serviceValue);
             if (values == null) {
                 continue;
             }
@@ -243,16 +249,16 @@ class HttpClaimsEnricher {
             if (tokenValue == null) {
                 merged.put(name, serviceValue instanceof String ? serviceValue : values);
             } else if (tokenValue instanceof List<?> tokenList) {
-                merged.put(name, union(tokenList, values));
+                merged.put(name, mergeValues(tokenList, values));
             } else if (tokenValue instanceof String tokenString && serviceValue instanceof JsonArray) {
-                merged.put(name, union(List.of(tokenString), values));
+                merged.put(name, mergeValues(List.of(tokenString), values));
             }
         }
         return merged;
     }
 
     /** The value as a list of strings, or null when it is neither a string nor an array of strings. */
-    private static List<String> stringValues(Object value) {
+    private static List<String> toStringValues(Object value) {
         if (value instanceof String string) {
             return List.of(string);
         }
@@ -269,7 +275,7 @@ class HttpClaimsEnricher {
         return strings;
     }
 
-    private static List<Object> union(List<?> tokenValues, List<String> serviceValues) {
+    private static List<Object> mergeValues(List<?> tokenValues, List<String> serviceValues) {
         LinkedHashSet<Object> union = new LinkedHashSet<>(tokenValues);
         union.addAll(serviceValues);
         return new ArrayList<>(union);
