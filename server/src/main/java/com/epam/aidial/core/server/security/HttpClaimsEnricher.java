@@ -6,6 +6,7 @@ import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
+import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
@@ -91,7 +92,7 @@ class HttpClaimsEnricher {
             throw new IllegalArgumentException(error, e);
         }
         boolean http = "http".equalsIgnoreCase(url.getProtocol()) || "https".equalsIgnoreCase(url.getProtocol());
-        if (!http || url.getHost().isEmpty()) {
+        if (!http || url.getHost().isEmpty() || url.getPort() > 65535) {
             throw new IllegalArgumentException(error);
         }
     }
@@ -169,12 +170,12 @@ class HttpClaimsEnricher {
     }
 
     private Future<Answer> call(String accessToken) {
-        RequestOptions options;
+        Future<HttpClientRequest> started;
         try {
-            options = new RequestOptions()
+            started = client.request(new RequestOptions()
                     .setAbsoluteURI(endpoint)
                     .setMethod(HttpMethod.GET)
-                    .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken);
+                    .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
         } catch (RuntimeException e) {
             // a failed future, not a throw: a throw would skip onFailure and reject every caller
             return Future.failedFuture(e);
@@ -182,7 +183,7 @@ class HttpClaimsEnricher {
         Promise<Answer> promise = Promise.promise();
         long timer = vertx.setTimer(timeoutMs, id -> promise.tryFail("no answer within " + timeoutMs + " ms"));
         promise.future().onComplete(ignore -> vertx.cancelTimer(timer));
-        client.request(options).onFailure(promise::tryFail).onSuccess(request -> {
+        started.onFailure(promise::tryFail).onSuccess(request -> {
             promise.future().onFailure(ignore -> request.reset());
             request.send().onFailure(promise::tryFail).onSuccess(response -> readAnswer(response, promise));
         });
