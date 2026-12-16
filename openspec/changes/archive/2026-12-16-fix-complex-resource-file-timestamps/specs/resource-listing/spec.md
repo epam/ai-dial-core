@@ -23,7 +23,7 @@ change, both APIs SHALL report the values stored with the file.
 #### Scenario: Copy, move and publication of a resource
 - **WHEN** a client copies or moves a project (or skill) with `/v1/ops/resource/copy` or `/v1/ops/resource/move`, or a skill is published
 - **THEN** every file at the destination reports the `createdAt`, `updatedAt` and `author` it had at the source, in both APIs
-- **Test:** `ResourceOperationApiTest.testComplexResourceMoveKeepsFileTimestamps`; `PublicationApiTest.testPublishedSkillKeepsFileTimestamps`
+- **Test:** `ProjectResourceApiTest.testMoveAndCopyKeepFileTimestamps`; `SkillPublicationApiTest.testPublishedSkillKeepsFileTimestamps`
 
 #### Scenario: Whole-resource PUT
 - **WHEN** a client replaces a resource with a multipart `PUT` in which one file changed and the others did not

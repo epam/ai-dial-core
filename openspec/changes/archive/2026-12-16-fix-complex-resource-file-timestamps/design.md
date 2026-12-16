@@ -65,5 +65,4 @@ None: legacy markers read through the fallback in D3.
   `copyPhysicalFile`, `currentFileMetadata` - stamp or carry the values.
 - `ComplexResourceService.java:listFiles`, `readFileMetadata`, `nodeMetadata` (the overlay to reuse) - report them.
 - `PublicationService.java` - calls `copyResourceLocked`; no change expected.
-- Tests: `ProjectResourceApiTest`, `SkillResourceApiTest`, `ResourceOperationApiTest`, `PublicationApiTest`,
-  `ComplexResourceServiceTest`.
+- Tests: `ProjectResourceApiTest`, `SkillResourceApiTest`, `SkillPublicationApiTest`, `ComplexResourceServiceTest`.

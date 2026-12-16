@@ -627,6 +627,34 @@ class ComplexResourceServiceTest {
     }
 
     @Test
+    void testLegacyMarkerFileTimestamps() throws IOException {
+        ResourceDescriptor resource = skill("legacy-timestamps");
+        putSkill(resource, EtagHeader.ANY);
+        FileMetadata file = putFile(resource, "a.txt", "a");
+        FolderResourceMarker marker = complexResourceService.getMarker(resource);
+        marker.setFileMetadata(null);
+        resourceService.putResource(ComplexResourceService.markerDescriptor(resource),
+                new ObjectMapper().writeValueAsString(marker), EtagHeader.ANY, "user1");
+
+        // without a file map both APIs report the values stored with the blob
+        FileMetadata read = (FileMetadata) complexResourceService.getFileMetadata(resource, "a.txt", null, 10, false);
+        assertEquals(file.getCreatedAt(), read.getCreatedAt());
+        assertEquals(file.getUpdatedAt(), read.getUpdatedAt());
+        assertEquals(file.getAuthor(), read.getAuthor());
+
+        // the next write rebuilds the map and carries the values of the file it did not touch
+        putFile(resource, "b.txt", "b");
+        FolderResourceMarker.ResourceFileMetadata stored = complexResourceService.getMarker(resource).getFileMetadata().get("a.txt");
+        assertEquals(file.getCreatedAt(), stored.getCreatedAt());
+        assertEquals(file.getUpdatedAt(), stored.getUpdatedAt());
+        assertEquals(file.getAuthor(), stored.getAuthor());
+        ResourceItemMetadata listed = complexResourceService.listFiles(resource, "", null, 10, false).getItems().stream()
+                .map(ResourceItemMetadata.class::cast).filter(item -> item.getName().equals("a.txt")).findFirst().orElseThrow();
+        assertEquals(file.getUpdatedAt(), listed.getUpdatedAt());
+        assertEquals(file.getAuthor(), listed.getAuthor());
+    }
+
+    @Test
     void testIndependentFileWritersAndCapturedResults() throws Exception {
         ResourceDescriptor resource = skill("concurrent-files");
         putSkill(resource, EtagHeader.ANY);
