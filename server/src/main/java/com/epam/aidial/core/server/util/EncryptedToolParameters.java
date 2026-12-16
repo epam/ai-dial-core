@@ -1,8 +1,13 @@
 package com.epam.aidial.core.server.util;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
 
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -12,13 +17,21 @@ import javax.annotation.Nullable;
 /**
  * The top-level parameters of Responses API function tools whose schema marks them {@code "encrypted": true}: the
  * model writes ciphertext into these arguments of a {@code function_call}. Read from the {@code tools} of a request or
- * of a response object, including the functions of a {@code namespace} tool.
+ * of a response object, including the functions of a {@code namespace} tool. Kept in a response mapping as a list of
+ * {@link Tool} in JSON, so a stored response read back is stamped like the answer that created it.
  */
 public final class EncryptedToolParameters {
 
     public static final EncryptedToolParameters EMPTY = new EncryptedToolParameters(Map.of());
 
     private record ToolKey(@Nullable String namespace, String name) {
+    }
+
+    /**
+     * One tool's encrypted parameters, the JSON shape of this class.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Tool(@Nullable String namespace, String name, Set<String> parameters) {
     }
 
     private final Map<ToolKey, Set<String>> parametersByTool;
@@ -60,6 +73,38 @@ public final class EncryptedToolParameters {
         if (!encrypted.isEmpty()) {
             parametersByTool.put(new ToolKey(namespace, function.path("name").asText()), encrypted);
         }
+    }
+
+    @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+    public static EncryptedToolParameters fromTools(@Nullable List<Tool> tools) {
+        if (tools == null || tools.isEmpty()) {
+            return EMPTY;
+        }
+        Map<ToolKey, Set<String>> parametersByTool = new HashMap<>();
+        for (Tool tool : tools) {
+            if (tool.name() != null && tool.parameters() != null && !tool.parameters().isEmpty()) {
+                parametersByTool.put(new ToolKey(tool.namespace(), tool.name()), new TreeSet<>(tool.parameters()));
+            }
+        }
+        return parametersByTool.isEmpty() ? EMPTY : new EncryptedToolParameters(parametersByTool);
+    }
+
+    @JsonValue
+    public List<Tool> toTools() {
+        return parametersByTool.entrySet().stream()
+                .map(entry -> new Tool(entry.getKey().namespace(), entry.getKey().name(), entry.getValue()))
+                .sorted(Comparator.comparing((Tool tool) -> String.valueOf(tool.namespace())).thenComparing(Tool::name))
+                .toList();
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof EncryptedToolParameters parameters && parametersByTool.equals(parameters.parametersByTool);
+    }
+
+    @Override
+    public int hashCode() {
+        return parametersByTool.hashCode();
     }
 
     public boolean isEmpty() {

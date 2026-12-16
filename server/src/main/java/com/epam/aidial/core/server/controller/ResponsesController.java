@@ -120,7 +120,7 @@ public class ResponsesController extends BaseDeploymentPostController {
     private SpendCaps spendCaps;
 
     /**
-     * The encrypted parameters of the request's tools, stamped in the answer's function calls.
+     * The encrypted parameters of the request's tools, stamped in the answer's function calls and kept in its mapping.
      */
     private EncryptedToolParameters encryptedToolParameters = EncryptedToolParameters.EMPTY;
 
@@ -544,7 +544,7 @@ public class ResponsesController extends BaseDeploymentPostController {
         }
 
         ExtractTerminalResponseFn extractFn = new ExtractTerminalResponseFn(proxy, context);
-        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context);
+        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, encryptedToolParameters);
         EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, encryptedToolParameters);
         BufferingReadStream responseStream = createResponseStream(proxyResponse, () -> {
             CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
@@ -649,6 +649,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
+                .encryptedToolParameters(encryptedToolParameters.isEmpty() ? null : encryptedToolParameters)
                 .build();
         return proxy.getTaskExecutor()
                 .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))

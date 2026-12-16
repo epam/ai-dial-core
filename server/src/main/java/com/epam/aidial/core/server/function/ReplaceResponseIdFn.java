@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.util.BucketBuilder;
+import com.epam.aidial.core.server.util.EncryptedToolParameters;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -14,6 +15,7 @@ import lombok.Getter;
 public class ReplaceResponseIdFn extends BaseResponseFunction {
 
     private String upstreamId;
+    private EncryptedToolParameters encryptedToolParameters = EncryptedToolParameters.EMPTY;
     @Getter
     private String dialId;
 
@@ -24,7 +26,15 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
     }
 
     public ReplaceResponseIdFn(Proxy proxy, ProxyContext context) {
+        this(proxy, context, EncryptedToolParameters.EMPTY);
+    }
+
+    /**
+     * @param encryptedToolParameters the request's encrypted tool parameters, kept in the mapping it writes
+     */
+    public ReplaceResponseIdFn(Proxy proxy, ProxyContext context, EncryptedToolParameters encryptedToolParameters) {
         super(proxy, context);
+        this.encryptedToolParameters = encryptedToolParameters;
     }
 
     @Override
@@ -66,6 +76,7 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
+                .encryptedToolParameters(encryptedToolParameters.isEmpty() ? null : encryptedToolParameters)
                 .build();
         // set before the saves, so that a stream that breaks while they run writes no row next to the job's terminal row
         context.setBackgroundJobRecorded(context.isBackgroundJob());

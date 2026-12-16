@@ -2,7 +2,8 @@
 
 ### Requirement: Encrypted function call arguments stamped
 For a model with `upstreams`, Core SHALL stamp in each answer `function_call` the string value of every top-level
-argument the tool marks `"encrypted": true` (in the request's or the answer's `tools`), inserting the content stamp
+argument the tool marks `"encrypted": true` (in the request's `tools`, or the mapping's for a stored response, or the
+answer's `tools`), inserting the content stamp
 and keeping the rest of `arguments` unchanged. Streamed deltas SHALL join to the stamped `done` arguments.
 
 #### Scenario: Streamed argument deltas match done
@@ -12,10 +13,17 @@ and keeping the rest of `arguments` unchanged. Streamed deltas SHALL join to the
 - **THEN** the client's deltas concatenate to the stamped arguments of `function_call_arguments.done`, which equal
   those of `output_item.done` and of `response.completed`
 
-#### Scenario: Stored response stamped by its echoed tools
-- **WHEN** `GET /openai/v1/responses/<dial id>` returns an answer of model `m` whose `tools` mark `message` of
-  `spawn_agent` encrypted and whose `output` holds a `spawn_agent` call
-- **THEN** the client receives the `message` value stamped
+
+### Requirement: Encrypted tool parameters in the response mapping
+When Core writes a response mapping for a model with `upstreams` whose request's `tools` mark parameters
+`"encrypted": true`, the record SHALL also hold `encryptedToolParameters`, a list of `{"namespace","name","parameters"}`,
+and `GET /openai/v1/responses/<dial id>` SHALL stamp the answer's function calls by it.
+
+#### Scenario: Stored response stamped by the tools kept in its mapping
+- **WHEN** a stored response of model `m` was created with `tools` that mark `message` of `spawn_agent` encrypted, and
+  `GET /openai/v1/responses/<dial id>` returns it with a `spawn_agent` call and without `tools`
+- **THEN** the mapping holds `encryptedToolParameters` `[{"name":"spawn_agent","parameters":["message"]}]`, and the
+  client receives the `message` value stamped
 
 ### Requirement: Echoed encrypted function call arguments restored
 When a `POST /openai/v1/responses` to a model with `upstreams` echoes a `function_call` with stamped arguments, Core
@@ -35,3 +43,4 @@ the `function_call_output` items with its `call_id`.
 - **WHEN** `input` holds a `reasoning` item stamped by `up-a`, a `function_call` with `call_id` `call_b` whose
   arguments are stamped by `up-b`, its `function_call_output`, and a `function_call_output` of another call
 - **THEN** the request reaches `up-a` and the origin `input` holds the `reasoning` item and the other output
+

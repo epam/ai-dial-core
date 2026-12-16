@@ -13,6 +13,8 @@ did not issue the ciphertext rejects it.
   in the `arguments` of a `function_call` for that tool, by inserting the existing `dialenc:<payload>;` prefix. The
   rest of `arguments` is kept byte for byte. This covers JSON answers, streamed `output_item` events,
   `function_call_arguments.delta` and `.done` events and `response.*` events, and `GET /openai/v1/responses/{id}`.
+  The response mapping keeps the request's encrypted parameters (`encryptedToolParameters`) so a stored response
+  read back is stamped the same way.
 - Streamed argument deltas are stamped as they pass, so they concatenate to the stamped `done` arguments.
 - On a later request, Core restores stamped values in the `arguments` of echoed `function_call` items and routes by
   them like any stamp; a `function_call` removed for a foreign stamp takes its `function_call_output` with it.
@@ -22,10 +24,11 @@ Out of scope: encrypted parameters nested below the top level of `arguments`, to
 
 ## Capabilities
 
-Modified: `responses-api` (two added requirements).
+Modified: `responses-api` (three added requirements).
 
 ## Impact
 
 Issue https://github.com/epam/ai-dial-core/issues/2528, covered in full except the deployed Codex compatibility probe
 (see review.md). Code: `EncryptedContentAffinityUtil`, `EncryptedContentWrapFn`, `ResponsesController`,
-`ResponseItemController`; new `EncryptedToolParameters`, `EncryptedArgumentsStamper`, `JsonTopLevelStringScanner`.
+`ResponseItemController`, `ReplaceResponseIdFn`, `ResponseMapping`; new `EncryptedToolParameters`,
+`EncryptedArgumentsStamper`, `JsonTopLevelStringScanner`.

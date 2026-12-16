@@ -2,7 +2,8 @@
 
 Spec scenarios (`responses-api`): "Child agent and parent go back to the issuer":
 `ResponsesApiTest.testEncryptedFunctionArgumentsRouteChildAndParentToIssuer`. "Streamed argument deltas match done":
-`ResponsesApiTest.testStreamedEncryptedArgumentDeltasMatchDone`. "Stored response stamped by its echoed tools":
+`ResponsesApiTest.testStreamedEncryptedArgumentDeltasMatchDone`. "Stored response stamped by the tools kept in its mapping":
+`ResponsesApiTest.testStoredResponseStampedByTheToolsKeptInItsMapping`; the fallback to the echoed tools:
 `ResponseItemControllerTest.testGetStampsEncryptedArgumentsByTheEchoedTools`. "Foreign function call removed with its
 output": `EncryptedContentAffinityUtilTest.foreignFunctionCallIsDroppedWithItsOutput`.
 
@@ -15,7 +16,9 @@ output": `EncryptedContentAffinityUtilTest.foreignFunctionCallIsDroppedWithItsOu
   `resolveAndUnwrap`.
 - [x] 1.4 `EncryptedContentWrapFn`: a stamper per call for deltas; `ResponsesController` and `ResponseItemController`
   pass the tools.
-- [x] 1.5 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test` on the test classes above and
-  `ResponsesApiTest`, `ResponseItemControllerTest` pass.
-- [ ] 1.6 A native Codex multi-agent run through Core with two upstreams that do not share an encryption context
+- [x] 1.5 `ResponseMapping.encryptedToolParameters`, written by `ResponsesController` and `ReplaceResponseIdFn`, read
+  by `ResponseItemController`; `EncryptedToolParametersTest.jsonRoundTrip`.
+- [x] 1.6 `./gradlew checkstyleMain checkstyleTest` and `./gradlew :server:test` on the test classes above and
+  `ResponsesApiTest`, `ResponseItemControllerTest`, `ResponsesControllerTest`, `ResponseMappingServiceTest` pass.
+- [ ] 1.7 A native Codex multi-agent run through Core with two upstreams that do not share an encryption context
   (deferred: needs those upstreams and a Codex build).

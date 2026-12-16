@@ -39,9 +39,12 @@ the stamp identifies itself, and a client may change its tools between turns.
 The origin rejects an output whose call is missing.
 **Rejected: removing the call alone** - the request would fail anyway.
 
-### D6. A stored response is stamped by the `tools` it echoes
-Core does not keep the request's `tools` with the response mapping; the Responses object returns them.
-**Rejected: storing the encrypted parameter names in the mapping** - a new stored field for a value the answer holds.
+### D6. The response mapping keeps the request's encrypted parameters
+`GET /openai/v1/responses/{id}` has no request body, so the mapping written at creation holds
+`encryptedToolParameters` (tool namespace, name, parameter names; absent when none). The answer's own `tools` are read
+too, for mappings written before this field existed.
+**Rejected: only the `tools` the stored response echoes** - whether the origin echoes the `encrypted` mark is not
+documented, and an origin that drops it would leave stored responses unstamped.
 
 ## Differences from today
 
@@ -50,12 +53,14 @@ Core does not keep the request's `tools` with the response mapping; the Response
 | Encrypted arguments of a `function_call` in answers and deltas | passed as is | stamped | Encrypted function call arguments stamped |
 | Stamped arguments of an echoed `function_call` | forwarded as is | restored, routed by | Echoed encrypted function call arguments restored |
 | Removed foreign `function_call` | its output stayed | its output removed too | Echoed encrypted function call arguments restored |
+| Response mapping record | four fields and `router` | also `encryptedToolParameters` when the tools mark any | Encrypted tool parameters in the response mapping |
 
 ## Effect per request
 
 Only for models with `upstreams`. Requests: one read of `tools`; for each `function_call` in `input` whose arguments
 contain `dialenc:`, one scan of the arguments text. Answers: one scan of the arguments of each call to a marked tool,
-and of each of its deltas. No Redis or blob call and no extra parse. Not measured.
+and of each of its deltas. No extra Redis or blob call and no extra parse; the mapping blob grows by the marked
+parameter names. Not measured.
 
 ## Risks / Trade-offs
 
@@ -65,7 +70,7 @@ and of each of its deltas. No Redis or blob call and no extra parse. Not measure
 
 ## Migration Plan
 
-none: unstamped arguments pass through unchanged.
+none: unstamped arguments pass through unchanged, and a mapping without `encryptedToolParameters` reads as none.
 
 ## Code map
 
@@ -75,5 +80,7 @@ none: unstamped arguments pass through unchanged.
 - `EncryptedContentAffinityUtil.java:wrapArguments`, `wrapOutputItem`, `wrapOutputArray`, `buildContentStamp` - answers.
 - `EncryptedContentAffinityUtil.java:resolveAndUnwrap`, `unwrapArguments`, `parseContentStamp` - requests.
 - `EncryptedContentWrapFn.java:apply` - streamed events and the stamper per call.
-- `ResponsesController.java:handleRequestBody`, `rewriteResponseId` - the request's tools.
-- `ResponseItemController.java:rewriteId`, `collectAndForwardStreaming` - the answer's tools.
+- `ResponsesController.java:handleRequestBody`, `rewriteResponseId`, `ReplaceResponseIdFn.java:saveIdMapping` - the
+  request's tools, into the answer and the mapping.
+- `ResponseMapping.java` - `encryptedToolParameters`, JSON through `EncryptedToolParameters.java:toTools`, `fromTools`.
+- `ResponseItemController.java:rewriteId`, `collectAndForwardStreaming` - the mapping's and the answer's tools.

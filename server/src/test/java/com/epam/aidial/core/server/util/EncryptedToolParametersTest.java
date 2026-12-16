@@ -65,4 +65,15 @@ public class EncryptedToolParametersTest {
         assertSame(first, first.merge(EncryptedToolParameters.EMPTY));
         assertSame(second, EncryptedToolParameters.EMPTY.merge(second));
     }
+
+    @Test
+    void jsonRoundTrip() throws Exception {
+        EncryptedToolParameters parameters = EncryptedToolParameters.from(json(TOOLS));
+
+        String text = ProxyUtil.MAPPER.writeValueAsString(parameters);
+        assertEquals("[{\"namespace\":\"agents\",\"name\":\"send_message\",\"parameters\":[\"message\"]},"
+                + "{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]", text);
+        assertEquals(parameters, ProxyUtil.MAPPER.readValue(text, EncryptedToolParameters.class));
+        assertSame(EncryptedToolParameters.EMPTY, ProxyUtil.MAPPER.readValue("[]", EncryptedToolParameters.class));
+    }
 }

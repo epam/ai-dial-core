@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.data.LimitStats;
+import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -553,6 +554,36 @@ public class ResponsesApiTest extends ResourceBaseTest {
             JsonNode parentInput = ProxyUtil.MAPPER.readTree(requestBodies.get(2)).path("input");
             assertEquals(3, parentInput.size());
             assertEquals("{\"message\":\"CIPHER\",\"task_name\":\"child\"}", parentInput.get(1).path("arguments").asText());
+        }
+    }
+
+    @Test
+    public void testStoredResponseStampedByTheToolsKeptInItsMapping() throws IOException {
+        String call = "{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"spawn_agent\","
+                + "\"arguments\":\"{\\\"message\\\":\\\"CIPHER\\\"}\"}";
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> TestWebServer.createResponse(200,
+                    "{\"id\":\"resp_stored\",\"object\":\"response\",\"output\":[" + call + "],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}",
+                    "Content-Type", "application/json"));
+            // the stored response read back does not echo the tools
+            server.map(HttpMethod.GET, "/openai/v1/responses/resp_stored", request -> TestWebServer.createResponse(200,
+                    "{\"id\":\"resp_stored\",\"object\":\"response\",\"status\":\"completed\",\"output\":[" + call + "]}",
+                    "Content-Type", "application/json"));
+
+            Response created = post(client, "{\"model\":\"responses-cache\",\"stream\":false,\"store\":true," + SPAWN_AGENT_TOOLS + ","
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Spawn a child\"}]}");
+            assertEquals(200, created.status());
+            String dialId = ProxyUtil.MAPPER.readTree(created.body()).path("id").asText();
+
+            ResponseMapping mapping = dial.getProxy().getResponseMappingService().getMapping(dialId);
+            assertEquals("[{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]",
+                    ProxyUtil.MAPPER.writeValueAsString(mapping.getEncryptedToolParameters()));
+
+            Response read = send(HttpMethod.GET, "/openai/v1/responses/" + dialId, null, null);
+            assertEquals(200, read.status());
+            JsonNode arguments = ProxyUtil.MAPPER.readTree(ProxyUtil.MAPPER.readTree(read.body()).path("output").get(0).path("arguments").asText());
+            String message = arguments.path("message").asText();
+            assertTrue(message.startsWith("dialenc:") && message.endsWith(";CIPHER"), message);
         }
     }
 

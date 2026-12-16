@@ -350,9 +350,8 @@ public class ResponseItemController implements Controller {
             return body;
         }
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
-            // the request's tools are not kept: the encrypted parameters come from the tools the response echoes
             EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), mapping.getUpstreamKey(), mapping.getDeploymentName(),
-                    EncryptedToolParameters.from(object.get("tools")));
+                    encryptedToolParameters(mapping).merge(EncryptedToolParameters.from(object.get("tools"))));
         }
         JsonNode idNode = object.path("id");
         if (idNode.isTextual() && mapping.getUpstreamResponseId().equals(idNode.asText())) {
@@ -376,7 +375,7 @@ public class ResponseItemController implements Controller {
     private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMapping mapping) {
         CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
         ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, mapping.getUpstreamResponseId());
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, mapping.getUpstreamKey(), EncryptedToolParameters.EMPTY);
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, mapping.getUpstreamKey(), encryptedToolParameters(mapping));
         BufferingReadStream responseStream = new BufferingReadStream(
                 proxyResponse,
                 ProxyUtil.contentLength(proxyResponse, 1024),
@@ -401,6 +400,14 @@ public class ResponseItemController implements Controller {
                     log.warn("Can't send streaming response to client. Error:", error);
                 })
                 .mapEmpty();
+    }
+
+    /**
+     * The request's encrypted tool parameters kept in the mapping; a mapping written before they were kept has none,
+     * and then only the tools the response echoes are read.
+     */
+    private static EncryptedToolParameters encryptedToolParameters(ResponseMapping mapping) {
+        return mapping.getEncryptedToolParameters() == null ? EncryptedToolParameters.EMPTY : mapping.getEncryptedToolParameters();
     }
 
     @SneakyThrows
