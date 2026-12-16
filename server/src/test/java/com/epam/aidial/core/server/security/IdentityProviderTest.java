@@ -1475,6 +1475,16 @@ public class IdentityProviderTest {
     }
 
     @Test
+    public void testGoogleGroupsClaimOfProviderIdentityPathRefused() {
+        settings.put("userDisplayName", "upn");
+        settings.put("claimsEnrichment", new JsonObject().put("type", "googleWorkspaceGroups").put("claim", "upn"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("claimsEnrichment.claim"), error.getMessage());
+    }
+
+    @Test
     public void testFunctionRolePathOnJwtProviderMakesNoCall() {
         settings.put("disableJwtVerification", Boolean.TRUE);
         settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
