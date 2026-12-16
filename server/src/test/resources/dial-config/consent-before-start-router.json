@@ -1,0 +1,82 @@
+{
+  "globalInterceptors": [
+    "i1"
+  ],
+  "interceptors": {
+    "i1": {
+      "endpoint": "http://localhost:4848/openai/deployments/i1/chat/completions"
+    },
+    "i2": {
+      "endpoint": "http://localhost:4848/openai/deployments/i2/chat/completions"
+    }
+  },
+  "routers": {
+    "r1": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {
+        "openaiChatCompletions": {}
+      }
+    }
+  },
+  "applications": {
+    "star-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/star-app/chat/completions",
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "star-i2": {
+      "endpoint": "http://localhost:4848/openai/deployments/star-i2/chat/completions",
+      "interceptors": [
+        "i2"
+      ],
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "caller-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/caller-app/chat/completions"
+    }
+  },
+  "aliases": {
+    "to-r1": {
+      "presentAs": "model",
+      "target": {
+        "path": "routers/r1"
+      }
+    },
+    "to-star": {
+      "presentAs": "model",
+      "target": {
+        "path": "applications/star-app"
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "p1",
+      "role": "default"
+    }
+  }
+}

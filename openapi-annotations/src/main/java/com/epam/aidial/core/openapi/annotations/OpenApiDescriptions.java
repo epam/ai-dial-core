@@ -16,6 +16,12 @@ public final class OpenApiDescriptions {
     public static final String DEPLOYMENT_ID = "The unique identifier of the deployment.";
     public static final String DEPLOYMENT_IDENTIFIER = "Deployment identifier.";
 
+    /** The 403 of a route that calls applications. */
+    public static final String FORBIDDEN_OR_CONSENT_REQUIRED =
+            "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it "
+                    + "declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` "
+                    + "and `error.applications`, the ids to send to `POST /v1/consent/{id}`";
+
     /** Reusable metadata listing query parameters. */
     public static final String QUERY_TOKEN = "Pagination token.";
     public static final String QUERY_LIMIT = "Maximum number of items.";

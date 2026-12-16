@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.function;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
@@ -12,7 +14,11 @@ import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
+import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.service.AdminConsentService;
+import com.epam.aidial.core.server.service.ConsentService;
+import com.epam.aidial.core.server.service.DeploymentService;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -23,10 +29,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Answers;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -36,15 +44,21 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -74,6 +88,13 @@ public class ResolveResourceDependenciesFnTest {
     @Mock
     private EncryptionService encryptionService;
 
+    @Mock
+    private ConsentService consents;
+
+    // the classification of the call reads the context and the key only
+    @Mock(answer = Answers.CALLS_REAL_METHODS)
+    private DeploymentService deploymentService;
+
     @InjectMocks
     private ResolveResourceDependenciesFn<RequestObject> fn;
 
@@ -89,6 +110,7 @@ public class ResolveResourceDependenciesFnTest {
 
         // the request's own key data (root call by default) and the proxy key data the grants are baked into
         lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(call -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getProxyApiKeyData()).thenReturn(proxyApiKeyData);
         lenient().when(context.getUserId()).thenReturn("user-sub");
         lenient().when(context.getProxy()).thenReturn(proxy);
@@ -96,6 +118,8 @@ public class ResolveResourceDependenciesFnTest {
         lenient().when(proxy.getAdminConsentService()).thenReturn(consentService);
         lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
         lenient().when(proxy.getEncryptionService()).thenReturn(encryptionService);
+        lenient().when(proxy.getConsentService()).thenReturn(consents);
+        lenient().when(proxy.getDeploymentService()).thenReturn(deploymentService);
         lenient().when(encryptionService.encrypt(anyString())).thenReturn(USER_BUCKET);
     }
 
@@ -263,7 +287,7 @@ public class ResolveResourceDependenciesFnTest {
         when(accessService.lookupInitiatorPermissions(any(), eq(context)))
                 .thenReturn(Map.of(userSkillsFolder(), Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)));
 
-        ResolveResourceDependenciesFn<ObjectNode> objectNodeFn = new ResolveResourceDependenciesFn<>(proxy, context);
+        ResolveResourceDependenciesFn<ObjectNode> objectNodeFn = new ResolveResourceDependenciesFn<>(proxy, context, null);
 
         assertFalse(objectNodeFn.apply(JsonNodeFactory.instance.objectNode()));
 
@@ -522,6 +546,315 @@ public class ResolveResourceDependenciesFnTest {
         assertFalse(fn.apply(request));
         assertTrue(proxyApiKeyData.getPerRequestSharedResources().isEmpty());
         verify(encryptionService, never()).decrypt(any());
+    }
+
+    private void asUser() {
+        when(context.getExtractedClaims()).thenReturn(new ExtractedClaims("user-sub", List.of(), "hash", null, null, null, null));
+    }
+
+    private static Application applicationWithStar(String name, boolean required, ResourceDependency... others) {
+        Application app = new Application();
+        app.setName(name);
+        List<ResourceDependency> list = new ArrayList<>(List.of(dependency("*", required)));
+        list.addAll(List.of(others));
+        app.setResourceDependencies(list);
+        return app;
+    }
+
+    private static Application applicationWithDependencies(String name, String... dependencies) {
+        Application app = new Application();
+        app.setName(name);
+        app.setDependencies(List.of(dependencies));
+        return app;
+    }
+
+    @Test
+    void apply_asksForTheStarOfTheCalledApplication() {
+        asUser();
+        application = applicationWithStar("app", true);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
+
+        ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
+
+        assertEquals(List.of("app"), error.getApplications());
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
+    }
+
+    @Test
+    void apply_doesNotAskForTheStarOfTheCalledApplicationThatDeclaresTwo() {
+        // the second star is a required failure of its own, which a consent to the first would not fix
+        asUser();
+        application = applicationWithStar("app", false, dependency("*", true));
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+
+        assertFalse(error instanceof ResourceConsentRequiredException);
+        assertEquals(HttpStatus.FORBIDDEN, error.getStatus());
+        // the service's predicate answers no for a list with two stars; the mock answers its default
+    }
+
+    @Test
+    void apply_namesTheAliasTheUserCalled() {
+        asUser();
+        Alias alias = new Alias();
+        alias.setName("aliases/public/x");
+        application = applicationWithStar("app", true);
+        when(context.getDeployment()).thenReturn(application);
+        when(context.getCallingAlias()).thenReturn(alias);
+        when(userResourceConsentService.findCoveringConsent(context, application, alias)).thenReturn(null);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), eq(alias), any())).thenReturn(true);
+
+        ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
+
+        assertEquals(List.of("aliases/public/x"), error.getApplications());
+    }
+
+    @Test
+    void apply_asksForTheStarOfTheCalledApplicationEvenWithoutHavingAnyRight() {
+        // the user may not call it: a consent would not fix the call, so the refusal is the plain one
+        asUser();
+        application = applicationWithStar("app", true);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(false);
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+
+        assertFalse(error instanceof ResourceConsentRequiredException);
+        assertEquals("Required resource dependencies are not accessible: *", error.getMessage());
+    }
+
+    @Test
+    void apply_failsPlainlyBeforeWalkingTheChainWhenAnotherRequiredEntryFails() {
+        asUser();
+        application = applicationWithStar("app", true, dependency("files/public/policies/", true));
+        application.setDependencies(List.of("applications/public/b"));
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+
+        assertFalse(error instanceof ResourceConsentRequiredException);
+        assertEquals("Required resource dependencies are not accessible: files/public/policies/, *", error.getMessage());
+        verify(proxy, never()).getConsentService();
+    }
+
+    @Test
+    void apply_namesTheCalledApplicationAndItsDependenciesInOneRefusal() {
+        asUser();
+        application = applicationWithStar("app", true);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
+        when(consents.findDependenciesWithoutStarConsent(context, application)).thenReturn(List.of("applications/public/b", "aliases/public/cx"));
+
+        ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
+
+        assertEquals(List.of("app", "applications/public/b", "aliases/public/cx"), error.getApplications());
+    }
+
+    @Test
+    void apply_asksForTheStarOfDependenciesOfAnApplicationThatNeedsNone() {
+        asUser();
+        application = applicationWithDependencies("app", "applications/public/b");
+        when(context.getDeployment()).thenReturn(application);
+        when(consents.findDependenciesWithoutStarConsent(context, application)).thenReturn(List.of("applications/public/b"));
+
+        ResourceConsentRequiredException error = assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
+
+        assertEquals(List.of("applications/public/b"), error.getApplications());
+    }
+
+    @Test
+    void apply_failsWith500WhenTheCheckOfTheDependenciesFails() {
+        asUser();
+        application = applicationWithDependencies("app", "applications/public/b");
+        when(context.getDeployment()).thenReturn(application);
+        when(consents.findDependenciesWithoutStarConsent(context, application)).thenThrow(new IllegalStateException("storage unavailable"));
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, error.getStatus());
+        assertEquals("Failed to resolve resource dependencies", error.getMessage());
+    }
+
+    @Test
+    void apply_doesNotAskForDependenciesWhenTheServiceNamesNone() {
+        asUser();
+        application = applicationWithDependencies("app", "applications/public/b");
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        verify(consents).findDependenciesWithoutStarConsent(context, application);
+    }
+
+    @Test
+    void apply_doesNotWalkTheChainOfAnApiKeyCall() {
+        application = applicationWithDependencies("app", "applications/public/b");
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+        verify(proxy, never()).getConsentService();
+    }
+
+    @Test
+    void testCostOfTheUsersOwnCallWithoutDependencies() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        // the root's cover is computed once: one approval read, one consent read; the dependencies are the service's to read
+        verify(consentService, times(1)).isAdminConsented(eq("app"), any());
+        verify(userResourceConsentService, times(1)).findCoveringConsent(context, application, null);
+        verifyNoMoreInteractions(consentService, userResourceConsentService);
+        verify(consents, times(1)).findDependenciesWithoutStarConsent(context, application);
+    }
+
+    @Test
+    void testCostOfTheRefusalOfTheCalledApplication() {
+        asUser();
+        application = applicationWithStar("app", true);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+        when(consents.isStarConsentMissing(eq(context), eq(application), isNull(), any())).thenReturn(true);
+
+        assertThrows(ResourceConsentRequiredException.class, () -> fn.apply(request));
+
+        verify(consentService, times(1)).isAdminConsented(eq("app"), any());
+        verify(userResourceConsentService, times(1)).findCoveringConsent(context, application, null);
+        verify(consents, times(1)).isStarConsentMissing(eq(context), eq(application), isNull(), any());
+        verifyNoMoreInteractions(consentService, userResourceConsentService);
+        verify(consents, times(1)).findDependenciesWithoutStarConsent(context, application);
+    }
+
+    @Test
+    void testCostOfChainedCall() {
+        // a key an application minted: nobody can be asked, so the chain is not read
+        asUser();
+        application = applicationWithStar("app", false);
+        application.setDependencies(List.of("applications/public/b"));
+        when(context.getDeployment()).thenReturn(application);
+        when(context.getConfig()).thenReturn(new Config());
+        ApiKeyData chained = new ApiKeyData();
+        chained.setPerRequestKey("prk");
+        chained.setExecutionPath(List.of("applications/public/caller"));
+        chained.setSourceDeployment("applications/public/caller");
+        when(context.getApiKeyData()).thenReturn(chained);
+        when(context.getSourceDeployment()).thenReturn("applications/public/caller");
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        verify(deploymentService, never()).getInterceptors(any(), any(), any());
+        verifyNoInteractions(consents);
+        verify(userResourceConsentService, never()).findCurrentConsent(any(), any());
+        verify(userResourceConsentService, never()).coversCall(any(), any(), any());
+    }
+
+    @Test
+    void testCostOfAnApiKeyCall() {
+        application = applicationWithStar("app", false);
+        application.setDependencies(List.of("applications/public/b"));
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        verify(deploymentService, never()).getInterceptors(any(), any(), any());
+        verifyNoInteractions(consents, userResourceConsentService);
+    }
+
+    @Test
+    void testPendingStarOfApplicationWithoutList() {
+        asUser();
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        assertNull(proxyApiKeyData.getInitiatorAccess());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testPendingStarOfProjectOnlyInitiator() {
+        asUser();
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn("project1");
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertTrue(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testNoPendingStarForApiKeyInitiator() {
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+    }
+
+    @Test
+    void testNoPendingStarForTokenWithoutUserIdAndProject() {
+        asUser();
+        when(context.getUserId()).thenReturn(null);
+        when(context.getDeployment()).thenReturn(application);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testNoPendingStarWithoutKeyToBakeInto() {
+        when(context.getDeployment()).thenReturn(application);
+        when(context.getProxyApiKeyData()).thenReturn(null);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testPendingStarOnTheChainPath() {
+        asUser();
+        application.setDependencies(List.of("applications/public/b"));
+        when(context.getDeployment()).thenReturn(application);
+        doReturn(true).when(deploymentService).isUsersOwnCall(any(), any());
+
+        assertFalse(fn.apply(request));
+
+        verify(deploymentService).isUsersOwnCall(any(), any());
+        assertTrue(proxyApiKeyData.isPendingStar());
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    void testDeclaredApplicationReadsTheRecordAndIsNotPending() {
+        asUser();
+        application = applicationWithStar("app", false);
+        when(context.getDeployment()).thenReturn(application);
+        when(consentService.isAdminConsented(eq("app"), any())).thenReturn(false);
+
+        assertFalse(fn.apply(request));
+
+        assertFalse(proxyApiKeyData.isPendingStar());
+        verify(userResourceConsentService).findCoveringConsent(context, application, null);
     }
 
     private ResourceDescriptor userSkillsFolder() {

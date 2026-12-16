@@ -1,0 +1,56 @@
+{
+  "applications": {
+    "holder": {
+      "endpoint": "http://localhost:4848/openai/deployments/holder/chat/completions",
+      "userRoles": ["default-user"],
+      "dependencies": ["hidden-star-app"],
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "applications/platform/hidden-star-app"}, "delegate": true, "access": ["read"]}
+      ]
+    },
+    "star-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/star-app/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "all", "target": {"url": "*"}, "access": ["read"], "required": true}
+      ]
+    },
+    "reports-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/reports-app/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "reports", "target": {"url": "files/{current-user}/reports/"}, "access": ["read"], "required": true}
+      ]
+    },
+    "hidden-star-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/hidden-star-app/chat/completions",
+      "userRoles": [],
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "all", "target": {"url": "*"}, "access": ["read"], "required": true}
+      ]
+    }
+  },
+  "routers": {
+    "r-plain": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}}
+    },
+    "r-link": {
+      "baseUrl": "http://localhost:4848",
+      "mode": "decision",
+      "userRoles": ["default-user"],
+      "interfaces": {"openaiChatCompletions": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "applications/platform/hidden-star-app"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  },
+  "aliases": {
+    "to-r-plain": {"presentAs": "model", "target": {"path": "routers/r-plain"}}
+  },
+  "keys": {
+    "proxyKey1": {"project": "p1", "role": "default-user"}
+  },
+  "roles": {
+    "default-user": {}
+  }
+}

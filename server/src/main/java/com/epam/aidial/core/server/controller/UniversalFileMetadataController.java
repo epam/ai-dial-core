@@ -73,7 +73,7 @@ public class UniversalFileMetadataController extends AccessControlBaseController
             MetadataBase metadata = proxy.getComplexResourceService().getFileMetadata(target.resource(), target.filePath(), query.token(), query.limit(),
                     query.recursive());
             if (metadata != null && context.getBooleanRequestQueryParam("permissions")) {
-                populatePermissions(metadata, proxy.getAccessService().lookupPermissions(resource, context, Set.of(ResourceAccessType.READ)));
+                populatePermissions(metadata, proxy.getAccessService().lookupPermissions(resource, context, Set.of()));
             }
             return metadata;
         }).compose(metadata -> {
