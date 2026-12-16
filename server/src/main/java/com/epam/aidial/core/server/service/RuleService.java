@@ -13,6 +13,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -116,6 +117,21 @@ public class RuleService {
                     resource = resource.isFolder() ? resource : resource.getParent();
                     return resource == null || cache.get(ruleUrl(resource));
                 })
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * The keys, decoded as org unit keys are, of the rules strictly below a public folder that the caller does not
+     * match; {@link #getAllowedPublicResources} decides the folder itself and the folders above it. A rule counts by its
+     * key alone, so one with no content behind it, or a key that names no valid folder, still counts. Scans the cached
+     * rules once per call.
+     */
+    public Set<String> listForbiddenFolderKeysBelow(ProxyContext context, ResourceDescriptor folder) {
+        String prefix = ruleUrl(folder);
+        return getCachedRules().entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(prefix) && !entry.getKey().equals(prefix))
+                .filter(entry -> !RuleMatcher.match(context, entry.getValue()))
+                .map(entry -> UrlUtil.tryDecodePath(entry.getKey()))
                 .collect(Collectors.toUnmodifiableSet());
     }
 

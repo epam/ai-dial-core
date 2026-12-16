@@ -907,7 +907,7 @@ class UniversalFileApiTest extends ResourceBaseTest {
         String foreign = rootUrl(group, "attach/foreign");
         createResource(foreign, Map.of("refs/a.txt", "foreign body"));
         String foreignFile = foreign + "/files/refs/a.txt";
-        verify(chatWithAttachment("proxyKey2", foreignFile), 403, "Access denied to the file " + foreignFile);
+        verify(chatWithAttachmentByKey("proxyKey2", foreignFile), 403, "Access denied to the file " + foreignFile);
     }
 
     @ParameterizedTest
@@ -1037,12 +1037,12 @@ class UniversalFileApiTest extends ResourceBaseTest {
                 reads.add(sibling.status() + " " + listing.status());
                 return TestWebServer.createResponse(200, CHAT_COMPLETION_ANSWER, "Content-Type", "application/json");
             });
-            verify(chatWithAttachment(apiKey, root + "/files/refs/a.txt"), 200);
+            verify(chatWithAttachmentByKey(apiKey, root + "/files/refs/a.txt"), 200);
         }
         return reads;
     }
 
-    private Response chatWithAttachment(String apiKey, String url) {
+    private Response chatWithAttachmentByKey(String apiKey, String url) {
         String body = """
                 {"messages":[{"role":"user","content":"read it","custom_content":{"attachments":[{"url":"%s"}]}}]}
                 """.formatted(url);

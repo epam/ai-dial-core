@@ -55,7 +55,7 @@ public class PerRequestPermissionService {
             }
             Set<ResourceAccessType> expected = resourcePermission.getPermissions();
             Set<ResourceAccessType> actual = accessService.lookupPermissions(resource, context, expected);
-            if (!actual.containsAll(expected) || resource.isFolder() && !accessService.mayPassOnFolder(resource, context)) {
+            if (!actual.containsAll(expected) || resource.isFolder() && !accessService.mayPassOnFolder(resource, context, expected)) {
                 throw new PermissionDeniedException("Access to resource is forbidden: " + resourcePermission.getUrl());
             }
         }
