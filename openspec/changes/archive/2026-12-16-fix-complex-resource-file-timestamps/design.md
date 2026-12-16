@@ -21,10 +21,12 @@ repeats the values in two places.
 ### D2. Writers carry or stamp the values at the point they build the file map
 - `copyOnWriteLocked` already clones the file map; untouched entries keep their values.
 - `writeFile`, `copyPhysicalFile` callers (`putCopiedFile`): the written file gets `createdAt` of the entry it replaces
-  (else its own), `updatedAt` and `author` of the stored blob, so the PUT response and the marker agree. A file copied
+  (else its own), `updatedAt` of the stored blob and the `author` of the entry it replaces (else the caller), as for a
+  plain file. The PUT response is aligned with the entry, so it and the marker agree. A file copied
   or moved in from elsewhere is a new write at the destination.
 - `copyResourceLocked`: copies the source entries as they are.
-- Whole-resource `put`: an entry whose etag equals the old entry's etag copies it; a changed file keeps `createdAt`.
+- Whole-resource `put`: an entry whose etag equals the old entry's etag is kept, with any empty field taken from the new blob so both APIs
+  agree; a changed file keeps `createdAt`.
 **Rejected: stamp every file on a whole-resource PUT** - what happens today; it hides which file changed.
 
 ### D3. Legacy markers fall back, they are not rewritten

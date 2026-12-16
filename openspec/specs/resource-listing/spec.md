@@ -86,7 +86,7 @@ For a file of a project or skill, the v2 files listing and the v1 file metadata 
 
 #### Scenario: Rewrite of an existing file
 - **WHEN** a client writes `a.json` again with new content
-- **THEN** `createdAt` is unchanged, `updatedAt` is later, and `author` is the caller
+- **THEN** `createdAt` is unchanged, `updatedAt` is later, and `author` is unchanged, as for a plain file
 - **Test:** `ProjectResourceApiTest.testFileTimestampsFollowTheFileWrite`
 
 ### Requirement: Whole-resource operations keep file timestamps
