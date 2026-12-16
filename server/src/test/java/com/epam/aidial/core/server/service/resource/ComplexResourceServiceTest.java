@@ -707,8 +707,43 @@ class ComplexResourceServiceTest {
     }
 
     private ResourceItemMetadata listedFile(ResourceDescriptor resource, String name) {
-        return complexResourceService.listFiles(resource, "", null, 100, false).getItems().stream()
+        return listedFile(resource, name, "");
+    }
+
+    private ResourceItemMetadata listedFile(ResourceDescriptor resource, String name, String subPath) {
+        return complexResourceService.listFiles(resource, subPath, null, 100, false).getItems().stream()
                 .map(ResourceItemMetadata.class::cast).filter(item -> item.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void testWholePutKeepsTheTimestampsOfCopiedAndMovedFiles() throws InterruptedException {
+        ResourceDescriptor resource = skill("copied-then-whole-put");
+        Map<String, Buffer> uploads = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "a.txt", Buffer.buffer("a"));
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, "user1");
+        complexResourceService.copyFile(resource, handler, "a.txt", "b.txt", false, false, "user2");
+        complexResourceService.copyFile(resource, handler, "a.txt", "sub/c.txt", true, false, "user2");
+        Map<String, Buffer> same = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "b.txt", Buffer.buffer("a"), "sub/c.txt", Buffer.buffer("a"));
+        FileMetadata copied = fileMetadata(resource, "b.txt");
+        FileMetadata moved = fileMetadata(resource, "sub/c.txt");
+        // a file that was copied or moved in is a new file there: createdAt is set and never later than updatedAt
+        assertNotNull(copied.getCreatedAt());
+        assertTrue(copied.getCreatedAt() <= copied.getUpdatedAt());
+        assertNotNull(moved.getCreatedAt());
+        Thread.sleep(5);
+
+        complexResourceService.put(resource, handler, same, EtagHeader.ANY, "user1");
+
+        for (Map.Entry<String, FileMetadata> file : Map.of("b.txt", copied, "sub/c.txt", moved).entrySet()) {
+            String path = file.getKey();
+            FileMetadata before = file.getValue();
+            FileMetadata v1 = fileMetadata(resource, path);
+            ResourceItemMetadata v2 = listedFile(resource, path.substring(path.lastIndexOf('/') + 1), path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "");
+            assertEquals(before.getCreatedAt(), v1.getCreatedAt());
+            assertEquals(before.getUpdatedAt(), v1.getUpdatedAt());
+            assertEquals(before.getAuthor(), v1.getAuthor());
+            assertEquals(before.getCreatedAt(), v2.getCreatedAt());
+            assertEquals(before.getUpdatedAt(), v2.getUpdatedAt());
+        }
     }
 
     @Test

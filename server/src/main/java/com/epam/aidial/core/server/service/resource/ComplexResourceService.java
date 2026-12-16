@@ -581,14 +581,15 @@ public class ComplexResourceService {
 
     /**
      * The marker entry of a file just written: the blob's {@code updatedAt}, the {@code createdAt} of the entry it
-     * replaces, if any, and {@code entryAuthor}. Storage keeps the author and creation time of the blob it
+     * replaces, if any, and {@code entryAuthor}. A file new at its path whose blob has no {@code createdAt} (a copied
+     * blob stores none) is created at its {@code updatedAt}. Storage keeps the author and creation time of the blob it
      * overwrites, so the entry, not the blob, is the truth; {@code written} is aligned with it, so the response of
      * the write agrees with the marker.
      */
     private static FolderResourceMarker.ResourceFileMetadata stamped(long size, FileMetadata written,
                                                                      @Nullable FolderResourceMarker.ResourceFileMetadata previous,
                                                                      @Nullable String entryAuthor) {
-        Long createdAt = previous != null && previous.getCreatedAt() != null ? previous.getCreatedAt() : written.getCreatedAt();
+        Long createdAt = ObjectUtils.firstNonNull(previous == null ? null : previous.getCreatedAt(), written.getCreatedAt(), written.getUpdatedAt());
         FolderResourceMarker.ResourceFileMetadata entry =
                 new FolderResourceMarker.ResourceFileMetadata(size, written.getEtag(), createdAt, written.getUpdatedAt(), entryAuthor);
         overlayStored(written, entry);

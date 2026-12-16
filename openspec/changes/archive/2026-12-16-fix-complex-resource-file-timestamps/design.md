@@ -23,7 +23,7 @@ repeats the values in two places.
 - `writeFile`, `copyPhysicalFile` callers (`putCopiedFile`): the written file gets `createdAt` of the entry it replaces
   (else its own), `updatedAt` of the stored blob and the `author` of the entry it replaces (else the caller), as for a
   plain file. The PUT response is aligned with the entry, so it and the marker agree. A file copied
-  or moved in from elsewhere is a new write at the destination.
+  or moved to a new path is a new write there; its blob stores no `createdAt`, so it is created at its `updatedAt`.
 - `copyResourceLocked`: copies the source entries as they are.
 - Whole-resource `put`: an entry whose etag equals the old entry's etag is kept, with any empty field taken from the new blob so both APIs
   agree; a changed file keeps `createdAt`.
