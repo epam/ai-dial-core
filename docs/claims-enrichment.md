@@ -41,7 +41,7 @@ In the static settings, inside one identity provider:
 | `onFailure`     | `continue`   | What a failed call does: `continue` with the token's claims only, or `reject` the request with `401`.        |
 
 Core does not start when the block has another `type`, an `http` block has no `endpoint`, the `endpoint` is not an
-`http(s)` URL with a host, `allowedClaims` is not an array of claim names, `timeoutMs` or `cacheTtlMs` is not a
+`http(s)` URL with a valid host and port, `allowedClaims` is not an array of claim names, `timeoutMs` or `cacheTtlMs` is not a
 positive number, `onFailure` is other than `continue` or `reject`, a `googleWorkspaceGroups` block has a blank `claim`
 or one of the names never taken from enrichment, or the provider's `rolePath` names a function (`fn:...`): a provider
 has one enricher, and `fn:getGoogleWorkspaceGroups` already stands for one.

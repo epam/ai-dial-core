@@ -149,7 +149,7 @@ accept the token and return its claims), Core SHALL send the enrichment request 
 
 ### Requirement: Enrichment settings are checked at start
 Core SHALL refuse to start when an identity provider's `claimsEnrichment` block has an unknown `type`, an `http`
-block has no `endpoint`, the `endpoint` is not an `http(s)` URL with a host, `allowedClaims` is not an array of claim
+block has no `endpoint`, the `endpoint` is not an `http(s)` URL with a valid host and port, `allowedClaims` is not an array of claim
 names, `timeoutMs` or `cacheTtlMs` is not positive, `onFailure` is not `continue` or `reject`, a
 `googleWorkspaceGroups` block's `claim` is blank or reserved, or the block is set with a `fn:` `rolePath`.
 

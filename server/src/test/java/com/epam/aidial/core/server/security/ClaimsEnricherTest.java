@@ -50,14 +50,16 @@ class ClaimsEnricherTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url", "http://enrich:99999/claims", "http://enrich:65536/claims"})
+    @ValueSource(strings = {"ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url", "http://enrich:99999/claims", "http://enrich:65536/claims",
+        "http://enrich:-1/claims", "http://enrich:/claims", "http://-enrich-/claims", "http://%20/claims", "http://enrich..svc/claims"})
     void testUnusableEndpointRefused(String endpoint) {
         assertRefused(block().put("endpoint", endpoint), "claimsEnrichment.endpoint");
     }
 
-    @Test
-    void testUnderscoreHostAccepted() {
-        assertDoesNotThrow(() -> enricher(block().put("endpoint", "http://claims_svc:8080/claims")));
+    @ParameterizedTest
+    @ValueSource(strings = {"http://claims_svc:8080/claims", "https://enrich.example.com./claims", "http://10.0.0.1/claims", "http://[::1]:8080/claims"})
+    void testUsableEndpointAccepted(String endpoint) {
+        assertDoesNotThrow(() -> enricher(block().put("endpoint", endpoint)));
     }
 
     @Test
