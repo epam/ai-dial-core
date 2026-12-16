@@ -5,6 +5,7 @@ import com.epam.aidial.core.openapi.annotations.ApiOperation;
 import com.epam.aidial.core.openapi.annotations.ApiParameter;
 import com.epam.aidial.core.openapi.annotations.ApiResponse;
 import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
 import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -44,7 +45,8 @@ public class UniversalFileMetadataController extends AccessControlBaseController
             responses = {
                     @ApiResponse(code = 200, body = @ApiSchema(implementation = FileMetadata.class),
                             description = "File metadata with file ETag and owning resource reference, or a folder listing"),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404), @ApiResponse(code = 500)
+                    @ApiResponse(code = 400), @ApiResponse(code = 403,
+                            description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404), @ApiResponse(code = 500)
             })
     @ApiOperation(
             method = "GET", path = "/v1/metadata/projects/{bucket}/{path}/files/{filePath}", operationId = "getProjectFileMetadataV1",
@@ -61,7 +63,8 @@ public class UniversalFileMetadataController extends AccessControlBaseController
             responses = {
                     @ApiResponse(code = 200, body = @ApiSchema(implementation = FileMetadata.class),
                             description = "File metadata with file ETag and owning resource reference, or a folder listing"),
-                    @ApiResponse(code = 400), @ApiResponse(code = 403), @ApiResponse(code = 404), @ApiResponse(code = 500)
+                    @ApiResponse(code = 400), @ApiResponse(code = 403,
+                            description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED), @ApiResponse(code = 404), @ApiResponse(code = 500)
             })
     @Override
     protected Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess) {
