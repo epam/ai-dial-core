@@ -1,10 +1,14 @@
 package com.epam.aidial.core.server;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +27,8 @@ public class ResourceStarApiTest extends ResourceBaseTest {
 
     private static final String STAR_RW = """
             {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
+    private static final String STAR_R = """
+            {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read"]}""";
     private static final String PROMPT = "{\"id\":\"p\",\"folderId\":\"\",\"name\":\"p\",\"content\":\"c\"}";
 
     private String userBucket;
@@ -450,6 +456,189 @@ public class ResourceStarApiTest extends ResourceBaseTest {
         }
     }
 
+    // ---- an application without a list: its star is decided when the key is used ----
+
+    @Test
+    void testStarOfApplicationWithoutListReadsAndWrites() {
+        String app = putApp("plain-app", null);
+        verify(decide(app, "read", "write"), 200);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> List.of(read(file, key), write(file, key)));
+
+        assertEquals(List.of(200, 200), statuses);
+    }
+
+    @Test
+    void testStarOfApplicationWithoutListNotConsented() {
+        String app = putApp("plain-app", null);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> List.of(read(file, key), write(file, key)));
+
+        assertEquals(List.of(403, 403), statuses);
+    }
+
+    @Test
+    void testCopyInTheUsersBucketThroughTheStarIsAudited() {
+        String app = putApp("plain-app", null);
+        Logger auditLogger = (Logger) LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLogger.addAppender(appender);
+        try {
+            int status = throughTheApp(app, "user", key -> {
+                verify(decide(app, "read", "write"), 200);
+                return send(HttpMethod.POST, "/v1/ops/resource/copy", null, """
+                        {"sourceUrl": "files/%s/a.txt", "destinationUrl": "files/%s/b.txt"}""".formatted(userBucket, userBucket),
+                        "api-key", key, "Content-Type", "application/json").status();
+            });
+            assertEquals(200, status);
+        } finally {
+            auditLogger.detachAppender(appender);
+        }
+
+        List<String> lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("event=resource_dependency_star_use")).toList();
+        assertEquals(1, lines.size(), lines.toString());
+    }
+
+    @Test
+    void testConsentAfterTheStartReachesTheKey() {
+        String app = putApp("plain-app", null);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> {
+            int before = read(file, key);
+            verify(decide(app, "read"), 200);
+            return List.of(before, read(file, key));
+        });
+
+        assertEquals(List.of(403, 200), statuses);
+    }
+
+    @Test
+    void testListAddedAfterTheStart() {
+        String app = putApp("plain-app", null);
+        verify(decide(app, "read", "write"), 200);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> {
+            int before = write(file, key);
+            putApp("plain-app", STAR_R);
+            return List.of(before, write(file, key), read(file, key));
+        });
+
+        assertEquals(List.of(200, 403, 200), statuses);
+    }
+
+    @Test
+    void testUserMayNoLongerCallTheApplicationWithoutList() {
+        // secured-app has no list; the alias a1 admits the user, and then stops doing so
+        String outsider = bucketOf("roles:outsider");
+        String outsiderFile = "/v1/files/" + outsider + "/a.txt";
+        verify(upload(HttpMethod.PUT, outsiderFile, null, "a", "authorization", "roles:outsider"), 200);
+        putAlias("a1", "outsider");
+        String document = new JsonObject(send(HttpMethod.GET, "/v1/consent/aliases/public/a1", null, "", "authorization", "roles:outsider")
+                .body()).getJsonObject("consent").encode();
+        verify(send(HttpMethod.POST, "/v1/consent/aliases/public/a1", null, """
+                {"consent": %s, "resourceConsent": {"entries": [{"url": "*", "access": ["read"]}]}}""".formatted(document),
+                "authorization", "roles:outsider"), 200);
+
+        List<Integer> statuses = throughTheApp("aliases/public/a1", 9876, "roles:outsider", key -> {
+            int before = read(outsiderFile, key);
+            putAlias("a1", "somebody-else");
+            return List.of(before, read(outsiderFile, key));
+        });
+
+        assertEquals(List.of(200, 403), statuses);
+    }
+
+    @Test
+    void testAliasTheKeyWasIssuedThroughIsDeleted() {
+        String outsider = bucketOf("roles:outsider");
+        String outsiderFile = "/v1/files/" + outsider + "/a.txt";
+        verify(upload(HttpMethod.PUT, outsiderFile, null, "a", "authorization", "roles:outsider"), 200);
+        putAlias("a1", "outsider");
+        String document = new JsonObject(send(HttpMethod.GET, "/v1/consent/aliases/public/a1", null, "", "authorization", "roles:outsider")
+                .body()).getJsonObject("consent").encode();
+        verify(send(HttpMethod.POST, "/v1/consent/aliases/public/a1", null, """
+                {"consent": %s, "resourceConsent": {"entries": [{"url": "*", "access": ["read"]}]}}""".formatted(document),
+                "authorization", "roles:outsider"), 200);
+
+        List<Integer> statuses = throughTheApp("aliases/public/a1", 9876, "roles:outsider", key -> {
+            int before = read(outsiderFile, key);
+            verify(send(HttpMethod.DELETE, "/v1/aliases/public/a1", null, "", "authorization", "admin"), 204);
+            return List.of(before, read(outsiderFile, key));
+        });
+
+        assertEquals(List.of(200, 403), statuses);
+    }
+
+    @Test
+    void testOwnAttachedFileWithoutConsent() {
+        String app = putApp("plain-app", null);
+        AtomicReference<Integer> status = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4870)) {
+            server.map(HttpMethod.POST, "/chat/completions", request -> {
+                status.set(read(file, request.getHeader("Api-Key")));
+                return TestWebServer.createResponse(200, "{\"id\":\"c\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, """
+                    {"messages":[{"role":"user","content":"hi","custom_content":{"attachments":[{"url":"files/%s/a.txt"}]}}]}"""
+                    .formatted(userBucket), "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+
+        assertEquals(200, status.get());
+    }
+
+    @Test
+    void testStarKeyWithMalformedBodyIsRefusedBeforeTheBodyIsRead() {
+        String app = consentedApp("star-app", "read", "write");
+
+        Response response = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/toolset/signout", null, "not json", "api-key", key));
+
+        verify(response, 403, "A key with the star cannot sign in to or out of a toolset");
+    }
+
+    @Test
+    void testPendingStarWithMalformedBodyIsRefusedOnSignInAndSignOut() {
+        String app = putApp("plain-app", null);
+        verify(decide(app, "read", "write"), 200);
+
+        List<Integer> statuses = throughTheApp(app, "user", key -> List.of(
+                send(HttpMethod.POST, "/v1/ops/toolset/signin", null, "not json", "api-key", key).status(),
+                send(HttpMethod.POST, "/v1/ops/toolset/signout", null, "not json", "api-key", key).status()));
+
+        assertEquals(List.of(403, 403), statuses);
+    }
+
+    @Test
+    void testToolsetSignOutOfApplicationWithoutList() {
+        String toolset = "toolsets/" + userBucket + "/tools";
+        verify(send(HttpMethod.PUT, "/v1/" + toolset, null, TOOLSET_CREATE_REQEUST_BODY, "authorization", "user"), 200);
+        String signOut = """
+                {"url": "%s", "credentialsLevel": "USER", "authenticationType": "API_KEY"}""".formatted(toolset);
+        String app = putApp("plain-app", null);
+
+        // the guard is for a key whose star gives something: without the consent the key is handled as one without a star
+        Response uncovered = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/toolset/signout", null, signOut, "api-key", key));
+        verify(decide(app, "read", "write"), 200);
+        Response covered = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/toolset/signout", null, signOut, "api-key", key));
+
+        assertFalse(uncovered.body().contains("A key with the star"), uncovered.body());
+        verify(covered, 403, "A key with the star cannot sign in to or out of a toolset");
+    }
+
+    @Test
+    void testSubscriptionWithApplicationKey() {
+        String app = putApp("plain-app", null);
+
+        Response refused = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/resource/subscribe", null, """
+                {"resources": [{"url": "conversations/%s/c"}]}""".formatted(userBucket), "api-key", key));
+        Response invalid = throughTheApp(app, "user", key -> send(HttpMethod.POST, "/v1/ops/resource/subscribe", null, "{}", "api-key", key));
+
+        verify(refused, 403, "Resource is not allowed: conversations/%s/c".formatted(userBucket));
+        verify(invalid, 400, "resources list must be provided");
+    }
+
     private String bucketOf(String authorization) {
         return new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", authorization).body()).getString("bucket");
     }
@@ -490,6 +679,12 @@ public class ResourceStarApiTest extends ResourceBaseTest {
             quoted.add("\"" + right + "\"");
         }
         return "{\"resourceConsent\": {\"entries\": [{\"url\": \"*\", \"access\": [" + String.join(", ", quoted) + "]}]}}";
+    }
+
+    /** A public alias of {@code secured-app}, whose own roles admit only {@code user}, admitting {@code role}. */
+    private void putAlias(String name, String role) {
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/" + name, null, """
+                {"userRoles": ["%s"], "target": {"path": "applications/secured-app"}}""".formatted(role), "authorization", "admin"), 200);
     }
 
     private Response decide(String app, String... rights) {

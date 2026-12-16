@@ -196,8 +196,10 @@ public class ApplicationController {
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodeUrl(url);
-                    checkAccess(resource);
-                    return taskExecutor.submit(() -> applicationService.deployApplication(context, resource));
+                    return taskExecutor.submit(() -> {
+                        checkAccess(resource);
+                        return applicationService.deployApplication(context, resource);
+                    });
                 })
                 .onSuccess(application -> context.respond(HttpStatus.OK, application))
                 .onFailure(this::respondError);
@@ -225,8 +227,10 @@ public class ApplicationController {
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodeUrl(url);
-                    checkAccess(resource);
-                    return taskExecutor.submit(() -> applicationService.undeployApplication(resource));
+                    return taskExecutor.submit(() -> {
+                        checkAccess(resource);
+                        return applicationService.undeployApplication(resource);
+                    });
                 })
                 .onSuccess(application -> context.respond(HttpStatus.OK, application))
                 .onFailure(this::respondError);
@@ -254,8 +258,10 @@ public class ApplicationController {
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodeUrl(url);
-                    checkAccess(resource);
-                    return taskExecutor.submit(() -> applicationService.redeployApplication(context, resource));
+                    return taskExecutor.submit(() -> {
+                        checkAccess(resource);
+                        return applicationService.redeployApplication(context, resource);
+                    });
                 })
                 .onSuccess(application -> context.respond(HttpStatus.OK, application))
                 .onFailure(this::respondError);
@@ -283,8 +289,10 @@ public class ApplicationController {
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodeUrl(url);
-                    checkAccess(resource);
-                    return taskExecutor.submit(() -> applicationService.getApplicationLogs(resource));
+                    return taskExecutor.submit(() -> {
+                        checkAccess(resource);
+                        return applicationService.getApplicationLogs(resource);
+                    });
                 })
                 .onSuccess(logs -> context.respond(HttpStatus.OK, logs))
                 .onFailure(this::respondError);

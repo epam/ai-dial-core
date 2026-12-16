@@ -905,6 +905,29 @@ public class ApplicationSchemaServiceTest {
     }
 
     @Test
+    public void resolveMcp_withoutSchema_returnsTheApplicationsOwnSettings() {
+        Application.Mcp own = new Application.Mcp();
+        own.setEndpoint("http://mcp");
+        application.setMcp(own);
+
+        Assertions.assertSame(own, service.resolveMcp(application));
+        Assertions.assertEquals(0, service.schemaCacheSize());
+    }
+
+    @Test
+    public void resolveMcp_withSchema_readsTheSchemaAndNotTheApplicationsOwnSettings() {
+        when(configStore.get()).thenReturn(config);
+        when(config.getCustomApplicationSchema(any())).thenReturn(schema);
+        application.setApplicationTypeSchemaId(URI.create("schemaId"));
+        Application.Mcp own = new Application.Mcp();
+        own.setEndpoint("http://mcp");
+        application.setMcp(own);
+
+        Assertions.assertEquals(service.getMcp(application), service.resolveMcp(application));
+        Assertions.assertNotSame(own, service.resolveMcp(application));
+    }
+
+    @Test
     public void filterCustomClientProperties_calledTwiceWithSameSchema_reusesCompiledSchema() {
         when(configStore.get()).thenReturn(config);
         when(config.getCustomApplicationSchema(any())).thenReturn(schema);

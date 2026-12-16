@@ -47,6 +47,9 @@ public abstract class AccessControlBaseController {
     }
 
     /**
+     * @param hasWriteAccess the access check asks for the access it needs, and a key's star is not asked once that is
+     *                       held, so the flag may miss the star's {@code WRITE}: fine, the star gives at most {@code READ}
+     *                       on applications and toolsets, and file handlers do not use the flag
      * @return a successful future to read the request body after its completion.
      */
     protected abstract Future<?> handle(ResourceDescriptor resource, boolean hasWriteAccess);

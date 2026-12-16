@@ -93,7 +93,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
                 new CollectRequestApplicationFilesFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, requestedInterface()),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, requestedInterface()));
     }
 
     /**

@@ -44,6 +44,8 @@ import java.util.Set;
 @Slf4j
 public class ResourceCredentialsController {
 
+    private static final String STAR_KEY_MESSAGE = "A key with the star cannot sign in to or out of a toolset";
+
     private final ProxyContext context;
     private final AsyncTaskExecutor taskExecutor;
     private final AccessService accessService;
@@ -81,34 +83,33 @@ public class ResourceCredentialsController {
         }
         context.getRequest()
                 .body()
-                .compose(body -> {
+                .compose(body -> taskExecutor.submit(() -> {
+                    requireNoPendingStar();
                     ResourceSignInRequest resourceSignInRequest = ProxyUtil.convertToObject(body, ResourceSignInRequest.class);
                     ValidationUtil.validate(resourceSignInRequest);
                     String resourceId = resourceSignInRequest.getUrl();
-                    return taskExecutor.submit(() -> {
-                        Deployment deployment = deploymentService.findDeployment(context, resourceId);
-                        if (deployment instanceof Alias alias) {
-                            signInThroughAlias(alias, resourceSignInRequest);
-                            return true;
+                    Deployment deployment = deploymentService.findDeployment(context, resourceId);
+                    if (deployment instanceof Alias alias) {
+                        signInThroughAlias(alias, resourceSignInRequest);
+                        return true;
+                    }
+                    if (deployment instanceof SecuredResource securedResource) {
+                        String encodedResourceUrl = UrlUtil.encodePath(resourceId);
+                        ResourceAuthSettings resourceAuthSettings = securedResource.getAuthSettings();
+                        CredentialsLevel credentialsLevel = resourceSignInRequest.getCredentialsLevel();
+                        validateAuthType(resourceAuthSettings.getAuthenticationType(), resourceSignInRequest.getAuthenticationType());
+                        if (context.getConfig().isDeploymentExists(deployment.getName())) {
+                            verifyAccess(securedResource, credentialsLevel);
+                        } else {
+                            verifyAccess(encodedResourceUrl, credentialsLevel);
+                            decryptAuthSettings(encodedResourceUrl, resourceAuthSettings);
                         }
-                        if (deployment instanceof SecuredResource securedResource) {
-                            String encodedResourceUrl = UrlUtil.encodePath(resourceId);
-                            ResourceAuthSettings resourceAuthSettings = securedResource.getAuthSettings();
-                            CredentialsLevel credentialsLevel = resourceSignInRequest.getCredentialsLevel();
-                            validateAuthType(resourceAuthSettings.getAuthenticationType(), resourceSignInRequest.getAuthenticationType());
-                            if (context.getConfig().isDeploymentExists(deployment.getName())) {
-                                verifyAccess(securedResource, credentialsLevel);
-                            } else {
-                                verifyAccess(encodedResourceUrl, credentialsLevel);
-                                decryptAuthSettings(encodedResourceUrl, resourceAuthSettings);
-                            }
 
-                            securedResourceService.signIn(context, securedResource, resourceSignInRequest);
-                            return true;
-                        }
-                        throw new ResourceNotFoundException("Resource is not found: " + resourceId);
-                    });
-                })
+                        securedResourceService.signIn(context, securedResource, resourceSignInRequest);
+                        return true;
+                    }
+                    throw new ResourceNotFoundException("Resource is not found: " + resourceId);
+                }))
                 .onSuccess(added -> context.respond(HttpStatus.OK, added))
                 .onFailure(error ->
                         respondError("Can't signIn into Resource", error));
@@ -136,6 +137,7 @@ public class ResourceCredentialsController {
         context.getRequest()
                 .body()
                 .compose(body -> taskExecutor.submit(() -> {
+                    requireNoPendingStar();
                     ResourceSignOutRequest resourceSignOutRequest = ProxyUtil.convertToObject(body, ResourceSignOutRequest.class);
                     String resourceId = resourceSignOutRequest.getUrl();
                     String encodedResourceId = UrlUtil.encodePath(resourceId);
@@ -203,8 +205,15 @@ public class ResourceCredentialsController {
         if (context.getApiKeyData().getInitiatorAccess() == null) {
             return false;
         }
-        context.respond(HttpStatus.FORBIDDEN, "A key with the star cannot sign in to or out of a toolset");
+        context.respond(HttpStatus.FORBIDDEN, STAR_KEY_MESSAGE);
         return true;
+    }
+
+    /** As {@link #isForbiddenForStarKey} for a pending star, which reads the user's consent: only off the event loop. */
+    private void requireNoPendingStar() {
+        if (context.getApiKeyData().isPendingStar() && accessService.hasStar(context)) {
+            throw new HttpException(HttpStatus.FORBIDDEN, STAR_KEY_MESSAGE);
+        }
     }
 
     // organization-level credentials of a target are the admin's to set, as for the target itself

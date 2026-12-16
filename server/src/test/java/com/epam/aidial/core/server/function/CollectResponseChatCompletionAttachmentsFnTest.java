@@ -25,8 +25,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -282,5 +284,37 @@ class CollectResponseChatCompletionAttachmentsFnTest {
         verify(accessService, never()).hasReadAccessToContentOf(any(), any());
         submitted.get().call();
         verify(accessService).hasReadAccessToContentOf(any(), any());
+    }
+
+    @Test
+    public void testOneDeploymentContextIsSharedAcrossAttachments() throws Exception {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("per-request-key");
+        apiKeyData.setSourceDeployment("app");
+        ProxyContext deploymentContext = mock(ProxyContext.class);
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.isStreamingRequest()).thenReturn(false);
+        when(context.getConfig()).thenReturn(new Config());
+        when(context.copyWith(any())).thenReturn(deploymentContext);
+        Proxy proxy = mock(Proxy.class);
+        AsyncTaskExecutor executor = mock(AsyncTaskExecutor.class);
+        AccessService accessService = mock(AccessService.class);
+        when(proxy.getTaskExecutor()).thenReturn(executor);
+        when(proxy.getEncryptionService()).thenReturn(mock(EncryptionService.class));
+        when(proxy.getAccessService()).thenReturn(accessService);
+        when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
+            Callable<?> task = invocation.getArgument(0);
+            return Future.succeededFuture(task.call());
+        });
+        JsonNode tree = ProxyUtil.MAPPER.readTree("""
+                {"choices": [{"index": 0, "message": {"role": "assistant", "content": "x",
+                  "custom_content": {"attachments": [{"type": "text/plain", "url": "files/public/a.txt"},
+                    {"type": "text/plain", "url": "files/public/b.txt"}, {"type": "text/plain", "url": "files/public/c.txt"}]}}}]}
+                """);
+
+        new CollectResponseChatCompletionAttachmentsFn(proxy, context).apply(tree);
+
+        verify(context, times(1)).copyWith(any());
+        verify(accessService, times(3)).hasReadAccessToContentOf(any(), eq(deploymentContext));
     }
 }

@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.ResourceConsentDecision;
 import com.epam.aidial.core.server.data.consent.ResourceConsentList;
@@ -113,7 +114,44 @@ public class UserResourceConsentService {
     @Nullable
     public UserResourceConsent findCurrentConsent(ProxyContext context, Application application) {
         UserResourceConsent consent = readForInitiator(context, application.getName());
-        return consent != null && Objects.equals(consent.getCreatedAt(), application.getCreatedAt()) ? consent : null;
+        return consent != null && isCurrent(consent, application) ? consent : null;
+    }
+
+    private static boolean isCurrent(UserResourceConsent consent, Application application) {
+        return Objects.equals(consent.getCreatedAt(), application.getCreatedAt());
+    }
+
+    /**
+     * The star of an application that declared no list when the key was issued, as the issue would cover it now. Decided
+     * when the key is used: the initiator's record holds {@code *}, is for the application's current creation time, the
+     * application's current declaration allows it, and the initiator may call the application ({@link #coversCall})
+     * through the alias {@code aliasName} names. Null otherwise, also when that alias no longer exists (deleted or
+     * renamed since the key was issued through it); the application is not read without a {@code *} record.
+     */
+    @Nullable
+    public InitiatorAccess findPendingStar(ProxyContext context, String applicationId, @Nullable String aliasName) {
+        UserResourceConsent consent = readForInitiator(context, applicationId);
+        if (consentedRights(consent, ResourceDependencyValidator.STAR).isEmpty()) {
+            return null;
+        }
+        Application application = deploymentService.findApplication(context, applicationId);
+        if (application == null || !isCurrent(consent, application)) {
+            return null;
+        }
+        ResourceDependency declaredStar = ResourceDependencyValidator.firstStar(ResourceDependencyValidator.requestsOf(application));
+        InitiatorAccess star = new ResourceCover(false, consent).coverStar(declaredStar);
+        if (star == null) {
+            return null;
+        }
+        Alias alias = null;
+        if (aliasName != null) {
+            alias = deploymentService.findAlias(context, aliasName);
+            if (alias == null) {
+                log.info("The alias {} the key was issued through no longer exists, so the star of {} gives nothing", aliasName, applicationId);
+                return null;
+            }
+        }
+        return coversCall(context, application, alias) ? star : null;
     }
 
     /**

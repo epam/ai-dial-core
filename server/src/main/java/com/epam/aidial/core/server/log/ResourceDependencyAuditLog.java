@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.consent.Consent;
 import org.slf4j.Logger;
@@ -62,6 +63,14 @@ public final class ResourceDependencyAuditLog {
     }
 
     /**
+     * One event per request in which the star of an application that declared no list gave its rights to a check: the
+     * key was issued without a covered star, so it leaves no grant line.
+     */
+    public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
+        logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));
+    }
+
+    /**
      * One event per run listing declared targets that did not resolve: the initiator cannot reach them with the declared
      * rights, the declaration is not admin-consented, or there is no per-request key to deliver grants into.
      */
@@ -89,6 +98,16 @@ public final class ResourceDependencyAuditLog {
                 requiredFailures.stream().map(AuditLogSanitizer::sanitizeToken)
                         .collect(Collectors.joining(",")),
                 context.getTraceId(), reason);
+    }
+
+    /** One event when the user's own call is refused before the start for want of the user's consent to these applications. */
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications) {
+        AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
+                        + "application_id={} source_deployment={} applications={} trace_id={}",
+                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context),
+                applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
+                context.getTraceId());
     }
 
     private static String targetsOf(List<Consent.ResourceEntry> entries) {
