@@ -50,7 +50,7 @@ class ClaimsEnricherTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url"})
+    @ValueSource(strings = {"ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url", "http://enrich:99999/claims", "http://enrich:65536/claims"})
     void testUnusableEndpointRefused(String endpoint) {
         assertRefused(block().put("endpoint", endpoint), "claimsEnrichment.endpoint");
     }
@@ -81,6 +81,15 @@ class ClaimsEnricherTest {
     void testNonPositiveDurationRefused(String settings) {
         String key = new JsonObject(settings).fieldNames().iterator().next();
         assertRefused(block().mergeIn(new JsonObject(settings)), "claimsEnrichment." + key);
+    }
+
+    @Test
+    void testRequestThatCannotStartContinues() {
+        when(client.request(any(RequestOptions.class))).thenThrow(new IllegalArgumentException("cannot start"));
+
+        Future<Map<String, Object>> claims = enricher(block()).enrich(Map.of("sub", "u1"), "u1", "token");
+
+        assertEquals(Map.of("sub", "u1"), claims.result());
     }
 
     @Test
