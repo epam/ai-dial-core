@@ -13,16 +13,20 @@ import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionSe
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.security.KeyUid;
 import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.ResourceEvent;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
+import org.apache.commons.lang3.tuple.Pair;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -225,7 +229,7 @@ public class MergedConfigStoreReplicaUpdateTest {
     public void pluginUpdateFromAnotherPodIsApplied() {
         MergedConfigStore store = initStore(newConfig(), MergedConfigStore.MODE_ABORT);
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("plugins/platform/p1", null);
-        when(resourceService.getResource(descriptor)).thenReturn("{\"pluginId\":\"test-echo\",\"settings\":{\"greeting\":\"hi\"}}");
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, "{\"pluginId\":\"test-echo\",\"settings\":{\"greeting\":\"hi\"}}"));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -240,7 +244,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         seeded.setRoles(new HashMap<>(java.util.Map.of("r1", new Role())));
         MergedConfigStore store = initStore(seeded, MergedConfigStore.MODE_ABORT);
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("roles/platform/r1", null);
-        when(resourceService.getResource(descriptor)).thenReturn("");
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, ""));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -274,12 +278,13 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(KEY_JSON);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, KEY_JSON));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.CREATE, null);
 
         Key applied = store.get().getKeys().get(KEY_ID);
         assertEquals("secret-A", applied.getKey());
+        assertEquals(KeyUid.resolve(KEY_ID, 1_700_000_000_000L), applied.getUid());
         ArgumentCaptor<ApiKeyData> dataCaptor = ArgumentCaptor.forClass(ApiKeyData.class);
         InOrder inOrder = Mockito.inOrder(apiKeyStore, secretFieldProcessor);
         inOrder.verify(secretFieldProcessor).decryptFields(any(Key.class), eq(descriptor));
@@ -293,7 +298,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(KEY_JSON);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, KEY_JSON));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -312,7 +317,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore, resourceService);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(KEY_JSON_NEW_SECRET);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, KEY_JSON_NEW_SECRET));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -331,7 +336,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore, resourceService);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(KEY_JSON);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, KEY_JSON));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -354,7 +359,7 @@ public class MergedConfigStoreReplicaUpdateTest {
 
         verify(apiKeyStore).removeKey("secret-A");
         assertFalse(store.get().getKeys().containsKey(KEY_ID));
-        verify(resourceService, never()).getResource(any(ResourceDescriptor.class));
+        verify(resourceService, never()).getResourceWithMetadata(any(ResourceDescriptor.class), any(EtagHeader.class));
     }
 
     @Test
@@ -366,7 +371,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         MergedConfigStore store = initStore(seeded, MergedConfigStore.MODE_ABORT);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(SETTINGS_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(SETTINGS_JSON);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, SETTINGS_JSON));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -400,7 +405,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         assertEquals(Set.of(500), store.get().getRetriableErrorCodes());
         assertEquals(spendingLimits(SpendingLimitMode.SHADOW, "FILE"), store.get().getSpendingLimits());
         assertFalse(store.isSettingsFromApi());
-        verify(resourceService, never()).getResource(any(ResourceDescriptor.class));
+        verify(resourceService, never()).getResourceWithMetadata(any(ResourceDescriptor.class), any(EtagHeader.class));
     }
 
     @Test
@@ -427,7 +432,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(null);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, null));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.CREATE, null);
 
@@ -442,8 +447,8 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(apiKeyStore);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(MODEL_ID, null);
-        when(resourceService.getResource(descriptor))
-                .thenReturn("{\"displayName\":\"GPT-4\",\"type\":\"chat\"}");
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY))
+                .thenReturn(stored(descriptor, "{\"displayName\":\"GPT-4\",\"type\":\"chat\"}"));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.CREATE, null);
 
@@ -457,8 +462,8 @@ public class MergedConfigStoreReplicaUpdateTest {
     public void routerCreateAndDeleteFromAnotherPodApplied() {
         MergedConfigStore store = initStore(newConfig(), MergedConfigStore.MODE_ABORT);
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("routers/platform/r1", null);
-        when(resourceService.getResource(descriptor))
-                .thenReturn("{\"baseUrl\":\"http://router\",\"interfaces\":{\"openaiChatCompletions\":{}}}");
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY))
+                .thenReturn(stored(descriptor, "{\"baseUrl\":\"http://router\",\"interfaces\":{\"openaiChatCompletions\":{}}}"));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.CREATE, null);
 
@@ -512,7 +517,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         Mockito.reset(vertx);
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor))
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY))
                 .thenThrow(new RuntimeException("blob storage offline"));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
@@ -548,7 +553,7 @@ public class MergedConfigStoreReplicaUpdateTest {
         }).when(apiKeyStore).removeKey("secret-OLD");
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
-        when(resourceService.getResource(descriptor)).thenReturn(KEY_JSON_NEW_SECRET);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored(descriptor, KEY_JSON_NEW_SECRET));
 
         store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
 
@@ -579,7 +584,7 @@ public class MergedConfigStoreReplicaUpdateTest {
 
         assertTrue(heldOnRemove[0], "rebuildLock must be held by current thread during removeKey");
         assertFalse(mutationLock.isLocked(), "rebuildLock must be released after applyReplicaDelete");
-        verify(resourceService, never()).getResource(any(ResourceDescriptor.class));
+        verify(resourceService, never()).getResourceWithMetadata(any(ResourceDescriptor.class), any(EtagHeader.class));
     }
 
     private MergedConfigStore initStore(Config seeded, String onInvalidEntity) {
@@ -620,5 +625,14 @@ public class MergedConfigStoreReplicaUpdateTest {
         } catch (Exception e) {
             throw new IllegalStateException("Failed to invoke onResourceEvent for test", e);
         }
+    }
+
+    private static Pair<ResourceItemMetadata, String> stored(ResourceDescriptor descriptor, String body) {
+        if (body == null) {
+            return null;
+        }
+        ResourceItemMetadata metadata = new ResourceItemMetadata(descriptor);
+        metadata.setCreatedAt(1_700_000_000_000L);
+        return Pair.of(metadata, body);
     }
 }

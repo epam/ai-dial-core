@@ -1,8 +1,8 @@
 # Dependency list
 
-`POST /v1/ops/resource/list-dependencies` answers one question: what does an Application need. For each Application you name, it returns the flat list of
-the resources the Application reaches through its references: other Applications, Models, ToolSets, Interceptors, application type and catalog schemas,
-Files, Skills and Prompts. The call only reads. It copies, moves and changes nothing.
+`POST /v1/ops/resource/list-dependencies` answers one question: what do these Applications need. For the Applications you name, it returns a graph of
+the resources they reach through their references: other Applications, Models, ToolSets, Interceptors, application type and catalog schemas,
+Files, Skills and Prompts, and, for every reference, the places where it is written. The call only reads. It copies, moves and changes nothing.
 
 The endpoint is a preview (`x-preview`) and is described in the [OpenAPI specification](open_api_core.yaml). Every authenticated caller can
 use it, and what the answer holds depends on who asks (see [Who sees what](#who-sees-what)). It is an operation of the same route as
@@ -24,58 +24,75 @@ The same Application named twice is listed once. Any other field, including a `t
 a URL of another resource type is a `400`. A body larger than 409600 bytes is a `413`, whatever it holds: it is refused before it is parsed, and
 before it is read when the request declares its length. A body without a declared length is counted as it arrives: Core keeps no more than the limit of it, answers `413` as soon as it is passed and closes the connection. The limit of the body is not configurable. A request whose roots reach more distinct resources than `dependencyList.maxResources` allows (1000 by default), the roots included and whether or not a resource
 exists or the caller may read it, is a `400`: it is refused as soon as a resource that was read names the one that passes the limit, before any target of that
-resource is read, checked or authorized, and no partial list is answered.
+resource is read, checked or authorized, and no partial graph is answered. A request whose resources hold more references than `dependencyList.maxReferences`
+allows (50000 by default), counting the ones that are followed and the ones that are not, and a resource named many times once for each time, is also a
+`400`: the references that a resource declares in `interceptors` and `dependencies` are counted before any of them is classified, and the marked values
+once they are found. This keeps one stored body with a very long list from making one request allocate without bound.
 
 ## Answer
 
-The answer has one entry per selected resource, in the order of the request. Each entry holds the `url` of the resource and its `dependencies`:
+The answer is a graph. `roots` names the selected Applications, `nodes` holds every resource the walk lists, once, and `edges` holds the places where
+one of them names another:
 
 ```json
 {
-  "resources": [
-    {
-      "url": "applications/public/team/support-bot__1.0",
-      "dependencies": [
-        { "url": "applications/platform/summarizer" },
-        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
-        { "url": "files/public/team/support-bot/icon.png" },
-        { "url": "models/platform/gpt-4o" }
-      ]
-    },
-    {
-      "url": "applications/platform/summarizer",
-      "dependencies": [
-        { "url": null, "type": "interceptor", "name": "pii-filter", "origin": "file" },
-        { "url": "models/platform/gpt-4o" }
-      ]
-    }
+  "roots": [0, 1],
+  "nodes": [
+    { "id": 0, "type": "application", "url": "applications/public/team/support-bot__1.0", "name": "support-bot__1.0", "origin": "public" },
+    { "id": 1, "type": "application", "url": "applications/platform/summarizer", "name": "summarizer", "origin": "platform" },
+    { "id": 2, "type": "application-type-schema", "url": "schemas/platform/quick-app", "name": "quick-app", "origin": "platform" },
+    { "id": 3, "type": "interceptor", "url": null, "name": "pii-filter", "origin": "file" },
+    { "id": 4, "type": "file", "url": "files/public/team/support-bot/icon.png", "name": "icon.png", "origin": "public" },
+    { "id": 5, "type": "model", "url": "models/platform/gpt-4o", "name": "gpt-4o", "origin": "platform" },
+    { "id": 6, "type": "model", "url": null, "name": "gpt-4o-mini", "origin": "file" }
+  ],
+  "edges": [
+    { "from": 0, "to": 1, "pointers": ["/dependencies/0"] },
+    { "from": 0, "to": 2, "pointers": ["/application_type_schema_id"] },
+    { "from": 0, "to": 3, "pointers": ["/interceptors/0"] },
+    { "from": 0, "to": 4, "pointers": ["/icon_url"] },
+    { "from": 1, "to": 2, "pointers": ["/application_type_schema_id"] },
+    { "from": 1, "to": 3, "pointers": ["/interceptors/0"] },
+    { "from": 1, "to": 5, "pointers": ["/application_properties/model", "/dependencies/0"] },
+    { "from": 3, "to": 6, "pointers": ["/dependencies/0"] }
   ]
 }
 ```
 
 | Field | Where | Value |
 |---|---|---|
-| `url` | entry and item | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines. The type, the name and the origin of a resource with a URL are the segments of it |
-| `type` | item without a URL | `application`, `model`, `toolset`, `interceptor`, `application-type-schema` or `catalog-schema` |
-| `name` | item without a URL | The name of the deployment; for a schema of the file configuration the digest of its `$id`, because it has no path |
-| `origin` | item without a URL | `file` |
-| `dependencies` | entry only | The flat list of everything the entry reaches. Empty when it references nothing |
+| `roots` | answer | The `id` of each selected Application, in the order of the request, each once |
+| `id` | node | The position of the node in `nodes`, from 0. It means something in this answer only |
+| `type` | node | `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
+| `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines |
+| `name` | node | The last segment of the path; for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path |
+| `origin` | node | `public`, `platform`, `file`, or `private` for a resource in a user bucket, whose location is never disclosed |
+| `from`, `to` | edge | The `id` of the resource that holds the references and of the one they name |
+| `pointers` | edge | The [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer of every reference of `from` that names `to`, into the normalized entity of `from` (see the rules below) |
 
-An item that has a `url` holds that field and nothing else. An item that has none holds all four fields, so that a reader can tell what it is.
+To find what a root needs, follow the edges from its node. The graph holds each resource once for all roots, so there is no list per root.
 
-The list of an entry follows these rules:
+The graph follows these rules:
 
-- A resource is listed once, however many paths, reference forms or cycles lead to it. The order is breadth first, in the order reached.
-- The selected resource itself is never in its own list, also when the Application names itself or is part of a cycle.
-- A resource that two entries reach is in the list of each. An Application that another one needs is an item in that list and also an entry
-  of its own.
-- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an absolute URL or at a type the list does not support gives no
-  item. It does not fail the request.
-- A dependency whose stored body cannot be read as its type (a body with a field that the type does not have included) is listed, but what it
+- A resource is one node, however many paths, reference forms, cycles or roots lead to it. The roots come first, in the order of the request, and the
+  other nodes follow breadth first in the order reached. An Application that another one needs is one node, and the edge to it is an edge like any other.
+- There is one edge for each ordered pair of nodes, with all the pointers. When one resource names another in two places, as in `dependencies[0]` and
+  in a marked property, the edge holds both. An Application that names itself has an edge from its node to itself.
+- `edges` are ordered by `from` and then `to`, and `pointers` are ordered as text, so `/dependencies/10` comes before `/dependencies/2`. The order does not
+  depend on the order in which Core finds the references.
+- A pointer is a pointer into the entity as Core reads it, in its normalized form: the fields are written `application_type_schema_id`, `icon_url`,
+  `catalog_schema_id`, `application_properties`, `catalog_properties`, `interceptors` and `dependencies`, whichever spelling the stored body uses (a body
+  with `iconUrl` gives `/icon_url`). For an entity that only `aidial.config.json` defines it is a pointer into the entity itself, such as
+  `/dependencies/0`, not into the file. Array indices are zero-based. `~` is written `~0` and `/` is written `~1`, and no other character is
+  changed: a property name with a line break holds the line break, as JSON writes it.
+- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an
+  absolute URL or at a type the list does not support gives no node and no edge. It does not fail the request.
+- A dependency whose stored body cannot be read as its type (a body with a field that the type does not have included) is a node, but what it
   refers to is not followed through it. It does not fail the request either; a selected Application in that state does (see the statuses below).
 
 The answer has no flag, no count and no warning, and it never holds the body of a resource, a secret, an endpoint, a key, a role or an
-absolute storage path.
+absolute storage path. A pointer holds the names of fields and properties and no value of the resource. A property name under a marker that the body
+chooses freely (a schema with `additionalProperties`) is written as it is, and is shown to every caller who may see the resource.
 
 ## Who sees what
 
@@ -98,6 +115,8 @@ Each dependency is checked on its own, so naming an Application never opens its 
   configuration holds under the short name, so a `platform/` deployment whose short name more than one platform blob holds is not listed for
   the caller: which of those blobs the entity is, is not established.
 - An Interceptor and a schema of the configuration are listed.
+- An edge joins two nodes, so it never starts or ends at a resource that the caller may not see. It does show which listed resource names which
+  other one, for example which Model carries which Interceptor.
 - A resource that the caller may not read, or a deployment that their roles do not admit, is left out without a trace: it is not read, not
   checked for existence, and the status does not change. A selected Application is checked for the right to read before it is looked up, so one
   the caller may not read is a `403` whether or not it exists, and a `404` only follows one that the caller may read.
@@ -124,7 +143,7 @@ A reference that is not followed is one record in the server log with the key of
 and a reason (`missing`, `unsupported`, `external`, `unresolved-short-name` or `origin-unknown`). A resource that does not exist and that several
 references name is logged once, under the first of them. A schema that cannot be used (`schema-unavailable`) and a value that does not match its
 schema (`instance-invalid`) are logged as a record that the references of the resource may be incomplete, with the reason and the pointer. The log
-never holds the value, and a control character in a property name is written in the pointer as `{U+000A}` and the like, so a record is one line. A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
+never holds the value, and a control character in a property name is written in the pointer of a record as `{U+000A}` and the like, so a record is one line (the answer holds the exact pointer). A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
 record is at DEBUG instead, as is the record about a body that cannot be read, because the user wrote it and the operator is not the one to fix it.
 
 ## Statuses
@@ -132,7 +151,7 @@ record is at DEBUG instead, as is the record about a body that cannot be read, b
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default) is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
 | `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application or names one in `platform/` |
 | `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |
