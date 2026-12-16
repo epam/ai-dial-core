@@ -19,6 +19,8 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -495,6 +497,131 @@ public class ResponsesApiTest extends ResourceBaseTest {
             assertEquals("rs_1", forwardedInput.get(1).path("id").asText());
             assertEquals("cipher-rs", forwardedInput.get(1).path("encrypted_content").asText());
             assertEquals("Continue", forwardedInput.get(2).path("content").asText());
+        }
+    }
+
+    private static final String SPAWN_AGENT_TOOLS = "\"tools\":[{\"type\":\"function\",\"name\":\"spawn_agent\",\"parameters\":{\"type\":\"object\","
+            + "\"properties\":{\"message\":{\"type\":\"string\",\"encrypted\":true},\"task_name\":{\"type\":\"string\"}}}}]";
+
+    @Test
+    public void testEncryptedFunctionArgumentsRouteChildAndParentToIssuer() throws IOException {
+        List<String> upstreamKeys = new CopyOnWriteArrayList<>();
+        List<String> requestBodies = new CopyOnWriteArrayList<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> {
+                upstreamKeys.add(request.getHeader("X-UPSTREAM-KEY"));
+                requestBodies.add(request.getBody().readUtf8());
+                return TestWebServer.createResponse(200,
+                        "{\"id\":\"resp_1\",\"object\":\"response\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc_1\","
+                                + "\"call_id\":\"call_1\",\"name\":\"spawn_agent\",\"arguments\":\"{\\\"message\\\":\\\"CIPHER\\\",\\\"task_name\\\":\\\"child\\\"}\"}],"
+                                + "\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}",
+                        "Content-Type", "application/json");
+            });
+
+            Response first = post(client, "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false," + SPAWN_AGENT_TOOLS + ","
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Spawn a child\"}]}");
+            assertEquals(200, first.status());
+            JsonNode call = ProxyUtil.MAPPER.readTree(first.body()).path("output").get(0);
+            JsonNode arguments = ProxyUtil.MAPPER.readTree(call.path("arguments").asText());
+            String stampedMessage = arguments.path("message").asText();
+            assertTrue(stampedMessage.startsWith("dialenc:") && stampedMessage.endsWith(";CIPHER"), stampedMessage);
+            assertEquals("child", arguments.path("task_name").asText());
+
+            // the child agent: Codex copies the message into an agent_message
+            ObjectNode agentMessage = ProxyUtil.MAPPER.createObjectNode();
+            agentMessage.put("type", "agent_message");
+            agentMessage.put("author", "parent");
+            agentMessage.put("recipient", "child");
+            agentMessage.putArray("content").addObject().put("type", "encrypted_content").put("encrypted_content", stampedMessage);
+            Response child = post(client, "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false,\"input\":[" + agentMessage + "]}");
+            assertEquals(200, child.status());
+
+            // the parent's next turn echoes its function call
+            ObjectNode output = ProxyUtil.MAPPER.createObjectNode();
+            output.put("type", "function_call_output");
+            output.put("call_id", "call_1");
+            output.put("output", "spawned");
+            Response parent = post(client, "{\"model\":\"responses-cache\",\"stream\":false,\"store\":false," + SPAWN_AGENT_TOOLS + ","
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Spawn a child\"}," + call + "," + output + "]}");
+            assertEquals(200, parent.status());
+
+            assertEquals(3, upstreamKeys.size());
+            assertEquals(upstreamKeys.get(0), upstreamKeys.get(1));
+            assertEquals(upstreamKeys.get(0), upstreamKeys.get(2));
+            JsonNode childInput = ProxyUtil.MAPPER.readTree(requestBodies.get(1)).path("input");
+            assertEquals("CIPHER", childInput.get(0).path("content").get(0).path("encrypted_content").asText());
+            JsonNode parentInput = ProxyUtil.MAPPER.readTree(requestBodies.get(2)).path("input");
+            assertEquals(3, parentInput.size());
+            assertEquals("{\"message\":\"CIPHER\",\"task_name\":\"child\"}", parentInput.get(1).path("arguments").asText());
+        }
+    }
+
+    @Test
+    public void testStreamedEncryptedArgumentDeltasMatchDone() throws IOException {
+        String arguments = "{\\\"task_name\\\":\\\"child\\\",\\\"message\\\":\\\"CIPHER\\\"}";
+        String sse = """
+                event: response.created
+                data: {"type":"response.created","response":{"id":"resp_1","object":"response","status":"in_progress","output":[]}}
+
+                event: response.output_item.added
+                data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1",\
+                "name":"spawn_agent","arguments":""}}
+
+                event: response.function_call_arguments.delta
+                data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\\"task_name\\":\\"child\\",\\"mess"}
+
+                event: response.function_call_arguments.delta
+                data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"age\\":\\""}
+
+                event: response.function_call_arguments.delta
+                data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"CIPHER\\"}"}
+
+                event: response.function_call_arguments.done
+                data: {"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"%1$s"}
+
+                event: response.output_item.done
+                data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1",\
+                "name":"spawn_agent","arguments":"%1$s"}}
+
+                event: response.completed
+                data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","output":[\
+                {"type":"function_call","id":"fc_1","call_id":"call_1","name":"spawn_agent","arguments":"%1$s"}],\
+                "usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}
+
+                """.formatted(arguments);
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = HttpClientBuilder.create().disableAutomaticRetries().build()) {
+            server.map(HttpMethod.POST, "/openai/v1/responses", request -> TestWebServer.createResponse(200, sse,
+                    "Content-Type", "text/event-stream"));
+
+            Response response = post(client, "{\"model\":\"responses-cache\",\"stream\":true,\"store\":false," + SPAWN_AGENT_TOOLS + ","
+                    + "\"input\":[{\"role\":\"user\",\"content\":\"Spawn a child\"}]}");
+            assertEquals(200, response.status());
+
+            StringBuilder deltas = new StringBuilder();
+            String added = null;
+            String done = null;
+            String itemDone = null;
+            String completed = null;
+            for (String line : response.body().split("\n")) {
+                if (!line.startsWith("data: {")) {
+                    continue;
+                }
+                JsonNode event = ProxyUtil.MAPPER.readTree(line.substring("data: ".length()));
+                switch (event.path("type").asText()) {
+                    case "response.output_item.added" -> added = event.path("item").path("arguments").asText();
+                    case "response.function_call_arguments.delta" -> deltas.append(event.path("delta").asText());
+                    case "response.function_call_arguments.done" -> done = event.path("arguments").asText();
+                    case "response.output_item.done" -> itemDone = event.path("item").path("arguments").asText();
+                    case "response.completed" -> completed = event.path("response").path("output").get(0).path("arguments").asText();
+                    default -> { }
+                }
+            }
+            assertEquals("", added);
+            String stampedMessage = ProxyUtil.MAPPER.readTree(done).path("message").asText();
+            assertTrue(stampedMessage.startsWith("dialenc:") && stampedMessage.endsWith(";CIPHER"), stampedMessage);
+            assertEquals(done, deltas.toString());
+            assertEquals(done, itemDone);
+            assertEquals(done, completed);
         }
     }
 

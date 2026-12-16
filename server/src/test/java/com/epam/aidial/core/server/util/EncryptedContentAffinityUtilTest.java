@@ -367,6 +367,84 @@ public class EncryptedContentAffinityUtilTest {
         assertTrue(item.path("content").get(1).path("encrypted_content").asText().startsWith("dialenc:"));
     }
 
+    @Test
+    void functionCallArgumentsAreWrappedAndRestored() {
+        ObjectNode call = functionCall("call_1", "{\"message\":\"CIPHER\",\"task_name\":\"child\"}");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
+        String stamped = call.path("arguments").asText();
+        assertTrue(stamped.startsWith("{\"message\":\"dialenc:"), stamped);
+        assertTrue(stamped.endsWith(";CIPHER\",\"task_name\":\"child\"}"), stamped);
+
+        ArrayNode input = array(call, user());
+        assertEquals("upstream-b", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
+        assertEquals("{\"message\":\"CIPHER\",\"task_name\":\"child\"}", call.path("arguments").asText());
+    }
+
+    @Test
+    void functionCallOfAnUnmarkedToolIsNotWrapped() {
+        ObjectNode call = functionCall("call_1", "{\"message\":\"CIPHER\"}");
+        call.put("name", "other_tool");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
+
+        assertEquals("{\"message\":\"CIPHER\"}", call.path("arguments").asText());
+    }
+
+    @Test
+    void stampInArgumentsIsRestoredWithoutToolsAndMalformedOneIsLeft() {
+        ObjectNode call = functionCall("call_1", "{\"message\":\"CIPHER\"}");
+        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-a", "deploy-x", spawnAgentParameters());
+        call.put("name", "renamed");
+        ObjectNode malformed = functionCall("call_2", "{\"message\":\"dialenc:not-valid!!;CIPHER\"}");
+
+        ArrayNode input = array(call, malformed);
+        assertEquals("upstream-a", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
+        assertEquals("{\"message\":\"CIPHER\"}", call.path("arguments").asText());
+        assertEquals("{\"message\":\"dialenc:not-valid!!;CIPHER\"}", malformed.path("arguments").asText());
+    }
+
+    @Test
+    void foreignFunctionCallIsDroppedWithItsOutput() {
+        ObjectNode foreign = functionCall("call_b", "{\"message\":\"CIPHER-B\"}");
+        EncryptedContentAffinityUtil.wrapOutputItem(foreign, "upstream-b", "deploy-x", spawnAgentParameters());
+        ObjectNode foreignOutput = ProxyUtil.MAPPER.createObjectNode();
+        foreignOutput.put("type", "function_call_output");
+        foreignOutput.put("call_id", "call_b");
+        foreignOutput.put("output", "spawned");
+        ObjectNode otherOutput = foreignOutput.deepCopy();
+        otherOutput.put("call_id", "call_other");
+
+        ArrayNode input = array(wrapped("rs_a", "cipher-a", "upstream-a"), foreign, foreignOutput, otherOutput, user());
+
+        assertEquals("upstream-a", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
+        assertEquals(3, input.size());
+        assertEquals("rs_a", input.get(0).path("id").asText());
+        assertEquals("call_other", input.get(1).path("call_id").asText());
+        assertEquals("Continue", input.get(2).path("content").asText());
+    }
+
+    private static EncryptedToolParameters spawnAgentParameters() {
+        ArrayNode tools = ProxyUtil.MAPPER.createArrayNode();
+        ObjectNode tool = tools.addObject();
+        tool.put("type", "function");
+        tool.put("name", "spawn_agent");
+        ObjectNode properties = tool.putObject("parameters").putObject("properties");
+        properties.putObject("message").put("type", "string").put("encrypted", true);
+        properties.putObject("task_name").put("type", "string");
+        return EncryptedToolParameters.from(tools);
+    }
+
+    private static ObjectNode functionCall(String callId, String arguments) {
+        ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
+        item.put("type", "function_call");
+        item.put("id", "fc_" + callId);
+        item.put("call_id", callId);
+        item.put("name", "spawn_agent");
+        item.put("arguments", arguments);
+        return item;
+    }
+
     private static ObjectNode compaction(String id, String content) {
         ObjectNode item = ProxyUtil.MAPPER.createObjectNode();
         item.put("type", "compaction");
@@ -428,12 +506,12 @@ public class EncryptedContentAffinityUtilTest {
         output.add(message);
         output.add(reasoning);
 
-        EncryptedContentAffinityUtil.wrapOutputArray(output, "upstream-a", "deploy-x");
+        EncryptedContentAffinityUtil.wrapOutputArray(output, "upstream-a", "deploy-x", EncryptedToolParameters.EMPTY);
 
         assertEquals("msg_1", message.path("id").asText());
         assertTrue(reasoning.path("id").asText().startsWith("dialenc_"));
 
         // missing output field resolves to a MissingNode - must be a no-op, not throw
-        EncryptedContentAffinityUtil.wrapOutputArray(ProxyUtil.MAPPER.missingNode(), "upstream-a", "deploy-x");
+        EncryptedContentAffinityUtil.wrapOutputArray(ProxyUtil.MAPPER.missingNode(), "upstream-a", "deploy-x", EncryptedToolParameters.EMPTY);
     }
 }

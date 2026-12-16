@@ -1,0 +1,95 @@
+package com.epam.aidial.core.server.util;
+
+import com.fasterxml.jackson.databind.JsonNode;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Map.Entry;
+import java.util.Set;
+import java.util.TreeSet;
+import javax.annotation.Nullable;
+
+/**
+ * The top-level parameters of Responses API function tools whose schema marks them {@code "encrypted": true}: the
+ * model writes ciphertext into these arguments of a {@code function_call}. Read from the {@code tools} of a request or
+ * of a response object, including the functions of a {@code namespace} tool.
+ */
+public final class EncryptedToolParameters {
+
+    public static final EncryptedToolParameters EMPTY = new EncryptedToolParameters(Map.of());
+
+    private record ToolKey(@Nullable String namespace, String name) {
+    }
+
+    private final Map<ToolKey, Set<String>> parametersByTool;
+
+    private EncryptedToolParameters(Map<ToolKey, Set<String>> parametersByTool) {
+        this.parametersByTool = parametersByTool;
+    }
+
+    public static EncryptedToolParameters from(@Nullable JsonNode tools) {
+        if (tools == null || !tools.isArray()) {
+            return EMPTY;
+        }
+        Map<ToolKey, Set<String>> parametersByTool = new HashMap<>();
+        for (JsonNode tool : tools) {
+            String type = tool.path("type").asText();
+            if ("function".equals(type)) {
+                collect(parametersByTool, null, tool);
+            } else if ("namespace".equals(type) && tool.path("name").isTextual()) {
+                for (JsonNode function : tool.path("tools")) {
+                    if ("function".equals(function.path("type").asText())) {
+                        collect(parametersByTool, tool.path("name").asText(), function);
+                    }
+                }
+            }
+        }
+        return parametersByTool.isEmpty() ? EMPTY : new EncryptedToolParameters(parametersByTool);
+    }
+
+    private static void collect(Map<ToolKey, Set<String>> parametersByTool, @Nullable String namespace, JsonNode function) {
+        if (!function.path("name").isTextual()) {
+            return;
+        }
+        Set<String> encrypted = new TreeSet<>();
+        for (Entry<String, JsonNode> property : function.path("parameters").path("properties").properties()) {
+            if (property.getValue().path("encrypted").asBoolean(false)) {
+                encrypted.add(property.getKey());
+            }
+        }
+        if (!encrypted.isEmpty()) {
+            parametersByTool.put(new ToolKey(namespace, function.path("name").asText()), encrypted);
+        }
+    }
+
+    public boolean isEmpty() {
+        return parametersByTool.isEmpty();
+    }
+
+    /**
+     * Returns the parameters of both: {@code other}'s win for a tool both have.
+     */
+    public EncryptedToolParameters merge(EncryptedToolParameters other) {
+        if (other.isEmpty()) {
+            return this;
+        }
+        if (isEmpty()) {
+            return other;
+        }
+        Map<ToolKey, Set<String>> merged = new HashMap<>(parametersByTool);
+        merged.putAll(other.parametersByTool);
+        return new EncryptedToolParameters(merged);
+    }
+
+    /**
+     * Returns the encrypted parameters of the tool a {@code function_call} item calls, by its {@code namespace} and
+     * {@code name}; empty for any other item.
+     */
+    public Set<String> resolveFor(JsonNode item) {
+        if (isEmpty() || !"function_call".equals(item.path("type").asText()) || !item.path("name").isTextual()) {
+            return Set.of();
+        }
+        String namespace = item.path("namespace").isTextual() ? item.path("namespace").asText() : null;
+        return parametersByTool.getOrDefault(new ToolKey(namespace, item.path("name").asText()), Set.of());
+    }
+}
