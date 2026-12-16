@@ -69,6 +69,11 @@ File metadata has the existing file fields plus an optional owning-resource refe
 }
 ```
 
+`createdAt`, `updatedAt` and `author` belong to the file. Writing another file of the resource, copying, moving or
+publishing the resource, or replacing it with a whole-resource `PUT` in which the file did not change leaves them as
+they were. Writing an existing file keeps its `createdAt`. `/v2/metadata/{skills|projects}/.../files/` reports the same
+values as this API.
+
 URLs have no API-version prefix or internal storage version. Plain file metadata omits `resource`.
 Nested folder responses name the requested logical folder, not always the resource's top-level files folder.
 
