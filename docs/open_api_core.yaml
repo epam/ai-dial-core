@@ -21417,6 +21417,8 @@ components:
         id:
           type: string
           writeOnly: true
+        owner:
+          type: string
     KeyBudget:
       type: object
       properties:
