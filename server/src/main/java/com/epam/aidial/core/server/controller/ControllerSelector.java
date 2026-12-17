@@ -786,12 +786,12 @@ public class ControllerSelector {
                 .orElse(DEFAULT_CONTROLLER_TEMPLATE);
     }
 
-    /** Serves every endpoint of the definition with a {@link DefinedApiController}. */
+    /** Serves every operation of the definition with an {@link InterfaceDefinitionController}. */
     private static void api(InterfaceDefinition definition) {
-        for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
-            Pattern path = Pattern.compile("^/+" + Pattern.quote(endpoint.path().substring(1)) + "$");
-            ROUTES.add(new ControllerRoute(HttpMethod.valueOf(endpoint.method()), path, (proxy, context, pathMatcher) -> {
-                DefinedApiController controller = new DefinedApiController(proxy, context, definition, endpoint);
+        for (InterfaceDefinition.Operation operation : definition.operations()) {
+            Pattern path = Pattern.compile("^/+" + Pattern.quote(operation.path().substring(1)) + "$");
+            ROUTES.add(new ControllerRoute(HttpMethod.valueOf(operation.method()), path, (proxy, context, pathMatcher) -> {
+                InterfaceDefinitionController controller = new InterfaceDefinitionController(proxy, context, definition, operation);
                 return controller::handle;
             }));
         }

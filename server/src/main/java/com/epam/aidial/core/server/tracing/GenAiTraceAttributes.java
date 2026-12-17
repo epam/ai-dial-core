@@ -59,7 +59,7 @@ public final class GenAiTraceAttributes {
 
     private static void collectRequestAttributes(ProxyContext context, KnownInterface type, ObjectNode request) {
         setOperationAttributes(context, type, operationName(type));
-        JsonNode model = type instanceof InterfaceDefinition definition ? request.at(definition.model()) : request.get("model");
+        JsonNode model = type instanceof InterfaceDefinition definition ? request.at(definition.modelPointer()) : request.get("model");
         set(context, stringKey("gen_ai.request.model"), text(model));
         set(context, booleanKey("gen_ai.request.stream"), booleanValue(request.get("stream")));
         switch (type) {
@@ -234,7 +234,7 @@ public final class GenAiTraceAttributes {
             case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.ANTHROPIC_MESSAGES -> "chat";
             case InterfaceType.OPENAI_EMBEDDINGS -> "embeddings";
             case InterfaceType.OPENAI_RESPONSES -> "generate_content";
-            case InterfaceDefinition definition -> definition.operation();
+            case InterfaceDefinition definition -> definition.genAiOperation();
         };
     }
 

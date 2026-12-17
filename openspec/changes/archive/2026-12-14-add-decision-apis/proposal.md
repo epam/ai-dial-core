@@ -8,12 +8,12 @@ of text, and bills input tokens. The adapters can forward them, but Core has no 
 cannot reach them through DIAL with limits, pricing, upstream caching and prompt logs.
 
 The three APIs have the same shape: a JSON request naming the model in its body, one JSON answer with a `usage` object.
-What differs between them (route, upstream path, where the usage counters are) is data, so Core declares each as an API
+What differs between them (route, upstream path, where the usage counters are) is data, so Core declares each as an interface
 definition and serves every definition with the same code.
 
 ## What Changes
 
-- Three pass-through interface types, each declared as an API definition:
+- Three pass-through interface types, each declared as an interface definition:
 
   | Interface | Route | Upstream path | Usage counters | Cached prefix |
   |---|---|---|---|---|
@@ -68,7 +68,7 @@ model with the same upstreams.
 
 ## Impact
 
-- Code: `config` (the API definition, its registry, a sealed supertype of the built-in interface types and the
+- Code: `config` (the interface definition, its list, a sealed supertype of the built-in interface types and the
   definitions) and `server` (one controller and one request object serving every definition; the services that resolve
   something per interface take the supertype).
 - Motivation: OpenAI's Decisions guide, the Gemini Decisions API reference, TypeSafe's System One reference and

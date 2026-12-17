@@ -14,22 +14,22 @@ public final class InterfaceDefinitions {
     /** <a href="https://developers.openai.com/api/docs/guides/decisions">OpenAI Decisions API</a>, also served by Azure OpenAI. */
     public static final InterfaceDefinition OPENAI_DECISIONS = InterfaceDefinition.builder()
             .value("openaiDecisions")
-            .title("OpenAI decisions")
-            .operation("decisions")
-            .endpoint(InterfaceDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions", "/v1/decisions"))
-            .model(JsonPointer.compile("/model"))
-            .usage(InterfaceDefinition.Usage.RESPONSES)
+            .displayName("OpenAI decisions")
+            .genAiOperation("decisions")
+            .operation(InterfaceDefinition.Operation.post("postOpenaiDecisions", "/openai/v1/decisions", "/v1/decisions"))
+            .modelPointer(JsonPointer.compile("/model"))
+            .usagePaths(InterfaceDefinition.UsagePaths.RESPONSES)
             .fieldsHashingOrder(List.of("prefix.body.input"))
             .build();
 
     /** <a href="https://aistudio.google.com/api-reference/decisions">Gemini Decisions API</a>. */
     public static final InterfaceDefinition GEMINI_DECISIONS = InterfaceDefinition.builder()
             .value("geminiDecisions")
-            .title("Gemini decisions")
-            .operation("decisions")
-            .endpoint(InterfaceDefinition.Endpoint.post("postGeminiDecisions", "/gemini/v1beta/decisions", "/v1beta/decisions"))
-            .model(JsonPointer.compile("/model"))
-            .usage(new InterfaceDefinition.Usage("/usage/total_input_tokens", "/usage/total_output_tokens", "/usage/total_tokens",
+            .displayName("Gemini decisions")
+            .genAiOperation("decisions")
+            .operation(InterfaceDefinition.Operation.post("postGeminiDecisions", "/gemini/v1beta/decisions", "/v1beta/decisions"))
+            .modelPointer(JsonPointer.compile("/model"))
+            .usagePaths(new InterfaceDefinition.UsagePaths("/usage/total_input_tokens", "/usage/total_output_tokens", "/usage/total_tokens",
                     "/usage/total_cached_tokens", null))
             .fieldsHashingOrder(List.of("prefix.body.input"))
             .build();
@@ -41,11 +41,11 @@ public final class InterfaceDefinitions {
      */
     public static final InterfaceDefinition TYPESAFE_SYSTEM_ONE = InterfaceDefinition.builder()
             .value("typesafeSystemOne")
-            .title("TypeSafe System One")
-            .operation("decisions")
-            .endpoint(InterfaceDefinition.Endpoint.post("postTypesafeSystemOne", "/typesafe/v1/systemone", "/v1/systemone"))
-            .model(JsonPointer.compile("/model"))
-            .usage(new InterfaceDefinition.Usage("/usage/input_tokens", "/usage/output_tokens", "/usage/total_tokens", null, null))
+            .displayName("TypeSafe System One")
+            .genAiOperation("decisions")
+            .operation(InterfaceDefinition.Operation.post("postTypesafeSystemOne", "/typesafe/v1/systemone", "/v1/systemone"))
+            .modelPointer(JsonPointer.compile("/model"))
+            .usagePaths(new InterfaceDefinition.UsagePaths("/usage/input_tokens", "/usage/output_tokens", "/usage/total_tokens", null, null))
             .build();
 
     private static final List<InterfaceDefinition> ALL = List.of(OPENAI_DECISIONS, GEMINI_DECISIONS, TYPESAFE_SYSTEM_ONE);
@@ -62,7 +62,7 @@ public final class InterfaceDefinitions {
     @Nullable
     public static InterfaceDefinition findByPath(String requestPath) {
         for (InterfaceDefinition definition : ALL) {
-            if (definition.findEndpoint(requestPath) != null) {
+            if (definition.findOperation(requestPath) != null) {
                 return definition;
             }
         }

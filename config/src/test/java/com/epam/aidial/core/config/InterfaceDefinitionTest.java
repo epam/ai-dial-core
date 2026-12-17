@@ -36,9 +36,9 @@ class InterfaceDefinitionTest {
             names.add(mapping.getValue());
         }
         for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
-            for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
-                assertTrue(paths.add(endpoint.method() + " " + endpoint.path()), "Two endpoints serve " + endpoint.path());
-                assertTrue(names.add(endpoint.name()), "Two operations are named " + endpoint.name());
+            for (InterfaceDefinition.Operation operation : definition.operations()) {
+                assertTrue(paths.add(operation.method() + " " + operation.path()), "Two operations serve " + operation.path());
+                assertTrue(names.add(operation.name()), "Two operations are named " + operation.name());
             }
         }
     }
@@ -61,36 +61,36 @@ class InterfaceDefinitionTest {
 
     @Test
     void noCachedPrefixUnlessGiven() {
-        InterfaceDefinition definition = bare().model(JsonPointer.compile("/model")).usage(InterfaceDefinition.Usage.RESPONSES).build();
+        InterfaceDefinition definition = bare().modelPointer(JsonPointer.compile("/model")).usagePaths(InterfaceDefinition.UsagePaths.RESPONSES).build();
 
         assertEquals(List.of(), definition.getFieldsHashingOrder());
     }
 
     @Test
     void modelIsRequired() {
-        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().usage(InterfaceDefinition.Usage.RESPONSES).build());
+        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().usagePaths(InterfaceDefinition.UsagePaths.RESPONSES).build());
 
-        assertEquals("API definition bare declares no model", e.getMessage());
+        assertEquals("Interface definition bare declares no model", e.getMessage());
     }
 
     @Test
     void usageIsRequired() {
-        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().model(JsonPointer.compile("/model")).build());
+        NullPointerException e = assertThrows(NullPointerException.class, () -> bare().modelPointer(JsonPointer.compile("/model")).build());
 
-        assertEquals("API definition bare declares no usage", e.getMessage());
+        assertEquals("Interface definition bare declares no usage", e.getMessage());
     }
 
     private static InterfaceDefinition.InterfaceDefinitionBuilder bare() {
         return InterfaceDefinition.builder()
                 .value("bare")
-                .title("Bare")
-                .operation("decisions")
-                .endpoint(InterfaceDefinition.Endpoint.post("postBare", "/bare/v1/decide", "/v1/decide"));
+                .displayName("Bare")
+                .genAiOperation("decisions")
+                .operation(InterfaceDefinition.Operation.post("postBare", "/bare/v1/decide", "/v1/decide"));
     }
 
     @Test
     void readsTheCountersWhereTheUsageSays() throws Exception {
-        InterfaceDefinition.Usage usage = InterfaceDefinitions.GEMINI_DECISIONS.usage();
+        InterfaceDefinition.UsagePaths usage = InterfaceDefinitions.GEMINI_DECISIONS.usagePaths();
         JsonNode answer = MAPPER.readTree("""
                 {"usage": {"total_input_tokens": 1000, "total_cached_tokens": 400, "total_output_tokens": 2, "total_tokens": 1003}}
                 """);
@@ -107,18 +107,18 @@ class InterfaceDefinitionTest {
     void missingCounterIsZeroAndMissingTotalTheSumOfPromptAndCompletion() throws Exception {
         JsonNode answer = MAPPER.readTree("{\"usage\": {\"input_tokens\": 120, \"output_tokens\": 12}}");
 
-        assertEquals(0, InterfaceDefinition.Usage.RESPONSES.cachedReadTokens(answer));
-        assertEquals(132, InterfaceDefinition.Usage.RESPONSES.totalTokens(answer));
-        assertEquals(0, InterfaceDefinition.Usage.RESPONSES.totalTokens(MAPPER.readTree("{}")));
+        assertEquals(0, InterfaceDefinition.UsagePaths.RESPONSES.cachedReadTokens(answer));
+        assertEquals(132, InterfaceDefinition.UsagePaths.RESPONSES.totalTokens(answer));
+        assertEquals(0, InterfaceDefinition.UsagePaths.RESPONSES.totalTokens(MAPPER.readTree("{}")));
     }
 
     @Test
     void anEndpointMatchesOnlyItsOwnPath() {
-        InterfaceDefinition.Endpoint endpoint = InterfaceDefinition.Endpoint.post("postOpenaiDecisions", "/openai/v1/decisions", "/v1/decisions");
+        InterfaceDefinition.Operation operation = InterfaceDefinition.Operation.post("postOpenaiDecisions", "/openai/v1/decisions", "/v1/decisions");
 
-        assertTrue(endpoint.matches("/openai/v1/decisions"));
-        assertTrue(endpoint.matches("///openai/v1/decisions"));
-        assertFalse(endpoint.matches("/openai/decisions"));
-        assertFalse(endpoint.matches("openai/v1/decisions"));
+        assertTrue(operation.matches("/openai/v1/decisions"));
+        assertTrue(operation.matches("///openai/v1/decisions"));
+        assertFalse(operation.matches("/openai/decisions"));
+        assertFalse(operation.matches("openai/v1/decisions"));
     }
 }

@@ -19,10 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * The API definitions other than OpenAI Decisions, which {@link DecisionsApiTest} covers in full: each is served from its
+ * The interface definitions other than OpenAI Decisions, which {@link DecisionsApiTest} covers in full: each is served from its
  * declaration alone, so these tests pin what the declaration sets (route, upstream path, usage) on top of the shared flow.
  */
-class DefinedApisTest extends ResourceBaseTest {
+class InterfaceDefinitionsApiTest extends ResourceBaseTest {
 
     private static final String CONFIG = "dial-config/defined-apis.json";
 
@@ -131,7 +131,7 @@ class DefinedApisTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void overridePathOfTheEndpoint() {
+    void overridePathOfTheOperation() {
         AtomicReference<RecordedRequest> captured = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, "/s1/jev-latest", request -> {

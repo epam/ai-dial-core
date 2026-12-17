@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class DefinedApiRequestTest {
+class InterfaceDefinitionRequestTest {
 
     private static final List<String> NODE_ORDER = List.of("prefix.body.input");
 
@@ -87,8 +87,8 @@ class DefinedApiRequestTest {
     void theHashDiffersBetweenDefinitionsForTheSameInput() throws JsonProcessingException {
         ObjectNode body = (ObjectNode) ProxyUtil.MAPPER.readTree("{\"input\": \"Hello\"}");
 
-        CacheKey openai = new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
-        CacheKey gemini = new DefinedApiRequest(InterfaceDefinitions.GEMINI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+        CacheKey openai = new InterfaceDefinitionRequest(InterfaceDefinitions.OPENAI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
+        CacheKey gemini = new InterfaceDefinitionRequest(InterfaceDefinitions.GEMINI_DECISIONS, body).buildCacheKeys(NODE_ORDER).getFirst();
 
         assertEquals(openai.path(), gemini.path());
         assertNotEquals(openai.hash(), gemini.hash());
@@ -98,12 +98,12 @@ class DefinedApiRequestTest {
     void readsAndWritesTheModelWhereTheDefinitionSays() throws JsonProcessingException {
         InterfaceDefinition definition = InterfaceDefinition.builder()
                 .value("nested")
-                .title("Nested")
-                .operation("decisions")
-                .model(JsonPointer.compile("/target/model"))
-                .usage(InterfaceDefinition.Usage.RESPONSES)
+                .displayName("Nested")
+                .genAiOperation("decisions")
+                .modelPointer(JsonPointer.compile("/target/model"))
+                .usagePaths(InterfaceDefinition.UsagePaths.RESPONSES)
                 .build();
-        DefinedApiRequest request = new DefinedApiRequest(definition,
+        InterfaceDefinitionRequest request = new InterfaceDefinitionRequest(definition,
                 (ObjectNode) ProxyUtil.MAPPER.readTree("{\"model\": \"top\", \"target\": {\"model\": \"m\"}}"));
 
         assertEquals("m", request.getModel());
@@ -118,7 +118,8 @@ class DefinedApiRequestTest {
 
     @Test
     void neverStreamsAndNamesNoFiles() throws JsonProcessingException {
-        DefinedApiRequest request = request("{\"model\": \"m\", \"stream\": true, \"input\": [{\"content\": [{\"type\": \"input_image\", \"image_url\": \"files/b/x.png\"}]}]}");
+        InterfaceDefinitionRequest request = request(
+                "{\"model\": \"m\", \"stream\": true, \"input\": [{\"content\": [{\"type\": \"input_image\", \"image_url\": \"files/b/x.png\"}]}]}");
 
         assertFalse(request.isStreaming());
         assertTrue(request.collectAttachments().isEmpty());
@@ -130,7 +131,7 @@ class DefinedApiRequestTest {
 
     @Test
     void appliesDefaultsWithoutReplacingWhatTheBodyCarries() throws JsonProcessingException {
-        DefinedApiRequest request = request("{\"input\": \"a\", \"prompt_cache_key\": \"own\"}");
+        InterfaceDefinitionRequest request = request("{\"input\": \"a\", \"prompt_cache_key\": \"own\"}");
 
         request.applyDefaults(Map.of("prompt_cache_key", "default", "temperature", 1));
 
@@ -138,7 +139,7 @@ class DefinedApiRequestTest {
         assertEquals(1, request.getTree().get("temperature").asInt());
     }
 
-    private static DefinedApiRequest request(String body) throws JsonProcessingException {
-        return new DefinedApiRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(body));
+    private static InterfaceDefinitionRequest request(String body) throws JsonProcessingException {
+        return new InterfaceDefinitionRequest(InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) ProxyUtil.MAPPER.readTree(body));
     }
 }

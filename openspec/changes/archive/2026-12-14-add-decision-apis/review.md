@@ -1,7 +1,7 @@
 # Review
 
 ## What shipped
-Three pass-through decision APIs, each an `ApiDefinition` in `ApiDefinitions.ALL` served by `DefinedApiController`:
+Three pass-through decision APIs, each an `InterfaceDefinition` in `InterfaceDefinitions.values()` served by `InterfaceDefinitionController`:
 `openaiDecisions` (`POST /openai/v1/decisions`), `geminiDecisions` (`POST /gemini/v1beta/decisions`) and
 `typesafeSystemOne` (`POST /typesafe/v1/systemone`). A model, application, router or alias declares one like
 `openaiResponses`; the upstream URL is the entry's `endpoint` or `baseUrl` plus the API's path, so Azure OpenAI, Microsoft
@@ -13,7 +13,7 @@ decision: interceptors, streaming, DIAL attachments, pricing by cache-write TTL,
 
 ## Verification
 - `./gradlew checkstyleMain checkstyleTest`: clean.
-- `ApiDefinitionTest`, `DecisionsApiTest` (43), `DefinedApisTest`, `DefinedApiRequestTest`, `TokenUsageParserTest`,
+- `InterfaceDefinitionTest`, `DecisionsApiTest` (43), `InterfaceDefinitionsApiTest`, `InterfaceDefinitionRequestTest`, `TokenUsageParserTest`,
   `StandardFieldResolverTest`, `UpstreamInterfaceUtilTest`, `UpstreamCacheServiceTest`, `ConfigPostProcessorTest`,
   `GenAiTraceAttributesTest`, `AliasPassesTest`, `InterfaceFeaturesApiTest`, `ConfigEntityCodecTest` and the
   `openapi-generator` tests: pass.

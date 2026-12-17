@@ -28,7 +28,6 @@ import com.epam.aidial.core.server.controller.ConfigResourceController;
 import com.epam.aidial.core.server.controller.ConfigResourceMetadataController;
 import com.epam.aidial.core.server.controller.ConsentController;
 import com.epam.aidial.core.server.controller.DefaultBudgetController;
-import com.epam.aidial.core.server.controller.DefinedApiController;
 import com.epam.aidial.core.server.controller.DependencyListController;
 import com.epam.aidial.core.server.controller.DeploymentController;
 import com.epam.aidial.core.server.controller.DeploymentFeatureController;
@@ -38,6 +37,7 @@ import com.epam.aidial.core.server.controller.ExternalServiceCredentialsControll
 import com.epam.aidial.core.server.controller.ExternalServiceManagementController;
 import com.epam.aidial.core.server.controller.FileConfigController;
 import com.epam.aidial.core.server.controller.FileMetadataController;
+import com.epam.aidial.core.server.controller.InterfaceDefinitionController;
 import com.epam.aidial.core.server.controller.InvitationController;
 import com.epam.aidial.core.server.controller.LimitController;
 import com.epam.aidial.core.server.controller.McpResourceController;
@@ -155,7 +155,7 @@ public final class AnnotationEndpointCollector {
                 collectFromMethod(method, endpoints);
             }
         }
-        collectDefinedApis(endpoints);
+        collectInterfaceDefinitions(endpoints);
 
         if (endpoints.isEmpty()) {
             throw new IllegalStateException(
@@ -167,19 +167,19 @@ public final class AnnotationEndpointCollector {
     }
 
     /**
-     * The endpoints of the API definitions, which have no annotation of their own: the operation of the controller
-     * serving them is their template, and the endpoint gives the method, the path and the operation id.
+     * The endpoints of the interface definitions, which have no annotation of their own: the operation of the controller
+     * serving them is their template, and the operation gives the method, the path and the operation id.
      */
-    private static void collectDefinedApis(List<EndpointMetadata.Endpoint> endpoints) {
+    private static void collectInterfaceDefinitions(List<EndpointMetadata.Endpoint> endpoints) {
         ApiOperation template;
         try {
-            template = DefinedApiController.class.getMethod("handle").getAnnotation(ApiOperation.class);
+            template = InterfaceDefinitionController.class.getMethod("handle").getAnnotation(ApiOperation.class);
         } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("DefinedApiController has no handle() to take the operation of the API definitions from", e);
+            throw new IllegalStateException("InterfaceDefinitionController has no handle() to take the operation of the interface definitions from", e);
         }
         for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
-            for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
-                endpoints.add(new EndpointMetadata.Endpoint(endpoint.method(), endpoint.path(), endpoint.name(),
+            for (InterfaceDefinition.Operation operation : definition.operations()) {
+                endpoints.add(new EndpointMetadata.Endpoint(operation.method(), operation.path(), operation.name(),
                         template.requestBody(), template.tags(), template.contentType(), template.parameters(),
                         template.responses(), template.extensions()));
             }

@@ -305,14 +305,14 @@ public class DeploymentEndpointUtil {
     }
 
     /**
-     * The {@code overridePaths} key of the request: the built-in operation's, or the name of the definition's endpoint
+     * The {@code overridePaths} key of the request: the built-in operation's, or the name of the definition's operation
      * the ingress path reached. Null when the operation has none.
      */
     @Nullable
     private String overridePathKey(KnownInterface type, @Nullable InterfacePathMapping pathMapping, String ingressPath) {
         if (type instanceof InterfaceDefinition definition) {
-            InterfaceDefinition.Endpoint endpoint = definition.findEndpoint(ingressPath);
-            return endpoint == null ? null : endpoint.name();
+            InterfaceDefinition.Operation operation = definition.findOperation(ingressPath);
+            return operation == null ? null : operation.name();
         }
         return pathMapping == null ? null : pathMapping.getValue();
     }

@@ -951,7 +951,7 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * An {@code overridePaths} key this Core knows: a built-in operation's, or the name of an endpoint of a definition,
+     * An {@code overridePaths} key this Core knows: a built-in operation's, or the name of an operation of a definition,
      * none of which addresses an id.
      */
     private record OverridePathKey(String interfaceValue, boolean idApplicable) {
@@ -963,8 +963,8 @@ public final class ConfigPostProcessor {
                 return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
             }
             for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
-                for (InterfaceDefinition.Endpoint endpoint : definition.endpoints()) {
-                    if (endpoint.name().equals(key)) {
+                for (InterfaceDefinition.Operation operation : definition.operations()) {
+                    if (operation.name().equals(key)) {
                         return new OverridePathKey(definition.value(), false);
                     }
                 }

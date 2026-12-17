@@ -24,7 +24,7 @@ import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
-import com.epam.aidial.core.server.function.request.DefinedApiRequest;
+import com.epam.aidial.core.server.function.request.InterfaceDefinitionRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
@@ -61,16 +61,16 @@ import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
  * answer. The answer is never streamed, no interceptor runs, and no file the request names is shared.
  */
 @Slf4j
-public class DefinedApiController extends BaseDeploymentPostController {
+public class InterfaceDefinitionController extends BaseDeploymentPostController {
 
     private final InterfaceDefinition definition;
-    private final InterfaceDefinition.Endpoint endpoint;
+    private final InterfaceDefinition.Operation operation;
     private final List<BaseRequestFunction<RequestObject>> enhancementFunctions;
 
-    public DefinedApiController(Proxy proxy, ProxyContext context, InterfaceDefinition definition, InterfaceDefinition.Endpoint endpoint) {
+    public InterfaceDefinitionController(Proxy proxy, ProxyContext context, InterfaceDefinition definition, InterfaceDefinition.Operation operation) {
         super(proxy, context);
         this.definition = definition;
-        this.endpoint = endpoint;
+        this.operation = operation;
         this.enhancementFunctions = List.of(
                 new ApplyDefaultDeploymentSettingsFn(proxy, context, definition),
                 new EnhanceDeploymentRequestFn(proxy, context),
@@ -80,13 +80,13 @@ public class DefinedApiController extends BaseDeploymentPostController {
     }
 
     /**
-     * The operation of every endpoint of every definition: the OpenAPI specification takes its method, path and
-     * operation id from the endpoint, the rest from here.
+     * The ApiOperation of every operation of every definition: the OpenAPI specification takes its method, path and
+     * operation id from the operation, the rest from here.
      */
     @ApiOperation(
             method = "POST",
             path = "/{endpoint}",
-            operationId = "definedApi",
+            operationId = "interfaceDefinition",
             requestBody = @ApiSchema(schemaRef = "ProxyRequest"),
             tags = {"LLM"},
             parameters = {
@@ -124,11 +124,11 @@ public class DefinedApiController extends BaseDeploymentPostController {
         return Future.succeededFuture();
     }
 
-    private DefinedApiRequest parseBody(Buffer body) {
+    private InterfaceDefinitionRequest parseBody(Buffer body) {
         log.info("Received body from client. Length: {}", body.length());
         try {
             context.setOriginalRequestBody(body);
-            DefinedApiRequest request = new DefinedApiRequest(definition, ProxyUtil.parseRequestBody(context, body));
+            InterfaceDefinitionRequest request = new InterfaceDefinitionRequest(definition, ProxyUtil.parseRequestBody(context, body));
             GenAiTraceAttributes.setRequestAttributes(context, definition, request.getTree());
             return request;
         } catch (IOException e) {
@@ -136,7 +136,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
         }
     }
 
-    private Future<Void> dispatch(DefinedApiRequest request) {
+    private Future<Void> dispatch(InterfaceDefinitionRequest request) {
         String model = request.getModel();
         if (model.isBlank()) {
             respond(HttpStatus.BAD_REQUEST, "model is required");
@@ -153,7 +153,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
      * Serves the decision's current candidate as if the client had called it, with the body naming it so the chain
      * applies its override name.
      */
-    private Future<Void> serveCandidate(DefinedApiRequest request) {
+    private Future<Void> serveCandidate(InterfaceDefinitionRequest request) {
         String candidate = context.getDecision().current();
         decisions.grantCurrentCandidate();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
@@ -170,7 +170,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
         serveCandidate(parseBody(context.getOriginalRequestBody()));
     }
 
-    private Future<Void> proceedToDeployment(DefinedApiRequest request) {
+    private Future<Void> proceedToDeployment(InterfaceDefinitionRequest request) {
         return checkLimits(context.getDeployment())
                 .map(rateLimit -> {
                     rateLimit.throwIfError();
@@ -204,7 +204,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
         }
 
         if (DeploymentEndpointUtil.resolveServingEndpoint(deployment, definition, context.getConfig().getTranslators()) == null) {
-            throw new HttpException(HttpStatus.SERVICE_UNAVAILABLE, definition.title() + " not supported for this deployment type");
+            throw new HttpException(HttpStatus.SERVICE_UNAVAILABLE, definition.displayName() + " not supported for this deployment type");
         }
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
@@ -215,7 +215,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
     }
 
     @SneakyThrows
-    private Void handleRequestBody(DefinedApiRequest request) {
+    private Void handleRequestBody(InterfaceDefinitionRequest request) {
         context.setStreamingRequest(false);
 
         ApiKeyData proxyApiKeyData = new ApiKeyData();
@@ -258,7 +258,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
         context.setProxyRequest(proxyRequest);
         context.setProxyConnectTimestamp(System.currentTimeMillis());
 
-        sendProxyRequest(proxyRequest, definition, endpoint.apiPath())
+        sendProxyRequest(proxyRequest, definition, operation.apiPath())
                 .onSuccess(this::handleProxyResponse)
                 .onFailure(this::handleProxyResponseError);
     }
@@ -349,7 +349,7 @@ public class DefinedApiController extends BaseDeploymentPostController {
 
     @Override
     protected TokenUsage parseTokenUsage(Buffer responseBody) {
-        return TokenUsageParser.parse(definition.usage(), responseBody);
+        return TokenUsageParser.parse(definition.usagePaths(), responseBody);
     }
 
     private Void handleRequestError(String deploymentId, Throwable error) {

@@ -12,11 +12,11 @@ differ from one another only in route, upstream path and the names of their usag
 
 ## Decisions
 
-### D1. An API is a record of data, served by one generic controller
-`ApiDefinition` holds what differs between such APIs: the interface key, a title for messages, the span's operation
-name, the endpoints (method, path, override-path key), the upstream path, the JSON pointer of the model in the body, the
-JSON pointers of the token counters in the answer, and the cached-prefix nodes. Model and usage are required: a default
-for either would route or bill wrongly without a word. `DefinedApiController` and `DefinedApiRequest` serve any
+### D1. An interface is a record of data, served by one generic controller
+`InterfaceDefinition` holds what differs between such APIs: the interface key, a display name for messages, the span's
+`gen_ai` operation name, the operations (method, path, override-path key), the upstream path, the JSON pointer of the model in the body, the
+JSON pointers of the token counters in the answer (`UsagePaths`), and the cached-prefix nodes. Model and usage are required: a default
+for either would route or bill wrongly without a word. `InterfaceDefinitionController` and `InterfaceDefinitionRequest` serve any
 definition; the controller takes its dispatch from the chat completions controller (the body's model, deployment
 lookup, router decision, limit check) and its non-streaming relay from the Messages one, sets no interceptors and has no
 SSE path. A record and not a controller subclass per API, because epic #2190 will read the same declaration from the
@@ -25,17 +25,17 @@ dynamic config: data parses, subclasses do not.
 **Rejected: serving them from `ResponsesController`** - it carries response ids, `store`, background jobs and encrypted-content affinity, none of which apply.
 
 ### D2. Built-in types and definitions share a sealed supertype
-`ApiInterface` is a sealed interface permitting the enum `InterfaceType` and the record `ApiDefinition`. The services that
-need only the key, the upstream path and the prefix nodes take `ApiInterface`; the switches over the type are pattern
-switches with a case for `ApiDefinition`, still checked for exhaustiveness. `ApiInterface.values()` (built-ins, then the
+`KnownInterface` is a sealed interface permitting the enum `InterfaceType` and the record `InterfaceDefinition`. The services that
+need only the key, the upstream path and the prefix nodes take `KnownInterface`; the switches over the type are pattern
+switches with a case for `InterfaceDefinition`, still checked for exhaustiveness. `KnownInterface.values()` (built-ins, then the
 definitions) is what the listings, aliases and consent iterate.
 **Rejected: a string key everywhere** - loses the exhaustive switches.
 **Rejected: one enum constant per API** - every API would touch every switch.
 
 ### D3. One list registers a definition
-`ApiDefinitions.ALL` is read by `ControllerSelector` (one route per endpoint), the in-process call routing (an alias hop
+`InterfaceDefinitions.values()` is read by `ControllerSelector` (one route per operation), the in-process call routing (an alias hop
 or a plugin call takes the body as a tree), the override-path validation and the OpenAPI generator, which expands the
-generic controller's operation per endpoint. A provider that serves an existing API under a path prefix is not a new
+generic controller's operation per interface operation. A provider that serves an existing API under a path prefix is not a new
 definition: an upstream `baseUrl` ending in the prefix reaches it, as Azure OpenAI is reached for `openaiDecisions`.
 
 ### D4. Limit refusals use the plain DIAL answers
@@ -44,7 +44,7 @@ The limit check is `checkLimits` followed by `throwIfError`, as on chat completi
 **Rejected: `SpendCapCheck` with route-specific answers** - those answers exist for Codex CLI and Claude Code, which read them; no client of these routes does.
 
 ### D5. The prefix hash is seeded with the interface key
-`DefinedApiRequest.buildCacheKeys` feeds the definition's key into the rolling digest before the first item, then one
+`InterfaceDefinitionRequest.buildCacheKeys` feeds the definition's key into the rolling digest before the first item, then one
 digest per item, so a prefix of one API never equals a prefix of another (Responses included) over the same items. Entries
 stay under `upstream_cache:<model>/<hash>`.
 **Rejected: the same hash as Responses** - a Responses request without `tools` or `instructions` and a Decisions request with the same `input` would share an entry: a pin of one routes the other, and each write resets the other's expiry.
@@ -56,7 +56,7 @@ origin unchanged, and the per-request key holds no grant for it.
 **Rejected: JSONPaths for image inputs** - the adapters do not resolve DIAL URLs for these APIs, so a grant would serve nobody, and a grant to a file is a security surface to add only for a real use.
 
 ### D7. Usage is read by JSON pointer; a missing counter is 0, a missing total the sum
-`TokenUsageParser.parse(Usage, Buffer)` and `StandardFieldResolver` read the counters at the definition's pointers in the
+`TokenUsageParser.parse(InterfaceDefinition.UsagePaths, Buffer)` and `StandardFieldResolver` read the counters at the definition's pointers in the
 parsed answer. A counter the answer lacks is `0`, so a tree test on it (`cachedReadTokens < 1`) matches as a present zero
 would; a total it lacks is prompt plus completion, because token limits charge the total and System One reports none.
 `serviceTier` and `ttl` resolve to nothing.
@@ -64,11 +64,11 @@ would; a total it lacks is prompt plus completion, because token limits charge t
 **Rejected: a missing total as 0** - token limits would never be charged for System One.
 
 ### D8. The answer is always read as a whole
-`DefinedApiRequest.isStreaming()` is `false` whatever `stream` says, and `stream` is forwarded. The origin rejects
+`InterfaceDefinitionRequest.isStreaming()` is `false` whatever `stream` says, and `stream` is forwarded. The origin rejects
 `stream: true`, and Core relays its answer.
 
 ### D9. The listing advertises a decision API through `interfaces`, with no features flag
-The loops over `ApiInterface.values()` list the interface and its entry for a model, an application and a router.
+The loops over `KnownInterface.values()` list the interface and its entry for a model, an application and a router.
 `FeaturesData.chatCompletion` and `responsesApi` are left as they are.
 **Rejected: a features flag per API** - it would add a field to every listing and to the `X-DIAL-DEPLOYMENT-FEATURES` header of every origin request, when `interfaces` already tells a client what a deployment serves.
 
@@ -106,13 +106,13 @@ and listed after the upgrade.
 
 ## Code map
 
-- Definitions: `config/ApiInterface.java` (`values`, `find`), `config/ApiDefinition.java` (`Endpoint`, `Usage`), `config/ApiDefinitions.java` (`ALL`, `findByPath`).
+- Definitions: `config/KnownInterface.java` (`values`, `find`), `config/InterfaceDefinition.java` (`Operation`, `UsagePaths`), `config/InterfaceDefinitions.java` (`values`, `findByPath`).
 - Route: `ControllerSelector.api`; `VertxHostDelegate.takesBodyTree`.
-- Controller: `DefinedApiController.dispatch/setupDeployment/serveCandidate/handleRequestBody/handleResponse/parseTokenUsage`, on `BaseDeploymentPostController.collectTokenUsage/checkLimits/createProxyRequest/sendProxyRequest/setProcessedRequestBody`.
-- Request object: `DefinedApiRequest.getModel/setModel/buildCacheKeys`, `CacheKeyBuilder`, `CachePrefixPath`.
+- Controller: `InterfaceDefinitionController.dispatch/setupDeployment/serveCandidate/handleRequestBody/handleResponse/parseTokenUsage`, on `BaseDeploymentPostController.collectTokenUsage/checkLimits/createProxyRequest/sendProxyRequest/setProcessedRequestBody`.
+- Request object: `InterfaceDefinitionRequest.getModel/setModel/buildCacheKeys`, `CacheKeyBuilder`, `CachePrefixPath`.
 - Chain: `ApplyDefaultDeploymentSettingsFn`, `EnhanceDeploymentRequestFn`, `BuildUpstreamCacheFn`, `CollectDeploymentsFn`, `ResolveResourceDependenciesFn`.
 - URL resolution: `DeploymentEndpointUtil.resolveRequestUri/overridePathKey/resolveLegacyEndpoint/isInterfaceDeclared`, `UpstreamInterfaceUtil.resolveEndpoint/resolveLegacyEndpoint`, `Deployment.resolveDefaults`.
-- Usage and cost: `TokenUsageParser.parse(ApiDefinition.Usage, Buffer)`, `StandardFieldResolver.resolve`, `UsageEvalContext`, `ModelCostCalculator`, `RateLimiter.increase`.
+- Usage and cost: `TokenUsageParser.parse(InterfaceDefinition.UsagePaths, Buffer)`, `StandardFieldResolver.resolve`, `UsageEvalContext`, `ModelCostCalculator`, `RateLimiter.increase`.
 - Validation: `ConfigPostProcessor.validateOverridePaths`, `OverridePathKey`.
 - Per-type sites: `AliasPasses.overridePaths`, `RouterDecisionFlow.requestObject`, `GenAiTraceAttributes` (operation, `dial.api` as the key in snake case).
-- OpenAPI: `AnnotationEndpointCollector.collectDefinedApis`.
+- OpenAPI: `AnnotationEndpointCollector.collectInterfaceDefinitions`.

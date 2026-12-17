@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 public class UpstreamInterfaceUtilTest {
 
-    private static final String DECISIONS_API_PATH = OPENAI_DECISIONS.endpoints().getFirst().apiPath();
+    private static final String DECISIONS_API_PATH = OPENAI_DECISIONS.operations().getFirst().apiPath();
 
     @Test
     void legacyEndpointServesEveryInterfaceButResponses() {

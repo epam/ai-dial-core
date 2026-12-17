@@ -25,7 +25,7 @@ public class TokenUsageParser {
      * The usage of an answer of an {@link InterfaceDefinition}, read where the definition says, or null when the answer
      * reports none of its token counters.
      */
-    public TokenUsage parse(InterfaceDefinition.Usage usage, Buffer body) {
+    public TokenUsage parse(InterfaceDefinition.UsagePaths usage, Buffer body) {
         JsonNode answer = JsonUtil.tryParse(body.getBytes());
         if (answer.at(usage.promptTokens()).isMissingNode() && answer.at(usage.completionTokens()).isMissingNode()
                 && answer.at(usage.totalTokens()).isMissingNode()) {

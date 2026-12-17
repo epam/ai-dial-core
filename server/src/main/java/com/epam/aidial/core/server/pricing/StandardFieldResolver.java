@@ -51,12 +51,12 @@ class StandardFieldResolver {
             case InterfaceType builtIn -> TABLE.getOrDefault(builtIn, Map.of())
                     .getOrDefault(field, r -> MissingNode.getInstance())
                     .apply(root);
-            case InterfaceDefinition definition -> resolve(definition.usage(), field, root);
+            case InterfaceDefinition definition -> resolve(definition.usagePaths(), field, root);
         };
     }
 
     // a counter the answer lacks reads as 0, not as unresolved
-    private static JsonNode resolve(InterfaceDefinition.Usage usage, StandardField field, JsonNode root) {
+    private static JsonNode resolve(InterfaceDefinition.UsagePaths usage, StandardField field, JsonNode root) {
         return switch (field) {
             case CACHED_READ_TOKENS -> LongNode.valueOf(usage.cachedReadTokens(root));
             case CACHED_WRITE_TOKENS -> LongNode.valueOf(usage.cachedWriteTokens(root));

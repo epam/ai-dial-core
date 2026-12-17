@@ -24,7 +24,7 @@ import java.util.Set;
  */
 @Slf4j
 @RequiredArgsConstructor
-public class DefinedApiRequest implements RequestObject {
+public class InterfaceDefinitionRequest implements RequestObject {
 
     private final InterfaceDefinition definition;
 
@@ -34,12 +34,12 @@ public class DefinedApiRequest implements RequestObject {
     /** Empty when the body names no deployment where the definition says it does. */
     @Override
     public String getModel() {
-        return tree.at(definition.model()).asText();
+        return tree.at(definition.modelPointer()).asText();
     }
 
     @Override
     public void setModel(String model) {
-        JsonPointer pointer = definition.model();
+        JsonPointer pointer = definition.modelPointer();
         tree.withObject(pointer.head()).put(pointer.last().getMatchingProperty(), model);
     }
 
