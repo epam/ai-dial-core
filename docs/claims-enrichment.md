@@ -62,7 +62,7 @@ provider. Core has already accepted it. The service may check it again, and answ
 |-------------------|--------------------------------------------------------------------------------------------------|
 | `200`, JSON object | Takes the allowed claims and merges them (see below).                                           |
 | `204`, or `200 {}` | Adds nothing.                                                                                   |
-| `401`             | Rejects the caller's request with `401`, whatever `onFailure` is.                                |
+| `401`             | Rejects the caller's request with `401`, whatever `onFailure` is. The body is not read.          |
 | anything else     | A failure: see `onFailure`.                                                                      |
 
 The body is a flat JSON object. Each value is a string or an array of strings:
@@ -88,7 +88,8 @@ on with the token's claims only, so the user has only the roles the token gives.
 - A claim the token does not have is added as the service answers it.
 - A claim the token has:
   - the token has an array, or the service answers an array: the result is the union, the token's values first,
-    without duplicates;
+    without duplicates. When the claim is the provider's `rolePath` and `rolesDelimiter` is set, a token string is
+    split by the delimiter first, so `"admin,G1"` gives the roles `admin` and `G1`;
   - both are strings: the token's string is kept;
   - the token's value is of another type: it is kept.
 

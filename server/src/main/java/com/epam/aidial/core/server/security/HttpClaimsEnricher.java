@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Adds claims from an enrichment service to the claims of an accepted token: {@code GET {endpoint}} with the caller's
@@ -49,14 +50,20 @@ class HttpClaimsEnricher {
     private final String endpoint;
     private final Set<String> allowedClaims;
     private final Set<String> reservedClaims;
+    private final Set<String> roleClaims;
+    private final String rolesDelimiter;
     private final long timeoutMs;
     private final long cacheTtlMs;
     private final boolean rejectOnFailure;
 
     private final ConcurrentHashMap<String, Future<Answer>> answers = new ConcurrentHashMap<>();
 
-    /** The first segment of each of {@code identityPaths} is never taken from the service. */
-    HttpClaimsEnricher(JsonObject settings, List<String[]> identityPaths, Vertx vertx, HttpClient client) {
+    /**
+     * The first segment of each of {@code identityPaths} is never taken from the service. A token string at one of
+     * {@code rolePaths} is a list of roles when {@code rolesDelimiter} is set.
+     */
+    HttpClaimsEnricher(JsonObject settings, List<String[]> identityPaths, List<String[]> rolePaths, String rolesDelimiter,
+                       Vertx vertx, HttpClient client) {
         String type = settings.getString("type");
         if (!"http".equals(type)) {
             throw new IllegalArgumentException("claimsEnrichment.type must be \"http\", got: " + type);
@@ -82,6 +89,8 @@ class HttpClaimsEnricher {
             }
         }
         reservedClaims = Set.copyOf(reserved);
+        roleClaims = rolePaths.stream().filter(path -> path.length == 1).map(path -> path[0]).collect(Collectors.toUnmodifiableSet());
+        this.rolesDelimiter = rolesDelimiter;
 
         this.vertx = vertx;
         this.client = client;
@@ -197,6 +206,11 @@ class HttpClaimsEnricher {
     }
 
     private void readAnswer(HttpClientResponse response, Promise<Answer> promise) {
+        if (response.statusCode() == 401) {
+            // before the body: a body that is too large, late or cut off must not turn the rejection into onFailure
+            promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
+            return;
+        }
         Buffer body = Buffer.buffer();
         response.exceptionHandler(promise::tryFail);
         response.handler(chunk -> {
@@ -211,9 +225,7 @@ class HttpClaimsEnricher {
                 return;
             }
             int status = response.statusCode();
-            if (status == 401) {
-                promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
-            } else if (status == 204) {
+            if (status == 204) {
                 promise.tryComplete(new Answer(new JsonObject(), computeExpiry()));
             } else if (status != 200) {
                 promise.tryFail("status " + status);
@@ -251,7 +263,10 @@ class HttpClaimsEnricher {
             } else if (tokenValue instanceof List<?> tokenList) {
                 merged.put(name, mergeValues(tokenList, values));
             } else if (tokenValue instanceof String tokenString && serviceValue instanceof JsonArray) {
-                merged.put(name, mergeValues(List.of(tokenString), values));
+                // a list is not split again when roles are read, so a delimited string is split here
+                List<String> tokenValues = roleClaims.contains(name)
+                        ? IdentityProvider.splitRoles(tokenString, rolesDelimiter) : List.of(tokenString);
+                merged.put(name, mergeValues(tokenValues, values));
             }
         }
         return merged;

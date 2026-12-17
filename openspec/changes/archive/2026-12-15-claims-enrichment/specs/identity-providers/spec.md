@@ -78,6 +78,15 @@ new ones, without duplicates. A token claim that is neither a string nor an arra
 - **WHEN** `allowedClaims` is `["groups", "level"]` and the service answers `{"groups": ["OU_A"], "level": 3}`
 - **THEN** `userClaims` has `groups: ["OU_A"]` and no `level`
 
+### Requirement: Delimited roles of the token are kept
+When the provider's `rolePath` names a top-level claim that the token has as a string, `rolesDelimiter` is set, and the
+service answers an array for that claim, Core SHALL split the token's string by the delimiter before the union.
+
+#### Scenario: Delimited token roles
+- **WHEN** the provider's `rolePath` is `groups` and its `rolesDelimiter` is `,`, the token has `groups: "admin,G1"` and
+  the service answers `{"groups": ["OU_A"]}`
+- **THEN** `GET /v1/user/info` answers `roles: ["admin", "G1", "OU_A"]`
+
 ### Requirement: Roles and rules read the merged claims
 Core SHALL read the caller's roles from the provider's `rolePath` in the merged claims, and the claims that rules and
 org-unit role assignments match SHALL be the merged claims.
@@ -97,7 +106,7 @@ an empty JSON object.
 
 ### Requirement: Enrichment service rejects the token
 When the enrichment service answers `401`, Core SHALL reject the caller's request with `401`, whatever the block's
-`onFailure` is.
+`onFailure` is and whatever the answer's body is.
 
 #### Scenario: Service answers 401
 - **WHEN** the service answers `401` to the enrichment request

@@ -145,7 +145,7 @@ class HttpClaimsEnricherTest {
     }
 
     private HttpClaimsEnricher enricher(JsonObject settings) {
-        return new HttpClaimsEnricher(settings, IDENTITY_PATHS, vertx, client);
+        return new HttpClaimsEnricher(settings, IDENTITY_PATHS, List.of(), null, vertx, client);
     }
 
     private void assertRefused(JsonObject settings, String message) {

@@ -21,12 +21,16 @@ import org.mockito.Mockito;
 
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.regex.PatternSyntaxException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
@@ -182,6 +186,27 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testDelimitedTokenRolesKept() {
+        useJwtProvider(enrichment -> { }, provider -> provider.put("rolesDelimiter", ","));
+        enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
+
+        JsonObject info = userInfoJson(token(jwt -> jwt.withClaim("sub", "u1").withClaim("groups", "admin,G1")));
+
+        assertEquals(new JsonArray().add("admin").add("G1").add("OU_A"), info.getJsonArray("roles"));
+        assertGroups(info.getJsonObject("userClaims"), "admin", "G1", "OU_A");
+    }
+
+    @Test
+    void testDelimitedTokenRolesKeptOnEmptyArray() {
+        useJwtProvider(enrichment -> { }, provider -> provider.put("rolesDelimiter", ","));
+        enrichmentAnswer = json("{\"groups\": []}");
+
+        JsonObject info = userInfoJson(token(jwt -> jwt.withClaim("sub", "u1").withClaim("groups", "admin,G1")));
+
+        assertEquals(new JsonArray().add("admin").add("G1"), info.getJsonArray("roles"));
+    }
+
+    @Test
     void testNoContent() {
         useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(204);
@@ -196,6 +221,22 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     void testServiceRejectsToken() {
         useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(401);
+
+        assertEquals(401, userInfo(token("u1")).status());
+    }
+
+    @Test
+    void testServiceRejectsTokenWithOversizedBody() {
+        useJwtProvider();
+        enrichmentAnswer = json("x".repeat(70 * 1024)).setResponseCode(401);
+
+        assertEquals(401, userInfo(token("u1")).status());
+    }
+
+    @Test
+    void testServiceRejectsTokenWithBodyAfterTimeout() {
+        useJwtProvider(enrichment -> enrichment.put("timeoutMs", 1000));
+        enrichmentAnswer = json("{}").setResponseCode(401).setBodyDelay(3, TimeUnit.SECONDS);
 
         assertEquals(401, userInfo(token("u1")).status());
     }
@@ -292,6 +333,21 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         assertEquals("u1", info.getString("userId"));
         assertGroups(info.getJsonObject("userClaims"), "OU_A");
         assertEquals("Bearer opaque-token", enrichmentRequests.getFirst().getHeader("Authorization"));
+    }
+
+    @Test
+    void testOpaqueTokenClaimsThatCannotBeReadFail() {
+        AccessTokenValidator real = useValidator(new JsonObject()
+                .put("userInfoEndpoint", services.url("/userinfo").toString())
+                .put("rolePath", "roles")
+                .put("rolesDelimiter", "+")
+                .put("claimsEnrichment", enrichmentBlock()));
+        userInfoAnswer = json("{\"sub\": \"u1\", \"roles\": \"admin\"}");
+
+        ExecutionException error = assertThrows(ExecutionException.class, () -> real.extractClaims("Bearer opaque-token")
+                .toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS));
+
+        assertInstanceOf(PatternSyntaxException.class, error.getCause());
     }
 
     private void useJwtProvider() {
