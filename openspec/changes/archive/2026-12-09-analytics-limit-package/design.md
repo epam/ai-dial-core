@@ -11,9 +11,12 @@ The package a budget covers by is lost when `CostObjectIndex.build` expands `@na
 
 ### D1. The package is resolved when the check is made
 
-The check already holds the paying budget, the matched object and the config it ran on. Resolving there gives the
-package of the config the decision used; the row writer has no config, and a hot reload between the check and the write
-could name another package. The method that makes the check passes the coverage chain it already holds to the lookup.
+The check already holds the paying budget and the matched object. Resolving there gives a package that agrees with the
+decision; the row writer has no config, and a hot reload between the check and the write could name another package.
+Each checking method reads the packages once, next to the coverage chain and before a counter is loaded, and hands both
+to the lookup. The budgets come from the cost-object index that each step of the check reads from the live config, as
+before, so a reload that lands while a counter is being read can still leave the row without a package or with the new
+one: the row is wrong then, and the call is not.
 
 **Rejected: resolve in `GfLogStore` when the row is written** - it needs the config in the writer and can disagree with the check.
 
@@ -42,6 +45,8 @@ builds no chain of its own; the checking methods keep building theirs, as before
 ## Risks / Trade-offs
 
 - The lookup of a package budget costs about a microsecond on every call it pays; a model call takes milliseconds.
+- A hot reload that lands between two steps of one check can make the row's package disagree with the budget that decided
+  (see D1); the check keeps reading the live config at each step, as it did before this change.
 
 ## Migration Plan
 

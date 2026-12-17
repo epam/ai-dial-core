@@ -38,6 +38,8 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     private static final String ALICE = "path:alice@projA";
     private static final String MANAGER = """
             [ { "source": "title", "function": "EQUAL", "targets": ["Manager"] } ]""";
+    private static final String INTERN = """
+            [ { "source": "title", "function": "EQUAL", "targets": ["Intern"] } ]""";
     private static final String EVERYONE = """
             [ { "source": "sub", "function": "TRUE" } ]""";
     private static final String CHAT_ANSWER = "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"created\":1,\"model\":\"m\","
@@ -193,6 +195,67 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testTwoBudgetsUsedUpForTheSameTimeTheFirstDecides() {
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        // both are used up for the day: they reset together, and a tie keeps the first candidate
+        budget("projA/a", 10, "\"@pa\"", "0.5", "10");
+        budget("projA/b", 20, "\"@pb\"", "0.5", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/a/_/m/costs", "0.5");
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/b/_/m/costs", "0.5");
+
+            assertEquals(429, chat("m").status());
+
+            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBudgetAndItsAttachedCapUsedUpForTheSameTimeTheBudgetDecides() {
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        // both are used up for the day: a tie keeps the budget
+        budget("projA/pool", 10, "\"@pa\"", "0.5", "10");
+        attachedCap("projA/limit", "projA/pool", "\"@pb\"", "0.5", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/pool/_/m/costs", "0.5");
+            awaitSpent("projA/budgets/pool/caps/limit/_/costs", "0.5");
+
+            assertEquals(429, chat("m").status());
+
+            assertEquals("pa", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testStandaloneCapsUsedUpForTheSameTimeTheFirstDecides() {
+        pack("c1", "[\"m\"]");
+        pack("c2", "[\"m\"]");
+        budget("projA/own", 10, "\"*\"", "10", "10");
+        // the caps are checked by id, both are used up for the day, and a tie keeps the first
+        standaloneCap("projA/ceiling-a", "\"@c1\"", "0.5", "10");
+        standaloneCap("projA/ceiling-b", "\"@c2\"", "0.5", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/caps/ceiling-a/_/costs", "0.5");
+            awaitSpent("projA/caps/ceiling-b/_/costs", "0.5");
+
+            Response refused = chat("m");
+
+            assertEquals(429, refused.status(), refused.body());
+            assertEquals("cap_exhausted", errorCode(refused));
+            assertEquals("c1", awaitCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testTwoUsedUpBudgetsTheLowerPriorityOneResetsFirst() {
         assumeDayAndMonthEndApart();
         pack("pa", "[\"m\"]");
@@ -333,6 +396,21 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testNoBudgetWhenTheCallerDoesNotHoldTheBudgetThatCoversTheCall() {
+        pack("engineering", "[\"m\"]");
+        // the budget covers m through a package and is not used up, but Alice is not an intern
+        budget("projA/pool", 10, "\"@engineering\"", "10", "10", INTERN);
+        try (TestWebServer server = upstreams()) {
+            Response refused = chat("m");
+
+            assertEquals(403, refused.status(), refused.body());
+            assertEquals("no_budget", errorCode(refused));
+            assertNull(awaitCheck(BudgetCheck.Outcome.NO_BUDGET).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testBudgetPaysThroughPackage() {
         pack("engineering", "[\"m\"]");
         budget("projA/pool", 10, "\"@engineering\"", "10", "10");
@@ -348,14 +426,52 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testBudgetPaysThroughItsOwnPackageNotThatOfItsCaps() {
-        pack("engineering", "[\"m\"]");
+        // the payer's package sorts last, so "first by name among the budget and its caps" would name another one
+        pack("zeta", "[\"m\"]");
         pack("opus", "[\"m\"]");
         pack("other", "[\"m\"]");
-        budget("projA/pool", 10, "\"@engineering\"", "10", "10");
+        budget("projA/pool", 10, "\"@zeta\"", "10", "10");
         attachedCap("projA/limit", "projA/pool", "\"@other\"", "10", "10");
         standaloneCap("projA/ceiling", "\"@opus\"", "10");
         try (TestWebServer server = upstreams()) {
             assertEquals(200, chat("m").status());
+
+            BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
+            assertNotNull(check.payer());
+            assertEquals("zeta", check.packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBudgetPaysAfterAnEarlierOneIsUsedUp() {
+        pack("pa", "[\"m\"]");
+        pack("pb", "[\"m\"]");
+        budget("projA/a", 10, "\"@pa\"", "0.5", "10");
+        budget("projA/b", 20, "\"@pb\"", "10", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("m").status());
+            awaitSpent("projA/budgets/a/_/m/costs", "0.5");
+
+            // a is used up for the day, so b pays, and the row names the package of b
+            assertEquals(200, chat("m").status());
+
+            List<AnalyticsLogContext> rows = awaitAnalyticsRows(2);
+            assertEquals(BudgetCheck.Outcome.PAID, rows.get(0).getBudgetCheck().outcome());
+            assertEquals("pa", rows.get(0).getBudgetCheck().packageName());
+            assertEquals(BudgetCheck.Outcome.PAID, rows.get(1).getBudgetCheck().outcome());
+            assertEquals("pb", rows.get(1).getBudgetCheck().packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBudgetPaysThroughTheRouterAlias() {
+        // the package holds the alias that the router decided, which is not the name the caller used
+        pack("engineering", "[\"claude-opus-vertex\"]");
+        budget("projA/pool", 10, "\"@engineering\"", "10", "10");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(200, chat("strong").status());
 
             BudgetCheck check = awaitCheck(BudgetCheck.Outcome.PAID);
             assertNotNull(check.payer());
@@ -422,6 +538,9 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
             assertEquals(429, callback.get().status(), callback.get().body());
             AnalyticsLogContext row = awaitRow(BudgetCheck.Outcome.EXHAUSTED);
             assertEquals("engineering", row.getBudgetCheck().packageName());
+            // the row of the application's own call to m, not that of the call to the application
+            assertEquals("m", row.getDeploymentName());
+            assertEquals("IMF", row.getBudgetCheck().costObject());
         }
     }
 
@@ -607,6 +726,10 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
      * A pool budget, with no {@code per}, that Alice holds as a manager.
      */
     private void budget(String instanceId, int priority, String object, String day, String month) {
+        budget(instanceId, priority, object, day, month, MANAGER);
+    }
+
+    private void budget(String instanceId, int priority, String object, String day, String month, String subject) {
         String costObject = instanceId.substring(0, instanceId.indexOf('/'));
         String policy = "model-policy-" + instanceId.replace('/', '-');
         verify(send(HttpMethod.PUT, "/v1/policies/platform/" + policy, null, """
@@ -615,7 +738,7 @@ class BudgetPackageAnalyticsLogApiTest extends ResourceBaseTest {
                 """.formatted(priority, object, day, month), "authorization", "admin"), 200);
         verify(send(HttpMethod.PUT, "/v1/policy_assignments/platform/" + instanceId, null, """
                 { "policy": "%s", "costObject": "%s", "subject": %s }
-                """.formatted(policy, costObject, MANAGER), "authorization", "admin"), 200);
+                """.formatted(policy, costObject, subject), "authorization", "admin"), 200);
     }
 
     private void attachedCap(String capId, String hostId, String object, String day, String month) {

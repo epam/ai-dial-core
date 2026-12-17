@@ -1732,7 +1732,7 @@ public class GfLogStoreTest {
     /**
      * Goes through the real settings parser, so the claim paths are split exactly as they are in production.
      */
-    private static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
+    static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
         return AnalyticsSettings.from(new JsonObject()
                 .put("collectClaims", collectClaims)
                 .put("claimsAllowlist", new JsonArray(List.of(claimPaths))));
@@ -1765,7 +1765,7 @@ public class GfLogStoreTest {
                 "Truncation left a lone high surrogate at the cut");
     }
 
-    private static LogEntry capturingEntry(StringBuilder buffer) {
+    static LogEntry capturingEntry(StringBuilder buffer) {
         LogEntry entry = mock(LogEntry.class);
         when(entry.append(anyChar())).thenAnswer(cb -> {
             buffer.append((char) cb.getArgument(0));

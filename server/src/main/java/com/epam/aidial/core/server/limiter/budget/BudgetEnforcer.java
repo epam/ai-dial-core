@@ -12,6 +12,7 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.PolicyAmounts;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -135,6 +136,8 @@ public class BudgetEnforcer {
         BudgetCheck started = BudgetCheck.started(settings.getMode(), costObject);
         context.setBudgetCheck(started);
         List<String> chain = resolveCoverageChain(context);
+        // read with the chain, before a counter is loaded, so the package is looked up in the packages the check started with
+        Map<String, PolicyPackage> packages = context.getConfig().getPackages();
         List<EffectiveCap> standaloneCaps = EffectiveBudgets.resolveStandaloneCaps(context.getConfig().getCostObjectIndex(), costObject, caller,
                 chain, Instant.ofEpochMilli(timestamp));
         return checkStandaloneCaps(standaloneCaps, caller.resolveSubjectId(), timestamp, schedule, isWithSpendCaps).compose(capRefusal -> {
@@ -142,7 +145,7 @@ public class BudgetEnforcer {
                 RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model,
                         capRefusal.result());
                 if (refused.status() != HttpStatus.OK) {
-                    context.setBudgetCheck(started.exhausted(resolveLimitPackage(context, chain, capRefusal.cap())));
+                    context.setBudgetCheck(started.exhausted(resolveLimitPackage(packages, chain, capRefusal.cap())));
                     return Future.succeededFuture(refused);
                 }
             }
@@ -278,6 +281,7 @@ public class BudgetEnforcer {
                                                   RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         List<String> chain = resolveCoverageChain(context);
+        Map<String, PolicyPackage> packages = context.getConfig().getPackages();
         Future<Outcome> picked = pickPayer(context, caller, candidates, standaloneCaps, chain, costObject,
                 caller.resolveSubjectId(), timestamp, schedule);
         if (isWithSpendCaps) {
@@ -286,13 +290,13 @@ public class BudgetEnforcer {
         }
         return picked.map(outcome -> {
             if (outcome.payer != null) {
-                context.setBudgetCheck(started.paidBy(outcome.payer, resolveLimitPackage(context, chain, outcome.payer.instance())));
+                context.setBudgetCheck(started.paidBy(outcome.payer, resolveLimitPackage(packages, chain, outcome.payer.instance())));
                 if (!isWithSpendCaps) {
                     return RateLimitResult.SUCCESS;
                 }
                 return RateLimitResult.SUCCESS.withSpendCaps(toSpendCaps(outcome.payer.instance(), outcome.payerUsage));
             }
-            String packageName = resolveLimitPackage(context, chain, outcome.decider);
+            String packageName = resolveLimitPackage(packages, chain, outcome.decider);
             context.setBudgetCheck(started.exhausted(packageName));
             // with spend caps there is no display message: a client builds it from the cap's period
             RateLimitResult exhausted = buildExhaustedResult(costObject, isWithSpendCaps ? null : "You've exceeded your budget",
@@ -767,7 +771,7 @@ public class BudgetEnforcer {
     }
 
     @Nullable
-    private static String resolveLimitPackage(ProxyContext context, List<String> chain, @Nullable BudgetInstance decider) {
-        return decider == null ? null : EffectiveBudgets.resolveLimitPackage(decider, chain, context.getConfig().getPackages());
+    private static String resolveLimitPackage(Map<String, PolicyPackage> packages, List<String> chain, @Nullable BudgetInstance decider) {
+        return decider == null ? null : EffectiveBudgets.resolveLimitPackage(decider, chain, packages);
     }
 }

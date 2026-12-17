@@ -6,7 +6,9 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.limiter.CostRateLimit;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -491,6 +493,60 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             assertEquals(1440, error.get("limit_window_minutes").asInt());
             assertEquals("You've exceeded your daily cost limit", error.get("display_message").asText());
             assertEquals("100", header(response, PRIMARY + "used-percent"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfExhaustedBudgetInTheRowOnMessages() {
+        putPackage("engineering", "claude-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        spend("projA/a1", "claude-spend", "10");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postMessages("claude-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfExhaustedBudgetInTheRowOnResponses() {
+        putPackage("engineering", "gpt-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        spend("projA/a1", "gpt-spend", "10");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfPayingBudgetInTheRowOnMessages() {
+        putPackage("engineering", "claude-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postMessages("claude-spend", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.PAID).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfPayingBudgetInTheRowOnResponses() {
+        putPackage("engineering", "gpt-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.PAID).packageName());
         }
     }
 
@@ -1570,6 +1626,32 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             return TestWebServer.createResponse(200, "{\"candidates\": [\"" + candidate + "\"]}", "Content-Type", "application/json");
         });
         return decisions;
+    }
+
+    private void putPackage(String name, String... deployments) {
+        ArrayNode list = ProxyUtil.MAPPER.createArrayNode();
+        List.of(deployments).forEach(list::add);
+        verify(send(HttpMethod.PUT, "/v1/packages/platform/" + name, null, ProxyUtil.MAPPER.createObjectNode().set("deployments", list).toString(),
+                "authorization", "admin"), 200);
+    }
+
+    /**
+     * The check of the last row that has the outcome, once a row has it.
+     */
+    private BudgetCheck awaitBudgetCheck(BudgetCheck.Outcome outcome) {
+        awaitCondition(() -> lastCheck(outcome) != null);
+        return lastCheck(outcome);
+    }
+
+    private BudgetCheck lastCheck(BudgetCheck.Outcome outcome) {
+        BudgetCheck found = null;
+        for (AnalyticsLogContext row : List.copyOf(analyticsRows)) {
+            BudgetCheck check = row.getBudgetCheck();
+            if (check != null && check.outcome() == outcome) {
+                found = check;
+            }
+        }
+        return found;
     }
 
     private void budget(String instanceId, int priority, String day, String month) {

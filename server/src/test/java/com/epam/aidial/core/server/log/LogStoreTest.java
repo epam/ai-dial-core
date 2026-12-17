@@ -5,9 +5,12 @@ import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
+import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpVersion;
+import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -98,6 +101,22 @@ class LogStoreTest {
         store.saveErrorResponse(exhausted);
 
         assertEquals("engineering", store.saved.get(0).getBudgetCheck().packageName());
+    }
+
+    @Test
+    @SneakyThrows
+    void errorRowOfTheExhaustedBudgetWritesThePackageToTheLog() {
+        RecordingStore store = new RecordingStore(true);
+        ProxyContext exhausted = context(429);
+        exhausted.setBudgetCheck(BudgetCheck.started(SpendingLimitMode.ENFORCE, "p").exhausted("engineering"));
+        store.saveErrorResponse(exhausted);
+
+        StringBuilder buffer = new StringBuilder();
+        new GfLogStore(GfLogStoreTest.settings(false)).append(store.saved.get(0), GfLogStoreTest.capturingEntry(buffer));
+
+        JsonNode limits = ProxyUtil.MAPPER.readTree(buffer.toString()).get("spending_limits");
+        assertEquals("exhausted", limits.get("outcome").asText());
+        assertEquals("engineering", limits.get("package").asText());
     }
 
     @Test
