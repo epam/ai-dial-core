@@ -874,11 +874,7 @@ public final class ConfigPostProcessor {
                 continue;
             }
             String field = "interfaces." + entry.getKey();
-            if (declared.getMode() == InterfaceMode.TRANSLATOR && KnownInterface.find(entry.getKey()) instanceof InterfaceDefinition) {
-                // a translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits
-                warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(),
-                        "Interface '" + entry.getKey() + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
-            } else if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+            if (declared.getMode() == InterfaceMode.TRANSLATOR) {
                 validateTranslatedInterface(deployment, entry.getKey(), declared, translators, field, warnings);
             } else if (declared.getTranslator() != null) {
                 warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), "A translator requires mode 'translator'")));
@@ -1048,6 +1044,12 @@ public final class ConfigPostProcessor {
                                                     Map<String, Translator> translators,
                                                     String field, List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
+        if (KnownInterface.find(type) instanceof InterfaceDefinition) {
+            // a translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits
+            warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(),
+                    "Interface '" + type + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
+            return;
+        }
         if (declared.getBaseUrl() != null) {
             warnings.add(new ValidationWarning(field,
                     messageWithEntityPrefix(entityLabel, deployment.getName(), "An interface is served either by a translator or by a base_url, not by both")));
