@@ -78,9 +78,8 @@ import javax.annotation.Nullable;
  *       key by canonical id legitimately.</li>
  *   <li><b>Semantic</b> — name back-fill, deployment-id uniqueness, ToolSet
  *       resource-key validation, route ordering, {@link ApiKeyStore} hookup.
- *       Each per-entity violation either throws (default {@code abort} mode,
- *       {@code onSkip == null}) or is routed via {@code onSkip} after removing
- *       the entry from the map ({@code skip} mode).</li>
+ *       Each per-entity violation either throws ({@link OnInvalidEntity#ABORT}) or is passed to the
+ *       {@code recorderOfInvalid} after removing the entry from the map ({@link OnInvalidEntity#SKIP}).</li>
  * </ul>
  *
  * <p>Entry point {@link #process(Config, ApiKeyStore, PluginRegistry)} is retained for
@@ -92,6 +91,9 @@ public final class ConfigPostProcessor {
 
     private static final String NAMELESS_PLUGIN_URL = "A plugin name cannot be blank";
     private static final String UNSERVED_PLUGIN_URL = "A plugin url is only accepted in a base url";
+
+    /** For a caller that aborts on every violation, so nothing is ever recorded. */
+    static final BiConsumer<ResourceTypes, InvalidEntityException> NO_RECORDER_OF_INVALID = (type, error) -> { };
 
     // Allowed characters for a client-chosen entity short name, applied to the URL-decoded segment.
     // Shared by every write surface that accepts one — the single-entity PUT/DELETE endpoints
@@ -105,10 +107,14 @@ public final class ConfigPostProcessor {
     private ConfigPostProcessor() {
     }
 
+    /**
+     * The file load: sees the file alone, so an interceptor defined in a blob is not visible and interceptor
+     * references are not checked; every violation aborts.
+     */
     public static void process(Config config, @Nullable ApiKeyStore apiKeyStore, PluginRegistry pluginRegistry) {
         processStructural(config);
-        processPlugins(config, pluginRegistry, null);
-        processSemantic(config, apiKeyStore, config.getKeys(), Map.of(), null);
+        processPlugins(config, pluginRegistry, OnInvalidEntity.ABORT, NO_RECORDER_OF_INVALID, false);
+        processSemantic(config, apiKeyStore, config.getKeys(), Map.of(), OnInvalidEntity.ABORT, NO_RECORDER_OF_INVALID, false);
     }
 
     /**
@@ -132,23 +138,32 @@ public final class ConfigPostProcessor {
 
     /**
      * Runs name back-fill, deployment-id uniqueness, toolset key validation,
-     * route ordering, and {@link ApiKeyStore} hookup. Per-entity violations
-     * route through {@code onSkip} when non-null; otherwise they throw.
+     * route ordering, and {@link ApiKeyStore} hookup. A per-entity violation throws under
+     * {@link OnInvalidEntity#ABORT} and is dropped and passed to {@code recorderOfInvalid} under
+     * {@link OnInvalidEntity#SKIP}. A model's dangling interceptor reference is the exception: it is dropped and
+     * passed to {@code recorderOfInvalid} in either mode.
      */
     public static void processSemantic(Config config, @Nullable ApiKeyStore apiKeyStore,
                                        Map<String, Key> fileKeysBySecret, Map<String, Key> apiKeysByCanonicalId,
-                                       @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                       OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
+        processSemantic(config, apiKeyStore, fileKeysBySecret, apiKeysByCanonicalId, mode, recorderOfInvalid, true);
+    }
+
+    private static void processSemantic(Config config, @Nullable ApiKeyStore apiKeyStore,
+                                        Map<String, Key> fileKeysBySecret, Map<String, Key> apiKeysByCanonicalId,
+                                        OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
+                                        boolean checkReferences) {
         Set<String> deploymentIds = new HashSet<>();
         sortRoutes(config);
-        processRoutes(config, onSkip);
-        processTranslators(config, onSkip);
-        processModels(config, deploymentIds, onSkip);
-        processApplications(config, deploymentIds, onSkip);
+        processRoutes(config, mode, recorderOfInvalid);
+        processTranslators(config, mode, recorderOfInvalid);
+        processModels(config, deploymentIds, mode, recorderOfInvalid, checkReferences);
+        processApplications(config, deploymentIds, mode, recorderOfInvalid);
         processRoles(config);
-        processInterceptors(config, deploymentIds, onSkip);
-        processToolSets(config, deploymentIds, onSkip);
-        processRouters(config, deploymentIds, onSkip);
-        processAliases(config, deploymentIds, onSkip);
+        processInterceptors(config, deploymentIds, mode, recorderOfInvalid);
+        processToolSets(config, deploymentIds, mode, recorderOfInvalid);
+        processRouters(config, deploymentIds, mode, recorderOfInvalid);
+        processAliases(config, deploymentIds, mode, recorderOfInvalid);
         OrgUnitRoles.validate(config.getOrgUnitRoles());
         List<String> beyondAdmin = OrgUnitRoles.of(config).beyondAdmin();
         if (!beyondAdmin.isEmpty()) {
@@ -163,15 +178,21 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Checks every {@code plugins} entry with {@link #validatePlugin}. Runs before {@link #processSemantic}, so the
-     * entities that reference a plugin see only the valid ones. An unknown plugin id is checked only when {@code onSkip} is
-     * set, as a model's interceptors are in {@link #processModels}: a jar not yet on a pod during a rollout must not
-     * fail that pod's rebuild.
+     * Checks every {@code plugins} entry. Runs before {@link #processSemantic}, so the entities that reference a plugin
+     * see only the valid ones. An id no loaded provider declares is dropped and passed to {@code recorderOfInvalid} in
+     * either mode; settings the provider rejects throw under {@link OnInvalidEntity#ABORT} and are dropped and passed to
+     * {@code recorderOfInvalid} under {@link OnInvalidEntity#SKIP}.
      */
     public static void processPlugins(Config config, PluginRegistry pluginRegistry,
-                                      @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                      OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
+        processPlugins(config, pluginRegistry, mode, recorderOfInvalid, true);
+    }
+
+    private static void processPlugins(Config config, PluginRegistry pluginRegistry,
+                                       OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
+                                       boolean checkType) {
         for (String name : List.copyOf(config.getPlugins().keySet())) {
-            validateSinglePlugin(config, pluginRegistry, name, onSkip);
+            validateSinglePlugin(config, pluginRegistry, name, mode, recorderOfInvalid, checkType);
         }
     }
 
@@ -179,39 +200,43 @@ public final class ConfigPostProcessor {
      * {@link #processPlugins} for one entry; a {@link MergedConfigStore} partial update calls it for the entry it wrote.
      */
     static void validateSinglePlugin(Config config, PluginRegistry pluginRegistry, String mapKey,
-                                     @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                     OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
+        validateSinglePlugin(config, pluginRegistry, mapKey, mode, recorderOfInvalid, true);
+    }
+
+    private static void validateSinglePlugin(Config config, PluginRegistry pluginRegistry, String mapKey,
+                                             OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
+                                             boolean checkType) {
         Plugin plugin = config.getPlugins().get(mapKey);
         if (plugin == null) {
             return;
         }
         List<ValidationWarning> warnings = new ArrayList<>();
-        validatePlugin(mapKey, plugin, pluginRegistry, onSkip != null, warnings);
+        validatePluginSettings(mapKey, plugin, pluginRegistry, warnings);
+        if (mode == OnInvalidEntity.ABORT && !warnings.isEmpty()) {
+            throw new InvalidEntityException(ResourceTypes.PLUGIN, mapKey, warnings);
+        }
+        if (checkType) {
+            validatePluginType(mapKey, plugin, pluginRegistry, warnings);
+        }
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
-            throw new InvalidEntityException(ResourceTypes.PLUGIN, mapKey, warnings);
-        }
         config.getPlugins().remove(mapKey);
-        onSkip.accept(ResourceTypes.PLUGIN, new InvalidEntityException(ResourceTypes.PLUGIN, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.PLUGIN, new InvalidEntityException(ResourceTypes.PLUGIN, mapKey, warnings));
     }
 
     /**
-     * Checks a {@code plugins} entry against the provider its {@code pluginId} names. Settings the provider rejects are
-     * a defect of the entry itself, reported under {@code settings.<path>} whatever {@code checkPluginId}. An id no loaded
-     * provider declares is a dangling reference, reported under {@code pluginId} only when {@code checkPluginId}; without a
-     * provider the settings cannot be checked. A provider that fails while checking rejects the settings, so one provider's defect
-     * drops or fails only its own entries. Shared by every write surface (full load, partial update, Configuration API,
-     * admin apply and validate).
+     * Checks the settings of a {@code plugins} entry with the provider of its id. Settings the provider rejects are a
+     * defect of the entry itself, reported under {@code settings.<path>}. Without a loaded provider the settings cannot
+     * be checked and nothing is reported. A provider that fails while checking rejects the settings, so one provider's
+     * defect drops or fails only its own entries. Shared by every write surface (full load, partial update,
+     * Configuration API, admin apply and validate).
      */
-    public static void validatePlugin(@Nullable String name, Plugin plugin, PluginRegistry pluginRegistry,
-                                      boolean checkPluginId, List<ValidationWarning> warnings) {
+    public static void validatePluginSettings(@Nullable String name, Plugin plugin, PluginRegistry pluginRegistry,
+                                              List<ValidationWarning> warnings) {
         PluginProvider provider = pluginRegistry.get(plugin.getPluginId());
         if (provider == null) {
-            if (checkPluginId) {
-                warnings.add(new ValidationWarning("pluginId", messageWithEntityPrefix("Plugin", name,
-                        "No plugin provider of id '" + plugin.getPluginId() + "' is loaded")));
-            }
             return;
         }
         JsonSchema schema = pluginRegistry.settingsSchema(plugin.getPluginId());
@@ -274,6 +299,20 @@ public final class ConfigPostProcessor {
     }
 
     /**
+     * Checks that a provider of the plugin's type is loaded. A type no loaded provider declares is a dangling
+     * reference, reported under {@code type}. Returns {@code true} when a provider is loaded (no warning appended).
+     */
+    public static boolean validatePluginType(@Nullable String name, Plugin plugin, PluginRegistry pluginRegistry,
+                                             List<ValidationWarning> warnings) {
+        if (pluginRegistry.get(plugin.getPluginId()) != null) {
+            return true;
+        }
+        warnings.add(new ValidationWarning("pluginId", messageWithEntityPrefix("Plugin", name,
+                "No plugin provider of id '" + plugin.getPluginId() + "' is loaded")));
+        return false;
+    }
+
+    /**
      * Prefixes a validation message with the entity it's about, so a message read out of context
      * (a log line, an aggregated skip reason) still says which model/deployment/translator it's
      * about. Null-safe: {@code name} is unset at a few call sites whose warnings are already tagged
@@ -296,32 +335,23 @@ public final class ConfigPostProcessor {
 
     /**
      * Targeted per-type helper for {@link MergedConfigStore} partial-update path (slice 4S.4).
-     * Sets {@code model.name} from the map key, runs cross-reference check against the
-     * supplied {@link Config}'s current interceptor map. On warning, removes the model from
-     * {@code config.getModels()} and routes the violation through {@code onSkip}. Skip-mode
-     * only — {@code onSkip == null} means cross-refs are not validated (matches file-loaded
-     * abort path in {@link #processModels}).
+     * Sets {@code model.name} from the map key and validates the model like {@link #processModels}: a hard failure
+     * throws under {@link OnInvalidEntity#ABORT}, and a model that fails (a dangling interceptor reference included)
+     * is removed from {@code config.getModels()} and passed to {@code recorderOfInvalid}.
      */
     static void validateSingleModel(Config config, String mapKey,
-                                    @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                    OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Model model = config.getModels().get(mapKey);
         if (model == null) {
             return;
         }
         model.setName(mapKey);
-        List<ValidationWarning> warnings = new ArrayList<>();
-        validateModelInvariants(model, config.getTranslators(), warnings);
-        if (onSkip != null) {
-            validateCrossReferences(model, config, warnings);
-        }
+        List<ValidationWarning> warnings = checkModel(model, mapKey, config, mode, true);
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
-            throw new InvalidEntityException(ResourceTypes.MODEL, mapKey, warnings);
-        }
         config.getModels().remove(mapKey);
-        onSkip.accept(ResourceTypes.MODEL, new InvalidEntityException(ResourceTypes.MODEL, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.MODEL, new InvalidEntityException(ResourceTypes.MODEL, mapKey, warnings));
     }
 
     /**
@@ -330,7 +360,7 @@ public final class ConfigPostProcessor {
      * back-fill, unlike Interceptor/Role/Application.
      */
     static void validateSingleTranslator(Config config, String mapKey,
-                                         @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                         OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Translator translator = config.getTranslators().get(mapKey);
         if (translator == null) {
             return;
@@ -340,35 +370,35 @@ public final class ConfigPostProcessor {
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new InvalidEntityException(ResourceTypes.TRANSLATOR, mapKey, warnings);
         }
         config.getTranslators().remove(mapKey);
-        onSkip.accept(ResourceTypes.TRANSLATOR, new InvalidEntityException(ResourceTypes.TRANSLATOR, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.TRANSLATOR, new InvalidEntityException(ResourceTypes.TRANSLATOR, mapKey, warnings));
     }
 
     /**
      * Validates every package, policy and assignment of the rebuilt {@link Config}, in that order, so that a policy
      * naming a package dropped here, and an assignment of a policy dropped here, are dropped as dangling.
      */
-    static void processPolicies(Config config, @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+    static void processPolicies(Config config, OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         for (String name : List.copyOf(config.getPackages().keySet())) {
-            validateSinglePackage(config, name, onSkip);
+            validateSinglePackage(config, name, mode, recorderOfInvalid);
         }
         for (String path : List.copyOf(config.getPolicies().keySet())) {
-            validateSinglePolicy(config, path, onSkip);
+            validateSinglePolicy(config, path, mode, recorderOfInvalid);
         }
         for (String path : List.copyOf(config.getPolicyAssignments().keySet())) {
-            validateSingleAssignment(config, path, onSkip);
+            validateSingleAssignment(config, path, mode, recorderOfInvalid);
         }
         // after every assignment is checked, so that a host dropped above takes the caps attached to it
         for (String path : List.copyOf(config.getPolicyAssignments().keySet())) {
-            validateAttachedCap(config, path, onSkip);
+            validateAttachedCap(config, path, mode, recorderOfInvalid);
         }
     }
 
     static void validateSinglePolicy(Config config, String mapKey,
-                                     @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                     OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Policy policy = config.getPolicies().get(mapKey);
         if (policy == null) {
             return;
@@ -387,7 +417,7 @@ public final class ConfigPostProcessor {
             error = findMissingPackage(config, policy);
         }
         if (error != null) {
-            rejectPolicyRecord(ResourceTypes.POLICY, config.getPolicies(), mapKey, error, onSkip);
+            rejectPolicyRecord(ResourceTypes.POLICY, config.getPolicies(), mapKey, error, mode, recorderOfInvalid);
         }
     }
 
@@ -396,7 +426,7 @@ public final class ConfigPostProcessor {
      * package must not break when a model is retired.
      */
     static void validateSinglePackage(Config config, String mapKey,
-                                      @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                      OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         PolicyPackage policyPackage = config.getPackages().get(mapKey);
         if (policyPackage == null) {
             return;
@@ -404,7 +434,7 @@ public final class ConfigPostProcessor {
         policyPackage.setName(mapKey);
         String error = PolicyAssignmentValidator.validatePackage(policyPackage);
         if (error != null) {
-            rejectPolicyRecord(ResourceTypes.PACKAGE, config.getPackages(), mapKey, error, onSkip);
+            rejectPolicyRecord(ResourceTypes.PACKAGE, config.getPackages(), mapKey, error, mode, recorderOfInvalid);
             return;
         }
         for (String member : policyPackage.getDeployments()) {
@@ -441,7 +471,7 @@ public final class ConfigPostProcessor {
      * Besides the record's own checks, an assignment whose policy is missing is invalid.
      */
     static void validateSingleAssignment(Config config, String mapKey,
-                                         @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                         OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         PolicyAssignment assignment = config.getPolicyAssignments().get(mapKey);
         if (assignment == null) {
             return;
@@ -460,7 +490,7 @@ public final class ConfigPostProcessor {
             error = "attachedTo is for the assignment of a cap, and policy '" + assignment.getPolicy() + "' is not one";
         }
         if (error != null) {
-            rejectPolicyRecord(ResourceTypes.POLICY_ASSIGNMENT, config.getPolicyAssignments(), mapKey, error, onSkip);
+            rejectPolicyRecord(ResourceTypes.POLICY_ASSIGNMENT, config.getPolicyAssignments(), mapKey, error, mode, recorderOfInvalid);
         }
     }
 
@@ -468,7 +498,7 @@ public final class ConfigPostProcessor {
      * An attached cap whose host is no longer a budget of the config is invalid: it would count calls no budget pays.
      */
     private static void validateAttachedCap(Config config, String mapKey,
-                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                            OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         PolicyAssignment assignment = config.getPolicyAssignments().get(mapKey);
         if (assignment == null || assignment.getAttachedTo() == null) {
             return;
@@ -479,18 +509,18 @@ public final class ConfigPostProcessor {
         boolean isBudget = hostPolicy != null && hostPolicy.getKind() == PolicyKind.BUDGET && (host != null || hostPolicy.isSelfApplying());
         if (!isBudget) {
             rejectPolicyRecord(ResourceTypes.POLICY_ASSIGNMENT, config.getPolicyAssignments(), mapKey,
-                    "attachedTo '" + hostId + "' is not a budget of the config", onSkip);
+                    "attachedTo '" + hostId + "' is not a budget of the config", mode, recorderOfInvalid);
         }
     }
 
     private static void rejectPolicyRecord(ResourceTypes type, Map<String, ?> records, String mapKey, String error,
-                                           @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                           OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         InvalidEntityException exception = new InvalidEntityException(type, mapKey, List.of(new ValidationWarning("body", error)));
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw exception;
         }
         records.remove(mapKey);
-        onSkip.accept(type, exception);
+        recorderOfInvalid.accept(type, exception);
     }
 
     /**
@@ -499,7 +529,7 @@ public final class ConfigPostProcessor {
      * write cannot accept an entity the next full rebuild would reject.
      */
     static void validateSingleApplication(Config config, String mapKey,
-                                          @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                          OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Application application = config.getApplications().get(mapKey);
         if (application == null) {
             return;
@@ -510,15 +540,15 @@ public final class ConfigPostProcessor {
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new InvalidEntityException(ResourceTypes.APPLICATION, mapKey, warnings);
         }
         config.getApplications().remove(mapKey);
-        onSkip.accept(ResourceTypes.APPLICATION, new InvalidEntityException(ResourceTypes.APPLICATION, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.APPLICATION, new InvalidEntityException(ResourceTypes.APPLICATION, mapKey, warnings));
     }
 
     static void validateSingleInterceptor(Config config, String mapKey,
-                                          @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                          OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Interceptor interceptor = config.getInterceptors().get(mapKey);
         if (interceptor == null) {
             return;
@@ -529,11 +559,11 @@ public final class ConfigPostProcessor {
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new InvalidEntityException(ResourceTypes.INTERCEPTOR, mapKey, warnings);
         }
         config.getInterceptors().remove(mapKey);
-        onSkip.accept(ResourceTypes.INTERCEPTOR, new InvalidEntityException(ResourceTypes.INTERCEPTOR, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.INTERCEPTOR, new InvalidEntityException(ResourceTypes.INTERCEPTOR, mapKey, warnings));
     }
 
     /**
@@ -542,7 +572,7 @@ public final class ConfigPostProcessor {
      * already runs for every ROUTE write ({@link #sortRoutesInPlace}).
      */
     static void validateSingleRoute(Config config, String mapKey,
-                                    @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                    OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Route route = config.getRoutes().get(mapKey);
         if (route == null) {
             return;
@@ -552,11 +582,11 @@ public final class ConfigPostProcessor {
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new InvalidEntityException(ResourceTypes.ROUTE, mapKey, warnings);
         }
         config.getRoutes().remove(mapKey);
-        onSkip.accept(ResourceTypes.ROUTE, new InvalidEntityException(ResourceTypes.ROUTE, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.ROUTE, new InvalidEntityException(ResourceTypes.ROUTE, mapKey, warnings));
     }
 
     static <T extends RoleBasedEntity> void setNameAsMapKey(Map<String, T> entities, String mapKey) {
@@ -580,15 +610,11 @@ public final class ConfigPostProcessor {
     /**
      * Targeted per-type helper for {@link MergedConfigStore} partial-update path (slice 4S.4).
      * After an {@code INTERCEPTOR} delete that may have orphaned model chains, walks the
-     * model map and routes any model with a now-missing interceptor reference through
-     * {@code onSkip} after removing it from the map. Skip-mode only — {@code onSkip == null}
-     * is a no-op (matches {@link #processModels}'s abort-mode behavior).
+     * model map and passes any model with a now-missing interceptor reference to
+     * {@code recorderOfInvalid} after removing it from the map.
      */
     static void cascadeInterceptorDelete(Config config,
-                                         @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
-        if (onSkip == null) {
-            return;
-        }
+                                         BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Model>> iterator = config.getModels().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Model> entry = iterator.next();
@@ -598,7 +624,7 @@ public final class ConfigPostProcessor {
             if (!warnings.isEmpty()) {
                 String mapKey = entry.getKey();
                 iterator.remove();
-                onSkip.accept(ResourceTypes.MODEL,
+                recorderOfInvalid.accept(ResourceTypes.MODEL,
                         new InvalidEntityException(ResourceTypes.MODEL, mapKey, warnings));
             }
         }
@@ -633,7 +659,7 @@ public final class ConfigPostProcessor {
      * dedupe (the config map key is already unique), so unlike {@link #processModels} this only
      * runs {@link #validateRouteInvariants}.
      */
-    private static void processRoutes(Config config, @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+    private static void processRoutes(Config config, OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Route>> iterator = config.getRoutes().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Route> entry = iterator.next();
@@ -644,11 +670,11 @@ public final class ConfigPostProcessor {
             if (warnings.isEmpty()) {
                 continue;
             }
-            if (onSkip == null) {
+            if (mode == OnInvalidEntity.ABORT) {
                 throw new InvalidEntityException(ResourceTypes.ROUTE, name, warnings);
             }
             iterator.remove();
-            onSkip.accept(ResourceTypes.ROUTE, new InvalidEntityException(ResourceTypes.ROUTE, name, warnings));
+            recorderOfInvalid.accept(ResourceTypes.ROUTE, new InvalidEntityException(ResourceTypes.ROUTE, name, warnings));
         }
     }
 
@@ -682,34 +708,42 @@ public final class ConfigPostProcessor {
     }
 
     private static void processModels(Config config, Set<String> deploymentIds,
-                                      @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                      OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
+                                      boolean checkReferences) {
         Iterator<Map.Entry<String, Model>> iterator = config.getModels().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Model> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.MODEL, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.MODEL, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
             Model model = entry.getValue();
             model.setName(name);
             log.debug("Loading {}", model);
-            List<ValidationWarning> warnings = new ArrayList<>();
-            validateModelInvariants(model, config.getTranslators(), warnings);
-            // Cross-ref check is skip-mode-only — file-loaded abort-mode path (onSkip == null)
-            // preserves design 02 §4.2's allowance for pre-existing file-side inconsistency.
-            // Strict-mode 422 is enforced at the write controller, not here. Pricing validation
-            // has no such excuse (it's self-contained to this model) so it runs unconditionally.
-            if (onSkip != null) {
-                validateCrossReferences(model, config, warnings);
-            }
+            List<ValidationWarning> warnings = checkModel(model, name, config, mode, checkReferences);
             if (!warnings.isEmpty()) {
-                if (onSkip == null) {
-                    throw new InvalidEntityException(ResourceTypes.MODEL, name, warnings);
-                }
                 iterator.remove();
-                onSkip.accept(ResourceTypes.MODEL, new InvalidEntityException(ResourceTypes.MODEL, name, warnings));
+                recorderOfInvalid.accept(ResourceTypes.MODEL, new InvalidEntityException(ResourceTypes.MODEL, name, warnings));
             }
         }
+    }
+
+    /**
+     * Rebuild invariants first: under {@link OnInvalidEntity#ABORT} they throw, under {@link OnInvalidEntity#SKIP}
+     * they are collected. Then the interceptor references, when {@code checkReferences}. The returned warnings are what
+     * the caller records.
+     */
+    private static List<ValidationWarning> checkModel(Model model, String name, Config config, OnInvalidEntity mode,
+                                                      boolean checkReferences) {
+        List<ValidationWarning> warnings = new ArrayList<>();
+        validateModelInvariants(model, config.getTranslators(), warnings);
+        if (mode == OnInvalidEntity.ABORT && !warnings.isEmpty()) {
+            throw new InvalidEntityException(ResourceTypes.MODEL, name, warnings);
+        }
+        if (checkReferences) {
+            validateCrossReferences(model, config, warnings);
+        }
+        return warnings;
     }
 
     /**
@@ -812,7 +846,7 @@ public final class ConfigPostProcessor {
     }
 
     private static void processTranslators(Config config,
-                                           @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                           OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Translator>> iterator = config.getTranslators().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Translator> entry = iterator.next();
@@ -822,11 +856,11 @@ public final class ConfigPostProcessor {
             if (warnings.isEmpty()) {
                 continue;
             }
-            if (onSkip == null) {
+            if (mode == OnInvalidEntity.ABORT) {
                 throw new InvalidEntityException(ResourceTypes.TRANSLATOR, name, warnings);
             }
             iterator.remove();
-            onSkip.accept(ResourceTypes.TRANSLATOR, new InvalidEntityException(ResourceTypes.TRANSLATOR, name, warnings));
+            recorderOfInvalid.accept(ResourceTypes.TRANSLATOR, new InvalidEntityException(ResourceTypes.TRANSLATOR, name, warnings));
         }
     }
 
@@ -1081,12 +1115,12 @@ public final class ConfigPostProcessor {
     }
 
     private static void processApplications(Config config, Set<String> deploymentIds,
-                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                            OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Application>> iterator = config.getApplications().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Application> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.APPLICATION, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.APPLICATION, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
             Application application = entry.getValue();
@@ -1095,11 +1129,11 @@ public final class ConfigPostProcessor {
             List<ValidationWarning> warnings = new ArrayList<>();
             validateInterfaces(application, warnings);
             if (!warnings.isEmpty()) {
-                if (onSkip == null) {
+                if (mode == OnInvalidEntity.ABORT) {
                     throw new InvalidEntityException(ResourceTypes.APPLICATION, name, warnings);
                 }
                 iterator.remove();
-                onSkip.accept(ResourceTypes.APPLICATION, new InvalidEntityException(ResourceTypes.APPLICATION, name, warnings));
+                recorderOfInvalid.accept(ResourceTypes.APPLICATION, new InvalidEntityException(ResourceTypes.APPLICATION, name, warnings));
                 continue;
             }
             log.debug("Loading {}", application);
@@ -1169,12 +1203,12 @@ public final class ConfigPostProcessor {
     }
 
     private static void processInterceptors(Config config, Set<String> deploymentIds,
-                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                            OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Interceptor>> iterator = config.getInterceptors().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Interceptor> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.INTERCEPTOR, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.INTERCEPTOR, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
             Interceptor interceptor = entry.getValue();
@@ -1182,11 +1216,11 @@ public final class ConfigPostProcessor {
             List<ValidationWarning> warnings = new ArrayList<>();
             validateInterfaces(interceptor, warnings);
             if (!warnings.isEmpty()) {
-                if (onSkip == null) {
+                if (mode == OnInvalidEntity.ABORT) {
                     throw new InvalidEntityException(ResourceTypes.INTERCEPTOR, name, warnings);
                 }
                 iterator.remove();
-                onSkip.accept(ResourceTypes.INTERCEPTOR, new InvalidEntityException(ResourceTypes.INTERCEPTOR, name, warnings));
+                recorderOfInvalid.accept(ResourceTypes.INTERCEPTOR, new InvalidEntityException(ResourceTypes.INTERCEPTOR, name, warnings));
                 continue;
             }
             log.debug("Loading {}", interceptor);
@@ -1261,7 +1295,7 @@ public final class ConfigPostProcessor {
      * router with {@link #validateRouterInvariants}.
      */
     static void validateSingleRouter(Config config, String mapKey,
-                                     @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                     OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Router router = config.getRouters().get(mapKey);
         if (router == null) {
             return;
@@ -1271,31 +1305,31 @@ public final class ConfigPostProcessor {
         if (warnings.isEmpty()) {
             return;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new InvalidEntityException(ResourceTypes.ROUTER, mapKey, warnings);
         }
         config.getRouters().remove(mapKey);
-        onSkip.accept(ResourceTypes.ROUTER, new InvalidEntityException(ResourceTypes.ROUTER, mapKey, warnings));
+        recorderOfInvalid.accept(ResourceTypes.ROUTER, new InvalidEntityException(ResourceTypes.ROUTER, mapKey, warnings));
     }
 
     private static void processRouters(Config config, Set<String> deploymentIds,
-                                       @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                       OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Router>> iterator = config.getRouters().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Router> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.ROUTER, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.ROUTER, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
             Router router = entry.getValue();
             List<ValidationWarning> warnings = new ArrayList<>();
             validateRouterInvariants(name, router, config.getTranslators(), warnings);
             if (!warnings.isEmpty()) {
-                if (onSkip == null) {
+                if (mode == OnInvalidEntity.ABORT) {
                     throw new InvalidEntityException(ResourceTypes.ROUTER, name, warnings);
                 }
                 iterator.remove();
-                onSkip.accept(ResourceTypes.ROUTER, new InvalidEntityException(ResourceTypes.ROUTER, name, warnings));
+                recorderOfInvalid.accept(ResourceTypes.ROUTER, new InvalidEntityException(ResourceTypes.ROUTER, name, warnings));
                 continue;
             }
             log.debug("Loading {}", router);
@@ -1303,12 +1337,12 @@ public final class ConfigPostProcessor {
     }
 
     private static void processToolSets(Config config, Set<String> deploymentIds,
-                                        @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                        OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, ToolSet>> iterator = config.getToolsets().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, ToolSet> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.TOOL_SET, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.TOOL_SET, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
             if (isValidToolSetKey(name)) {
@@ -1328,12 +1362,12 @@ public final class ConfigPostProcessor {
      * current config. A missing target is only a warning: the alias is kept but its calls answer 503.
      */
     static void validateSingleAlias(Config config, String mapKey,
-                                    @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                    OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Alias alias = config.getAliases().get(mapKey);
         if (alias == null) {
             return;
         }
-        applyAliasEntry(config, mapKey, alias, onSkip, null);
+        applyAliasEntry(config, mapKey, alias, mode, recorderOfInvalid, null);
     }
 
     /**
@@ -1342,15 +1376,15 @@ public final class ConfigPostProcessor {
      * not stop the config from loading, and calls of it answer 503.
      */
     private static void processAliases(Config config, Set<String> deploymentIds,
-                                       @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
+                                       OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid) {
         Iterator<Map.Entry<String, Alias>> iterator = config.getAliases().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Alias> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.ALIAS, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.ALIAS, deploymentIds, mode, recorderOfInvalid, iterator)) {
                 continue;
             }
-            if (applyAliasEntry(config, name, entry.getValue(), onSkip, iterator)) {
+            if (applyAliasEntry(config, name, entry.getValue(), mode, recorderOfInvalid, iterator)) {
                 log.debug("Loading {}", entry.getValue());
             }
         }
@@ -1358,16 +1392,16 @@ public final class ConfigPostProcessor {
 
     /**
      * Sets name, validates target, logs warnings for a single alias entry. Removes the entry and routes through
-     * {@code onSkip} when validation fails. Returns {@code true} when the entry is kept, {@code false} when removed.
+     * {@code recorderOfInvalid} when validation fails. Returns {@code true} when the entry is kept, {@code false} when removed.
      * Uses {@code removeFrom} to remove via the iterator (full-scan path); falls back to map remove (single-entry path).
      */
     private static boolean applyAliasEntry(Config config, String name, Alias alias,
-                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip,
+                                            OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
                                             @Nullable Iterator<?> removeFrom) {
         alias.setName(name);
         List<ValidationWarning> warnings = AliasTargets.validate(alias, config);
         if (!warnings.isEmpty()) {
-            if (onSkip == null) {
+            if (mode == OnInvalidEntity.ABORT) {
                 throw new InvalidEntityException(ResourceTypes.ALIAS, name, warnings);
             }
             if (removeFrom != null) {
@@ -1375,7 +1409,7 @@ public final class ConfigPostProcessor {
             } else {
                 config.getAliases().remove(name);
             }
-            onSkip.accept(ResourceTypes.ALIAS, new InvalidEntityException(ResourceTypes.ALIAS, name, warnings));
+            recorderOfInvalid.accept(ResourceTypes.ALIAS, new InvalidEntityException(ResourceTypes.ALIAS, name, warnings));
             return false;
         }
         if (AliasTargets.isTargetMissing(alias, config)) {
@@ -1414,20 +1448,20 @@ public final class ConfigPostProcessor {
 
     /**
      * Returns true and removes the offending entry when the name was already seen.
-     * Abort mode ({@code onSkip == null}) preserves {@link FileConfigStore}'s today-behavior:
+     * {@link OnInvalidEntity#ABORT} preserves {@link FileConfigStore}'s today-behavior:
      * throw {@link IllegalStateException} and roll back the load.
      */
     private static boolean skipOnDuplicate(String name, ResourceTypes type, Set<String> deploymentIds,
-                                           @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip,
+                                           OnInvalidEntity mode, BiConsumer<ResourceTypes, InvalidEntityException> recorderOfInvalid,
                                            Iterator<?> iterator) {
         if (deploymentIds.add(name)) {
             return false;
         }
-        if (onSkip == null) {
+        if (mode == OnInvalidEntity.ABORT) {
             throw new IllegalStateException("Deployment uniqueness is violated: duplicate is found " + name);
         }
         log.warn("Skipping {} '{}' due to duplicate deployment ID", type, name);
-        onSkip.accept(type, new InvalidEntityException(type, name,
+        recorderOfInvalid.accept(type, new InvalidEntityException(type, name,
                 List.of(new ValidationWarning("name", "Duplicate deployment ID: " + name))));
         iterator.remove();
         return true;
