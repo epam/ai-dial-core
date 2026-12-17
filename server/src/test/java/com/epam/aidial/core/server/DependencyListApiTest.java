@@ -53,34 +53,48 @@ public class DependencyListApiTest extends ResourceBaseTest {
         DependencyListApiSupport.storeJson(dial, blobPath, json);
     }
 
-    private static List<String> namesOf(JsonNode root) {
-        List<String> urls = new ArrayList<>();
-        root.get("dependencies").forEach(item -> urls.add(item.get("url").asText()));
-        return urls;
-    }
-
-    private static List<String> fieldsOf(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        node.fieldNames().forEachRemaining(names::add);
-        return names;
-    }
-
     @Test
-    void testRouteAnswersWithOneEntryPerRootAndItsDependencies() throws Exception {
+    void testRouteAnswersWithTheGraphOfTheRoots() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"applications/platform/dep\"]}");
         store("platform/applications/dep", "{\"endpoint\":\"http://dep.invalid\"}");
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        JsonNode tree = ProxyUtil.MAPPER.readTree(response.body());
-        assertEquals(List.of("resources"), fieldsOf(tree));
-        JsonNode resources = tree.get("resources");
-        assertEquals(1, resources.size());
-        assertEquals(List.of("url", "dependencies"), fieldsOf(resources.get(0)));
-        assertEquals(List.of("url"), fieldsOf(resources.get(0).get("dependencies").get(0)));
-        assertEquals("applications/platform/root", resources.get(0).get("url").asText());
-        assertEquals(List.of("applications/platform/dep"), namesOf(resources.get(0)));
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("roots", "nodes", "edges"), DependencyListApiSupport.fieldsOf(graph));
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals(2, graph.get("nodes").size());
+        assertEquals(List.of("id", "type", "url", "name", "origin"), DependencyListApiSupport.fieldsOf(graph.get("nodes").get(0)));
+        assertEquals("{\"id\":0,\"type\":\"application\",\"url\":\"applications/platform/root\",\"name\":\"root\",\"origin\":\"platform\"}",
+                graph.get("nodes").get(0).toString());
+        assertEquals(1, graph.get("edges").size());
+        assertEquals(List.of("from", "to", "pointers"), DependencyListApiSupport.fieldsOf(graph.get("edges").get(0)));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertEquals(List.of("applications/platform/dep"), DependencyListApiSupport.describeDependencies(graph));
+    }
+
+    @Test
+    void testTwoRootsThatShareDependenciesAreOneGraphWithEveryPointer() throws Exception {
+        store("platform/applications/support-bot", "{\"endpoint\":\"http://bot.invalid\",\"interceptors\":[\"interceptor1\"],"
+                + "\"dependencies\":[\"applications/platform/summarizer\"]}");
+        store("platform/applications/summarizer", "{\"endpoint\":\"http://sum.invalid\",\"interceptors\":[\"interceptor1\"],"
+                + "\"dependencies\":[\"models/platform/gpt-4o\",\"models/platform/gpt-4o\"]}");
+        store("platform/models/gpt-4o", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/support-bot",
+                "applications/platform/summarizer"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0,1]", graph.get("roots").toString());
+        assertEquals(4, graph.get("nodes").size(), "the shared interceptor and model are one node each");
+        assertEquals("{\"id\":2,\"type\":\"interceptor\",\"url\":null,\"name\":\"interceptor1\",\"origin\":\"file\"}",
+                graph.get("nodes").get(2).toString());
+        assertEquals("{\"id\":3,\"type\":\"model\",\"url\":\"models/platform/gpt-4o\",\"name\":\"gpt-4o\",\"origin\":\"platform\"}",
+                graph.get("nodes").get(3).toString());
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/interceptors/0]", "1->2 [/interceptors/0]",
+                "1->3 [/dependencies/0, /dependencies/1]"), DependencyListApiSupport.edgeLines(graph));
     }
 
     @Test
@@ -91,14 +105,15 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        JsonNode dependencies = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0).get("dependencies");
-        assertEquals(2, dependencies.size(), response.body());
+        JsonNode nodes = ProxyUtil.MAPPER.readTree(response.body()).get("nodes");
+        assertEquals(3, nodes.size(), response.body());
         List<String> found = new ArrayList<>();
-        for (JsonNode item : dependencies) {
-            assertEquals(List.of("url", "type", "name", "origin"), fieldsOf(item));
-            assertTrue(item.get("url").isNull());
-            assertEquals("file", item.get("origin").asText());
-            found.add(item.get("type").asText() + ":" + item.get("name").asText());
+        for (int i = 1; i < nodes.size(); i++) {
+            JsonNode node = nodes.get(i);
+            assertEquals(List.of("id", "type", "url", "name", "origin"), DependencyListApiSupport.fieldsOf(node));
+            assertTrue(node.get("url").isNull());
+            assertEquals("file", node.get("origin").asText());
+            found.add(node.get("type").asText() + ":" + node.get("name").asText());
         }
         assertEquals(Set.of("interceptor:interceptor1", "model:chat-gpt-35-turbo"), Set.copyOf(found));
     }
@@ -115,7 +130,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
         verify(response, 200);
         assertEquals(List.of("models/platform/team/foldered", "applications/platform/leaf"),
-                namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)),
+                DependencyListApiSupport.describeDependencies(ProxyUtil.MAPPER.readTree(response.body())),
                 "the model is listed at the blob in its folder, and what it refers to is followed");
     }
 
@@ -128,8 +143,8 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        JsonNode root = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0);
-        assertEquals(List.of("toolsets/platform/search", "applications/platform/helper"), namesOf(root));
+        assertEquals(List.of("toolsets/platform/search", "applications/platform/helper"),
+                DependencyListApiSupport.describeDependencies(ProxyUtil.MAPPER.readTree(response.body())));
     }
 
     @Test
@@ -138,14 +153,14 @@ public class DependencyListApiTest extends ResourceBaseTest {
         store("platform/applications/dep", "{\"endpoint\":\"http://dep.invalid\",\"dependencies\":[\"applications/platform/leaf\"]}");
         store("platform/applications/leaf", "{\"endpoint\":\"http://leaf.invalid\"}");
         Response first = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
-        String url = ProxyUtil.MAPPER.readTree(first.body()).get("resources").get(0).get("dependencies").get(0).get("url").asText();
+        String url = ProxyUtil.MAPPER.readTree(first.body()).get("nodes").get(1).get("url").asText();
 
         Response second = list("admin", DependencyListApiSupport.rootsRequest(url));
 
         verify(second, 200);
-        JsonNode root = ProxyUtil.MAPPER.readTree(second.body()).get("resources").get(0);
-        assertEquals(url, root.get("url").asText());
-        assertEquals(List.of("applications/platform/leaf"), namesOf(root));
+        JsonNode graph = ProxyUtil.MAPPER.readTree(second.body());
+        assertEquals(url, graph.get("nodes").get(0).get("url").asText());
+        assertEquals(List.of("applications/platform/leaf"), DependencyListApiSupport.describeDependencies(graph));
     }
 
     @Test
@@ -155,7 +170,9 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
 
         verify(response, 200);
-        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(0, graph.get("edges").size());
     }
 
     @Test
@@ -227,7 +244,9 @@ public class DependencyListApiTest extends ResourceBaseTest {
         }
 
         verify(response, 200);
-        assertEquals(List.of(), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph), "what is not followed is not a node");
+        assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph), "and has no edge");
         assertEquals(1, infos.size(), "an external URL is the one finding at INFO: " + infos);
         assertTrue(infos.get(0).contains("pointer=/dependencies/2 reason=external"), infos.toString());
         assertTrue(log.contains("pointer=/dependencies/0 reason=missing"), log);
@@ -270,7 +289,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
                 () -> assertTimeoutPreemptively(Duration.ofSeconds(20), () -> list("admin", body)));
 
         verify(response, 200);
-        assertEquals(List.of("applications/platform/dep"), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        assertEquals(List.of("applications/platform/dep"), DependencyListApiSupport.describeDependencies(ProxyUtil.MAPPER.readTree(response.body())));
     }
 
     @Test
@@ -340,9 +359,30 @@ public class DependencyListApiTest extends ResourceBaseTest {
         }
 
         verify(response, 200);
-        assertEquals(List.of("schemas/platform/runner-type"), namesOf(ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0)));
+        assertEquals(List.of("schemas/platform/runner-type"), DependencyListApiSupport.describeDependencies(ProxyUtil.MAPPER.readTree(response.body())));
         assertTrue(log.contains("may be incomplete"), "the operator is told that references may be missing: " + log);
         assertFalse(log.contains("runner-host-marker") || log.contains("127.0.0.1:1"), "the log holds no endpoint of the Runner");
+    }
+
+    @Test
+    void testPointerOfMarkedValueHoldsThePropertyNameAndNotTheValue() throws Exception {
+        store("platform/app_type_schemas/marker-type", "{\"$schema\":\"https://dial.epam.com/application_type_schemas/schema#\","
+                + "\"$id\":\"https://dial.test/marker-type\",\"dial:applicationTypeDisplayName\":\"Marker type\","
+                + "\"dial:applicationTypeEditorUrl\":\"https://editor.invalid\",\"dial:applicationTypeViewerUrl\":\"https://viewer.invalid\","
+                + "\"dial:applicationTypeCompletionEndpoint\":\"http://completion.invalid\",\"type\":\"object\","
+                + "\"properties\":{\"logo\":{\"type\":\"string\",\"dial:file\":true}}}");
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"application_type_schema_id\":\"https://dial.test/marker-type\","
+                + "\"application_properties\":{\"logo\":\"files/public/a/logo.svg\"}}");
+        verify(upload(HttpMethod.PUT, "/v1/files/public/a/logo.svg", null, "<svg/>", "authorization", "admin"), 200);
+        ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("schemas/platform/marker-type", "files/public/a/logo.svg"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/application_type_schema_id]", "0->2 [/application_properties/logo]"),
+                DependencyListApiSupport.edgeLines(graph));
     }
 
     @Test

@@ -29,6 +29,7 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.limiter.budget.EffectiveBudgets;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.security.KeyUid;
 import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -39,6 +40,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.Counter;
@@ -407,7 +409,8 @@ public final class MergedConfigStore implements ConfigStore {
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
                 return;
             }
-            String body = resourceService.getResource(descriptor);
+            Pair<ResourceItemMetadata, String> stored = resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY);
+            String body = stored == null ? null : stored.getRight();
             if (body == null) {
                 // Body race: writer deleted the resource before this replica fetched it.
                 applyReplicaEventDelete(type, descriptor, isSchema, eventMetadata);
@@ -434,6 +437,7 @@ public final class MergedConfigStore implements ConfigStore {
                 String mapKey = resolveReplicaMapKey(descriptor, node, isSchema, eventMetadata);
                 if (type == ResourceTypes.PROJECT_KEY) {
                     Key key = (Key) entity;
+                    key.setUid(KeyUid.resolve(mapKey, stored.getLeft().getCreatedAt()));
                     String secret = key.getKey();
                     // Snapshot the prior secret BEFORE applyEntityWrite swaps the config (mirrors
                     // applyReplicaDelete). On rotation (secret changed) the old auth bearer must be
@@ -1529,7 +1533,9 @@ public final class MergedConfigStore implements ConfigStore {
                             continue;
                         }
                         if (type == ResourceTypes.PROJECT_KEY) {
-                            apiKeysByCanonicalId.put(canonicalId, (Key) added);
+                            Key key = (Key) added;
+                            key.setUid(KeyUid.resolve(canonicalId, item.getKey().getCreatedAt()));
+                            apiKeysByCanonicalId.put(canonicalId, key);
                         }
                         if (isShortNameKeyed(type) || isPathKeyed(type)) {
                             apiSourcedKeys.computeIfAbsent(type, t -> new HashSet<>()).add(mapKey);

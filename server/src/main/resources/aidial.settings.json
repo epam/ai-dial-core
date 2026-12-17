@@ -108,7 +108,8 @@
     "includeCustomApps": true
   },
   "dependencyList": {
-    "maxResources": 1000
+    "maxResources": 1000,
+    "maxReferences": 50000
   },
   "access": {
     "admin": {

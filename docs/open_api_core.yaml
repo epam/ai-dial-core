@@ -11744,13 +11744,13 @@ paths:
         required: true
       responses:
         "200":
-          description: "For each selected Application, the flat list of the resources it reaches"
+          description: "The graph of the resources that the selected Applications reach: roots, nodes and edges with the JSON Pointers of the references"
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/DependencyListResponse"
+                $ref: "#/components/schemas/DependencyGraphResponse"
         "400":
-          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default)"
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default) or holds more references than dependencyList.maxReferences allows (50000 by default)"
         "403":
           description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
         "404":
@@ -20966,23 +20966,37 @@ components:
       properties:
         removed:
           type: string
-    DependencyListResponse:
+    DependencyEdge:
       type: object
       properties:
-        resources:
+        from:
+          type: integer
+        pointers:
           type: array
           items:
-            $ref: "#/components/schemas/DependencyRootEntry"
-    DependencyRequestBody:
+            type: string
+        to:
+          type: integer
+    DependencyGraphResponse:
       type: object
       properties:
-        resources:
+        edges:
           type: array
           items:
-            $ref: "#/components/schemas/ResourceLink"
-    DependencyResource:
+            $ref: "#/components/schemas/DependencyEdge"
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/DependencyNode"
+        roots:
+          type: array
+          items:
+            type: integer
+    DependencyNode:
       type: object
       properties:
+        id:
+          type: integer
         name:
           type: string
         origin:
@@ -20992,15 +21006,13 @@ components:
         url:
           type: string
           nullable: true
-    DependencyRootEntry:
+    DependencyRequestBody:
       type: object
       properties:
-        dependencies:
+        resources:
           type: array
           items:
-            $ref: "#/components/schemas/DependencyResource"
-        url:
-          type: string
+            $ref: "#/components/schemas/ResourceLink"
     DeploymentData:
       required:
       - object
@@ -24028,6 +24040,9 @@ components:
             $ref: "#/components/schemas/UserBudgetsBudget"
         defaultBudget:
           type: string
+        costObject:
+          type: string
+          description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can pay them. Absent when spending limits are off or the caller is an API key."
     UserBudgetsBudget:
       type: object
       properties:
@@ -24057,6 +24072,12 @@ components:
             $ref: "#/components/schemas/UserBudgetsSlice"
         windows:
           $ref: "#/components/schemas/UserBudgetsWindows"
+        policy:
+          type: string
+          description: "The path of the budget's policy. It changes when the assignment is pointed at another policy, `budget` does not."
+        priority:
+          type: integer
+          description: "The priority of the budget's policy, lower first."
     UserBudgetsCap:
       type: object
       properties:
@@ -24142,6 +24163,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BudgetStats"
+          deprecated: true
+          description: "Deprecated: use `GET /v1/user/budgets`, which lists the same budgets with their instance ids, policies, priorities, default marks and caps. Still returned unchanged; it will be removed in a later release."
         costObject:
           type: string
           description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can be charged. Absent when spending limits are off or the caller is an API key."
