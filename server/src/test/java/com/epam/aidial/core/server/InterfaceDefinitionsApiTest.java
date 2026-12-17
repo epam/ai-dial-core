@@ -131,6 +131,32 @@ class InterfaceDefinitionsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void systemOneDeploymentNotServingTheApi() {
+        Response response = post("/typesafe/v1/systemone", "{\"model\": \"responses-only\", \"state\": \"s\"}");
+
+        assertEquals(503, response.status());
+        assertEquals("TypeSafe System One not supported for this deployment type", response.body());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void overridePathOfTheGeminiOperation() {
+        AtomicReference<RecordedRequest> captured = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/g/gemini-latest", request -> {
+                captured.set(request);
+                return TestWebServer.createResponse(200, "{\"answers\": {}}", "Content-Type", "application/json");
+            });
+
+            assertEquals(200, post("/gemini/v1beta/decisions", "{\"model\": \"gemini-path\", \"input\": \"hi\", \"questions\": {}}").status());
+
+            assertEquals("/g/gemini-latest", captured.get().getPath());
+            assertEquals("gemini-latest", parseTree(captured.get().getBody().clone().readUtf8()).get("model").asText());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void overridePathOfTheOperation() {
         AtomicReference<RecordedRequest> captured = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(4848)) {
@@ -172,7 +198,7 @@ class InterfaceDefinitionsApiTest extends ResourceBaseTest {
                 return TestWebServer.createResponse(200, "{\"answers\": {}}", "Content-Type", "application/json");
             });
 
-            assertEquals(200, post("/typesafe/v1/systemone", "{\"model\": \"typesafe-cache\", \"state\": [\"a\", \"b\"], \"questions\": {}}").status());
+            assertEquals(200, post("/typesafe/v1/systemone", "{\"model\": \"typesafe-cache\", \"state\": [\"a\", \"b\"], \"input\": [\"a\", \"b\"], \"questions\": {}}").status());
 
             assertNull(captured.get().getHeader("X-DIAL-CACHE-BREAKPOINT-PATH"));
         }

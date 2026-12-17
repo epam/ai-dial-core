@@ -875,6 +875,7 @@ public final class ConfigPostProcessor {
             }
             String field = "interfaces." + entry.getKey();
             if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+                validateTranslatorAllowed(deployment, entry.getKey(), field, warnings);
                 validateTranslatedInterface(deployment, entry.getKey(), declared, translators, field, warnings);
             } else if (declared.getTranslator() != null) {
                 warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), "A translator requires mode 'translator'")));
@@ -888,7 +889,8 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Validates the deployment's plugin urls and every interface entry's {@code overridePaths} on a deployment whose interfaces get
+     * Validates the deployment's plugin urls, every interface entry's {@code overridePaths} and that no entry of an
+     * {@link InterfaceDefinition} is served by a translator, on a deployment whose interfaces get
      * no other semantic validation — applications, interceptors and toolsets. Models and routers run the same per-entry
      * checks inside {@link #validateDeploymentInterfaces}. Shared by every write surface, each of which turns
      * the warnings into its own layer's failure: a result object for the admin services, a response
@@ -906,6 +908,9 @@ public final class ConfigPostProcessor {
                 continue;
             }
             String field = "interfaces." + entry.getKey();
+            if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+                validateTranslatorAllowed(deployment, entry.getKey(), field, warnings);
+            }
             validatePluginReference(deployment, declared, field, warnings);
             validateOverridePaths(deployment, entry.getKey(), declared, field, warnings);
         }
@@ -1040,16 +1045,22 @@ public final class ConfigPostProcessor {
         return name != null && name.isBlank();
     }
 
+    /**
+     * A translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits, so an
+     * interface of an {@link InterfaceDefinition} cannot be served by one. Checked on every deployment kind, so that no
+     * kind serves such an interface unmetered.
+     */
+    private static void validateTranslatorAllowed(Deployment deployment, String type, String field, List<ValidationWarning> warnings) {
+        if (KnownInterface.find(type) instanceof InterfaceDefinition) {
+            warnings.add(new ValidationWarning(field, messageWithEntityPrefix(deployment.getClass().getSimpleName(), deployment.getName(),
+                    "Interface '" + type + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
+        }
+    }
+
     private static void validateTranslatedInterface(Deployment deployment, String type, DeploymentInterface declared,
                                                     Map<String, Translator> translators,
                                                     String field, List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
-        if (KnownInterface.find(type) instanceof InterfaceDefinition) {
-            // a translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits
-            warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(),
-                    "Interface '" + type + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
-            return;
-        }
         if (declared.getBaseUrl() != null) {
             warnings.add(new ValidationWarning(field,
                     messageWithEntityPrefix(entityLabel, deployment.getName(), "An interface is served either by a translator or by a base_url, not by both")));

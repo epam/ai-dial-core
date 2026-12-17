@@ -44,6 +44,14 @@
         "overridePaths": {"postTypesafeSystemOne": "/s1/{overrideName}"}
       }}
     },
+    "gemini-path": {
+      "type": "chat",
+      "overrideName": "gemini-latest",
+      "interfaces": {"geminiDecisions": {
+        "base_url": "http://localhost:4848",
+        "overridePaths": {"postGeminiDecisions": "/g/{overrideName}"}
+      }}
+    },
     "gemini-cache": {
       "type": "chat",
       "baseUrl": "http://localhost:4848",

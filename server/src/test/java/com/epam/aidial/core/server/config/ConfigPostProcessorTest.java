@@ -514,6 +514,22 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void testApplicationRejectsTranslatorUnderAnInterfaceDefinitionKey() {
+        // an application goes through validateInterfaces, not validateDeploymentInterfaces: the same rule must hold there
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            Application application = new Application();
+            application.setName("app");
+            application.setInterfaces(Map.of(definition.getValue(), translated(TranslatorRef.inline(
+                    new Translator(null, OPENAI_CHAT_COMPLETIONS, "http://translator")))));
+            List<ValidationWarning> warnings = new ArrayList<>();
+
+            ConfigPostProcessor.validateInterfaces(application, warnings);
+
+            assertWarning(warnings, "Interface '" + definition.getValue() + "' cannot be served by a translator");
+        }
+    }
+
+    @Test
     void testSemanticAbortThrowsOnTranslatorWithoutTranslatorMode() {
         Config config = newMutableConfig();
         Model model = new Model();

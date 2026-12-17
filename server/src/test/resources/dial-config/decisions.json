@@ -85,6 +85,12 @@
       "interfaces": {"openaiDecisions": {}},
       "pricing": {"unit": "token", "prompt": "0.000001", "completion": "0.000002", "cacheRead": "0.0000001"}
     },
+    "d-priced-write": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "pricing": {"unit": "token", "prompt": "0.000001", "completion": "0.000002", "cacheRead": "0.0000001", "cacheWrite": "0.00000125"}
+    },
     "d-tree": {
       "type": "chat",
       "baseUrl": "http://localhost:4848",

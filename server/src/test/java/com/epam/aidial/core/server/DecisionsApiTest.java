@@ -370,6 +370,23 @@ class DecisionsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void costWithCacheWriteTokens() {
+        String answer = "{\"answers\":[],\"usage\":{\"input_tokens\":1000,\"input_tokens_details\":{\"cached_tokens\":400,\"cache_write_tokens\":50},"
+                + "\"output_tokens\":0,\"total_tokens\":1000}}";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, PATH, 200, answer, "Content-Type", "application/json");
+
+            assertEquals(200, post(body("d-priced-write", "\"hi\"")).status());
+
+            AnalyticsLogContext row = awaitAnalyticsRows(1).getFirst();
+            assertEquals(50, row.getTokenUsage().getPromptTokensDetails().getCacheWriteTokens());
+            // 550 plain prompt tokens at 0.000001, 400 cache reads at 0.0000001 and 50 cache writes at 0.00000125
+            assertEquals(0, new BigDecimal("0.0006525").compareTo(row.getTokenUsage().getCost()), String.valueOf(row.getTokenUsage().getCost()));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void decisionTreeOnCachedTokens() {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, PATH, 200, ANSWER, "Content-Type", "application/json");

@@ -214,6 +214,18 @@ class TokenUsageParserTest {
     }
 
     @Test
+    void definitionUsageReadsCacheWritesWhereTheDefinitionSays() {
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinition.OPENAI_DECISIONS.usagePaths(), Buffer.buffer("""
+                {"answers": [], "usage": {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 50},
+                 "output_tokens": 0, "total_tokens": 1000}}
+                """));
+
+        Assertions.assertNotNull(usage);
+        Assertions.assertEquals(400, usage.getPromptTokensDetails().getCachedTokens());
+        Assertions.assertEquals(50, usage.getPromptTokensDetails().getCacheWriteTokens());
+    }
+
+    @Test
     void definitionUsageWithoutCacheCountersHasNoDetails() {
         TokenUsage usage = TokenUsageParser.parse(InterfaceDefinition.TYPESAFE_SYSTEM_ONE.usagePaths(),
                 Buffer.buffer("{\"usage\": {\"input_tokens\": 120, \"output_tokens\": 12}}"));
