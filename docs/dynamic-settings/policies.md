@@ -392,9 +392,10 @@ call with `no_budget` with 403 and error code `no_budget`, except on the Message
 - With an interceptor in front of the model, global interceptors included, the refusal is made on the interceptor's
   call, so the client gets what the interceptor answers (see [Codex spend limits](../codex-spend-limits.md)).
 
-In `enforce` mode Core answers the refusal itself, so a row is written only when `analytics.collectFailedRequests` is on
-(the default): an error row with `no_budget` or `exhausted` in `spending_limits`. In `shadow` mode the call goes through
-and its row has them. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
+In `enforce` mode Core answers every refusal itself (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`,
+`budget_exhausted`, `cap_exhausted`), so a row is written only when `analytics.collectFailedRequests` is on (the default):
+an error row with `no_budget` or `exhausted` in `spending_limits`. The call to an interceptor writes no such row, see
+[error rows](../tracing.md#error-rows-in-the-analytics-log). In `shadow` mode the call goes through and its row has them. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
 the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, `cap_exhausted`, or one of the
 400 codes) and `mode` to `spendingLimits.mode`.
 

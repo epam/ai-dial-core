@@ -172,7 +172,7 @@ public class BudgetEnforcer {
     /**
      * Reads every effective standalone cap before the payer is resolved.
      *
-     * @return the refusal when a cap has no room in a window, else {@code null}
+     * @return the refusal, with the cap that decided it, when a cap has no room in a window, else {@code null}
      */
     private Future<CapRefusal> checkStandaloneCaps(List<EffectiveCap> caps, String userId, long timestamp, RateLimitSchedule schedule,
                                                    boolean isWithSpendCaps) {
@@ -760,6 +760,9 @@ public class BudgetEnforcer {
                            @Nullable SpendCap earliestCap, @Nullable BudgetInstance decider) {
     }
 
+    /**
+     * @param cap the dry cap that resets last: its window sets the {@code retry-after} of the refusal, and its package is the one the row names
+     */
     private record CapRefusal(RateLimitResult result, BudgetInstance cap) {
     }
 

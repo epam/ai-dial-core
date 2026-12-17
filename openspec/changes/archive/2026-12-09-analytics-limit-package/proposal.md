@@ -30,7 +30,8 @@ None.
 
 ### Modified Capabilities
 
-- `analytics-log`: adds "Package of the budget in the analytics row" and "No package in the row of a budget".
+- `analytics-log`: adds "Package of the budget in the analytics row" and "No package in the row of a budget", and rewords
+  "Spending limits in the analytics row": `exhausted` is also the outcome of a used-up cap.
 
 ## Impact
 
