@@ -8,7 +8,6 @@ import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.ExternalService;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceDefinition;
-import com.epam.aidial.core.config.InterfaceDefinitions;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
@@ -962,7 +961,7 @@ public final class ConfigPostProcessor {
             if (pathMapping != null) {
                 return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
             }
-            for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
+            for (InterfaceDefinition definition : InterfaceDefinition.values()) {
                 for (InterfaceDefinition.Operation operation : definition.operations()) {
                     if (operation.name().equals(key)) {
                         return new OverridePathKey(definition.value(), false);

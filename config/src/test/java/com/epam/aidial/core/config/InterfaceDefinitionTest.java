@@ -35,7 +35,7 @@ class InterfaceDefinitionTest {
         for (InterfacePathMapping mapping : InterfacePathMapping.values()) {
             names.add(mapping.getValue());
         }
-        for (InterfaceDefinition definition : InterfaceDefinitions.values()) {
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
             for (InterfaceDefinition.Operation operation : definition.operations()) {
                 assertTrue(paths.add(operation.method() + " " + operation.path()), "Two operations serve " + operation.path());
                 assertTrue(names.add(operation.name()), "Two operations are named " + operation.name());
@@ -46,24 +46,24 @@ class InterfaceDefinitionTest {
     @Test
     void findsTheApiByItsValue() {
         assertSame(InterfaceType.OPENAI_RESPONSES, KnownInterface.find("openaiResponses"));
-        assertSame(InterfaceDefinitions.GEMINI_DECISIONS, KnownInterface.find("geminiDecisions"));
+        assertSame(InterfaceDefinition.GEMINI_DECISIONS, KnownInterface.find("geminiDecisions"));
         assertNull(KnownInterface.find("openaiImages"));
     }
 
     @Test
     void findsTheDefinitionByTheRequestPath() {
-        assertSame(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE, InterfaceDefinitions.findByPath("/typesafe/v1/systemone"));
+        assertSame(InterfaceDefinition.TYPESAFE_SYSTEM_ONE, InterfaceDefinition.findByPath("/typesafe/v1/systemone"));
         // Core's routes take any number of leading slashes
-        assertSame(InterfaceDefinitions.TYPESAFE_SYSTEM_ONE, InterfaceDefinitions.findByPath("//typesafe/v1/systemone"));
-        assertNull(InterfaceDefinitions.findByPath("/typesafe/v1/systemone/extra"));
-        assertNull(InterfaceDefinitions.findByPath("/openai/v1/responses"));
+        assertSame(InterfaceDefinition.TYPESAFE_SYSTEM_ONE, InterfaceDefinition.findByPath("//typesafe/v1/systemone"));
+        assertNull(InterfaceDefinition.findByPath("/typesafe/v1/systemone/extra"));
+        assertNull(InterfaceDefinition.findByPath("/openai/v1/responses"));
     }
 
     @Test
     void noCachedPrefixUnlessGiven() {
-        InterfaceDefinition definition = bare().modelPointer(JsonPointer.compile("/model")).usagePaths(InterfaceDefinition.UsagePaths.RESPONSES).build();
+        InterfaceDefinition.Definition definition = bare().modelPointer(JsonPointer.compile("/model")).usagePaths(InterfaceDefinition.UsagePaths.RESPONSES).build();
 
-        assertEquals(List.of(), definition.getFieldsHashingOrder());
+        assertEquals(List.of(), definition.fieldsHashingOrder());
     }
 
     @Test
@@ -80,8 +80,8 @@ class InterfaceDefinitionTest {
         assertEquals("Interface definition bare declares no usage", e.getMessage());
     }
 
-    private static InterfaceDefinition.InterfaceDefinitionBuilder bare() {
-        return InterfaceDefinition.builder()
+    private static InterfaceDefinition.Definition.DefinitionBuilder bare() {
+        return InterfaceDefinition.Definition.builder()
                 .value("bare")
                 .displayName("Bare")
                 .genAiOperation("decisions")
@@ -90,7 +90,7 @@ class InterfaceDefinitionTest {
 
     @Test
     void readsTheCountersWhereTheUsageSays() throws Exception {
-        InterfaceDefinition.UsagePaths usage = InterfaceDefinitions.GEMINI_DECISIONS.usagePaths();
+        InterfaceDefinition.UsagePaths usage = InterfaceDefinition.GEMINI_DECISIONS.usagePaths();
         JsonNode answer = MAPPER.readTree("""
                 {"usage": {"total_input_tokens": 1000, "total_cached_tokens": 400, "total_output_tokens": 2, "total_tokens": 1003}}
                 """);

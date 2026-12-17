@@ -13,7 +13,7 @@ differ from one another only in route, upstream path and the names of their usag
 ## Decisions
 
 ### D1. An interface is a record of data, served by one generic controller
-`InterfaceDefinition` holds what differs between such APIs: the interface key, a display name for messages, the span's
+`InterfaceDefinition.Definition` holds what differs between such APIs: the interface key, a display name for messages, the span's
 `gen_ai` operation name, the operations (method, path, override-path key), the upstream path, the JSON pointer of the model in the body, the
 JSON pointers of the token counters in the answer (`UsagePaths`), and the cached-prefix nodes. Model and usage are required: a default
 for either would route or bill wrongly without a word. `InterfaceDefinitionController` and `InterfaceDefinitionRequest` serve any
@@ -25,7 +25,7 @@ dynamic config: data parses, subclasses do not.
 **Rejected: serving them from `ResponsesController`** - it carries response ids, `store`, background jobs and encrypted-content affinity, none of which apply.
 
 ### D2. Built-in types and definitions share a sealed supertype
-`KnownInterface` is a sealed interface permitting the enum `InterfaceType` and the record `InterfaceDefinition`. The services that
+`KnownInterface` is a sealed interface permitting the enums `InterfaceType` and `InterfaceDefinition`. The services that
 need only the key, the upstream path and the prefix nodes take `KnownInterface`; the switches over the type are pattern
 switches with a case for `InterfaceDefinition`, still checked for exhaustiveness. `KnownInterface.values()` (built-ins, then the
 definitions) is what the listings, aliases and consent iterate.
@@ -33,7 +33,7 @@ definitions) is what the listings, aliases and consent iterate.
 **Rejected: one enum constant per API** - every API would touch every switch.
 
 ### D3. One list registers a definition
-`InterfaceDefinitions.values()` is read by `ControllerSelector` (one route per operation), the in-process call routing (an alias hop
+`InterfaceDefinition.values()` is read by `ControllerSelector` (one route per operation), the in-process call routing (an alias hop
 or a plugin call takes the body as a tree), the override-path validation and the OpenAPI generator, which expands the
 generic controller's operation per interface operation. A provider that serves an existing API under a path prefix is not a new
 definition: an upstream `baseUrl` ending in the prefix reaches it, as Azure OpenAI is reached for `openaiDecisions`.
@@ -106,7 +106,7 @@ and listed after the upgrade.
 
 ## Code map
 
-- Definitions: `config/KnownInterface.java` (`values`, `find`), `config/InterfaceDefinition.java` (`Operation`, `UsagePaths`), `config/InterfaceDefinitions.java` (`values`, `findByPath`).
+- Definitions: `config/KnownInterface.java` (`values`, `find`), `config/InterfaceDefinition.java` (an enum of the definitions: `values`, `findByPath`; its `Definition`, `Operation` and `UsagePaths`).
 - Route: `ControllerSelector.api`; `VertxHostDelegate.takesBodyTree`.
 - Controller: `InterfaceDefinitionController.dispatch/setupDeployment/serveCandidate/handleRequestBody/handleResponse/parseTokenUsage`, on `BaseDeploymentPostController.collectTokenUsage/checkLimits/createProxyRequest/sendProxyRequest/setProcessedRequestBody`.
 - Request object: `InterfaceDefinitionRequest.getModel/setModel/buildCacheKeys`, `CacheKeyBuilder`, `CachePrefixPath`.

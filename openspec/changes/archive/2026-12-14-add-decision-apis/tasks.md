@@ -4,8 +4,8 @@ Each spec scenario names its test below.
 
 ## 1. Interface definitions
 
-- [x] 1.1 `KnownInterface` (sealed: `InterfaceType`, `InterfaceDefinition`), `InterfaceDefinition` with `Operation` and `UsagePaths` (model pointer and
-  usage paths required), `InterfaceDefinitions.values()` with `openaiDecisions`, `geminiDecisions` and `typesafeSystemOne` (D1-D3). Verify
+- [x] 1.1 `KnownInterface` (sealed: `InterfaceType`, `InterfaceDefinition`), `InterfaceDefinition` (an enum) with its `Definition`, `Operation` and `UsagePaths` (model pointer and
+  usage paths required) and the constants for `openaiDecisions`, `geminiDecisions` and `typesafeSystemOne` (D1-D3). Verify
   with `InterfaceDefinitionTest`: unique keys, operation paths and override keys; lookup by key and by path; required model and
   usage; counters read by pointer, a missing counter 0 and a missing total the sum.
 - [x] 1.2 The services resolving something per interface take `KnownInterface`; the switches get a case for

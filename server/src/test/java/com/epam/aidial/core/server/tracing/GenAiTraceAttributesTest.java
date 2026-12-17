@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.tracing;
 
-import com.epam.aidial.core.config.InterfaceDefinitions;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.server.Proxy;
@@ -248,7 +248,7 @@ class GenAiTraceAttributesTest {
                 {"model":"gpt-6-luna","input":"hi","questions":[{"type":"predicate","name":"q","instructions":"ok?"}]}
                 """);
 
-        GenAiTraceAttributes.setRequestAttributes(context, InterfaceDefinitions.OPENAI_DECISIONS, (ObjectNode) tree);
+        GenAiTraceAttributes.setRequestAttributes(context, InterfaceDefinition.OPENAI_DECISIONS, (ObjectNode) tree);
 
         assertEquals("decisions", context.getTracingAttributes().get("gen_ai.operation.name"));
         assertEquals("openai_decisions", context.getTracingAttributes().get("dial.api"));

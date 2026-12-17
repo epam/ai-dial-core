@@ -1,7 +1,7 @@
 # Review
 
 ## What shipped
-Three pass-through decision APIs, each an `InterfaceDefinition` in `InterfaceDefinitions.values()` served by `InterfaceDefinitionController`:
+Three pass-through decision APIs, each a constant of the `InterfaceDefinition` enum, served by `InterfaceDefinitionController`:
 `openaiDecisions` (`POST /openai/v1/decisions`), `geminiDecisions` (`POST /gemini/v1beta/decisions`) and
 `typesafeSystemOne` (`POST /typesafe/v1/systemone`). A model, application, router or alias declares one like
 `openaiResponses`; the upstream URL is the entry's `endpoint` or `baseUrl` plus the API's path, so Azure OpenAI, Microsoft

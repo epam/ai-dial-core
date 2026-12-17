@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Map;
 
-import static com.epam.aidial.core.config.InterfaceDefinitions.OPENAI_DECISIONS;
+import static com.epam.aidial.core.config.InterfaceDefinition.OPENAI_DECISIONS;
 import static com.epam.aidial.core.config.InterfaceType.ANTHROPIC_MESSAGES;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_CHAT_COMPLETIONS;
 import static com.epam.aidial.core.config.InterfaceType.OPENAI_EMBEDDINGS;

@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 public sealed interface KnownInterface permits InterfaceType, InterfaceDefinition {
 
     /** Every API this Core serves, see {@link #values()}. */
-    List<KnownInterface> VALUES = Stream.<KnownInterface>concat(Arrays.stream(InterfaceType.values()), InterfaceDefinitions.values().stream())
+    List<KnownInterface> VALUES = Stream.<KnownInterface>concat(Arrays.stream(InterfaceType.values()), Arrays.stream(InterfaceDefinition.values()))
             .toList();
 
     /** The key of the API in {@link Deployment#getInterfaces()} and {@link Upstream#getInterfaces()}. */

@@ -10,7 +10,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -23,13 +22,21 @@ import java.util.Set;
  * override and the defaults. The answer is never streamed, and no file the body names is shared with the deployment.
  */
 @Slf4j
-@RequiredArgsConstructor
 public class InterfaceDefinitionRequest implements RequestObject {
 
-    private final InterfaceDefinition definition;
+    private final InterfaceDefinition.Definition definition;
 
     @Getter
     private final ObjectNode tree;
+
+    public InterfaceDefinitionRequest(InterfaceDefinition definition, ObjectNode tree) {
+        this(definition.getDefinition(), tree);
+    }
+
+    InterfaceDefinitionRequest(InterfaceDefinition.Definition definition, ObjectNode tree) {
+        this.definition = definition;
+        this.tree = tree;
+    }
 
     /** Empty when the body names no deployment where the definition says it does. */
     @Override
