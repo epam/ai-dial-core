@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.LimitStats;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -171,6 +172,26 @@ class DecisionsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void fileTheBodyNamesIsNotGrantedToTheDeployment() {
+        AtomicReference<ApiKeyData> perRequestKey = new AtomicReference<>();
+        String url = "files/" + bucket + "/image.png";
+        String input = "[{\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"image_url\":\"" + url + "\"}]}]";
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, PATH, request -> {
+                perRequestKey.set(readKey(request.getHeader("api-key")));
+                return TestWebServer.createResponse(200, ANSWER, "Content-Type", "application/json");
+            });
+
+            assertEquals(200, post(body("d-base", input)).status());
+
+            // the caller owns the file, so an attachment function in the chain would have granted it to this key
+            assertTrue(perRequestKey.get().getAttachedFiles().isEmpty(), perRequestKey.get().getAttachedFiles().toString());
+            assertTrue(perRequestKey.get().getAttachedFolders().isEmpty());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void wrongContentType() {
         Response response = send(HttpMethod.POST, PATH, null, body("d-base", "\"hi\""), "Content-Type", "text/plain");
 
@@ -194,6 +215,28 @@ class DecisionsApiTest extends ResourceBaseTest {
 
         assertEquals(400, response.status());
         assertEquals("model is required", response.body());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void modelThatIsNoTextIsNoModel() {
+        for (String model : List.of("null", "5", "true", "\"\"", "\" \"")) {
+            Response response = post("{\"model\":" + model + ",\"input\":\"hi\",\"questions\":[]}");
+
+            assertEquals(400, response.status(), model);
+            assertEquals("model is required", response.body(), model);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void bodyThatIsNoObjectIsRefused() {
+        for (String body : List.of("[]", "\"d-base\"", "5", "null")) {
+            Response response = post(body);
+
+            assertEquals(422, response.status(), body);
+            assertEquals("Failed to receive body", response.body(), body);
+        }
     }
 
     @Test
@@ -278,13 +321,22 @@ class DecisionsApiTest extends ResourceBaseTest {
     @DialConfigLocation(CONFIG)
     void requestLimitReached() {
         try (TestWebServer server = new TestWebServer(4848)) {
-            server.map(HttpMethod.POST, PATH, 200, ANSWER, "Content-Type", "application/json");
+            AtomicInteger originCalls = new AtomicInteger();
+            server.map(HttpMethod.POST, PATH, request -> {
+                originCalls.incrementAndGet();
+                return TestWebServer.createResponse(200, ANSWER, "Content-Type", "application/json");
+            });
 
             assertEquals(200, post(body("d-request-limited", "\"hi\""), "api-key", "limitedKey").status());
             awaitCondition(() -> post(body("d-request-limited", "\"hi\""), "api-key", "limitedKey").status() == 429);
 
-            JsonNode error = parseBody(post(body("d-request-limited", "\"hi\""), "api-key", "limitedKey"));
+            Response refused = post(body("d-request-limited", "\"hi\""), "api-key", "limitedKey");
+            assertEquals(429, refused.status());
+            JsonNode error = parseBody(refused);
             assertNotNull(error.get("error"));
+            assertNotNull(refused.headers().get("retry-after"));
+            // only the first call reached the origin
+            assertEquals(1, originCalls.get());
         }
     }
 

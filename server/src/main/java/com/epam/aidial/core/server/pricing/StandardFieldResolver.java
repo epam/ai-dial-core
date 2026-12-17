@@ -2,7 +2,6 @@ package com.epam.aidial.core.server.pricing;
 
 import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;

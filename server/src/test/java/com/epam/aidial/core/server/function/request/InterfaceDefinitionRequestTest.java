@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.function.request;
 
 import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.server.data.cache.CachePrefixPath;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -13,6 +14,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InterfaceDefinitionRequestTest {
@@ -91,6 +93,24 @@ class InterfaceDefinitionRequestTest {
 
         assertEquals(openai.path(), gemini.path());
         assertNotEquals(openai.hash(), gemini.hash());
+    }
+
+    @Test
+    void modelThatIsNoTextReadsAsNoModel() throws JsonProcessingException {
+        for (String model : List.of("null", "5", "true", "{}", "[]")) {
+            assertEquals("", request("{\"model\": " + model + ", \"input\": []}").getModel(), model);
+        }
+        assertEquals("", request("{\"input\": []}").getModel());
+        assertEquals("m", request("{\"model\": \"m\"}").getModel());
+    }
+
+    @Test
+    void everyDefinitionDeclaresPrefixNodesTheGrammarParses() {
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            for (String designator : definition.getFieldsHashingOrder()) {
+                assertNotNull(CachePrefixPath.parseNode(designator), definition.getValue() + ": " + designator);
+            }
+        }
     }
 
     @Test

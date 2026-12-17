@@ -8,6 +8,7 @@ import com.epam.aidial.core.config.Condition;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
@@ -492,6 +493,24 @@ public class ConfigPostProcessorTest {
 
         assertThrows(InvalidEntityException.class,
                 () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+    }
+
+    @Test
+    void testSemanticRejectsTranslatorUnderAnInterfaceDefinitionKey() {
+        // a translator converts only the built-in interfaces, and mode 'translator' would exempt the entry from limits
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            Config config = newMutableConfig();
+            Model model = new Model();
+            model.setBaseUrl("http://model");
+            model.setInterfaces(Map.of(definition.getValue(), translated(TranslatorRef.inline(
+                    new Translator(null, OPENAI_CHAT_COMPLETIONS, "http://translator")))));
+            config.getModels().put("model", model);
+
+            InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                    () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+            assertTrue(error.getMessage().contains("Interface '" + definition.getValue() + "' cannot be served by a translator"), error.getMessage());
+        }
     }
 
     @Test

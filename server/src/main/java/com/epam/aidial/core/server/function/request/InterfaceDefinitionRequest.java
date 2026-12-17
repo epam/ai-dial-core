@@ -38,10 +38,11 @@ public class InterfaceDefinitionRequest implements RequestObject {
         this.tree = tree;
     }
 
-    /** Empty when the body names no deployment where the definition says it does. */
+    /** Empty when the body names no deployment, as text, where the definition says it does: a JSON null or a number is none. */
     @Override
     public String getModel() {
-        return tree.at(definition.modelPointer()).asText();
+        JsonNode model = tree.at(definition.modelPointer());
+        return model.isTextual() ? model.asText() : "";
     }
 
     @Override

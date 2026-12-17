@@ -12,6 +12,7 @@ import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Plugin;
@@ -873,7 +874,11 @@ public final class ConfigPostProcessor {
                 continue;
             }
             String field = "interfaces." + entry.getKey();
-            if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+            if (declared.getMode() == InterfaceMode.TRANSLATOR && KnownInterface.find(entry.getKey()) instanceof InterfaceDefinition) {
+                // a translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits
+                warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(),
+                        "Interface '" + entry.getKey() + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
+            } else if (declared.getMode() == InterfaceMode.TRANSLATOR) {
                 validateTranslatedInterface(deployment, entry.getKey(), declared, translators, field, warnings);
             } else if (declared.getTranslator() != null) {
                 warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), "A translator requires mode 'translator'")));
