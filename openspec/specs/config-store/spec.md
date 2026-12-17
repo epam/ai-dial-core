@@ -1042,3 +1042,10 @@ reports it as `author`. An entity that already exists keeps the audit author it 
 - **WHEN** `models/platform/m2` is stored with the audit author `first-admin`, an admin applies a manifest for it, and
   sends `GET /v1/metadata/models/platform/m2`
 - **THEN** the answer still has `author` `first-admin`
+
+### Requirement: API key owner contact
+An API key SHALL accept an optional `owner` string as contact information and return it unchanged on reads.
+
+#### Scenario: Create and read a contact
+- **WHEN** an admin sends `PUT /v1/keys/platform/team-key` with a valid key and `owner: "contact@example.com"`
+- **THEN** Core answers `200`, and `GET /v1/keys/platform/team-key` returns `owner: "contact@example.com"`
