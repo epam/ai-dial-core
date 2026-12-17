@@ -23,10 +23,12 @@ import com.epam.aidial.core.server.limiter.NoBudgetException;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.VertxHostDelegate;
 import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
+import com.epam.aidial.core.server.token.ResponseEnding;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
@@ -46,6 +48,7 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
@@ -83,6 +86,14 @@ public class BaseDeploymentPostController {
     protected final Proxy proxy;
     protected final ProxyContext context;
     protected final RouterDecisionFlow decisions;
+    /**
+     * How to answer the limit refusal an alias's target pass gave while a router decision of this pass could still fall
+     * back. An alias pass makes one attempt, so the next {@link #nextUpstream()} reads and clears it. The client gets it,
+     * not the alias's own "no upstream left", only when no candidate is tried after the alias (none left, and the router
+     * gives no new verdict); otherwise the last candidate's own answer wins, as with model candidates.
+     */
+    @Nullable
+    private Supplier<Future<?>> refusalOfTarget;
 
     public BaseDeploymentPostController(Proxy proxy, ProxyContext context) {
         this.proxy = proxy;
@@ -412,21 +423,33 @@ public class BaseDeploymentPostController {
             TokenUsage tokenUsage = parseTokenUsage(responseBody);
             if (tokenUsage == null) {
                 Pricing pricing = model.getPricing();
-                if (pricing == null || "token".equals(pricing.getUnit())) {
+                if ((pricing == null || "token".equals(pricing.getUnit())) && log.isWarnEnabled()) {
                     Upstream currentUpstream = context.getUpstreamRoute().get();
-                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Upstream.extraData: {}",
+                    log.warn("Can't find token usage. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}. Streaming: {}. Ending: {}. Upstream.extraData: {}",
                             context.getDeployment().getName(),
                             context.getProxyRequestUri(),
                             currentUpstream == null ? "N/A" : currentUpstream.getEndpoint(),
                             context.getResponseBody().length(),
+                            context.isStreamingRequest(),
+                            ResponseEnding.describe(context.getResponseBody(),
+                                    context.getProxyResponse() != null && isEventStreamResponse(context.getProxyResponse())),
                             currentUpstream == null ? "N/A" : currentUpstream.getExtraData());
                 }
                 tokenUsage = new TokenUsage();
             }
+            // a streamed answer's usage was accumulated live; a buffered one is parsed here only for a split, and pricing
+            // then reads the same node instead of parsing the body again
+            JsonNode usageNode = context.getPricingUsageNode();
+            if (CacheWriteSplit.hasCacheWrites(tokenUsage)) {
+                if (usageNode == null) {
+                    usageNode = responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
+                }
+                tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(interfaceType(), tokenUsage, usageNode));
+            }
             context.setTokenUsage(tokenUsage);
             GenAiTraceAttributes.setUsageAttributes(context, tokenUsage);
             TokenUsage usage = context.getTokenUsage();
-            return increaseLimits(usage)
+            return increaseLimits(usage, usageNode)
                     .transform(result -> {
                         if (result.failed()) {
                             log.warn("Failed to increase limit", result.cause());
@@ -467,15 +490,17 @@ public class BaseDeploymentPostController {
     /**
      * Charges the request's usage to the initiator's token and cost limits. Skipped on the same terms
      * {@link #checkLimits} is, so the two can never disagree about what a mode exempts.
+     *
+     * @param usageNode the usage pricing reads: accumulated from a stream, or the body already parsed; null to parse the body
      */
-    private Future<Void> increaseLimits(TokenUsage usage) {
+    private Future<Void> increaseLimits(TokenUsage usage, @Nullable JsonNode usageNode) {
         Deployment deployment = context.getDeployment();
         if (!isSubjectToLimits(deployment)) {
             return Future.succeededFuture();
         }
         return proxy.getRateLimiter().increase(
                 deployment, BucketBuilder.buildInitiatorBucket(context), usage,
-                context.getRequestBody(), context.getResponseBody(), interfaceType(), context.getPricingUsageNode(),
+                context.getRequestBody(), context.getResponseBody(), interfaceType(), usageNode,
                 context.getBudgetPayer()
         );
     }
@@ -717,12 +742,58 @@ public class BaseDeploymentPostController {
             return true;
         } catch (HttpException e) {
             log.warn("No route. Deployment: {}", context.getDeployment().getName());
-            if (!decisions.retryWithNextCandidate(e.getStatus().getCode(), "upstream", () -> respond(e))) {
-                respond(e);
+            Supplier<Future<?>> refusal = refusalOfTarget;
+            refusalOfTarget = null;
+            Runnable answer = refusal == null ? () -> respond(e) : () -> respondWithErrorRow(refusal);
+            if (!decisions.retryWithNextCandidate(e.getStatus().getCode(), "upstream", answer)) {
+                answer.run();
             }
         }
 
         return false;
+    }
+
+    /**
+     * Drops a retriable answer before the next upstream is tried. An alias's target pass has retried its own upstreams,
+     * so its 429 is a refusal on a limit: it is read and kept, and the client gets it if the alias is the last candidate
+     * tried (spend-limit-reporting "No limit check on an alias pass").
+     */
+    protected Future<Void> dropRetriableAnswer(ProxyResponse proxyResponse) {
+        context.getUpstreamRoute().fail(proxyResponse);
+        if (!(context.getDeployment() instanceof AliasPass) || proxyResponse.statusCode() != HttpStatus.TOO_MANY_REQUESTS.getCode()) {
+            proxyResponse.discard();
+            return Future.succeededFuture();
+        }
+        return proxyResponse.body().transform(result -> {
+            if (result.succeeded()) {
+                refusalOfTarget = answerOfTarget(proxyResponse, result.result());
+            } else {
+                log.warn("Failed to read the refusal of the target of alias {}", context.getDeployment().getName(), result.cause());
+            }
+            return Future.succeededFuture();
+        });
+    }
+
+    private Supplier<Future<?>> answerOfTarget(ProxyResponse target, Buffer body) {
+        Supplier<Future<?>> noBudget = isNoBudgetOfTarget(target) ? noBudgetAnswer(readNoBudgetMessage(body)) : null;
+        if (noBudget != null) {
+            return noBudget;
+        }
+        return () -> {
+            HttpServerResponse response = context.getResponse();
+            ProxyUtil.copyResponse(response, target);
+            removeRefusalMark(response.headers());
+            return context.respond(target.statusCode(), body);
+        };
+    }
+
+    /**
+     * The client's answer to a no-budget refusal that the target pass marked, the route's way; null for a route that
+     * relays the refusal as it is.
+     */
+    @Nullable
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return null;
     }
 
     /**

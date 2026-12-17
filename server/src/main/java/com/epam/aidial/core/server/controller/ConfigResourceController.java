@@ -45,6 +45,7 @@ import com.epam.aidial.core.server.data.EntityMetadata;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EntityBucketBinding;
+import com.epam.aidial.core.server.security.KeyUid;
 import com.epam.aidial.core.server.security.Operation;
 import com.epam.aidial.core.server.service.AdminManagedFieldsWriteMode;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
@@ -2142,6 +2143,7 @@ public class ConfigResourceController implements Controller {
                     secretFieldProcessor.decryptFields(entity, descriptor);
                 }
                 if (keyEntity != null) {
+                    keyEntity.setUid(KeyUid.resolve(MergedConfigStore.canonicalId(descriptor), meta.getCreatedAt()));
                     // Capture after the decrypt above: on preserve-on-omit the merged Key.key
                     // holds the prior ciphertext until then, and ApiKeyStore is indexed by
                     // plaintext (see ApiKeyStore.addOrUpdateKey).

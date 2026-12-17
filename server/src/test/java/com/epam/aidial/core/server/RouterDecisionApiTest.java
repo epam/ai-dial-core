@@ -379,6 +379,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         // analytics-log "Root deployment in the analytics row", scenario "Decided background job"
         assertEquals("r3", row.getRootDeployment());
         assertEquals("r3", router.getRootDeployment());
+        // router-deployment "Router pick in the serving row", scenario "Decided background job"
+        assertEquals(new RouterDecision.Selection("r3", 1), row.getSelection());
+        assertNull(router.getSelection());
     }
 
     @Test
@@ -1054,6 +1057,45 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("m1", "m2"), decision.candidates());
         assertEquals("m2", decision.deployment());
         assertEquals(List.of(new RouterDecision.Attempt("m1", 502, "upstream")), decision.attempts());
+        // router-deployment "Router pick in the serving row", scenario "Fallback served"
+        assertEquals(new RouterDecision.Selection("r1", 2), row.getSelection());
+        assertNull(router.getSelection());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void firstPickRowCarriesTheSelection() {
+        // router-deployment "Router pick in the serving row", scenario "First pick served"
+        verdict.set("{\"candidates\": [\"m1\", \"m2\"]}");
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            verify(sendChat("r1"), 200, COMPLETION);
+        }
+
+        awaitRows(rows, 2);
+        assertEquals(new RouterDecision.Selection("r1", 1), row(rows, "m1").getSelection());
+        assertNull(routerRow(rows).getSelection());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void passBelowTheServingOneHasNoSelection() {
+        // router-deployment "Router pick in the serving row", scenario "Pass below the serving one"
+        verdict.set("{\"candidates\": [\"app\"]}");
+        List<AnalyticsLogContext> rows = captureRows();
+        try (TestWebServer server = server()) {
+            server.map(HttpMethod.POST, "/openai/deployments/app/chat/completions", request -> {
+                received.add(request);
+                Response callback = send(HttpMethod.POST, "/openai/deployments/m2/chat/completions", null, CHAT_BODY,
+                        "api-key", request.getHeader("api-key"), "content-type", "application/json");
+                return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
+            });
+            verify(sendChat("r1"), 200);
+        }
+
+        awaitRows(rows, 3);
+        assertEquals(new RouterDecision.Selection("r1", 1), row(rows, "app").getSelection());
+        assertNull(row(rows, "m2").getSelection());
     }
 
     @Test
@@ -1254,6 +1296,8 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals(List.of("private-model", "m-int"), decision.candidates());
         assertEquals("m-int", decision.deployment());
         assertEquals(List.of(new RouterDecision.Attempt("private-model", 403, "forbidden")), decision.attempts());
+        // router-deployment "Router pick in the serving row", scenario "Candidate behind its own interceptors"
+        assertEquals(new RouterDecision.Selection("r1", 2), row.getSelection());
         // analytics-log "Root deployment in the analytics row", scenario "Decided request behind an interceptor"
         assertEquals("r1", row.getRootDeployment());
         assertEquals("r1", routerRow(rows).getRootDeployment());
@@ -1539,7 +1583,8 @@ class RouterDecisionApiTest extends ResourceBaseTest {
         assertEquals("r1", keys.get(1).getSourceDeployment());
 
         awaitRows(rows, 2);
-        row(rows, "m2");
+        // router-deployment "Router pick in the serving row", scenario "Served after a new verdict"
+        assertEquals(new RouterDecision.Selection("r1", 2), row(rows, "m2").getSelection());
         RouterDecision.AnalyticsDecision row = routerRow(rows).getDecision();
         assertEquals(2, row.decisions());
         assertEquals(List.of("m1", "m2"), row.candidates());

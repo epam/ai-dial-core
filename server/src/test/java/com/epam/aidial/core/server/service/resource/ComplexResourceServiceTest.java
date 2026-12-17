@@ -627,6 +627,126 @@ class ComplexResourceServiceTest {
     }
 
     @Test
+    void testLegacyMarkerFileTimestamps() throws IOException {
+        ResourceDescriptor resource = skill("legacy-timestamps");
+        putSkill(resource, EtagHeader.ANY);
+        FileMetadata file = putFile(resource, "a.txt", "a");
+        FolderResourceMarker marker = complexResourceService.getMarker(resource);
+        marker.setFileMetadata(null);
+        resourceService.putResource(ComplexResourceService.markerDescriptor(resource),
+                new ObjectMapper().writeValueAsString(marker), EtagHeader.ANY, "user1");
+
+        // without a file map both APIs report the values stored with the blob
+        FileMetadata read = (FileMetadata) complexResourceService.getFileMetadata(resource, "a.txt", null, 10, false);
+        assertEquals(file.getCreatedAt(), read.getCreatedAt());
+        assertEquals(file.getUpdatedAt(), read.getUpdatedAt());
+        assertEquals(file.getAuthor(), read.getAuthor());
+
+        // the next write rebuilds the map and carries the values of the file it did not touch
+        putFile(resource, "b.txt", "b");
+        FolderResourceMarker.ResourceFileMetadata stored = complexResourceService.getMarker(resource).getFileMetadata().get("a.txt");
+        assertEquals(file.getCreatedAt(), stored.getCreatedAt());
+        assertEquals(file.getUpdatedAt(), stored.getUpdatedAt());
+        assertEquals(file.getAuthor(), stored.getAuthor());
+        ResourceItemMetadata listed = complexResourceService.listFiles(resource, "", null, 10, false).getItems().stream()
+                .map(ResourceItemMetadata.class::cast).filter(item -> item.getName().equals("a.txt")).findFirst().orElseThrow();
+        assertEquals(file.getUpdatedAt(), listed.getUpdatedAt());
+        assertEquals(file.getAuthor(), listed.getAuthor());
+    }
+
+    @Test
+    void testRewriteAfterWholePutReportsTheStoredCreatedAt() throws InterruptedException {
+        ResourceDescriptor resource = skill("rewrite-created");
+        Map<String, Buffer> uploads = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "keep.txt", Buffer.buffer("k"));
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, "user1");
+        Long created = fileMetadata(resource, "keep.txt").getCreatedAt();
+        Thread.sleep(5);
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, "user1");
+
+        FileMetadata response = putFile(resource, "keep.txt", "new");
+
+        assertEquals(created, fileMetadata(resource, "keep.txt").getCreatedAt());
+        assertEquals(created, response.getCreatedAt());
+        assertEquals(created, listedFile(resource, "keep.txt").getCreatedAt());
+    }
+
+    @Test
+    void testRewriteKeepsTheAuthorInTheResponseAndBothApis() {
+        ResourceDescriptor resource = skill("rewrite-author");
+        complexResourceService.put(resource, handler,
+                Map.of("SKILL.md", Buffer.buffer(MANIFEST), "a.txt", Buffer.buffer("a")), EtagHeader.ANY, "user1");
+
+        FileMetadata response = complexResourceService.putFile(resource, handler, "a.txt", new byte[]{1},
+                EtagHeader.ANY, "text/plain", "user2").metadata();
+        assertEquals("user1", response.getAuthor());
+        assertEquals("user1", fileMetadata(resource, "a.txt").getAuthor());
+        assertEquals("user1", listedFile(resource, "a.txt").getAuthor());
+
+        // the first rewrite in a copy reports the author and createdAt the file had, not an empty blob author
+        ResourceDescriptor copy = skill("rewrite-author-copy");
+        assertTrue(complexResourceService.copyResource(resource, copy, "user3", false));
+        FileMetadata copied = putFile(copy, "a.txt", "x");
+        assertEquals("user1", copied.getAuthor());
+        assertEquals(fileMetadata(resource, "a.txt").getCreatedAt(), copied.getCreatedAt());
+        assertEquals("user1", fileMetadata(copy, "a.txt").getAuthor());
+        assertEquals("user1", listedFile(copy, "a.txt").getAuthor());
+    }
+
+    @Test
+    void testWholePutOverEntryWithoutAuthorAgreesInBothApis() {
+        ResourceDescriptor resource = skill("whole-put-no-author");
+        Map<String, Buffer> uploads = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "a.txt", Buffer.buffer("a"));
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, null);
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, "user2");
+
+        FileMetadata v1 = fileMetadata(resource, "a.txt");
+        ResourceItemMetadata v2 = listedFile(resource, "a.txt");
+        assertEquals(v1.getAuthor(), v2.getAuthor());
+        assertEquals(v1.getCreatedAt(), v2.getCreatedAt());
+        assertEquals(v1.getUpdatedAt(), v2.getUpdatedAt());
+    }
+
+    private ResourceItemMetadata listedFile(ResourceDescriptor resource, String name) {
+        return listedFile(resource, name, "");
+    }
+
+    private ResourceItemMetadata listedFile(ResourceDescriptor resource, String name, String subPath) {
+        return complexResourceService.listFiles(resource, subPath, null, 100, false).getItems().stream()
+                .map(ResourceItemMetadata.class::cast).filter(item -> item.getName().equals(name)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void testWholePutKeepsTheTimestampsOfCopiedAndMovedFiles() throws InterruptedException {
+        ResourceDescriptor resource = skill("copied-then-whole-put");
+        Map<String, Buffer> uploads = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "a.txt", Buffer.buffer("a"));
+        complexResourceService.put(resource, handler, uploads, EtagHeader.ANY, "user1");
+        complexResourceService.copyFile(resource, handler, "a.txt", "b.txt", false, false, "user2");
+        complexResourceService.copyFile(resource, handler, "a.txt", "sub/c.txt", true, false, "user2");
+        Map<String, Buffer> same = Map.of("SKILL.md", Buffer.buffer(MANIFEST), "b.txt", Buffer.buffer("a"), "sub/c.txt", Buffer.buffer("a"));
+        FileMetadata copied = fileMetadata(resource, "b.txt");
+        FileMetadata moved = fileMetadata(resource, "sub/c.txt");
+        // a file that was copied or moved in is a new file there: createdAt is set and never later than updatedAt
+        assertNotNull(copied.getCreatedAt());
+        assertTrue(copied.getCreatedAt() <= copied.getUpdatedAt());
+        assertNotNull(moved.getCreatedAt());
+        Thread.sleep(5);
+
+        complexResourceService.put(resource, handler, same, EtagHeader.ANY, "user1");
+
+        for (Map.Entry<String, FileMetadata> file : Map.of("b.txt", copied, "sub/c.txt", moved).entrySet()) {
+            String path = file.getKey();
+            FileMetadata before = file.getValue();
+            FileMetadata v1 = fileMetadata(resource, path);
+            ResourceItemMetadata v2 = listedFile(resource, path.substring(path.lastIndexOf('/') + 1), path.contains("/") ? path.substring(0, path.lastIndexOf('/')) : "");
+            assertEquals(before.getCreatedAt(), v1.getCreatedAt());
+            assertEquals(before.getUpdatedAt(), v1.getUpdatedAt());
+            assertEquals(before.getAuthor(), v1.getAuthor());
+            assertEquals(before.getCreatedAt(), v2.getCreatedAt());
+            assertEquals(before.getUpdatedAt(), v2.getUpdatedAt());
+        }
+    }
+
+    @Test
     void testIndependentFileWritersAndCapturedResults() throws Exception {
         ResourceDescriptor resource = skill("concurrent-files");
         putSkill(resource, EtagHeader.ANY);
