@@ -127,6 +127,20 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testFolderTheCallerMayNotReadIsListedByItsUrlWhileFileInItIsNot() throws Exception {
+        String own = bucketOf("user");
+        String other = bucketOf("admin");
+        uploadFile("admin", "private/theirs.png");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/" + other + "/private/\",\"files/"
+                + other + "/private/theirs.png\",\"files/" + own + "/mine/\"]}");
+        Response response = list("user", "applications/" + own + "/app");
+
+        assertEquals(List.of("files/" + other + "/private/", "files/" + own + "/mine/"), describe(rootOf(response)),
+                "a folder is listed without a check of the right on it, a file in it is not");
+        assertFalse(response.body().contains("Users/"), "the bucket of a folder is encrypted");
+    }
+
+    @Test
     void testPublicFolderThatDoesNotAllowTheCallerIsLeftOut() throws Exception {
         openPublicFolder("public/open/");
         Rule adminsOnly = new Rule();

@@ -20,7 +20,7 @@ For an explicit admin, Core SHALL accept a root in a user bucket, and list a res
 - **THEN** the answer is `200` and holds no element for the file
 
 ### Requirement: A folder reference is listed by its URL
-Core SHALL list a folder (a URL in URL form that ends with `/`) named in `dependencies` or under a `dial:resource` or `dial:file` marker of a resource it examines, as an item that holds its `url` only, for every caller, where a resource of that type is supported in that location. It SHALL NOT check that the folder exists or the caller's right on it, SHALL NOT list or examine what lies under it, and SHALL list one folder URL once.
+Core SHALL list a folder (a URL in URL form that ends with `/`) named in `dependencies` or under a `dial:resource` or `dial:file` marker of a resource it examines, as an item that holds its `url` only, for every caller, in `public/` or in a user bucket where a resource of that type is supported. It SHALL NOT check that the folder exists or the caller's right on it, SHALL NOT list or examine what lies under it, and SHALL list one folder URL once.
 
 #### Scenario: Folder in dependencies
 - **WHEN** a user's Application names a folder of its own bucket in `dependencies`
@@ -51,7 +51,7 @@ Core SHALL list a folder (a URL in URL form that ends with `/`) named in `depend
 - **THEN** the folder is listed as for any other caller
 
 #### Scenario: Folder of an unsupported type or location
-- **WHEN** an Application names a folder of Conversations, or a folder of Files in a review bucket
+- **WHEN** an Application names a folder of Conversations, a folder of Models in `platform/`, or a folder of Files in a review bucket
 - **THEN** no element is produced for it
 
 #### Scenario: Folder in icon_url

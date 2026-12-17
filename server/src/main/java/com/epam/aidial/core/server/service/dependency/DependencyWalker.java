@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 /**
@@ -136,6 +137,7 @@ public final class DependencyWalker {
             boolean isRootLevel = true;
             while (!level.isEmpty()) {
                 Set<ResourceDescriptor> fresh = new LinkedHashSet<>();
+                Set<ResourceDescriptor> folders = new LinkedHashSet<>();
                 for (ResourceDescriptor descriptor : level) {
                     List<ResourceDescriptor> targets = examine(descriptor, isRootLevel);
                     if (targets == null) {
@@ -144,13 +146,14 @@ public final class DependencyWalker {
                     references.put(descriptor, targets);
                     for (ResourceDescriptor target : targets) {
                         if (seen.add(target)) {
-                            fresh.add(target);
+                            (target.isFolder() ? folders : fresh).add(target);
                         }
                     }
                     checkLimit();
                 }
                 Set<ResourceDescriptor> listed = fresh.isEmpty() ? Set.of() : policy.selectListable(fresh, configuration);
-                level = fresh.stream().filter(listed::contains).toList();
+                // a folder is not authorized: the policy only decided, as it found the reference, that the folder is a candidate
+                level = Stream.concat(fresh.stream().filter(listed::contains), folders.stream()).toList();
                 isRootLevel = false;
             }
             return buildAnswer(roots);
@@ -209,6 +212,9 @@ public final class DependencyWalker {
          */
         @Nullable
         private List<ResourceDescriptor> readTargets(ResourceDescriptor descriptor) {
+            if (descriptor.isFolder()) {
+                return List.of();
+            }
             Content content = DependencyTypePolicy.resolveContent(DependencyTypePolicy.resolveType(descriptor));
             if (content == Content.EXAMINED) {
                 Deployment entity = loadDeployment(descriptor);

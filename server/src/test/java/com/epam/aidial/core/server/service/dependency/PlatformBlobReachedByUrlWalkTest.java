@@ -75,7 +75,7 @@ public class PlatformBlobReachedByUrlWalkTest extends MergedConfigStoreTestSuppo
     private List<String> walkFromPlatformRoot(MergedConfigStore store, String reference) {
         stored.put("applications/platform/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"" + reference + "\"]}");
         ResourceDescriptor root = platformDescriptor(ResourceTypes.APPLICATION, "root");
-        return urlsOf(walkerOver(store).walk(List.of(root), new AdminAccessPolicy()));
+        return urlsOf(walkerOver(store).walk(List.of(root), new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()))));
     }
 
     @Test

@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -69,7 +70,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 public class DependencyWalkerTest {
 
-    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy();
+    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
     private static final JsonSchemaFactory CATALOG_SCHEMA_FACTORY = ReferenceSchemaFactory.of(getMetaschemaBuilder()
             .keyword(new DialMetaKeyword())
             .keyword(new DialFileKeyword())
@@ -137,7 +138,7 @@ public class DependencyWalkerTest {
 
     /** The admin policy with a filter on what it lists and a hook that runs for every call of a level. */
     private static final class WrappedPolicy implements DependencyAccessPolicy {
-        private final DependencyAccessPolicy delegate = new AdminAccessPolicy();
+        private final DependencyAccessPolicy delegate = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
         private final UnaryOperator<Set<ResourceDescriptor>> filter;
         private final Runnable onCall;
         /** The configuration that every call of a level was given. */
@@ -712,5 +713,121 @@ public class DependencyWalkerTest {
         assertEquals(3, policyCalls[0], "the levels are the m, the n and the files");
         assertEquals(48, response.resources().get(0).dependencies().size());
         assertEquals(response.resources().get(0).dependencies(), response.resources().get(1).dependencies());
+    }
+
+    /** The admin policy over a user policy that reads every resource and records the size of each lookup. */
+    private static AdminAccessPolicy adminReadingEverything(List<Integer> lookups) {
+        return new AdminAccessPolicy(new UserAccessPolicy(targets -> {
+            lookups.add(targets.size());
+            Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = new HashMap<>();
+            targets.forEach(target -> permissions.put(target, ResourceAccessType.READ_ONLY));
+            return permissions;
+        }, List.of()));
+    }
+
+    private static List<String> urlsOf(DependencyRootEntry entry) {
+        return entry.dependencies().stream().map(DependencyResource::url).toList();
+    }
+
+    @Test
+    void testAdminWalkOfUserBucketAsksTheRightToReadOncePerLevelForTheUserBucketTargetsOnly() {
+        when(encryptionService.decrypt("bucket")).thenReturn("Users/user/");
+        model("m");
+        file("p.png");
+        stored.put("files/bucket/a.png", "bytes");
+        stored.put("files/bucket/b.png", "bytes");
+        stored.put("applications/bucket/helper", "{\"endpoint\":\"http://helper.invalid\",\"dependencies\":[\"files/bucket/b.png\"]}");
+        ResourceDescriptor root = userApp("mine", "{\"endpoint\":\"http://mine.invalid\",\"dependencies\":[\"files/bucket/a.png\","
+                + "\"applications/bucket/helper\",\"models/platform/m\",\"files/public/p.png\"]}");
+        List<Integer> lookups = new ArrayList<>();
+
+        DependencyRootEntry entry = walker().walk(List.of(root), adminReadingEverything(lookups)).resources().get(0);
+
+        assertEquals(List.of("files/bucket/a.png", "applications/bucket/helper", "models/platform/m", "files/public/p.png", "files/bucket/b.png"),
+                urlsOf(entry));
+        assertEquals(List.of(2, 1), lookups, "a.png and helper in the first level, b.png in the second; platform and public are not looked up");
+    }
+
+    @Test
+    void testAdminWalkOfPublicAndPlatformOnlyAsksNothing() {
+        app("a", "models/platform/m", "files/public/p.png");
+        model("m");
+        file("p.png");
+        List<Integer> lookups = new ArrayList<>();
+
+        DependencyRootEntry entry = walk(walker(), adminReadingEverything(lookups), "a").resources().get(0);
+
+        assertEquals(List.of("models/platform/m", "files/public/p.png"), urlsOf(entry));
+        assertEquals(List.of(), lookups);
+    }
+
+    @Test
+    void testFolderIsListedByItsUrlWithoutReadCheckOrLogRecord() {
+        app("a", "files/public/dir/", "files/public/dir/", "files/public/x.png");
+        file("x.png");
+        stored.put("files/public/dir/inside.txt", "bytes");
+
+        DependencyRootEntry entry = walk("a").resources().get(0);
+
+        assertEquals(List.of("files/public/dir/", "files/public/x.png"), urlsOf(entry), "once, and nothing of what lies under it");
+        assertTrue(entry.dependencies().stream().allMatch(item -> item.type() == null && item.name() == null && item.origin() == null));
+        assertTrue(existenceChecks.stream().noneMatch(url -> url.contains("dir")), existenceChecks.toString());
+        assertTrue(reads.stream().noneMatch(url -> url.contains("dir")), reads.toString());
+        assertTrue(logs.list.stream().noneMatch(event -> event.getFormattedMessage().contains("dir/")), logs.list.toString());
+    }
+
+    @Test
+    void testFolderThatHoldsNothingIsListed() {
+        app("a", "files/public/empty/");
+
+        assertEquals(List.of("files/public/empty/"), urlsOf(walk("a").resources().get(0)));
+        assertEquals(List.of(), warnings());
+    }
+
+    @Test
+    void testFolderIsNotAskedOfThePolicyAndSiblingTheCallerMayNotSeeIsLeftOut() {
+        app("a", "files/public/dir/", "files/public/x.png");
+        file("x.png");
+        app("b", "files/public/dir/");
+        int[] calls = {0};
+        DependencyAccessPolicy listsNothing = new WrappedPolicy(allowed -> Set.of(), () -> calls[0]++);
+
+        assertEquals(List.of("files/public/dir/"), urlsOf(walk(walker(), listsNothing, "a").resources().get(0)));
+        assertEquals(1, calls[0], "the file is asked, the folder is not");
+
+        calls[0] = 0;
+        assertEquals(List.of("files/public/dir/"), urlsOf(walk(walker(), listsNothing, "b").resources().get(0)));
+        assertEquals(0, calls[0], "a level of folders only asks nothing");
+    }
+
+    @Test
+    void testFolderOfAnUnsupportedPlaceGivesNoItemAndIsLogged() {
+        app("a", "models/platform/team/", "conversations/public/dir/");
+
+        assertEquals(List.of(), urlsOf(walk("a").resources().get(0)));
+        assertEquals(2, warnings().size(), warnings().toString());
+        assertTrue(warnings().stream().allMatch(warning -> warning.contains("reason=unsupported")), warnings().toString());
+    }
+
+    @Test
+    void testFoldersCountTowardsTheLimit() {
+        app("a", "files/public/d1/", "files/public/d2/", "files/public/d3/");
+
+        assertEquals(3, walk(walkerWithLimit(4), ADMIN, "a").resources().get(0).dependencies().size(), "the root and 3 folders are 4 resources");
+        HttpException refused = assertThrows(HttpException.class, () -> walk(walkerWithLimit(3), ADMIN, "a"));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+    }
+
+    @Test
+    void testFolderOfUserBucketIsListedForAdminWithoutLookup() {
+        when(encryptionService.decrypt("bucket")).thenReturn("Users/user/");
+        ResourceDescriptor root = userApp("mine", "{\"endpoint\":\"http://mine.invalid\",\"dependencies\":[\"files/bucket/dir/\"]}");
+        List<Integer> lookups = new ArrayList<>();
+
+        DependencyRootEntry entry = walker().walk(List.of(root), adminReadingEverything(lookups)).resources().get(0);
+
+        assertEquals(List.of("files/bucket/dir/"), urlsOf(entry));
+        assertEquals(List.of(), lookups);
     }
 }

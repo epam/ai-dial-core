@@ -33,7 +33,8 @@ it would repeat the rule of ownership that `AccessService` already holds.
 A folder has no body and no existence of its own (it is a prefix of blobs), so the walker lists it without `hasResource` and without a
 call to the policy's `selectListable`; the policy only decides, through `isSupported`, whether a folder of that type in that location is
 a candidate. `isSupported` today answers `false` for any folder; it answers by the type and the location, as for a resource of that
-type. The roots stay as they are: the parser refuses a folder root, and both policies still require a root that is not a folder. A
+type, but only in `public/` and in a user bucket: a folder in `platform/` is never a candidate, as there are no folder rules there and a folder URL must
+not bypass the roles of a deployment. The roots stay as they are: the parser refuses a folder root, and both policies still require a root that is not a folder. A
 folder item holds its `url` only: the trailing `/` marks it, and the type and bucket are the segments of the URL, as for every other
 item. A folder is a resource met, so it counts toward `dependencyList.maxResources` and is kept once in `seen`.
 
@@ -69,7 +70,7 @@ they may not read, so nothing depends on whether it exists.
 | Folder the caller may not read | no item | item | same |
 | Folder in `icon_url` | no item | no item | same |
 | Folder as a root | `400` | `400` | An invalid request is refused with 400 |
-| Reference to a folder of an unsupported type or place | logged, no item | logged, no item | same |
+| Reference to a folder of an unsupported type or place (a Conversation, `platform/`, a review bucket) | logged, no item | logged, no item | same |
 
 ## Effect per request
 

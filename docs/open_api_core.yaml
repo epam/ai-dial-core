@@ -11477,7 +11477,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/DependencyListResponse"
         "400":
-          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default)"
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/, platform/ and the buckets the administrator may read; the request reaches more resources than dependencyList.maxResources allows (1000 by default)"
         "403":
           description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
         "404":

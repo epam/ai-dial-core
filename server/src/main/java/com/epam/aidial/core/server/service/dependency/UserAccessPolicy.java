@@ -82,7 +82,7 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
     /** A resource in {@code public/} or in a user bucket: the right to read decides. */
     private static boolean isInStoredBucket(ResourceDescriptor target) {
         String location = target.getBucketLocation();
-        return !FileConfigEntities.isFile(target) && (ResourceDescriptor.PUBLIC_LOCATION.equals(location) || isUserBucket(location));
+        return !FileConfigEntities.isFile(target) && (ResourceDescriptor.PUBLIC_LOCATION.equals(location) || isInUserBucket(target));
     }
 
     /** An entity of the file configuration or of {@code platform/}: the roles decide, where it has any. */
@@ -90,13 +90,15 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return FileConfigEntities.isFile(target) || ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation());
     }
 
-    private static boolean isUserBucket(String location) {
+    /** Whether the resource lies in a user bucket or in the bucket of a project key, where the right to read decides. */
+    static boolean isInUserBucket(ResourceDescriptor target) {
+        String location = target.getBucketLocation();
         return location.startsWith(USER_BUCKET_PREFIX) || location.startsWith(API_KEY_BUCKET_PREFIX);
     }
 
-    /** A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key. */
+    /** A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key, or a folder of them. */
     private static boolean isUserBucketResource(ResourceDescriptor target) {
-        return !target.isFolder() && isUserBucket(target.getBucketLocation()) && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target));
+        return isInUserBucket(target) && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target));
     }
 
     private Set<ResourceDescriptor> selectReadable(Set<ResourceDescriptor> resources) {
