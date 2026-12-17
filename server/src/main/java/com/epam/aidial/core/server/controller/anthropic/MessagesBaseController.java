@@ -270,9 +270,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         UpstreamRoute upstreamRoute = context.getUpstreamRoute();
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 

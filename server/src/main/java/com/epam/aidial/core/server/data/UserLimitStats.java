@@ -35,9 +35,12 @@ public class UserLimitStats {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String costObject;
     /**
+     * Deprecated: read {@code GET /v1/user/budgets}, which lists the same budgets with their instance ids, default marks and caps.
      * Every budget that applies to the caller, in each cost object where they have a matching assignment, the
      * default cost object included, by cost object and then by policy priority. Empty when spending limits are off or the caller is an API key.
      * Only the entries of {@link #costObject} are charged for the caller's model calls.
      */
+    @JsonPropertyDescription("Deprecated: use `GET /v1/user/budgets`, which lists the same budgets with their instance ids, policies,"
+            + " priorities, default marks and caps. Still returned unchanged; it will be removed in a later release.")
     private List<BudgetStats> budgets = new ArrayList<>();
 }
