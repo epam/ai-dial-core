@@ -57,7 +57,7 @@ info:
     DIAL Core adds the `X-DIAL-DEPLOYMENT-ID` header with the name of the called deployment to every request it forwards to a deployment, whatever the interface mode. When the deployment has `overrideName`, the path and `X-DIAL-OVERRIDE-NAME` carry that name, and this header still carries the DIAL deployment name.
 
     DIAL Core always sets this header itself, so a value sent by a client is overwritten and never reaches the deployment.
-  version: 0.51.7
+  version: 0.51.8
   license:
     name: Apache-2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
@@ -23685,6 +23685,9 @@ components:
             $ref: "#/components/schemas/UserBudgetsBudget"
         defaultBudget:
           type: string
+        costObject:
+          type: string
+          description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can pay them. Absent when spending limits are off or the caller is an API key."
     UserBudgetsBudget:
       type: object
       properties:
@@ -23714,6 +23717,12 @@ components:
             $ref: "#/components/schemas/UserBudgetsSlice"
         windows:
           $ref: "#/components/schemas/UserBudgetsWindows"
+        policy:
+          type: string
+          description: "The path of the budget's policy. It changes when the assignment is pointed at another policy, `budget` does not."
+        priority:
+          type: integer
+          description: "The priority of the budget's policy, lower first."
     UserBudgetsCap:
       type: object
       properties:
@@ -23799,6 +23808,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BudgetStats"
+          deprecated: true
+          description: "Deprecated: use `GET /v1/user/budgets`, which lists the same budgets with their instance ids, policies, priorities, default marks and caps. Still returned unchanged; it will be removed in a later release."
         costObject:
           type: string
           description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can be charged. Absent when spending limits are off or the caller is an API key."
