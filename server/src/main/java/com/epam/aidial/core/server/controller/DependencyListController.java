@@ -179,19 +179,13 @@ public class DependencyListController implements Controller {
         for (int i = 0; i < roots.size(); i++) {
             if (!allowed.contains(roots.get(i))) {
                 // an admin is told what is wrong with the root; any other caller is told nothing that depends on whether it exists
-                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, describeRefusedRoot(i, roots.get(i)))
+                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, AdminAccessPolicy.describeRefusedRoot(i, roots.get(i)))
                         : new HttpException(HttpStatus.FORBIDDEN, "Forbidden");
             }
         }
         return walker.walk(roots, policy);
     }
 
-    /** A root in public/ or platform/ that the policy refuses is of a type that is not kept there, such as a Model in public/. */
-    private static String describeRefusedRoot(int index, ResourceDescriptor root) {
-        String location = root.getBucketLocation();
-        boolean isEligibleLocation = ResourceDescriptor.PUBLIC_LOCATION.equals(location) || ResourceDescriptor.PLATFORM_LOCATION.equals(location);
-        return "resources[" + index + (isEligibleLocation ? "] is in a location that does not hold its type" : "] must be in public/ or platform/");
-    }
 
     private UserAccessPolicy newUserPolicy() {
         return new UserAccessPolicy(targets -> accessService.lookupInitiatorPermissions(targets, context), context.getUserRoles());

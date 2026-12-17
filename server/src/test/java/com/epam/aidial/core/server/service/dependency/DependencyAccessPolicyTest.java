@@ -114,6 +114,16 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "folder/")), "a folder");
     }
 
+    @Test
+    public void testRefusedRootOfAdminIsExplainedByItsPlace() {
+        assertEquals("resources[2] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(2, publicResource(ResourceTypes.MODEL, "m")));
+        assertEquals("resources[0] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(0, publicResource(ResourceTypes.INTERCEPTOR, "i")));
+        assertEquals("resources[1] must be in public/ or platform/",
+                AdminAccessPolicy.describeRefusedRoot(1, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")));
+        assertEquals("resources[0] must be in public/ or platform/",
+                AdminAccessPolicy.describeRefusedRoot(0, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")));
+    }
+
     private static boolean isRootAllowed(DependencyAccessPolicy policy, ResourceDescriptor root) {
         return policy.selectAllowedRoots(Set.of(root)).contains(root);
     }

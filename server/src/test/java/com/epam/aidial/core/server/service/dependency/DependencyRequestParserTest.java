@@ -16,7 +16,6 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -81,7 +80,7 @@ public class DependencyRequestParserTest {
         assertEquals(most, DependencyRequestParser.parse(request(rootsOf(most)), ENCRYPTION).roots().size());
 
         HttpException error = assertRejected(request(rootsOf(most + 1)));
-        assertTrue(error.getMessage().contains("resources") && error.getMessage().contains(String.valueOf(most)), error.getMessage());
+        assertEquals("resources must hold at most " + most + " items", error.getMessage(), "the text names no type, as the roots are of four");
     }
 
 
@@ -94,7 +93,7 @@ public class DependencyRequestParserTest {
     public void testMissingOrEmptyResourcesAreRejected() {
         assertRejected("{}");
         assertRejected("{\"resources\":null}");
-        assertRejected(request("[]"));
+        assertEquals("resources must hold at least one item", assertRejected(request("[]")).getMessage());
         assertRejected("null");
     }
 

@@ -24,5 +24,4 @@
 ## Not done
 
 - A Model, an Interceptor or a ToolSet that only `aidial.config.json` defines cannot be a root; a request form without a URL is a separate change (D6).
-- `describeRefusedRoot` in the controller repeats the location test of the admin policy; the policy class is package-private, so the duplication was left.
 - Consumers of the `x-preview` endpoint outside this repository that relied on the `400` for a Model root or on the old `404` text have not been asked.

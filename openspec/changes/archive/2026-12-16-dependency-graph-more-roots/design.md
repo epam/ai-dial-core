@@ -86,7 +86,8 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 - `service/dependency/DependencyTypePolicy.java:TRAITS` and the comment of `Traits.isRoot`: `isRoot` is `true` for `MODEL`, `INTERCEPTOR` and `TOOL_SET`.
 - `service/dependency/DependencyRequestParser.java:toRoot`: the message that names the four types.
 - `service/dependency/DependencyWalker.java:Exploration.examine`: the text of the `404`.
-- `controller/DependencyListController.java:buildList` and its OpenAPI texts: for an admin, a root outside `public/` and `platform/` keeps the message `must be in public/ or platform/`, and a root in them whose type is not kept there (D7) gets the message of the location; the texts of the `400`, `403` and `404` answers. `docs/dependency-list.md` and the same texts in `docs/open_api_core.yaml`, which the merger keeps over the annotation.
+- `service/dependency/AdminAccessPolicy.java:describeRefusedRoot`: what is wrong with a root that an admin may not name. A root outside `public/` and `platform/` keeps the message `must be in public/ or platform/`, and a root in them whose type is not kept there (D7) gets the message of the location.
+- `controller/DependencyListController.java:buildList` (it calls that method) and its OpenAPI texts: the texts of the `400`, `403` and `404` answers. `docs/dependency-list.md` and the same texts in `docs/open_api_core.yaml`, which the merger keeps over the annotation.
 - Tests: `DependencyRequestParserTest`, `DependencyTypePolicyTest` (the disposition of the three types), `DependencyAccessPolicyTest` (the roots of an admin and of another caller), `DependencyWalkerTest` (a root of each type, the `404` text), `DependencyListApiTest` and `DependencyListAccessApiTest` (the scenarios of the spec).
 
 **Relied on unchanged**
