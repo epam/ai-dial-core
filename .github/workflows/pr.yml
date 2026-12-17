@@ -8,6 +8,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read # checkout
+  packages: read # private GitHub Packages dependencies
+  security-events: write # Trivy SARIF upload
+
 jobs:
   run_tests:
     uses: epam/ai-dial-ci/.github/workflows/java_pr.yml@6.0.1
