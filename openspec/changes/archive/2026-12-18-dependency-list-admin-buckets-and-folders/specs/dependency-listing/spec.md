@@ -143,3 +143,30 @@ For a caller who is not an explicit admin, Core SHALL accept a root in the calle
 #### Scenario: Public folder rules
 - **WHEN** a dependency is in a public folder whose rules do not allow the caller
 - **THEN** it is left out
+
+### Requirement: A resource is one node, in the order reached
+Every resource the walk lists SHALL be exactly one node, however many paths, reference forms, cycles or roots reach it. `id` SHALL be the position of the node in `nodes`, counted from 0, and is meaningful in one answer only. The roots come first, in the order of the request, then the other resources breadth first in the order reached. A folder comes right after the first resource that names it, ahead of the next level. A resource SHALL be read once.
+
+#### Scenario: Cycle between two Applications
+- **WHEN** Application `a` depends on `b`, `b` on `a`, and `a` is the root
+- **THEN** `nodes` holds `a` and `b` once each, and `edges` holds the edge from `a` to `b` and the edge from `b` to `a`
+
+#### Scenario: Cycle between a Model and an Interceptor
+- **WHEN** a Model names an Interceptor in `interceptors`, that Interceptor names the Model in `dependencies`, and an Application names the Model
+- **THEN** `nodes` holds the Application, the Model and the Interceptor once each, and the answer holds the edges between them
+
+#### Scenario: Diamond
+- **WHEN** a root depends on two Applications, and both name the same Model
+- **THEN** the Model is one node, and two edges end in it
+
+#### Scenario: A shared dependency is read once
+- **WHEN** two roots both depend on the same Model
+- **THEN** the body of the Model is read once and the Model is one node, with an edge from each root
+
+#### Scenario: Order
+- **WHEN** a root depends on `x` and `y`, and `x` depends on `z`
+- **THEN** `nodes` lists the root, `x`, `y`, `z` in that order
+
+#### Scenario: Order with a folder
+- **WHEN** a root depends on Application `x`, folder `d` and Application `y`, and `x` depends on `z`
+- **THEN** `nodes` lists the root, `d`, `x`, `y`, `z` in that order

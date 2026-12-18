@@ -31,9 +31,10 @@ archived change), so an admin could name any user's bucket and the list would de
 it would repeat the rule of ownership that `AccessService` already holds.
 
 ### D2. A folder is a node that the walk does not read, check or authorize
-A folder has no body and no existence of its own (it is a prefix of blobs), so the walker makes a node of it without `hasResource` and
-without a call to the policy's `selectListable`, examines it as a resource that holds no references, and the edge to it carries the pointers
-like every edge; the policy only decides, through `isSupported`, whether a folder of that type in that location is
+A folder has no body and no existence of its own (it is a prefix of blobs), so the walker makes a node of it as soon as it finds the
+reference, without `hasResource`, without a call to the policy's `selectListable` and without queueing it, as it holds no references, and the
+edge to it carries the pointers like every edge. Its node therefore comes right after the first resource that names it, ahead of the other
+resources of the next level, and "A resource is one node, in the order reached" says so. The policy only decides, through `isSupported`, whether a folder of that type in that location is
 a candidate. `isSupported` today answers `false` for any folder; it answers by the type and the location, as for a resource of that
 type, but only in `public/` and in a user bucket: a folder in `platform/` is never a candidate, as there are no folder rules there and a folder URL must
 not bypass the roles of a deployment, and the root folder of a bucket is never one, as it has no name for the node. The roots stay as they are: the parser refuses a folder root, and both policies still require a root that is not a folder. A
@@ -103,12 +104,13 @@ None: no setting, no stored record. Nodes and edges are added, none removed. `do
   function, as `newUserPolicy` does; the `400` message for an admin; the `@ApiResponse` text of the `400`.
 - `service/dependency/AdminAccessPolicy.java` - `selectAllowedRoots`, `isSupported`, `selectListable`: delegate a user-bucket resource to the
   user policy; keep public, platform and the file configuration as they are.
-- `service/dependency/UserAccessPolicy.java` - `isUserBucketResource` (drops the `!isFolder` test), `isRootCandidate` (keeps it),
+- `service/dependency/UserAccessPolicy.java` - `isUserBucketResource` (the `!isFolder` test becomes `!isRootFolder()`), `isRootCandidate` (keeps it),
   `selectListable`, `selectReadable`, `isInStoredBucket`: the rule to reuse for user buckets.
 - `service/dependency/DependencyTypePolicy.java:isSupported` and `isSupportedDependency` - the folder test goes; the type and location rules
   decide. `isBound` and `EntityBucketBinding.isAllowed` bind the types to buckets.
-- `service/dependency/DependencyWalker.java:Exploration.run`, `readTargets`, `isStored` - a folder is found without a check and passes the
-  level without `selectListable`; `toNode` already writes the node of a folder from its descriptor; `checkLimit` counts the folder through `seen`.
+- `service/dependency/DependencyWalker.java:Exploration.run`, `readTargets`, `isStored` - a folder is recorded in `references` when it is found, without a
+  check, and is never queued or passed to `selectListable`; `toNode` already writes the node of a folder from its descriptor; `checkLimit` counts the
+  folder through `seen`.
 - `service/dependency/DeploymentEdgeDiscovery.java:classifyDescriptor`, `classifyIcon` - `classifyDescriptor` already carries a folder
   descriptor to `supportsTarget`; `classifyIcon` refuses a folder.
 - `service/dependency/ReferenceClassifier.java:classify` - already returns a folder descriptor for a URL with one trailing `/`.

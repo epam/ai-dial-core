@@ -508,6 +508,16 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testFolderTakesItsPlaceRightAfterTheResourceThatNamesItAheadOfTheNextLevel() {
+        app("root", "x", "files/public/d/", "y");
+        app("x", "z");
+        app("y");
+        app("z");
+
+        assertEquals(List.of("application:root", "file:d", "application:x", "application:y", "application:z"), nodesOf(walk("root")));
+    }
+
+    @Test
     void testModelToInterceptorToFile() {
         app("a", "models/platform/m");
         stored.put("models/platform/m", "{\"type\":\"chat\",\"displayName\":\"M\",\"endpoint\":\"http://m.invalid/v1\","

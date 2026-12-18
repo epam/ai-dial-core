@@ -147,7 +147,6 @@ public final class DependencyWalker {
             boolean isRootLevel = true;
             while (!level.isEmpty()) {
                 Set<ResourceDescriptor> fresh = new LinkedHashSet<>();
-                List<ResourceDescriptor> reached = new ArrayList<>();
                 for (ResourceDescriptor descriptor : level) {
                     Map<ResourceDescriptor, List<String>> pointersByTarget = examine(descriptor, isRootLevel);
                     if (pointersByTarget == null) {
@@ -155,18 +154,20 @@ public final class DependencyWalker {
                     }
                     references.put(descriptor, pointersByTarget);
                     for (ResourceDescriptor target : pointersByTarget.keySet()) {
-                        if (seen.add(target)) {
-                            reached.add(target);
-                            if (!target.isFolder()) {
-                                fresh.add(target);
-                            }
+                        if (!seen.add(target)) {
+                            continue;
+                        }
+                        if (target.isFolder()) {
+                            // terminal: not read, not authorized and not queued; the policy only decided, as it found the reference, that it is a candidate
+                            references.put(target, Map.of());
+                        } else {
+                            fresh.add(target);
                         }
                     }
                     checkLimit();
                 }
                 Set<ResourceDescriptor> listed = fresh.isEmpty() ? Set.of() : policy.selectListable(fresh, configuration);
-                // a folder is not authorized: the policy only decided, as it found the reference, that the folder is a candidate
-                level = reached.stream().filter(target -> target.isFolder() || listed.contains(target)).toList();
+                level = fresh.stream().filter(listed::contains).toList();
                 isRootLevel = false;
             }
             return buildAnswer(roots);
@@ -237,9 +238,6 @@ public final class DependencyWalker {
          */
         @Nullable
         private Map<ResourceDescriptor, List<String>> readTargets(ResourceDescriptor descriptor) {
-            if (descriptor.isFolder()) {
-                return Map.of();
-            }
             Content content = DependencyTypePolicy.resolveContent(DependencyTypePolicy.resolveType(descriptor));
             if (content == Content.EXAMINED) {
                 Deployment entity = loadDeployment(descriptor);
