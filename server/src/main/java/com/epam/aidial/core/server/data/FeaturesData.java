@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.data;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -54,7 +55,7 @@ public class FeaturesData {
     }
 
     @JsonIgnore
-    public static FeaturesData createDeploymentFeatures(Deployment deployment, InterfaceType type) {
+    public static FeaturesData createDeploymentFeatures(Deployment deployment, KnownInterface type) {
         return createDeploymentFeatures(deployment, deployment.resolveFeatures(type));
     }
 

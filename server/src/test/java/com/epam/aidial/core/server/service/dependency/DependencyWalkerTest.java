@@ -378,6 +378,26 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testSkippedPlatformModelIsMissingForDependencyAndStillExaminedAsRoot() {
+        app("a", "models/platform/skipped");
+        model("skipped", "interceptors/platform/i");
+        stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"}");
+        String canonicalId = MergedConfigStore.canonicalId(ResourceTypes.MODEL, "platform", "skipped");
+        DependencyWalker walker = walker(Config::new, () -> null, Map.of(ResourceTypes.MODEL,
+                Map.of(canonicalId, new InvalidEntityRecord("skipped", canonicalId, "validation", List.of(), "api", null))));
+
+        DependencyGraphResponse dependency = walk(walker, ADMIN, "a");
+
+        assertEquals(List.of(), dependenciesOf(dependency), "reached as a dependency the skipped blob is missing");
+        assertFalse(reads.contains("models/platform/skipped"), "and it is not read");
+
+        DependencyGraphResponse root = walker.walk(List.of(descriptor(ResourceTypes.MODEL, "platform", "platform/", "skipped")), ADMIN);
+
+        assertEquals(List.of("model:skipped", "interceptor:i"), nodesOf(root), "named as a root it is examined");
+        assertEquals(List.of("model:skipped -> interceptor:i [/dependencies/0]"), edgesOf(root));
+    }
+
+    @Test
     void testDependencyWhoseBodyCannotBeBoundIsListedAndDoesNotFailTheWalk() {
         app("a", "broken", "ok");
         stored.put("applications/platform/broken", "not json SECRET-VALUE");
@@ -999,7 +1019,34 @@ public class DependencyWalkerTest {
         HttpException failure = assertThrows(HttpException.class, () -> walk("gone"));
 
         assertEquals(HttpStatus.NOT_FOUND, failure.getStatus());
-        assertEquals("A selected Application does not exist", failure.getMessage());
+        assertEquals("A selected resource does not exist", failure.getMessage());
+    }
+
+    @Test
+    void testModelThatDoesNotExistAsRootEndsTheWalkWithNotFound() {
+        ResourceDescriptor gone = descriptor(ResourceTypes.MODEL, "platform", "platform/", "gone");
+
+        HttpException failure = assertThrows(HttpException.class, () -> walker().walk(List.of(gone), ADMIN));
+
+        assertEquals(HttpStatus.NOT_FOUND, failure.getStatus());
+        assertEquals("A selected resource does not exist", failure.getMessage());
+    }
+
+    @Test
+    void testModelInterceptorAndToolSetAsRootsAreWalkedLikeDependenciesOfTheirType() {
+        model("m", "interceptors/platform/i");
+        stored.put("interceptors/platform/i", "{\"endpoint\":\"http://i.invalid\"}");
+        toolSet("t", "files/public/icon.png");
+        file("icon.png");
+        List<ResourceDescriptor> roots = List.of(descriptor(ResourceTypes.MODEL, "platform", "platform/", "m"),
+                descriptor(ResourceTypes.INTERCEPTOR, "platform", "platform/", "i"),
+                descriptor(ResourceTypes.TOOL_SET, "platform", "platform/", "t"));
+
+        DependencyGraphResponse response = walker().walk(roots, ADMIN);
+
+        assertEquals(List.of(0, 1, 2), response.roots());
+        assertEquals(List.of("model:m", "interceptor:i", "toolset:t", "file:icon.png"), nodesOf(response));
+        assertEquals(List.of("model:m -> interceptor:i [/dependencies/0]", "toolset:t -> file:icon.png [/dependencies/0]"), edgesOf(response));
     }
 
     /**

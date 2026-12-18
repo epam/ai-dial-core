@@ -1,7 +1,7 @@
 # dependency-listing Specification
 
 ## Purpose
-The graph of the resources that selected Applications reach through their references: what the request and the answer look like, how a resource is identified as a node, how the references between resources are recorded as edges with their pointers, what the walk follows, the limits on resources and references, and what each kind of caller may see in the answer.
+The graph of the resources that the selected roots (an Application, a Model, an Interceptor or a ToolSet) reach through their references: what the request and the answer look like, how a resource is identified as a node, how the references between resources are recorded as edges with their pointers, what the walk follows, the limits on resources and references, and what each kind of caller may see in the answer.
 
 ## Requirements
 
@@ -18,10 +18,10 @@ Core SHALL serve the list on `POST /v1/ops/resource/list-dependencies`, the oper
 
 #### Scenario: A message is plain text
 - **WHEN** a caller names a root that does not exist
-- **THEN** the response is `404` and its body is the message `A selected Application does not exist`, as plain text
+- **THEN** the response is `404` and its body is the message `A selected resource does not exist`, as plain text
 
-### Requirement: The request names the root Applications
-The body SHALL be a JSON object that holds `resources` only: a non-empty list of at most 100 items `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, not a folder. The same Application named twice SHALL be listed once.
+### Requirement: The request names the roots
+The body SHALL be a JSON object that holds `resources` only: a non-empty list of at most 100 items `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, a Model, an Interceptor or a ToolSet, not a folder. An entity that only `aidial.config.json` defines has no URL and cannot be named. The same resource named twice SHALL be listed once.
 
 #### Scenario: Root named twice
 - **WHEN** the same Application is named twice in `resources`
@@ -31,8 +31,24 @@ The body SHALL be a JSON object that holds `resources` only: a non-empty list of
 - **WHEN** `resources` names two Applications
 - **THEN** `roots` holds two ids, in the order of the request
 
+#### Scenario: Model as a root
+- **WHEN** an explicit admin names `models/platform/m`, whose `interceptors` names the Interceptor `i`
+- **THEN** `roots` is `[0]`, node `0` has `type` `model`, and `edges` holds the edge from the Model to the Interceptor with the pointer `/interceptors/0`
+
+#### Scenario: Interceptor as a root
+- **WHEN** an explicit admin names `interceptors/platform/i`, whose `dependencies` names the platform Model `m`
+- **THEN** node `0` has `type` `interceptor` and `edges` holds the edge from it to the Model with the pointer `/dependencies/0`
+
+#### Scenario: ToolSet as a root
+- **WHEN** a caller names `toolsets/public/t`, whose `icon_url` names an existing public file, and the caller may read the ToolSet
+- **THEN** node `0` has `type` `toolset` and `edges` holds the edge from it to the file with the pointer `/icon_url`
+
+#### Scenario: Entity of the file configuration
+- **WHEN** an explicit admin names `models/platform/fm` and the Model `fm` is defined only by `aidial.config.json`
+- **THEN** the response is `404`, because there is no stored resource at that URL
+
 ### Requirement: An invalid request is refused with 400
-Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON (text after the JSON included), a field other than `resources`, a missing or empty `resources`, more than 100 items in `resources`, a field other than `url` in an item (a `type` included), a URL that does not parse, a URL of another resource type, and a folder. The message SHALL name at most `resources` or the index of an item and say what is wrong with it, and SHALL hold no submitted value.
+Core SHALL answer `400` for an empty or whitespace-only body, a body that is not valid JSON (text after the JSON included), a field other than `resources`, a missing or empty `resources`, more than 100 items in `resources`, a field other than `url` in an item (a `type` included), a URL that does not parse, a URL of a type that cannot be a root, and a folder. The message SHALL name at most `resources` or the index of an item and say what is wrong with it, and SHALL hold no submitted value.
 
 #### Scenario: Body that is not a selection
 - **WHEN** a caller sends no body, a body of only whitespace, a body that is not valid JSON, or `{"resources":[]}`
@@ -51,8 +67,8 @@ Core SHALL answer `400` for an empty or whitespace-only body, a body that is not
 - **THEN** the response is `400` and the message does not contain the submitted value
 
 #### Scenario: Root that is not an Application
-- **WHEN** an item's URL names a Model or a folder
-- **THEN** the response is `400` and the message does not contain the URL
+- **WHEN** an item's URL names a Prompt, a File, a Skill, a schema or a folder, which are not among the types that can be a root
+- **THEN** the response is `400`, the message says that the item must be an Application, a Model, an Interceptor or a ToolSet, and it does not contain the URL
 
 ### Requirement: A body larger than the limit is refused with 413
 Core SHALL answer `413` to a request whose body is larger than 409600 bytes (100 items of 4 KiB), before it parses the body, and before it reads the body when the request declares its length. The message SHALL name the limit and SHALL hold no submitted value. A body of exactly the limit SHALL be served. A caller that holds a per-request key SHALL still be refused with `403` first.
@@ -186,7 +202,7 @@ Core SHALL classify a value of `dependencies`, of a marker or of `icon_url` in t
 - **THEN** the file is listed; for an absolute URL or for any other value no element is produced
 
 ### Requirement: A URL-form reference names the stored resource
-A reference in URL form, such as `applications/platform/x`, SHALL be taken as the stored resource that its type, bucket and name identify, whatever the merged configuration holds under the same short name. A target that does not exist SHALL NOT be listed, and neither SHALL a platform blob that the merged configuration skipped as invalid, as it is not when reached by its short name. A selected Application is examined in either case.
+A reference in URL form, such as `applications/platform/x`, SHALL be taken as the stored resource that its type, bucket and name identify, whatever the merged configuration holds under the same short name. A target that does not exist SHALL NOT be listed, and neither SHALL a platform blob that the merged configuration skipped as invalid, as it is not when reached by its short name. A selected root is examined in either case.
 
 #### Scenario: URL form beside a Model of the same name
 - **WHEN** an Application's `dependencies` names `applications/platform/x` and a Model holds the short name `x`
@@ -195,6 +211,10 @@ A reference in URL form, such as `applications/platform/x`, SHALL be taken as th
 #### Scenario: URL form of a skipped platform blob
 - **WHEN** an Application's `dependencies` names `applications/platform/x` by URL and the merged configuration skipped that blob as invalid
 - **THEN** nothing is listed for it and its references are not followed
+
+#### Scenario: Skipped platform Model as a root
+- **WHEN** an explicit admin names `models/platform/x` as a root, the merged configuration skipped that blob as invalid, and its `dependencies` names the platform Interceptor `i`
+- **THEN** the Model is the root and is listed with the edge to `i`, while the same Model reached as a dependency by an Application is not listed
 
 ### Requirement: A short name is resolved against one configuration pair
 Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker against the merged configuration, the file-sourced configuration that it was merged from and the skipped-entity records of one publication, read together. It SHALL look up an `interceptors` entry among interceptors only and any other short name among the Deployment types.
@@ -339,6 +359,14 @@ For a caller with explicit admin access (`access.admin.rules`), Core SHALL accep
 - **WHEN** an explicit admin names a root, or an Application references a resource, in a user bucket
 - **THEN** a root is refused with `400`, the message names the index of the root and says that it must be in `public/` or `platform/` and holds no submitted value, and a reference produces no element
 
+#### Scenario: Roots of every type for an admin
+- **WHEN** an explicit admin names `applications/platform/a`, `models/platform/m`, `interceptors/platform/i` and `toolsets/public/t`
+- **THEN** the response is `200`, `roots` holds four ids in the order of the request, and each root node has the `type` of its resource
+
+#### Scenario: ToolSet in a user bucket for an admin
+- **WHEN** an explicit admin names a ToolSet in a user bucket
+- **THEN** the response is `400` and the message says that it must be in `public/` or `platform/`
+
 ### Requirement: Any other caller walks what they may read
 For a caller who is not an explicit admin, Core SHALL accept a root in the caller's own bucket, in a bucket shared with the caller, or in `public/`, when the caller may read it, and SHALL list a resource by URL only when the caller may read it. A resource that the caller may not read SHALL be left out without a trace: not read, not checked for existence, with no node, no edge and no change to the status.
 
@@ -357,6 +385,14 @@ For a caller who is not an explicit admin, Core SHALL accept a root in the calle
 #### Scenario: Public folder rules
 - **WHEN** a dependency is in a public folder whose rules do not allow the caller
 - **THEN** it is left out
+
+#### Scenario: Own ToolSet as a root
+- **WHEN** a user names a ToolSet in their own bucket that depends on a file in that bucket
+- **THEN** both are listed, each with its URL, and an edge joins them
+
+#### Scenario: Public ToolSet as a root
+- **WHEN** a user names `toolsets/public/t` and the rules of its public folder allow them to read it
+- **THEN** the response is `200` and node `0` is the ToolSet, whatever its `user_roles`
 
 ### Requirement: A caller sees the deployments their roles allow and the interceptors
 For a caller who is not an explicit admin, Core SHALL list a Model, an Application or a ToolSet of the configuration that a short name or a platform URL resolves to only when the deployment's `user_roles` admit the caller, and SHALL follow the references of a listed deployment. It SHALL list an Interceptor and follow it. A deployment in `platform/` SHALL have its URL, as it has for an admin; an entity that only the file configuration defines SHALL be a node with `url` null.
@@ -393,7 +429,7 @@ For a caller who is not an explicit admin, Core SHALL NOT list a `platform/` Mod
 - **THEN** neither blob is listed for the user and neither is followed
 
 ### Requirement: A root is authorized before it is looked up
-For a caller who is not an explicit admin, Core SHALL answer `403` for a root the caller may not read, whether or not the resource exists, and SHALL answer `404` only for a root the caller may read and that does not exist. A root in `platform/` SHALL be refused with `403`. A root that passed that check and no longer exists when the walk reads it, because it was deleted meanwhile, SHALL be answered with `404` too. An explicit admin SHALL be answered with `404` for a root that does not exist.
+For a caller who is not an explicit admin, Core SHALL answer `403` for a root the caller may not read, whether or not the resource exists, and SHALL answer `404` only for a root the caller may read and that does not exist. A root in `platform/` SHALL be refused with `403`, whatever its type. A root that passed that check and no longer exists when the walk reads it (deleted meanwhile) SHALL be answered with `404` too. An explicit admin SHALL be answered with `404` for a root that does not exist.
 
 #### Scenario: Another user's Application
 - **WHEN** a user names an Application in a bucket that is not theirs and not shared with them
@@ -414,6 +450,18 @@ For a caller who is not an explicit admin, Core SHALL answer `403` for a root th
 #### Scenario: Root deleted after the access check
 - **WHEN** a root passes the access check and is gone when the walk reads it
 - **THEN** the response is `404`, with the same message as for a root that never existed
+
+#### Scenario: Platform Model or Interceptor for a user
+- **WHEN** a user names `models/platform/m` or `interceptors/platform/i`
+- **THEN** the response is `403`, the same whether the resource exists or not
+
+#### Scenario: Model in a user bucket
+- **WHEN** a user names a Model in a user bucket, which no Model can be in
+- **THEN** the response is `403`
+
+#### Scenario: Missing ToolSet the caller may read
+- **WHEN** a user names `toolsets/public/gone` that the folder rules let them read, and it does not exist
+- **THEN** the response is `404` and the message is `A selected resource does not exist`
 
 ### Requirement: Only the caller's own standing widens the list
 For a caller who is not an explicit admin, Core SHALL decide the right to read a resource from the caller's own bucket, the resources shared with the caller and the public folder rules only. The standing of a global reader and the grants of a calling key SHALL NOT widen the list.
@@ -499,7 +547,7 @@ A successful answer SHALL be `{"roots": [...], "nodes": [...], "edges": [...]}` 
 - **THEN** `roots` is `[0, 1]`, `nodes` holds seven nodes (`support-bot`, `summarizer`, the schema, `pii-filter`, the file, `gpt-4o`, `gpt-4o-mini`) and `edges` holds eight edges, among them the edge from `summarizer` to `gpt-4o` with the pointers `/application_properties/model` and `/dependencies/0`
 
 ### Requirement: The roots are named by their node ids
-`roots` SHALL hold the node id of each distinct requested Application, in the order of the request. A root SHALL be a node. A root that another root references SHALL be one node, and the edge to it SHALL be an edge like any other.
+`roots` SHALL hold the node id of each distinct requested resource, in the order of the request. A root SHALL be a node. A root that another root references SHALL be one node, and the edge to it SHALL be an edge like any other.
 
 #### Scenario: Root named twice
 - **WHEN** the same Application is named twice in `resources`
@@ -664,3 +712,18 @@ Core SHALL count the references of every resource it examines, followed or not, 
 #### Scenario: Limit below 1
 - **WHEN** `dependencyList.maxReferences` is 0 or negative
 - **THEN** Core does not start, because every request would be refused
+
+### Requirement: A root in a location that does not hold its type is refused
+Core SHALL refuse a root whose type is not kept in the location of its URL, such as a Model or an Interceptor in `public/`. An explicit admin SHALL be answered with `400` and a message that names the index of the root and says that the location does not hold its type, with no submitted value. Any other caller SHALL be answered with `403`, the same whether or not the resource exists.
+
+#### Scenario: Model in public for an admin
+- **WHEN** an explicit admin names `models/public/m`
+- **THEN** the response is `400` and the message is `resources[0] is in a location that does not hold its type`, not the message about `public/` or `platform/`
+
+#### Scenario: Interceptor in public for an admin
+- **WHEN** an explicit admin names `applications/platform/a` and then `interceptors/public/i`
+- **THEN** the response is `400` and the message is `resources[1] is in a location that does not hold its type`
+
+#### Scenario: Model in public for another caller
+- **WHEN** a user names `models/public/m`
+- **THEN** the response is `403`, the same whether or not the resource exists
