@@ -473,8 +473,7 @@ public class BudgetEnforcer {
      */
     public BudgetReport collectStats(ProxyContext context, long timestamp, RateLimitSchedule schedule) {
         ExtractedClaims claims = context.getExtractedClaims();
-        SpendingLimits settings = context.getConfig().getSpendingLimits();
-        if (settings.getMode() == SpendingLimitMode.OFF || claims == null) {
+        if (resolveReportedCostObject(context) == null) {
             return new BudgetReport(null, List.of());
         }
         List<BudgetStats> stats = new ArrayList<>();
@@ -494,6 +493,15 @@ public class BudgetEnforcer {
     }
 
     /**
+     * The cost object that {@code GET /v1/user/limits}, {@code /usage} and {@code /budgets} report: the root caller's
+     * effective one, {@code null} when spending limits are off or the root caller is an API key.
+     */
+    private static String resolveReportedCostObject(ProxyContext context) {
+        boolean isOff = context.getConfig().getSpendingLimits().getMode() == SpendingLimitMode.OFF;
+        return isOff || context.getExtractedClaims() == null ? null : resolveCostObject(context);
+    }
+
+    /**
      * The budgets the caller can indicate: every budget instance they hold in any cost object, with the spend of the slice
      * they draw on and the caps that reach them, for {@code GET /v1/user/budgets}. A key caller holds its bound budget; a
      * per-request key reads as the caller that started the chain. Blocks, so it is for a caller that is already on the
@@ -503,7 +511,8 @@ public class BudgetEnforcer {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         BudgetCaller caller = context.getExtractedClaims() != null || context.getKeyId() != null ? resolveCaller(context) : null;
         if (settings.getMode() == SpendingLimitMode.OFF || caller == null) {
-            return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(), null, List.of());
+            return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(), null, resolveReportedCostObject(context),
+                    List.of());
         }
         Instant now = Instant.ofEpochMilli(timestamp);
         CostObjectIndex index = context.getConfig().getCostObjectIndex();
@@ -537,7 +546,7 @@ public class BudgetEnforcer {
         }
         return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(),
                 defaultBudget == null || held.stream().noneMatch(instance -> instance.id().equals(defaultBudget.id())) ? null : defaultBudget.id(),
-                budgets);
+                resolveReportedCostObject(context), budgets);
     }
 
     private UserBudgets.Budget toDiscoveredBudget(String costObject, BudgetInstance instance, boolean isDefault, String subjectId,
@@ -553,7 +562,8 @@ public class BudgetEnforcer {
         } else {
             windows = toWindows(instance, store.loadBlocking(costObject, instance, subjectId, null, timestamp, schedule), schedule);
         }
-        return new UserBudgets.Budget(instance.id(), instance.displayName(), costObject, instance.packages(), isDefault,
+        return new UserBudgets.Budget(instance.id(), instance.displayName(), costObject, instance.policyPath(),
+                instance.policy().getPriority(), instance.packages(), isDefault,
                 resolvePer(instance), windows, slices, caps);
     }
 
