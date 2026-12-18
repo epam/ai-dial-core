@@ -3,11 +3,13 @@
 Only the standard library is used, so the tool runs on a deployment host or a laptop without an
 install step. Credentials never reach the command line or the plan file: the token is read from an
 environment variable and sent as a header (``Authorization: Bearer`` by default, ``api-key`` for a
-deployment that admits an admin API key). A 4xx carries Core's message, which the summary prints
-verbatim; a network failure is raised as a :class:`NetworkError` so the caller can fail one entry
-rather than the whole run.
+deployment that admits an admin API key), and no redirect is ever followed, so the header cannot
+reach a host the operator did not name. A 4xx carries Core's message, which the summary prints
+verbatim; a network failure — including a truncated response or a 2xx body that is not JSON — is
+raised as a :class:`NetworkError` so the caller can fail one entry rather than the whole run.
 """
 
+import http.client
 import json
 import os
 import urllib.error
@@ -63,13 +65,59 @@ def encode_path(path):
 
 
 def _decode(raw):
+    """The 2xx body as JSON, ``None`` when empty; ``NetworkError`` when it is not JSON (D13).
+
+    A non-empty body that is not JSON is not Core answering — a proxy or a login page got in the
+    way — so it is a transport failure, not a value: returning the raw text as a string made every
+    caller fail with an ``AttributeError`` a long way from the cause, and mid-run in ``apply`` that
+    left policies written with no report. An empty body stays legal (a 204, a body-less 200).
+
+    ``NaN``, ``Infinity`` and ``-Infinity`` are not JSON either, but Python's lenient ``json.loads``
+    parses the bare literals (N1). Core never sends them, and a body that carries one is a
+    non-standard response from something that is not Core, so ``parse_constant`` rejects it here and
+    it becomes the same ``NetworkError`` as any other malformed 2xx body — never a silent NaN that
+    flows on as a value.
+    """
     text = raw.decode("utf-8", "replace")
     if not text:
         return None
     try:
-        return json.loads(text)
-    except ValueError:
-        return text
+        return json.loads(text, parse_constant=_reject_json_constant)
+    except ValueError as error:
+        raise NetworkError("the response body is not JSON: %s" % error)
+
+
+def _reject_json_constant(literal):
+    raise ValueError("%s is not valid JSON" % literal)
+
+
+def warn_on_plain_http(base_url):
+    """A plain ``http://`` base URL sends the admin credential in the clear (D13 review nit).
+
+    Returns the warning text, or ``None`` for an ``https://`` (or otherwise non-``http``) URL. The
+    caller prints it: it is a warning, not a refusal — a lab or a port-forward is a legitimate plain
+    HTTP target — but an operator pointing a credential-bearing tool at one should be told.
+    """
+    if base_url and base_url.lower().startswith("http://"):
+        return ("warning: %s is plain http://, so the admin credential travels unencrypted; use "
+                "https:// unless this is a local or tunnelled endpoint" % base_url)
+    return None
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect rather than follow it (D13).
+
+    ``urllib`` re-sends the request — the ``Authorization``/``api-key`` header included — to the
+    redirect target, cross-host ones too, so a redirecting proxy or a wrong ``--base-url`` would
+    hand the admin token to whoever answers the 3xx. The tool follows no redirects: the base URL is
+    the operator's, and a redirect is a misconfiguration to fix, not to chase.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 
 class CoreClient:
@@ -82,7 +130,14 @@ class CoreClient:
         self.timeout = timeout
 
     def _call(self, method, path, body=None, query=None, timeout=None):
-        """Return ``(status, decoded_body)`` for a 2xx answer; raise on anything else."""
+        """Return ``(status, decoded_body)`` for a 2xx answer; raise on anything else.
+
+        Two failure classes, both caught so one entry can fail rather than the run: an HTTP status
+        Core answered with (:class:`ApiError`, its message kept verbatim) and a transport failure
+        (:class:`NetworkError`). ``http.client.HTTPException`` — ``IncompleteRead``,
+        ``BadStatusLine``, ``RemoteDisconnected`` — is a transport failure too: it used to escape as
+        a traceback and abort the whole run (D10).
+        """
         url = self.base_url + path
         if query:
             url += "?" + urllib.parse.urlencode(query)
@@ -92,12 +147,14 @@ class CoreClient:
         if data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=timeout or self.timeout) as response:
+            with _OPENER.open(request, timeout=timeout or self.timeout) as response:
                 return response.status, _decode(response.read())
         except urllib.error.HTTPError as error:
             raise ApiError(error.code, error.read().decode("utf-8", "replace"))
         except urllib.error.URLError as error:
             raise NetworkError(str(error.reason if error.reason is not None else error))
+        except http.client.HTTPException as error:
+            raise NetworkError(str(error))
         except OSError as error:
             raise NetworkError(str(error))
 

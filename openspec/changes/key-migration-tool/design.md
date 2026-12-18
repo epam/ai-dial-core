@@ -54,6 +54,32 @@ for.
 **Rejected: no precondition checks** - a key whose roles changed since the plan would get amounts derived from roles
 it no longer holds.
 
+**Amendment from PR review — a move key-write checks identity, not existence.** A file key's write is guarded by a
+re-read of the key at the resolved name immediately before the `PUT` — not only by the pre-write pass — and the entry
+is bound only where the key the migrate call landed is the key the plan observed there. (A `bind` entry has no such
+immediate re-read: its name is already occupied by a same-identity occupant at plan time, migrate's collision guard
+never lands a second key on an occupied name, and the body is the echoed observed record — the pre-write pass is the
+whole of its check.) Existence at the derived name is not identity: a key that
+takes the name between the migrate call and the bind would otherwise be overwritten wholesale, its project, roles and
+budget replaced by the file key's. A key of another identity at the
+name, and a name that cannot be resolved at write time, both fail that entry — with the identity-mismatch reason and
+the runbook's hand-path reason respectively; the residual race
+between the read and the write is sub-second and the runbook closes it with a change-freeze on key management across
+the plan→apply window. `apply`'s own identity-matched bind remains the only write at that name.
+
+**Amendment from PR review — the migrate rows are consumed per row, and `skipped` is the identity check's case.** The
+rows are correlated to the plan's pending `move` entries by the resolved name in the row's `resourceUrl` (which Core
+percent-encodes, so the tool decodes it before comparing) and scoped to those entries only. A row Core **failed**
+(the derived name collides with a different secret), a row carrying any other unknown status, and a missing row all
+fail that entry. A row Core **skipped** — which for keys means exactly one thing, the secret already lives in *some*
+blob key, possibly under an unrelated name (`ConfigFileMigrateController.collectKeys`: idempotency there is
+secret-based, and the row is not echoed with any file-side identity) — is **not** itself a failure: it is the very
+case the write-time identity check exists to adjudicate, and failing it here would refuse the moved-but-unbound
+re-run the tool is for. So a skipped row is left to that check, which fails the entry when the derived name is empty
+(the secret lives under an unrelated name — the runbook's hand path) and when the occupant is of another identity,
+and binds when the occupant is the plan-observed key itself. The row's `resourceUrl` names the *derived* id, not
+where the secret actually lives, so the check — not the row — is what decides.
+
 ### D3. Discovery: blob keys from the metadata listing and key reads; file keys from an operator-supplied config file; roles from the role API with the file as fallback
 Blob keys: `GET /v1/metadata/keys/platform/` with `recursive=true` and `limit`, following the response's `nextToken`
 with the `token` query parameter, then `GET /v1/keys/platform/<name>` per key (project, roles, binding and the other
@@ -148,6 +174,10 @@ binding reaches no user.
 **Rejected: `plan` detects ties itself and shifts the priority** - the runtime makes the tie harmless for this
 mechanism, so a cost object's assignment listings plus a re-implementation of Core's subject-overlap rule would buy no
 safety; the priority stays a plain plan field the review can move.
+**Amendment from PR review — a key name that is not one path element fails that one entry.** The policy path is
+`<costObject>/key-<name>`, so the key's own name must be a valid element too, or the plan would name a path `apply`
+refuses — as a whole-plan `PlanError`, not the one failed entry failure isolation asks for. Such a key is `unproposed`
+with that reason, exactly as an invalid project is (D7).
 
 ### D5. The proposed policy pins no subject; the key's `budget` binding is the `key EQUAL` rule
 The issue says the policy's "subject rule is `key` `EQUAL` the key id". The code says otherwise: a stored `key` rule
@@ -168,6 +198,19 @@ representable budget — a policy must set at least one window, greater than 0 (
 ceiling the tool could state. Such a key is the operator's to resolve before `apply` — assign a limit, delete the key,
 or exclude it — and the tool invents no amount for it; the `enforce` boot guard requires every key bound, so these keys
 must be resolved for the deployment to reach `enforce` at all, which the runbook states as the cutover decision it is.
+**Amendment from PR review — a zero `day` or `month` window makes the key `unproposed`, naming the window.** A budget
+cannot state a zero window: Core refuses any policy amount that is not greater than 0
+(`PolicyAssignmentValidator.validateAmounts`, `signum() <= 0`), so a role whose limit is `{day: 0, month: 500}` is
+stating a hard block this model cannot represent. Dropping the zero window silently and proposing a month-only budget
+would hand the key *more* headroom than it has today, which is the one direction a money-plane migration must never
+move in, so the key is `unproposed` with a reason naming the window ("the day limit is zero: a budget cannot state a
+zero window — disable or remove the key, or correct the roles' cost limit and re-run plan") rather than planned
+month-only. A block is expressed operationally — disable or remove the key — not as a budget. (This is the review's
+"warn or unpropose", answered `unproposed`: a warning would leave the operator with a plan that binds the key to more
+headroom than it has, which the review's own framing calls the harm.)
+**Rejected: warn and propose the remaining window** - the warning is not actionable at the point it matters and the
+plan reads clean while stating a looser ceiling than the deployment enforces today.
+**Rejected: propose a minimal positive amount as the block** - the tool invents no amount for a key (D6's own rule).
 **Rejected: propose from one "role that limits the key"** - no single role limits a multi-role key; the composite is
 what Core enforces today and what `enforce` replaces.
 **Rejected: refuse any key that has a `minute` or `week` limit** - the day and month ceilings are still a faithful
@@ -241,13 +284,19 @@ partial-update swap, while the file entry still holds the `id` — and a partial
 full-rebuild release pass in any case. No admin endpoint triggers a full rebuild (`rebuildNow` has no HTTP surface —
 an import-only internal call; the other rebuild triggers are startup, the file-config reload, and per-entity replica
 events), so the tool cannot make the release observable, and D10 rules out the tool polling for it inside a run. The
-operator's path is therefore `apply` → rebuild → `apply`: the first `apply` binds every id-less key and the keys the
-API already owns, and marks each id-bearing file key `failed` with Core's verbatim 409 in the run report; a full
-rebuild then releases the ids (the tool leaves the file entries in place for exactly this), and the second `apply`
-binds them. Re-running `plan` before that second `apply` is the cleaner path — the migrated keys then read as `bind`
-(their name is now occupied) rather than `move` — but re-applying the same plan is also safe: `apply` re-reads live
-state, and a `move` entry whose key is already at its name is written as the bind. The runbook carries this two-pass
-sequence, and the first `apply`'s report is the operator's checklist of what remains.
+operator's path is therefore `apply` → rebuild → re-plan → `apply`: the first `apply` binds every id-less key and the
+keys the API already owns, and marks each id-bearing file key `failed` with Core's verbatim 409 in the run report; a
+full rebuild then releases the ids (the tool leaves the file entries in place for exactly this), and re-planning after
+it makes those keys read as `bind` (their name is now occupied) and the second `apply` binds them. Re-planning is the
+recovery path, and the same-plan re-apply is not a substitute for it: a second `apply` of the *same* plan does no harm
+— every entry that is already at its target classifies `done` before the policy check, and nothing is written or
+corrupted — but it binds nothing new, because the first pass wrote the policy at a path the plan had observed **empty**
+(`observedPolicy: null`), and that written policy is drift against the plan's observation, so the entry dies at the
+precondition with "re-run plan" instead of binding. The precondition stays strict deliberately (D2, D4: the plan is the
+reviewed artifact and `apply` performs only what it describes); re-planning is cheap and is what the runbook carries,
+and the first `apply`'s report is the operator's checklist of what remains.
+*(Wording corrected by the validator's probe of the same-plan re-apply: the original "re-applying the same plan is also
+safe" was wrong about its outcome — it is harmless, not productive.)*
 
 **Rejected: keep the single-pass claim (the migrate endpoint's own rebuild releases the `id`)** - false live: the id
 check precedes the release on the same write, and the release is a full-rebuild pass a partial-update swap does not
@@ -279,12 +328,26 @@ policy and gets 422 without it); then, when the plan holds file entries, the one
 then each entry's key `PUT` — the observed record plus the target `budget`, never a secret — with
 `?copyCounters=true` when the plan says. A refused or failed write — Core's 4xx with its message, a network error, a
 key missing after the move — marks that entry failed and the run continues; every entry ends in one of four
-outcomes — `bound`, `already-bound`, `skipped`, `failed` (D15) — the summary lists them all, and the process exits 1
-when anything failed. Entries whose live state already equals the
+outcomes — `bound`, `already-bound`, `skipped`, `failed` (D15) — the summary lists them all.
+**Amendment from PR review — the migrate call fires only when a planned move is still pending.** The gate is
+`any(action == "do" and entry.status == "move")`, not "the plan holds file entries": the endpoint moves *every* file
+key server-side, so calling it on a finished plan would move keys the plan never described — ones added after the
+plan, ones it marked `unproposed` — and break the no-op re-run promise this decision makes. An un-migrated leftover
+re-classifies `do`+`move` on re-run, so the gate re-opens for exactly the planned keys and stays closed for the rest;
+those are caught by the live unbound listing and by re-planning instead. (D9 must then say the migrate is not
+idempotent-but-free: it is idempotent server-side, but it is not free — it acts on the whole corpus.)
+The process exits **0** when every entry ended bound or `already-bound` and the closing unbound listing (D11) is
+clean, **1** when any entry failed or the run itself failed, and **2** when no entry failed but `enforce` is not
+proven safe — unbound keys remain from any population (`unproposed`, failed or skipped entries, keys added after the
+plan, or a listing that could not be read). **1 wins over 2.** This is the operator contract, and the runbook scripts
+against it: `0` is the only value that means the mode switch may proceed. Entries whose live state already equals the
 plan's target are `already-bound` without a write, and `unproposed` entries are `skipped`, so re-running `plan` +
 `apply` on a migrated deployment writes nothing. A
-retry after a partial failure is safe: the policy `PUT` is an upsert, the key `PUT` preserves the stored secret, and
-the counter copy raises, never adds. The run ends by writing the apply report (D15), after the closing unbound-key
+retry after a partial failure is safe — the policy `PUT` is an upsert, the key `PUT` preserves the stored secret, and
+the counter copy raises, never adds — but its recovery path is **re-plan then re-apply**, not a second `apply` of the
+same plan: the plan records the policy path as it observed it, and the first pass's policy write at a path the plan had
+recorded **empty** is drift against that observation (D9's amendment). The same-plan re-apply is harmless and binds
+nothing new. The run ends by writing the apply report (D15), after the closing unbound-key
 listing (D11).
 **Rejected: stop at the first failure** - it leaves a half-migrated deployment and no summary of what remains.
 **Rejected: roll back applied entries on a later failure** - the admin API has no batch rollback, and a partial
@@ -342,6 +405,22 @@ is re-checked for occupancy at `apply` — the create rule of D4 (never a write 
 any path the plan names. `apply` validates the
 file it is given (shape, unknown fields, amounts greater than 0, a valid policy path) and refuses the whole run on a
 malformed plan.
+**Amendment from PR review.** Three more refusals, all of them whole-run and all of them before the first write: an
+amount that is not finite (JSON's lenient parser yields `NaN`/`Infinity`, and `NaN <= 0` is false, so without a
+`math.isfinite` check such an amount validates here and reaches Core as an invalid body every entry then fails with a
+400); a plan whose `baseUrl` differs from the live `--base-url`, unless the operator passes an explicit override flag —
+a plan made against staging must not be applied to production just because the key records happen to match. And on a
+`--dry-run` a would-be write is reported as its own outcome, `would-bind`, never `already-bound`: otherwise a dry-run
+of an unmigrated deployment is indistinguishable from a migrated one and a write Core will refuse (the 409 on an
+id-bearing file key) shows up clean.
+**Amendment from PR review — the plan side rejects a non-finite limit too, and the writer refuses to overwrite.**
+`apply`'s finiteness check would turn one mistyped `NaN` role limit in the file config into a whole-plan `PlanError`
+at apply time, so `plan` rejects it first, on the entry that carries it: a non-finite `day`/`month` is not a ceiling the
+tool can state, so it is warned per key and not carried (`_representable`), and a key with no finite window left is
+`unproposed` — the same path a zero or unlimited window takes, never a crash and never a bare `NaN` in the plan
+document. And `plan` refuses to overwrite an existing `--out` file unless `--force` is passed: the plan is the reviewed
+artifact and hand edits to its target fields are the documented review workflow (D12), so a silent overwrite is the one
+way to lose that work; the two-pass file-key sequence (D9) re-plans deliberately and passes `--force` for it.
 **Rejected: YAML** - the standard library reads no YAML, and a JSON diff is the review workflow.
 **Rejected: CSV** - the binding and the amounts do not fit a flat row.
 **Rejected: a key body of the `budget` alone** - the merge preserves only omitted encrypted fields, so `secured` and
@@ -355,6 +434,19 @@ non-secret fields only: it is the artifact an operator attaches to a change tick
 **Rejected: credentials as CLI values** - they land in shell history and process listings.
 **Rejected: credentials in the plan file** - the plan is written to be shared; the file config's secrets it must read
 are never copied into it.
+**Amendment from PR review — a redirect is refused, never followed.** The credential is a header on every call, and
+`urllib` re-sends request headers — `Authorization`/`api-key` among them — to a redirect target, cross-host ones
+included, so a redirecting proxy or a mistyped `--base-url` would hand the admin token to a host the operator never
+named. The client installs a redirect handler that refuses every 3xx, turning it into the `ApiError` the run already
+reports; the base URL is the operator's to state, and a redirect is a misconfiguration to fix rather than to chase.
+The same review pass closed the two ways a call could bypass that error mapping — `http.client.HTTPException`
+(`IncompleteRead`, `BadStatusLine`, `RemoteDisconnected`) and a non-empty 2xx body that is not JSON (a proxy or login
+page) are both `NetworkError`s, so they fail one entry instead of aborting the run mid-write with no report; an empty
+2xx body stays legal. A body that is not *standard* JSON is treated the same way: `json.loads` parses the bare
+`NaN`/`Infinity` literals by default, and a response carrying one is not Core answering any more than an HTML page is,
+so the decode rejects it rather than letting a `float('nan')` flow on as a value. And a plain `http://` base URL —
+which sends the credential in the clear — is warned about on every run (both commands), not refused: a lab or a
+port-forward is a legitimate plain-HTTP target, but the operator should be told.
 
 ### D14. An id-less file key's blob name is the endpoint's hash name; the tool mirrors the formula, records the derived name in the plan, and verifies the key at that name at `apply`
 The endpoint, not the tool, names an id-less file key: `collectKeys` takes the sha256 of the secret in hex, truncated

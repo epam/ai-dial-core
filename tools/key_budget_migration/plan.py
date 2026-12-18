@@ -10,8 +10,10 @@ resolution mirrors Core's hash formula (D14). No secret or token reaches the pla
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
+import sys
 
 from tools.key_budget_migration import __version__, api
 
@@ -32,6 +34,11 @@ DEFAULT_USER_ROLE = "default"
 WINDOWS = ("minute", "day", "week", "month")
 # CostLimit's Long.MAX_VALUE sentinel: a window at it is no limit (D6).
 UNLIMITED = 9223372036854775807
+# The rule a zero day or month window is reported with (D6 review amendment): Core refuses a policy
+# amount that is not greater than 0 (PolicyAssignmentValidator.validateAmounts, signum() <= 0), so a
+# budget cannot state a hard block.
+ZERO_WINDOW_REASON = ("the %s limit is zero: a budget cannot state a zero window — disable or remove "
+                      "the key, or correct the roles' cost limit and re-run plan")
 
 ENTRY_FIELDS = (
     "keyId", "source", "name", "status", "observedRecord", "observedBinding",
@@ -40,8 +47,13 @@ ENTRY_FIELDS = (
 
 
 def is_valid_element(name):
-    """True when ``name`` is one cost-object / path element: the pattern, without ``%`` (D7)."""
-    return bool(name) and ENTITY_NAME_PATTERN.match(name) is not None and "%" not in name
+    """True when ``name`` is one cost-object / path element: the pattern, without ``%`` (D7).
+
+    ``fullmatch``, not ``match``: ``$`` also matches just before a trailing newline, so ``match``
+    would accept ``"foo\\n"`` where Core's ``matcher.matches()`` does not — and the two uses of the
+    pattern then diverge, the plan prefixing a hash name Core derives bare (D14).
+    """
+    return bool(name) and ENTITY_NAME_PATTERN.fullmatch(name) is not None and "%" not in name
 
 
 def derive_hash_name(secret, project):
@@ -52,7 +64,7 @@ def derive_hash_name(secret, project):
     formula so the plan shows the name the key will land under.
     """
     digest = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:KEY_HASH_LENGTH]
-    if project is not None and ENTITY_NAME_PATTERN.match(project) is not None:
+    if project is not None and ENTITY_NAME_PATTERN.fullmatch(project) is not None:
         return project.lower() + "-" + digest
     return digest
 
@@ -111,10 +123,24 @@ def _representable(amount):
     A policy amount must be greater than 0, so neither the unlimited sentinel nor a zero is a ceiling
     the tool can state; the window is dropped and, when both ``day`` and ``month`` drop, the key is
     `unproposed`.
+
+    ``NaN``/``Infinity`` are unrepresentable too (M3): the file config is operator-supplied JSON and
+    ``json.loads`` parses those bare literals, where ``nan <= 0`` and ``nan >= UNLIMITED`` are both
+    false — the window would otherwise be carried into the plan and `json.dump` would write a bare
+    ``NaN``, which `apply` then refuses as a whole-plan ``PlanError``. Treating it as
+    unrepresentable keeps the failure on this one entry, and a NaN is a mistyped limit the operator
+    must correct, not a ceiling the tool can state.
     """
-    if amount is None or amount >= UNLIMITED or amount <= 0:
+    if not _is_finite_number(amount) or amount >= UNLIMITED or amount <= 0:
         return None
     return amount
+
+
+def _is_finite_number(amount):
+    """True when ``amount`` is a real, finite number the tool can state as a budget amount."""
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+        return False
+    return math.isfinite(amount)
 
 
 def policy_body(day, month, priority=POLICY_PRIORITY):
@@ -176,8 +202,15 @@ def read_file_keys(file_config):
 
 
 def _discover_roles(client, role_names, file_config, roles_by_name):
-    """Resolve each role: blob API, then the supplied file config, then the file view (D3)."""
+    """Resolve each role: blob API, then the supplied file config, then the file view (D3).
+
+    Returns the names that resolved nowhere. A role that resolves nowhere is not an error — the
+    composite falls back to the ``default`` role, exactly as the rate limiter does (D6) — but the
+    proposed amount may then differ from what the operator expects from the key's roles, so each such
+    name is warned on the key that holds it.
+    """
     file_roles = (file_config or {}).get("roles") or {}
+    unresolved = []
     for name in role_names:
         role = client.get_role(name)
         if role is None and name in file_roles:
@@ -186,6 +219,9 @@ def _discover_roles(client, role_names, file_config, roles_by_name):
             role = client.get_file_role(name)
         if role is not None:
             roles_by_name[name] = role
+        else:
+            unresolved.append(name)
+    return unresolved
 
 
 def build_plan(client, base_url, file_config_path=None, generated_at=None):
@@ -209,7 +245,7 @@ def build_plan(client, base_url, file_config_path=None, generated_at=None):
         role_names.update(merged_roles(record))
 
     roles_by_name = {}
-    _discover_roles(client, sorted(role_names), file_config, roles_by_name)
+    unresolved_roles = set(_discover_roles(client, sorted(role_names), file_config, roles_by_name))
 
     # A blob key a file entry stands for must not be listed twice: the file entry's name is the
     # resolved path element — the same key the blob listing returns — and the blob key is what that
@@ -244,11 +280,12 @@ def build_plan(client, base_url, file_config_path=None, generated_at=None):
         if name in consumed_blob_names:
             continue
         entries.append(_plan_api_key(
-            client, name, api_records[name], roles_by_name, project_counts))
+            client, name, api_records[name], roles_by_name, project_counts, unresolved_roles))
     seen_file_names = set()
     for secret, record in file_entries:
         entries.append(_plan_file_key(
-            client, secret, record, api_records, roles_by_name, project_counts, seen_file_names))
+            client, secret, record, api_records, roles_by_name, project_counts, seen_file_names,
+            unresolved_roles))
 
     counts = {}
     for entry in entries:
@@ -264,7 +301,7 @@ def build_plan(client, base_url, file_config_path=None, generated_at=None):
     }
 
 
-def _proposal(client, name, record, roles_by_name, project_counts):
+def _proposal(client, name, record, roles_by_name, project_counts, unresolved_roles=frozenset()):
     """The target and unproposed reason for a key, from the composite limit and project (D4-D8).
 
     Returns ``(target, reason, warnings, stored)``: ``target`` is ``None`` when the key cannot be
@@ -278,8 +315,31 @@ def _proposal(client, name, record, roles_by_name, project_counts):
     if not is_valid_element(cost_object):
         return None, ("the project %r is not one cost-object name" % project), warnings, None
 
+    # the policy path is ``<costObject>/key-<name>``, so the key's own name must be one path element
+    # too: a name with a ``/`` or a ``%`` (or any other shape Core refuses) yields a policy path apply
+    # would refuse with a whole-plan PlanError, so it fails this one entry instead (review of #13)
+    if not is_valid_element(name):
+        return None, ("the key name %r is not one path element, so no policy path can be derived"
+                      % name), warnings, None
+
     role_names = merged_roles(record)
     composite = composite_cost_limit(role_names, roles_by_name)
+    for role_name in sorted(set(role_names) & unresolved_roles):
+        warnings.append("the role %r resolves nowhere (not in the role API, the file config or the "
+                        "file view): its cost limit is not part of the composite below, which falls "
+                        "back to the remaining roles or to 'default'" % role_name)
+    # A zero window is a hard block the budget model cannot represent — Core refuses an amount that
+    # is not greater than 0 — so the tool states no ceiling for that key rather than dropping the
+    # block silently and handing the key more headroom than it has today (D6 review amendment).
+    for window in ("day", "month"):
+        if _is_finite_number(composite[window]) and composite[window] <= 0:
+            return None, (ZERO_WINDOW_REASON % window), warnings, None
+    # a non-finite limit (a mistyped NaN/Infinity in the file config) is not a ceiling either: it is
+    # this entry failing, warned so the operator knows what to correct (M3)
+    for window in ("day", "month"):
+        if composite[window] is not None and not _is_finite_number(composite[window]):
+            warnings.append("the %s limit is not a finite number and was not carried: correct the "
+                            "roles' cost limit and re-run plan" % window)
     day = _representable(composite["day"])
     month = _representable(composite["month"])
     if day is None and month is None:
@@ -309,13 +369,14 @@ def _proposal(client, name, record, roles_by_name, project_counts):
     return target, None, warnings, stored
 
 
-def _plan_api_key(client, name, record, roles_by_name, project_counts):
+def _plan_api_key(client, name, record, roles_by_name, project_counts, unresolved_roles=frozenset()):
     entry = _base_entry(name, "api", record)
     if record.get("budget"):
         entry["status"] = "already-bound"
         entry["observedBinding"] = record["budget"]
         return entry
-    target, reason, warnings, stored = _proposal(client, name, record, roles_by_name, project_counts)
+    target, reason, warnings, stored = _proposal(
+        client, name, record, roles_by_name, project_counts, unresolved_roles)
     entry["warnings"] = warnings
     if target is None:
         entry["status"] = "unproposed"
@@ -327,7 +388,8 @@ def _plan_api_key(client, name, record, roles_by_name, project_counts):
     return entry
 
 
-def _plan_file_key(client, secret, record, api_records, roles_by_name, project_counts, seen_file_names):
+def _plan_file_key(client, secret, record, api_records, roles_by_name, project_counts, seen_file_names,
+                   unresolved_roles=frozenset()):
     name = resolved_file_key_name(record, secret)
     entry = _base_entry(name, "file", record)
     entry["source"] = "file"
@@ -345,7 +407,8 @@ def _plan_file_key(client, secret, record, api_records, roles_by_name, project_c
         return entry
     seen_file_names.add(name)
 
-    target, reason, warnings, stored = _proposal(client, name, record, roles_by_name, project_counts)
+    target, reason, warnings, stored = _proposal(
+        client, name, record, roles_by_name, project_counts, unresolved_roles)
     entry["warnings"] = warnings
 
     if occupant is not None:
@@ -408,7 +471,17 @@ def _binding_matches(binding, target):
     return binding.get("policy") == target["policyPath"] and binding.get("costObject") == target["costObject"]
 
 
-def write_plan(plan, path):
+def write_plan(plan, path, force=False):
+    """Write the plan document, refusing to overwrite an existing file unless ``force`` (F4).
+
+    The plan is the reviewed artifact and hand edits to its target fields are the documented review
+    workflow (D12), so a silent overwrite is the one way to lose that work; the writer refuses
+    instead, and ``plan --force`` (or a caller passing ``force=True``) says the overwrite is
+    intended. ``ValueError`` carries the reason, the same shape the other plan refusals take.
+    """
+    if os.path.exists(path) and not force:
+        raise ValueError("%s already exists; pass --force to overwrite it (a reviewed plan's hand "
+                         "edits are lost otherwise)" % path)
     with open(path, "w", encoding="utf-8") as stream:
         json.dump(plan, stream, indent=2, sort_keys=False)
         stream.write("\n")
@@ -428,22 +501,28 @@ def print_summary(plan):
 
 
 def run(client, args):
-    """The ``plan`` command: build the plan, write it, print the summary (task 2.2)."""
+    """The ``plan`` command: build the plan, write it, print the summary (task 2.2).
+
+    Every failure here is a message and exit 1, never a traceback: a missing or unreadable
+    ``--file-config`` (``FileNotFoundError``/``PermissionError`` — both ``OSError``) and an
+    unwritable ``--out`` are operator mistakes, not crashes, and the same is true of a refused
+    overwrite (F4).
+    """
     out = args.out or "key-migration-plan.json"
     try:
         if args.file_config:
             load_file_config(args.file_config)
         plan = build_plan(client, client.base_url, args.file_config)
-    except ValueError as error:
-        print("error: %s" % error)
+        write_plan(plan, out, force=bool(getattr(args, "force", False)))
+    except (ValueError, OSError) as error:
+        print("error: %s" % error, file=sys.stderr)
         return 1
     except api.ApiError as error:
-        print("error: %s" % error)
+        print("error: %s" % error, file=sys.stderr)
         return 1
     except api.NetworkError as error:
-        print("error: %s" % error)
+        print("error: %s" % error, file=sys.stderr)
         return 1
-    write_plan(plan, out)
     print_summary(plan)
     print("plan written to %s" % out)
     return 0

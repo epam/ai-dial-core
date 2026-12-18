@@ -29,6 +29,7 @@ class StubCore:
     def __init__(self):
         self._routes = {}
         self._prefix_routes = []
+        self._extra_headers = []
         self.requests = []
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), _make_handler(self))
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -47,6 +48,17 @@ class StubCore:
             return handler
 
         return register
+
+    def route_headers(self, method, path, handler, headers):
+        """A route whose response carries ``headers`` besides the JSON body (a redirect's Location)."""
+        self._extra_headers.append(((method, path), headers))
+        return self.route(method, path)(handler)
+
+    def extra_headers_for(self, method, path):
+        for (route_method, route_path), headers in self._extra_headers:
+            if route_method == method and route_path == path:
+                return headers
+        return None
 
     def route_prefix(self, method, prefix, handler):
         """A handler for every path starting with ``prefix``; an exact route wins over it."""
@@ -98,6 +110,8 @@ def _make_handler(stub):
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(encoded)))
+            for name, value in (stub.extra_headers_for(request.method, request.path) or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(encoded)
 

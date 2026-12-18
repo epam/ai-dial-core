@@ -365,7 +365,9 @@ class Harness:
         if not entries["e2e-blob-solo-key"]["target"]["copyCounters"]:
             _fail("6.4.2 plan", "the sole key of its project should have copyCounters true")
         self.plan_path = os.path.join(self.args.work_dir, "key-migration-plan.json")
-        plan_command.write_plan(document, self.plan_path)
+        # force: the harness owns this path and always writes the plan it just built — a re-run in a
+        # dirty work_dir must not hit the writer's reviewed-plan guard
+        plan_command.write_plan(document, self.plan_path, force=True)
         return document
 
     def step4_first_apply(self):
@@ -418,7 +420,8 @@ class Harness:
         # Re-plan and re-apply: the id is now released, so the id-bearing file key's entry is a bind
         # (its name is occupied by the moved blob key, same identity), and the second apply binds it.
         document = plan_command.build_plan(self.client, self.base_url, self.fixture_path)
-        plan_command.write_plan(document, self.plan_path)
+        # force: the documented two-pass sequence re-plans over the first plan deliberately (D9)
+        plan_command.write_plan(document, self.plan_path, force=True)
 
         class Args:
             pass
@@ -450,7 +453,7 @@ class Harness:
         if not_bound:
             _fail("6.4.6 re-plan", "entries not already-bound on a re-run: %s" % not_bound)
         # write the fresh plan (every entry already-bound), then re-apply: it must write nothing
-        plan_command.write_plan(document, self.plan_path)
+        plan_command.write_plan(document, self.plan_path, force=True)
 
         class Args:
             pass

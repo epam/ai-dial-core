@@ -1,16 +1,22 @@
 """``apply``: check each entry against live state, write the plan, report what happened (D2, D10, D15).
 
 Per run (D10): every entry's policy ``PUT`` first (a key write checks the binding against the stored
-policy), then the one migrate call when the plan holds file entries (D9), then each entry's key
+policy), then the one migrate call when a planned file move is pending (D9), then each entry's key
 ``PUT`` — the observed record plus the target budget, never a secret. A failed entry never stops the
 run; the run ends by listing the unbound keys (D11) and writing the run report (D15).
+
+The exit status is the operator contract (D11 review amendment): ``0`` everything bound and the
+closing listing clean; ``1`` an entry or the run failed; ``2`` no entry failed but enforce is not
+proven safe (unbound keys remain, or the listing could not be read).
 """
 
 import datetime
 import hashlib
 import json
+import math
 import os
 import re
+import urllib.parse
 
 from tools.key_budget_migration import __version__, api, plan as plan_module
 
@@ -21,6 +27,20 @@ VALID_SOURCES = {"api", "file"}
 _TARGET_INT_FIELDS = ("priority",)
 _TARGET_NUMBER_FIELDS = ("day", "month")
 RERUN_REASON = "the live state no longer matches the plan: re-run plan"
+# A file entry whose migrate call reported nothing for it: the row correlates by name (D14), so with
+# no row the tool cannot tell a move that landed from one that never ran (D9).
+MIGRATE_UNREPORTED_REASON = ("the migrate call did not report this file key: no row for the resolved "
+                             "name %s; check the file config and re-run (see the runbook)")
+# The key-write identity rule: existence is not identity (D2 review amendment).
+IDENTITY_MISMATCH_REASON = ("a different key already occupies %s: the live record does not match the "
+                            "plan's observation, so the file key was not moved there — re-run plan "
+                            "and check for a name collision (see the runbook)")
+# What the run report's exitStatus may say. Exit 0 is the only value that means the deployment is
+# safe to switch to enforce; exit 2 says no entry failed but the closing listing left unbound keys
+# (or could not be read), so enforce is not proven safe (D11 review amendment).
+EXIT_OK = 0
+EXIT_FAILURE = 1
+EXIT_ENFORCE_UNSAFE = 2
 
 
 def _unbound_unavailable(reason):
@@ -111,7 +131,10 @@ def _validate_target(key_id, target):
         raise PlanError("entry %r: target.priority must be an integer" % key_id)
     for field in _TARGET_NUMBER_FIELDS:
         if field in target and target[field] is not None and not _is_number(target[field]):
-            raise PlanError("entry %r: target.%s must be a number" % (key_id, field))
+            # NaN and Infinity parse out of JSON but are not amounts: lenient json.loads accepts the
+            # bare literals and NaN <= 0 is False, so without the finiteness check they would pass
+            # validation and reach Core as an invalid body every entry then fails with a 400.
+            raise PlanError("entry %r: target.%s must be a finite number" % (key_id, field))
     day = target.get("day")
     month = target.get("month")
     if day is None and month is None:
@@ -140,7 +163,7 @@ def _is_int(value):
 
 
 def _is_number(value):
-    return _is_int(value) or isinstance(value, float)
+    return _is_int(value) or (isinstance(value, float) and math.isfinite(value))
 
 
 # -- the run -----------------------------------------------------------------
@@ -152,7 +175,7 @@ def run(client, args):
         document = load_plan(plan_path)
     except PlanError as error:
         print("error: %s" % error)
-        return 1
+        return EXIT_FAILURE
 
     with open(plan_path, "rb") as stream:
         plan_digest = hashlib.sha256(stream.read()).hexdigest()
@@ -166,21 +189,35 @@ def run(client, args):
             file_config = plan_module.load_file_config(args.file_config)
         except (ValueError, OSError) as error:
             print("error: %s" % error)
-            return 1
+            return EXIT_FAILURE
     if any(entry["source"] == "file" for entry in entries) and file_config is None:
         print("error: the plan holds file keys; --file-config is required")
-        return 1
+        return EXIT_FAILURE
+
+    # A plan made against one deployment must not be applied to another: the key records can match
+    # while the base URL does not, so the whole run is refused before any write unless the operator
+    # says the mismatch is deliberate.
+    planned_base_url = document.get("baseUrl")
+    if (planned_base_url and planned_base_url != client.base_url
+            and not getattr(args, "allow_base_url_mismatch", False)):
+        print("error: the plan was built against %s but this run targets %s; re-run plan, or pass "
+              "--allow-base-url-mismatch when the difference is deliberate"
+              % (planned_base_url, client.base_url))
+        return EXIT_FAILURE
 
     try:
         # a file config whose 'keys' is not an object is refused the same way as an unreadable file
         file_keys_by_secret = dict(plan_module.read_file_keys(file_config or {}))
     except ValueError as error:
         print("error: %s" % error)
-        return 1
+        return EXIT_FAILURE
     dry_run = bool(getattr(args, "dry_run", False))
     started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    # Layer 1: precondition checks — no write happens until every bind/move entry passes (D2).
+    # Layer 1: precondition checks. Every entry is classified before any write, and a drifted entry
+    # fails only itself (D2, D10): the entries that pass their own checks are still written even when
+    # another entry drifts — the failure isolation D10 asks for, and what makes the closing report an
+    # accurate list of what remains.
     checked = [(entry, _evaluate(client, entry, file_keys_by_secret)) for entry in entries]
 
     outcomes = {}
@@ -194,17 +231,21 @@ def run(client, args):
 
     if not dry_run:
         _write_policies(client, checked, outcomes)
-        if any(entry["source"] == "file" for entry in entries):
+        # Only when a planned move is still pending: the migrate endpoint moves every file key
+        # server-side, so firing it on a finished plan would move keys the plan never described —
+        # those added after the plan and those it marked unproposed — and break D10's no-op re-run.
+        if any(action == "do" and entry["status"] == "move" for entry, (action, _reason) in checked):
             _migrate(client, checked, outcomes)
         _write_keys(client, checked, outcomes)
 
     unbound = _list_unbound(client, entries, outcomes, file_config, dry_run)
-    report_entries = [_report_row(entry, outcomes.get(id(entry), _default_outcome(entry)))
+    report_entries = [_report_row(entry, outcomes.get(id(entry), _default_outcome(entry, dry_run)))
                       for entry in entries]
     _print_summary(report_entries, unbound)
 
+    exit_status = _exit_status(report_entries, unbound)
     report = _build_report(document, plan_path, plan_digest, client.base_url, dry_run,
-                           started_at, report_entries, unbound)
+                           started_at, report_entries, unbound, exit_status)
     report_out = getattr(args, "report_out", None) or report_path_for(plan_path)
     try:
         with open(report_out, "w", encoding="utf-8") as stream:
@@ -212,10 +253,35 @@ def run(client, args):
             stream.write("\n")
     except OSError as error:
         print("error: could not write the run report to %s: %s" % (report_out, error))
-        return 1
+        return EXIT_FAILURE
+    if exit_status == EXIT_ENFORCE_UNSAFE:
+        _print_enforce_unsafe(unbound)
+    return exit_status
 
-    failed = any(row["outcome"] == "failed" for row in report_entries)
-    return 1 if failed else 0
+
+def _exit_status(report_entries, unbound):
+    """The run's exit status: the operator contract (D11 review amendment).
+
+    ``0`` — every entry ended bound or already-bound and the closing unbound listing is clean: the
+    only value that means the deployment is safe to switch to ``enforce``. ``1`` — some entry failed
+    or the run itself failed. ``2`` — no entry failed, but enforce is *not proven safe*: unbound keys
+    remain from any population (an unproposed entry, a failed-or-skipped entry, a key added after the
+    plan, or a listing that could not be read). ``1`` wins over ``2``.
+    """
+    if any(row["outcome"] == "failed" for row in report_entries):
+        return EXIT_FAILURE
+    if unbound.get("status") != "ok" or unbound.get("keys"):
+        return EXIT_ENFORCE_UNSAFE
+    return EXIT_OK
+
+
+def _print_enforce_unsafe(unbound):
+    if unbound.get("status") != "ok":
+        print("exit 2: the unbound-key listing is unavailable, so a clean deployment is not proven; "
+              "resolve the listing failure and re-apply before switching to enforce")
+    else:
+        print("exit 2: %d key(s) remain unbound, so the deployment would refuse to start in "
+              "enforce; resolve them and re-apply before switching to enforce" % len(unbound["keys"]))
 
 
 def _evaluate(client, entry, file_keys_by_secret):
@@ -367,13 +433,77 @@ def _migrate(client, checked, outcomes):
     A Core refusal or a network failure is not a crash: the entries that were about to move or bind
     are marked failed with the verbatim message — each one, since the whole file corpus is moved in
     this single call — and the run continues to the closing listing and the report (D10, D15).
+
+    The per-row results are consumed, not discarded. A ``do`` file entry whose row is ``failed`` (Core
+    refused it — a derived-name collision) or carries a status the tool does not know is failed here,
+    with Core's reason verbatim, and one the endpoint reported no row for at all is failed as
+    unreported: the run never binds at a name the migrate call did not account for (D9, B1). Core's
+    ``skipped`` row ("already in blob") is *not* a failure here — it means a blob key with this
+    secret already exists, which is the moved-but-unbound re-run the tool exists to repair; whether
+    that occupant is *this* file key is settled by the identity check at the write (B1).
     """
     try:
-        client.migrate_keys()
+        results = client.migrate_keys()
     except api.ApiError as error:
         _fail_file_entries(checked, outcomes, error.body)
+        return
     except api.NetworkError as error:
         _fail_file_entries(checked, outcomes, str(error))
+        return
+    _apply_migrate_results(checked, outcomes, results)
+
+
+def _apply_migrate_results(checked, outcomes, results):
+    """Consume the per-row results for the plan's pending ``move`` entries (D9, B1).
+
+    A row Core ``failed``, a row carrying any other unknown status, and a ``move`` entry with no row
+    at all each fail that entry. A row Core ``skipped`` — for keys, Core's own idempotency check
+    saying the secret already lives in *some* blob key, possibly under an unrelated name
+    (``ConfigFileMigrateController.collectKeys``) — is **not** itself a failure: whether the key at
+    the resolved name is the plan-observed one is exactly what the write-time identity check settles,
+    and failing here would reject the moved-but-unbound re-run the tool exists to repair. Scoped to
+    ``do`` ``file`` ``move`` entries: an entry already ``bound``/``already-bound`` is a finished entry
+    on a legitimate re-run, and the endpoint moving a key it already moved is not that entry's
+    failure.
+
+    Rows correlate by the resolved name in the row's ``resourceUrl`` — the only correlate a row
+    carries (D14) — which Core percent-encodes, so ``_row_name`` decodes it first.
+    """
+    rows = {_row_name(result): result for result in results or []}
+    for entry, (action, _reason) in checked:
+        if action != "do" or entry["source"] != "file" or entry["status"] != "move":
+            continue
+        row = rows.get(entry["name"])
+        if row is None:
+            outcomes[id(entry)] = ("failed", MIGRATE_UNREPORTED_REASON % entry["name"])
+            continue
+        status = row.get("status")
+        if status in ("migrated", "skipped"):
+            outcomes[id(entry)] = ("migrate-ok", None)
+            continue
+        reason = row.get("reason") or "the migrate call did not move this file key"
+        outcomes[id(entry)] = ("failed", "%s (migrate reported %r for %s)"
+                               % (reason, status, entry["name"]))
+
+
+def _row_name(result):
+    """The resolved key name a migrate result row names, or ``None`` when it carries no useable one.
+
+    Core builds the row's ``resourceUrl`` from the canonical id through ``UrlUtil.encodePath`` — a
+    percent-encoding per path segment (``UrlUtilTest``: ``[Playback]`` → ``%5BPlayback%5D``) — so the
+    name is decoded before it is compared against the plan's resolved names, which are stored raw.
+    Without the decode any key whose name Core encodes (``[``, ``]``, a space, non-ASCII: all legal
+    per ``ENTITY_NAME_PATTERN``) would look unreported and be failed on a migrate that succeeded (F1).
+    ``unquote`` is the exact inverse for these segment-level escapes; a literal ``%`` cannot appear in
+    a valid element (both ``is_valid_element`` and Core's own check forbid it), so no ambiguity is
+    introduced.
+    """
+    resource_url = result.get("resourceUrl") if isinstance(result, dict) else None
+    if not isinstance(resource_url, str):
+        return None
+    prefix = plan_module.KEY_ID_PREFIX
+    segment = resource_url[len(prefix):] if resource_url.startswith(prefix) else resource_url
+    return urllib.parse.unquote(segment)
 
 
 def _fail_file_entries(checked, outcomes, reason):
@@ -388,14 +518,30 @@ def _write_keys(client, checked, outcomes):
             continue
         if outcomes.get(id(entry), (None, None))[0] == "failed":
             continue
-        if entry["status"] == "move" and not _key_at_name(client, entry["name"]):
-            outcomes[id(entry)] = ("failed", _hand_path_reason(entry))
+        # Existence is not identity (D2 review amendment). For a file ``move`` the key the migrate
+        # call lands must be at this name; a key of any other identity there is an unrelated key a
+        # bind would overwrite wholesale — its project, roles and budget replaced by the file key's.
+        # An unresolvable name is a possibly-different key too: never write from a perhaps.
+        if entry["status"] == "move":
+            live, error = _read_key_at_name(client, entry["name"])
+            if error is not None:
+                outcomes[id(entry)] = ("failed", _error_reason(error))
+                continue
+            if live is None:
+                outcomes[id(entry)] = ("failed", _hand_path_reason(entry))
+                continue
+            expected = entry.get("observedRecord")
+            if expected is not None and not _observed_matches(live, expected):
+                outcomes[id(entry)] = ("failed", IDENTITY_MISMATCH_REASON % entry["name"])
+                continue
+        body, error = _key_write_body(client, entry)
+        if error is not None:
+            outcomes[id(entry)] = ("failed", _error_reason(error))
             continue
-        target = entry["target"]
-        body = _key_write_body(client, entry)
         if body is None:
             outcomes[id(entry)] = ("failed", RERUN_REASON)
             continue
+        target = entry["target"]
         body["budget"] = {"policy": target["policyPath"], "costObject": target["costObject"]}
         try:
             client.put_key(entry["name"], body, copy_counters=bool(target["copyCounters"]))
@@ -407,27 +553,32 @@ def _write_keys(client, checked, outcomes):
 
 
 def _key_write_body(client, entry):
-    """The key body: the observed record; for a rebind the plan carries none, so the live one is read.
+    """The key body, or ``(None, error)`` when it cannot be built.
 
     The update arm preserves only omitted *encrypted* fields, so the whole readable record must be
     echoed (D9, D12). ``observed_record`` strips the read-only fields a key write cannot take back —
     the ``name``/``status`` GET envelope included (E1) — so a plan that carries them still writes a
-    clean body. A rebind's live read failing is a failed entry, not a crash.
+    clean body. For a rebind the plan carries no observation, so the live record is read; a read that
+    fails is the entry's reason — a 503 or a timeout is not drift, and sending the operator to
+    "re-run plan" for it sends them the wrong way (review of #4).
     """
     if entry.get("observedRecord"):
-        return plan_module.observed_record(entry["observedRecord"])
+        return plan_module.observed_record(entry["observedRecord"]), None
     try:
         live = client.get_key(entry["name"])
-    except (api.ApiError, api.NetworkError):
-        return None
-    return _observed(live) if live is not None else None
+    except (api.ApiError, api.NetworkError) as error:
+        return None, error
+    if live is None:
+        return None, None
+    return _observed(live), None
 
 
-def _key_at_name(client, name):
+def _read_key_at_name(client, name):
+    """The key at ``name`` and ``None`` for no error, or ``(None, error)`` when the read failed."""
     try:
-        return client.get_key(name) is not None
-    except (api.ApiError, api.NetworkError):
-        return False
+        return client.get_key(name), None
+    except (api.ApiError, api.NetworkError) as error:
+        return None, error
 
 
 def _hand_path_reason(entry):
@@ -435,11 +586,20 @@ def _hand_path_reason(entry):
             "name; bind the key that holds the secret by hand (see the runbook)" % entry["name"])
 
 
-def _default_outcome(entry):
+def _default_outcome(entry, dry_run=False):
+    """The projected outcome of an entry the run wrote nothing for.
+
+    On a ``--dry-run`` a ``do`` entry's write never happens, so its outcome is the projection
+    ``would-bind`` — not ``already-bound``, which would make a dry-run of an unmigrated deployment
+    read exactly like a migrated one and would show a write Core will refuse (the 409 on an
+    id-bearing file key) as clean (review of #5). An ``unproposed`` entry is ``skipped``.
+    """
     if entry["status"] == "unproposed":
         return ("skipped", entry.get("reason"))
+    if dry_run and _writes(entry):
+        return ("would-bind", None)
     # an already-bound entry with a target was written on a passing run, so a write that never
-    # happened (dry-run) reports the plan's outcome; so does a bind/move already at its target.
+    # happened reports the plan's outcome; so does a bind/move already at its target.
     return ("already-bound", None)
 
 
@@ -453,12 +613,13 @@ def _list_unbound(client, entries, outcomes, file_config, dry_run=False):
     config, so a key added to the file after the plan is seen too (D11). When the listing itself
     cannot be taken, that is reported as unavailable, never as an empty (clean) set (D11, D15).
 
-    ``bound_names`` — the entries the run projects as ``bound``/``already-bound`` — is what the file
-    side already skips on, since a moved-and-bound entry's API key stands for its file key. On a
-    ``dry_run`` no write lands, so the blob side honours the same projection: a listed key the run
-    would bind stays out of the listing, so the closing report agrees with the summary instead of
-    naming a key the summary calls ``already-bound``. A real run needs no such skip — the writes
-    landed, so those keys are bound and their live read no longer reports them.
+    ``bound_names`` — the entries the run projects as ``bound``/``already-bound``/``would-bind`` — is
+    what the file side already skips on, since a moved-and-bound entry's API key stands for its file
+    key. On a ``dry_run`` no write lands, so the blob side honours the same projection: a listed key
+    the run would bind (labelled ``would-bind``) stays out of the listing, so the closing report
+    agrees with the summary instead of naming a key the summary calls ``would-bind``. A real run
+    needs no such skip — the writes landed, so those keys are bound and their live read no longer
+    reports them.
     """
     try:
         names = client.list_key_names()
@@ -466,7 +627,8 @@ def _list_unbound(client, entries, outcomes, file_config, dry_run=False):
         return _unbound_unavailable(_error_reason(error))
     source_by_name = {entry["name"]: entry["source"] for entry in entries}
     bound_names = {entry["name"] for entry in entries
-                   if outcomes.get(id(entry), _default_outcome(entry))[0] in ("bound", "already-bound")}
+                   if outcomes.get(id(entry), _default_outcome(entry, dry_run))[0]
+                   in ("bound", "already-bound", "would-bind")}
     items = {}
     for name in names:
         if dry_run and name in bound_names:
@@ -514,7 +676,9 @@ def _report_row(entry, outcome):
     outcome_name, reason = outcome
     row = {"keyId": entry["keyId"], "source": entry["source"], "name": entry["name"],
            "outcome": outcome_name}
-    if outcome_name == "bound":
+    if outcome_name in ("bound", "would-bind"):
+        # a dry-run's projection carries the same target fields a real bind row does, so the
+        # projected run is reviewable in the report as the write it would make (review of #5)
         target = entry["target"]
         row["policyPath"] = target["policyPath"]
         row["costObject"] = target["costObject"]
@@ -531,7 +695,7 @@ def _print_summary(rows, unbound):
     for row in rows:
         counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
     print("apply: %d entr%s" % (len(rows), "y" if len(rows) == 1 else "ies"))
-    for outcome in ("bound", "already-bound", "skipped", "failed"):
+    for outcome in ("bound", "would-bind", "already-bound", "skipped", "failed"):
         if counts.get(outcome):
             print("  %-14s %d" % (outcome, counts[outcome]))
     for row in rows:
@@ -547,11 +711,10 @@ def _print_summary(rows, unbound):
 
 
 def _build_report(document, plan_path, plan_digest, base_url, dry_run, started_at,
-                  entries, unbound):
+                  entries, unbound, exit_status):
     counts = {}
     for row in entries:
         counts[row["outcome"]] = counts.get(row["outcome"], 0) + 1
-    exit_status = 1 if counts.get("failed") else 0
     run_context = {
         "startedAt": started_at,
         "toolVersion": __version__,

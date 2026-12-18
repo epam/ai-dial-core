@@ -35,7 +35,30 @@ python -m tools.key_budget_migration apply --out key-migration-plan.json --file-
   deployment with no file keys needs no `--file-config`.
 
 `--base-url` (or the `DIAL_MIGRATION_BASE_URL` environment variable) names Core; `--token-env`
-(default `DIAL_ADMIN_TOKEN`) names the environment variable holding the token.
+(default `DIAL_ADMIN_TOKEN`) names the environment variable holding the token. `plan` takes `--force`
+to overwrite an existing plan file (refused by default); `apply` takes `--allow-base-url-mismatch` to
+proceed when the plan's `baseUrl` differs from `--base-url`. Both commands warn on stderr when the
+base URL is plain `http://`, since the credential then travels unencrypted.
+
+## Freeze key management across the plan→apply window
+
+The plan is a photograph of the deployment, and `apply` refuses an entry whose live state no longer
+matches it. Two things follow, and both are the operator's to enforce:
+
+- **Do not edit keys while a plan is waiting to be applied.** Adding, deleting, rebinding or
+  re-roling a key between `plan` and `apply` makes that entry drift, and `apply` fails it with
+  "re-run plan". A short change-freeze on key management across the window is what keeps a reviewed
+  plan applicable. The freeze does not need to cover the migration itself — `apply`'s own writes are
+  the plan's — only anyone *else* touching keys.
+- **Never apply a stale plan.** After any change to the file-config's `keys` map, re-generate the
+  plan (`plan` again) before `apply`. `apply` re-reads the file the plan's file entries describe, so
+  a file edited since the plan fails those entries — but the plan is still the artifact you reviewed,
+  and a stale one is refused rather than quietly adapted.
+
+The residual race the freeze cannot close is the sub-second one between `apply`'s identity check on a
+key and its write; that is why the freeze is stated as a window and not as an invariant.
+
+## `apply`
 
 ## The sequence
 
@@ -51,7 +74,8 @@ lists no unbound key — on a deployment with file keys, on a Core before #2464 
 after the cleanup drops their moved entries (there the warning lists a still-declared migrated file
 key too, as the boot guard counts it unbound); on a Core carrying #2464 the same skip applies in
 shadow, so a still-declared migrated file key is no longer listed and only the duplicate-secret WARN
-persists — then switch to `enforce`.
+persists — then switch to `enforce`. The switch is gated on `apply` exiting `0` (see the exit-status
+table): anything else means first resolve what the run report lists, then run `apply` again.
 
 Run `plan`/`apply` **before** the roles-pinned budgets accrue spend, or know this: while `shadow`
 runs with role budgets pinned, an unbound key's spend is paid by a roles-pinned budget instance and
@@ -85,7 +109,10 @@ a project with several keys would give each key the whole project's spend. Copy 
 project; the plan does this for you and warns on a shared project. You can flip the flag in review.
 
 `plan` prints a summary — the counts and every `unproposed` key with its reason — and writes the plan
-JSON to `--out` (default `key-migration-plan.json`).
+JSON to `--out` (default `key-migration-plan.json`). It **refuses to overwrite an existing plan file**
+unless you pass `--force`: the plan is the reviewed artifact and your hand edits to its target fields
+live in it, so a silent overwrite is how they are lost. A missing or unreadable `--file-config`, or an
+unwritable `--out`, is reported as an error message — never a traceback.
 
 ### Keys with no ceiling
 
@@ -96,6 +123,19 @@ There is no default amount. Such a key is yours to resolve before `apply`: assig
 role it holds, delete the key, or exclude it. The `enforce` boot guard requires every key bound, so
 these keys must be resolved for the deployment to reach `enforce` at all. That decision is the
 cutover decision.
+
+**A zero window is one of these.** A budget cannot state a zero window — Core refuses any policy
+amount that is not greater than 0 — so a role limit of `{day: 0, month: 500}` is a hard block the tool
+will not turn into a month-only budget: that would give the key *more* headroom than it has today.
+The key is listed `unproposed` with a reason naming the window. A block is expressed operationally —
+disable or remove the key — never as a budget; to migrate the key, correct the roles' cost limit and
+re-run `plan`.
+
+The plan also warns, per key, when one of the key's roles resolves nowhere (not in the role API, the
+supplied file config, or the file view): the composite then falls back to the remaining roles or to
+`default`, and the proposed amount may differ from what the limiter enforces today. A cost limit that
+is not a finite number (a mistyped `NaN`/`Infinity` in the file config) is not a ceiling either: it is
+warned and not carried, and if no window is left the key is `unproposed`.
 
 ### What you may edit in the plan
 
@@ -123,8 +163,11 @@ you inside `apply`. A file key is a first-class `move` entry, whether or not it 
 A curated `id` in the file is optional hygiene for readable names, per key; mixed mode is fine. The
 trade it buys back is that a hash-named key is slightly worse to triage in budget stats.
 
-`apply` calls `POST /v1/admin/config/file/migrate` with `{"types": ["keys"]}` once, when the plan
-holds file entries. The endpoint moves every file key server-side, as it is — the secret from the
+`apply` calls `POST /v1/admin/config/file/migrate` with `{"types": ["keys"]}` **once, and only when
+the plan still has a file `move` pending** — a plan whose file entries are all already bound sends no
+migrate call at all, because that endpoint moves *every* file key server-side, including keys added
+after the plan and keys the plan marked `unproposed`, and a finished migration must not move them.
+When it does run, the endpoint moves every file key as it is — the secret from the
 file's map key, the whole record, and any declared `budget` — and removes the file shadow from its
 own validation scratch, so nothing collides. The moved key is then bound by a key `PUT` that carries
 no secret: the body is the observed record plus the target `budget`, never a `key`. The file still
@@ -143,8 +186,8 @@ when your file declares any key with an `id`:
    file key ends `failed` with Core's `409` in the run report. That report is your list of what
    remains.
 2. trigger a full rebuild — a Core restart, or the periodic reload interval passes.
-3. run `plan` and `apply` again. The moved keys now read as `bind`, and the second `apply` binds
-   them.
+3. run `plan` again (with `--force` to overwrite the plan file) and `apply`. The moved keys now read as
+   `bind`, and the second `apply` binds them.
 
 Leave the file entries in place until step 3 is done: the file is what held the `id`, and keeping it
 is what lets the rebuild hand that `id` to the moved blob key. Drop the entries afterwards — before the switch to
@@ -163,9 +206,10 @@ that key itself. A file-key entry fails this way; it never stops the run.
 
 1. Every entry's **policy** `PUT` first — a key write checks the binding against the stored policy and
    gets 422 without it.
-2. The one **migrate** call, when the plan holds file entries (see above). If that call fails —
-   Core refuses it, or the network drops — the file entries are marked failed with Core's message
-   verbatim, and the run still continues to the closing listing and the report; it never crashes.
+2. The one **migrate** call, **only when a file `move` is still pending** (see above). If that call
+   fails — Core refuses it, or the network drops — the file entries are marked failed with Core's
+   message verbatim, and the run still continues to the closing listing and the report; it never
+   crashes.
 3. Each entry's **key** `PUT` — the observed record plus the target `budget`, never a secret — with
    `?copyCounters=true` when the plan says.
 
@@ -173,12 +217,55 @@ Before any write, `apply` checks each entry against live state; an entry whose l
 binding, project or roles changed, the policy path was taken, or its content moved) is refused with
 "re-run plan", and a file entry whose record in the supplied file drifted is refused the same way. A
 refused or failed write marks that entry failed and the run continues: every entry ends `bound`,
-`already-bound`, `skipped` or `failed`, the summary lists them all, and the process exits 1 when
-anything failed. A retry after a partial failure is safe: the policy `PUT` is an upsert, the key `PUT`
-preserves the stored secret, and the counter copy raises, never adds. Re-running `plan` then `apply`
-on a migrated deployment writes nothing.
+`already-bound`, `skipped`, `would-bind` (a `--dry-run` only) or `failed`, the summary lists them all,
+and the process exits with the status below. Recovering from a partial failure is **re-plan then
+re-apply**: the policy `PUT` is an upsert, the key `PUT` preserves the stored secret, and the counter
+copy raises, never adds, so a fresh plan re-derives and the second `apply` finishes the work.
+Re-running `plan` then `apply` on a migrated deployment writes nothing. Note that re-applying the
+*same* plan after a partial pass does no harm but binds nothing new — the first pass's policy write
+sits at a path the plan recorded as empty, which the precondition reads as drift ("re-run plan") —
+which is why the recovery is a re-plan, and why `plan` needs `--force` to write over the old plan.
 
-`--dry-run` runs the preconditions and the closing listing and writes nothing.
+A file `move` is bound only where the key the migrate call landed at the resolved name is the key the
+plan observed there: `apply` re-reads the key at the name immediately before the write and fails the
+entry if the key there is of another identity, rather than overwriting the occupant. (A `bind` entry
+has no such immediate re-read — its name was already occupied by a same-identity key at plan time, and
+the pre-write check is the whole of its guard.) Core's own per-row migrate results are consumed too,
+matched to the plan's pending `move` entries by name:
+
+- a row Core **failed** (the derived name collides with a different secret), a row with any other
+  status the tool does not know, and a `move` entry the endpoint **did not report at all** — each
+  fails that entry;
+- a row Core **skipped** is *not* itself a failure. For keys it means one thing: the secret already
+  lives in *some* blob key, possibly under an unrelated name. That is exactly the case the write-time
+  identity check settles — the derived name being empty fails the entry with this hand path, an
+  occupant of another identity fails it, and an occupant that is the moved key itself binds. The
+  tool never binds blind.
+
+`apply` refuses the whole run, writing nothing, on a plan whose `baseUrl` differs from `--base-url`
+(a plan made against staging must not be applied to production just because the key records match);
+`--allow-base-url-mismatch` proceeds anyway when the difference is deliberate. It also warns (does not
+refuse) when the base URL is plain `http://`, because the admin credential then travels unencrypted.
+
+`--dry-run` runs the preconditions and the closing listing and writes nothing. Its would-be writes are
+labelled **`would-bind`**, not `already-bound`, so a dry-run's counts cannot be mistaken for a migrated
+deployment's and a write Core would refuse still shows up as a projected write.
+
+### Exit status
+
+`apply`'s exit status is the contract the switch is scripted against:
+
+| Exit | Meaning | What to do |
+|---|---|---|
+| `0` | Every entry ended `bound` or `already-bound` **and** the closing unbound listing is clean | Safe to proceed to the `enforce` switch (after the file-config cleanup, below) |
+| `1` | An entry failed, or the run itself failed (a malformed plan, a write error, a base-URL mismatch, a report that could not be written) | Read the run report, fix the failures, re-plan (`--force`) and re-apply |
+| `2` | No entry failed, but `enforce` is **not proven safe**: unbound keys remain (an `unproposed` entry, a skipped one, a key added after the plan), or the unbound listing could not be read | Resolve the unbound keys, then re-plan (`--force`) and re-apply; do **not** switch to `enforce` |
+
+Exit `1` wins over exit `2`. **Never script `apply && switch-to-enforce`**: only exit `0` proves the
+deployment can start in `enforce`, and `apply` exits `2` precisely when it cannot prove it. Sequence
+the switch as `apply; check $? -eq 0 || exit` — and on `2`, resolve what the run report lists under
+`unboundKeys`, then re-plan (`--force`) and re-apply, because the run's own writes have moved the live
+state on from the plan.
 
 ### The run report
 
@@ -191,11 +278,13 @@ and the artifact to attach to the change ticket. It holds:
   path and the sha256 hex digest of its bytes as `apply` read them, the `dryRun` flag and the counts;
 - one row per plan entry: `keyId`, `source`, the resolved `name`, and the outcome — `bound` (with the
   `policyPath`, `costObject` and `copyCounters` it landed with), `already-bound`, `skipped` (an
-  `unproposed` entry, its reason carried) or `failed` (the reason verbatim: Core's message, the
+  `unproposed` entry, its reason carried), `would-bind` (a `--dry-run`'s projection of a write, with
+  the same target fields a `bound` row carries), or `failed` (the reason verbatim: Core's message, the
   "re-run plan" drift reason, or the network error's text);
 - the closing unbound-key set (each key with the source of its entry, `api` or `file`) and the exit
   status; `unboundKeysStatus` is `"ok"` when the set was read and `"unavailable"` when it could not
-  be (then `unboundKeys` is empty and must not be read as clean).
+  be (then `unboundKeys` is empty and must not be read as clean). `exitStatus` is the run's exit code
+  — `0`, `1` or `2` — as the table above defines it.
 
 It is secret-free, like the plan and for the same reason: no secret, token or file-config key
 material anywhere in it, so it is attachable wherever the plan is. If the report cannot be written,
@@ -221,9 +310,13 @@ are different answers, and only `"ok"` with an empty `unboundKeys` is a clean go
 
 ## Verification
 
-- Re-run `plan`: every entry should be `already-bound`. Re-run `apply`: it should write nothing. (On a
-  deployment whose file declares an id-bearing key, this holds only after the second pass of the
+- Re-run `plan`: every entry should be `already-bound`. Re-run `apply`: it should write nothing (no
+  policy or key write, and no migrate call — the gate closes once no `move` is pending) and exit `0`.
+  (On a deployment whose file declares an id-bearing key, this holds only after the second pass of the
   sequence above — a re-plan before the rebuild still shows those file keys to bind.)
+- Check `apply`'s exit status, not just the output: `0` is the go (after the cleanup where it is
+  required), `1` is a failure to fix, `2` means unbound keys remain or the listing could not be read
+  and the switch must wait.
 - Read the `apply` report's `unboundKeys`: it should be empty before the switch — and, on a deployment
   with file keys, read it after the cleanup: the report does not list a moved-and-bound file key, but a
   Core before #2464's boot guard does while the file still declares it.

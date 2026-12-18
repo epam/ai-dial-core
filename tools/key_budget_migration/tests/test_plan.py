@@ -4,7 +4,9 @@ The stub serves the key listing, the key reads, the roles and the policies; the 
 fixture written to a temp file. Every assertion is about the plan document the tool produces.
 """
 
+import contextlib
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -446,23 +448,29 @@ class ProposalTest(PlanTestCase):
         self.assertIn("no cost ceiling", entry["reason"])
 
     def test_zero_window_is_not_a_ceiling(self):
-        # a policy amount must be greater than 0, so a zero window is dropped like the sentinel; when
-        # both windows are zero the key has no representable budget (D6)
+        # a policy amount must be greater than 0, so a zero window is not a ceiling: it is dropped
+        # like the sentinel, and when both windows are zero the key is unproposed — naming the first
+        # zero window it hit — with no representable budget (D6)
         entry = self._one_api_key(
             {"project": "P", "role": "r"},
             {"r": {"costLimit": {"day": 0, "month": 0}}})
 
         self.assertEqual("unproposed", entry["status"])
-        self.assertIn("no cost ceiling", entry["reason"])
+        self.assertIn("zero", entry["reason"])
+        self.assertIn("day", entry["reason"])
 
-    def test_zero_day_with_a_month_amount_maps_only_the_month(self):
+    def test_zero_day_with_a_month_amount_is_unproposed(self):
+        # D6 review amendment: a budget cannot state a zero window, so a zero day is a hard block the
+        # tool will not silently drop (a month-only 500 would hand the key more headroom than it has
+        # today). The key is unproposed with a reason naming the window, not planned month-only.
         entry = self._one_api_key(
             {"project": "P", "role": "r"},
             {"r": {"costLimit": {"day": 0, "month": 100}}})
 
-        self.assertEqual("bind", entry["status"])
-        self.assertIsNone(entry["target"]["day"])
-        self.assertEqual(100, entry["target"]["month"])
+        self.assertEqual("unproposed", entry["status"])
+        self.assertIn("day", entry["reason"])
+        self.assertIn("zero", entry["reason"])
+        self.assertNotIn("month", entry["reason"])
 
     def test_no_cost_limit_anywhere_is_unproposed(self):
         entry = self._one_api_key(
@@ -508,6 +516,17 @@ class ProposalTest(PlanTestCase):
         # the plan's policy is subject-less, budget, cost, priority 100, object '*', per subject
         self.assertEqual(100, entry["target"]["priority"])
         self.assertNotIn("subject", plan_module.policy_body(10, 200))
+
+    def test_proposal_marks_a_zero_day_window_unproposed_naming_day(self):
+        # the reviewer's scenario at the unit seam: {day: 0, month: 500} must not become month-only
+        roles = {"r": {"costLimit": {"day": 0, "month": 500}}}
+
+        target, reason, _warnings, _stored = plan_module._proposal(
+            _NoPolicies(), "k", {"project": "P", "role": "r"}, roles, {"P": 1})
+
+        self.assertIsNone(target)
+        self.assertIn("day", reason)
+        self.assertIn("zero", reason)
 
     def test_bound_api_key_is_already_bound(self):
         entry = self._one_api_key(
@@ -567,6 +586,114 @@ class CopyCountersTest(PlanTestCase):
         self.assertFalse(any("more than one key" in w for w in entry["warnings"]))
 
 
+class PlanCommandTest(PlanTestCase):
+    """F4: ``plan`` reports operator mistakes as messages, and refuses to destroy a reviewed plan."""
+
+    def _args(self, out, file_config=None, force=False):
+        class Args:
+            pass
+        args = Args()
+        args.out = out
+        args.file_config = file_config
+        args.force = force
+        return args
+
+    def _one_key(self):
+        self._serve_listing(["k"])
+        self._serve_key("k", {"project": "P", "role": "r"})
+        self._serve_roles({"r": {"costLimit": {"day": 10, "month": 200}}})
+        self._serve_policy_absent("P/key-k")
+
+    def test_missing_file_config_is_a_message_not_a_traceback(self):
+        missing = os.path.join(self._temp_dir.name, "no-such-file.json")
+
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code = plan_module.run(self.client, self._args(
+                os.path.join(self._temp_dir.name, "plan.json"), file_config=missing))
+
+        self.assertEqual(1, code)
+        self.assertIn("no-such-file.json", errors.getvalue())
+
+    def test_unwritable_out_is_a_message_not_a_traceback(self):
+        self._one_key()
+        bad = os.path.join(self._temp_dir.name, "no-such-dir", "plan.json")
+
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code = plan_module.run(self.client, self._args(bad))
+
+        self.assertEqual(1, code)
+        self.assertTrue(errors.getvalue())
+
+    def test_existing_plan_is_not_overwritten_by_default(self):
+        # a reviewed plan's hand-edited targets live in the file; a silent overwrite is how they are
+        # lost, so the writer refuses and names the flag
+        self._one_key()
+        out = os.path.join(self._temp_dir.name, "plan.json")
+        with open(out, "w", encoding="utf-8") as stream:
+            stream.write('{"hand": "edited"}')
+
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code = plan_module.run(self.client, self._args(out))
+
+        self.assertEqual(1, code)
+        self.assertIn("--force", errors.getvalue())
+        with open(out, "r", encoding="utf-8") as stream:
+            self.assertEqual({"hand": "edited"}, json.load(stream))
+
+    def test_force_overwrites(self):
+        self._one_key()
+        out = os.path.join(self._temp_dir.name, "plan.json")
+        with open(out, "w", encoding="utf-8") as stream:
+            stream.write('{"hand": "edited"}')
+
+        self.assertEqual(0, plan_module.run(self.client, self._args(out, force=True)))
+
+        with open(out, "r", encoding="utf-8") as stream:
+            document = json.load(stream)
+        self.assertIn("entries", document)
+        self.assertEqual(1, len(document["entries"]))
+
+    def test_a_fresh_path_needs_no_force(self):
+        self._one_key()
+        out = os.path.join(self._temp_dir.name, "fresh-plan.json")
+
+        self.assertEqual(0, plan_module.run(self.client, self._args(out)))
+
+        self.assertTrue(os.path.exists(out))
+
+
+class E2eHarnessPlanWriteTest(unittest.TestCase):
+    """The e2e harness writes its plan repeatedly over one path, so every call must pass force (R1).
+
+    The harness needs a live compose stack and runs in no CI, so its plan writes are checked here
+    statically: with `write_plan` refusing an existing path by default, a call without `force` would
+    raise an uncaught ValueError mid-run and the harness would crash where no unit test could see it.
+    """
+
+    def test_every_harness_write_plan_call_passes_force(self):
+        import ast
+
+        path = os.path.join(os.path.dirname(__file__), "..", "e2e", "run_e2e.py")
+        with open(path, "r", encoding="utf-8") as stream:
+            tree = ast.parse(stream.read())
+        calls = [node for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                 and node.func.attr == "write_plan"]
+        self.assertTrue(calls, "the e2e harness should write the plan")
+        for call in calls:
+            with self.subTest(line=call.lineno):
+                forced = [keyword for keyword in call.keywords if keyword.arg == "force"]
+                self.assertTrue(forced, "run_e2e.py:%d write_plan must pass force" % call.lineno)
+                self.assertIsInstance(forced[0].value, ast.Constant)
+                self.assertTrue(forced[0].value.value)
+
+    def test_the_harness_imports(self):
+        import importlib
+
+        module = importlib.import_module("tools.key_budget_migration.e2e.run_e2e")
+        self.assertTrue(hasattr(module, "main"))
+
+
 class SummaryTest(PlanTestCase):
     def test_no_secret_in_the_plan_document(self):
         self._serve_listing(["k"])
@@ -582,6 +709,157 @@ class SummaryTest(PlanTestCase):
 
         self.assertNotIn("file-secret-value", serialized)
         self.assertNotIn("Bearer", serialized)
+
+
+class _NoPolicies:
+    """A client stub: ``_proposal`` reads the policy path, and every path here is empty."""
+
+    def get_policy(self, path):
+        return None
+
+
+class ZeroWindowReasonTest(unittest.TestCase):
+    def test_reason_is_the_documented_text(self):
+        self.assertEqual(
+            "the day limit is zero: a budget cannot state a zero window — disable or remove the "
+            "key, or correct the roles' cost limit and re-run plan",
+            plan_module.ZERO_WINDOW_REASON % "day")
+        self.assertIn("the month limit is zero", plan_module.ZERO_WINDOW_REASON % "month")
+
+    def test_the_plan_document_is_json_writable_with_the_reason(self):
+        # the reason carries an em dash and a non-ASCII apostrophe; the plan is written as UTF-8 JSON
+        document = {"reason": plan_module.ZERO_WINDOW_REASON % "day"}
+        self.assertIn("zero window", json.loads(json.dumps(document))["reason"])
+
+
+class UnresolvedRoleTest(ProposalTest):
+    def test_role_that_resolves_nowhere_is_warned_on_the_key(self):
+        # #10: the composite falls back to `default`; the operator must be told, or the proposal can
+        # differ from what the limiter enforces without a word
+        self._serve_listing(["k"])
+        self._serve_key("k", {"project": "P", "role": "ghost"})
+        self._serve_roles({"default": {"costLimit": {"day": 5, "month": 50}}})
+        self._serve_policy_absent("P/key-k")
+
+        entry = self._entry(self._plan(), "k")
+
+        self.assertEqual("bind", entry["status"])
+        self.assertEqual(5, entry["target"]["day"])
+        self.assertTrue(any("ghost" in w and "resolves nowhere" in w for w in entry["warnings"]),
+                        entry["warnings"])
+
+    def test_a_role_that_does_resolve_is_not_warned(self):
+        entry = self._one_api_key(
+            {"project": "P", "role": "r"},
+            {"r": {"costLimit": {"day": 10, "month": 200}}})
+
+        self.assertFalse(any("resolves nowhere" in w for w in entry["warnings"]), entry["warnings"])
+
+
+class KeyNameElementTest(ProposalTest):
+    def test_key_name_with_a_slash_is_unproposed_not_a_plan_error(self):
+        # #13: the policy path is <costObject>/key-<name>, so a name that is not one path element
+        # yields a path apply refuses with a whole-plan PlanError. It must fail this one entry.
+        self._serve_listing(["acme/app"])
+        self._serve_key("acme/app", {"project": "P", "role": "r"})
+        self._serve_roles({"r": {"costLimit": {"day": 10, "month": 200}}})
+
+        entry = self._entry(self._plan(), "acme/app")
+
+        self.assertEqual("unproposed", entry["status"])
+        self.assertIn("path element", entry["reason"])
+
+    def test_key_name_with_a_percent_is_unproposed(self):
+        # a '%' cannot travel a URL path unescaped, so the listing itself is served by name: the
+        # element check is what makes this one entry unproposed, not a PlanError for the whole plan
+        target, reason, _warnings, _stored = plan_module._proposal(
+            _NoPolicies(), "acme%app", {"project": "P", "role": "r"},
+            {"r": {"costLimit": {"day": 10, "month": 200}}}, {"P": 1})
+
+        self.assertIsNone(target)
+        self.assertIn("path element", reason)
+
+    def test_a_valid_key_name_is_still_proposed(self):
+        entry = self._one_api_key(
+            {"project": "P", "role": "r"},
+            {"r": {"costLimit": {"day": 10, "month": 200}}})
+
+        self.assertEqual("bind", entry["status"])
+
+
+class NonFiniteLimitTest(PlanTestCase):
+    """M3: a NaN/Infinity role limit is not a ceiling — it must not reach the plan as a bare NaN."""
+
+    def _proposal(self, cost_limit):
+        return plan_module._proposal(_NoPolicies(), "k", {"project": "P", "role": "r"},
+                                     {"r": {"costLimit": cost_limit}}, {"P": 1})
+
+    def test_nan_day_is_not_carried_and_the_entry_warns(self):
+        target, reason, warnings, _stored = self._proposal({"day": float("nan"), "month": 100})
+
+        self.assertIsNotNone(target)
+        self.assertIsNone(target["day"])
+        self.assertEqual(100, target["month"])
+        self.assertTrue(any("day" in w and "finite" in w for w in warnings), warnings)
+
+    def test_infinity_month_is_not_carried(self):
+        target, _reason, warnings, _stored = self._proposal({"day": 10, "month": float("inf")})
+
+        self.assertIsNotNone(target)
+        self.assertIsNone(target["month"])
+        self.assertTrue(any("month" in w and "finite" in w for w in warnings), warnings)
+
+    def test_both_windows_non_finite_is_unproposed(self):
+        target, reason, _warnings, _stored = self._proposal({"day": float("nan"),
+                                                             "month": float("inf")})
+
+        self.assertIsNone(target)
+        self.assertIn("no cost ceiling", reason)
+
+    def test_the_plan_document_carries_no_nan(self):
+        # the contract M3 protects: the target a NaN limit produces must be strict-JSON serializable
+        # (no bare NaN), because apply refuses a whole plan that carries one
+        target, _reason, _warnings, _stored = self._proposal({"day": 10, "month": float("nan")})
+
+        self.assertIsNone(target["month"])
+        # strict JSON: allow_nan=False is what a non-standard NaN would break
+        self.assertIn("10", json.dumps(target, allow_nan=False))
+
+    def test_a_real_number_is_untouched(self):
+        target, _reason, warnings, _stored = self._proposal({"day": 10, "month": 200})
+
+        self.assertEqual(10, target["day"])
+        self.assertEqual(200, target["month"])
+        self.assertFalse(any("finite" in w for w in warnings), warnings)
+
+    def test_the_max_long_sentinel_is_still_unlimited_not_non_finite(self):
+        # the unlimited sentinel is a finite int; it must keep taking the D6 unlimited path
+        target, _reason, warnings, _stored = self._proposal({"day": plan_module.UNLIMITED,
+                                                             "month": 100})
+
+        self.assertIsNone(target["day"])
+        self.assertEqual(100, target["month"])
+        self.assertFalse(any("finite" in w for w in warnings), warnings)
+
+
+class EntityNamePatternTest(unittest.TestCase):
+    def test_trailing_newline_is_not_a_valid_element(self):
+        # #11: `re.match` with `$` accepts "foo\n" where Core's `matcher.matches()` does not, and the
+        # two uses of the pattern then diverge (the plan prefixes a hash name Core derives bare)
+        self.assertTrue(plan_module.is_valid_element("foo"))
+        self.assertFalse(plan_module.is_valid_element("foo\n"))
+        self.assertFalse(plan_module.is_valid_element("\nfoo"))
+        self.assertFalse(plan_module.is_valid_element(""))
+
+    def test_derive_hash_name_uses_the_bare_hash_for_a_newline_project(self):
+        digest = sha12("secret")
+        self.assertEqual(digest, plan_module.derive_hash_name("secret", "foo\n"))
+        self.assertEqual("foo-" + digest, plan_module.derive_hash_name("secret", "foo"))
+
+    def test_brackets_are_still_valid(self):
+        # ENTITY_NAME_PATTERN allows [ and ]; the plan must keep accepting them (a policy name is
+        # percent-encoded on the wire, not rejected here)
+        self.assertTrue(plan_module.is_valid_element("key-[1m]"))
 
 
 if __name__ == "__main__":

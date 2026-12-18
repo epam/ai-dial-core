@@ -1,12 +1,17 @@
 """Task 1.1 / D3 / D13: the Core admin API client against a stub HTTP server.
 
-Covers the credential headers, the key-listing pagination, and the error mapping (a 4xx body is
-surfaced whole; a network failure is a failed entry, not a crash).
+Covers the credential headers, the key-listing pagination, the redirect refusal, and the error
+mapping (a 4xx body is surfaced whole; a transport failure — a broken connection, a truncated
+response, or a 2xx body that is not JSON — is a failed entry, not a crash).
 """
 
+import http.client
 import json
+import os
 import unittest
+from unittest import mock
 
+from tools.key_budget_migration import api, plan as plan_module
 from tools.key_budget_migration.api import (
     ApiError,
     CoreClient,
@@ -135,6 +140,136 @@ class ClientTest(unittest.TestCase):
             return 404, "Not found"
 
         self.assertIsNone(self.client.get_policy("acme/key-a"))
+
+
+class TransportFailureTest(unittest.TestCase):
+    """B4: a transport failure fails one entry, it never aborts the run with a traceback."""
+
+    def setUp(self):
+        self.core = StubCore()
+        self.client = CoreClient(self.core.base_url, "Authorization", "Bearer test")
+        self.addCleanup(self.core.close)
+
+    def test_incomplete_read_is_a_network_error(self):
+        with mock.patch("urllib.request.OpenerDirector.open",
+                        side_effect=http.client.IncompleteRead(b"")):
+            with self.assertRaises(NetworkError):
+                self.client.get_key("k")
+
+    def test_bad_status_line_is_a_network_error(self):
+        with mock.patch("urllib.request.OpenerDirector.open",
+                        side_effect=http.client.BadStatusLine("garbage")):
+            with self.assertRaises(NetworkError):
+                self.client.get_key("k")
+
+    def test_non_json_2xx_body_is_a_plan_failure_not_an_attribute_error(self):
+        # a 2xx body that is not JSON (a proxy or login page) used to come back as a str, and the
+        # caller then failed with `'str' object has no attribute 'get'` — no plan, no report
+        self.core.route_prefix("GET", "/v1/metadata/keys/platform/",
+                               lambda request: (200, "<html>login</html>"))
+
+        class Args:
+            out = None
+            file_config = None
+
+        self.assertEqual(1, plan_module.run(self.client, Args()))
+
+    def test_non_json_2xx_body_raises_network_error(self):
+        @self.core.route("GET", "/v1/keys/platform/k")
+        def _route(request):
+            return 200, "<html>login</html>"
+
+        with self.assertRaises(NetworkError):
+            self.client.get_key("k")
+
+    def test_empty_2xx_body_stays_legal(self):
+        # a body-less 200 (or a 204) is not a decode failure: it decodes to None
+        @self.core.route("GET", "/v1/keys/platform/k")
+        def _route(request):
+            return 200, ""
+
+        self.assertIsNone(self.client.get_key("k"))
+
+    def test_nan_literal_in_a_2xx_body_is_a_network_error(self):
+        # N1: json.loads parses the bare NaN/Infinity literals by default, so a non-standard body
+        # would decode to a float instead of failing like every other non-JSON 2xx body
+        for literal in ("NaN", "Infinity", "-Infinity", '{"day": NaN}'):
+            with self.subTest(literal=literal):
+                @self.core.route("GET", "/v1/keys/platform/const")
+                def _route(request, literal=literal):
+                    return 200, literal
+
+                with self.assertRaises(NetworkError):
+                    self.client.get_key("const")
+
+    def test_a_legitimate_number_still_decodes(self):
+        # the guard must not reject ordinary bodies (incl. large decimals)
+        @self.core.route("GET", "/v1/keys/platform/k")
+        def _route(request):
+            return 200, {"project": "P", "day": 1.5e300}
+
+        self.assertEqual("P", self.client.get_key("k")["project"])
+
+
+class PlainHttpWarningTest(unittest.TestCase):
+    """M2: the credential travels in the clear over a plain http:// base URL — warn, do not refuse."""
+
+    def test_plain_http_warns(self):
+        warning = api.warn_on_plain_http("http://core.example:8080")
+
+        self.assertIsNotNone(warning)
+        self.assertIn("unencrypted", warning)
+        self.assertIn("http://core.example:8080", warning)
+
+    def test_https_does_not_warn(self):
+        self.assertIsNone(api.warn_on_plain_http("https://core.example"))
+
+    def test_the_warning_is_case_insensitive_and_ignores_other_schemes(self):
+        self.assertIsNotNone(api.warn_on_plain_http("HTTP://core.example"))
+        self.assertIsNone(api.warn_on_plain_http("/var/run/core.sock"))
+        self.assertIsNone(api.warn_on_plain_http(None))
+
+    def test_the_cli_prints_it_before_the_command_runs(self):
+        import contextlib
+        import io
+
+        from tools.key_budget_migration import cli
+
+        printed = io.StringIO()
+        environ = {"MIGRATION_TEST_TOKEN": "t"}
+        with mock.patch.dict(os.environ, environ, clear=True):
+            with contextlib.redirect_stderr(printed):
+                code = cli.main(["plan", "--base-url", "http://127.0.0.1:1",
+                                 "--token-env", "MIGRATION_TEST_TOKEN"])
+
+        # the command itself fails to connect, but the warning was printed first
+        self.assertNotEqual(0, code)
+        self.assertIn("unencrypted", printed.getvalue())
+
+
+class RedirectTest(unittest.TestCase):
+    """D13: the credential header must never follow a redirect, cross-host ones least of all."""
+
+    def setUp(self):
+        self.core = StubCore()
+        self.other = StubCore()
+        self.addCleanup(self.core.close)
+        self.addCleanup(self.other.close)
+        self.client = CoreClient(self.core.base_url, "Authorization", "Bearer test")
+        self.other.route_prefix("GET", "/v1/keys/platform/",
+                                lambda request: (200, {"project": "other"}))
+        # a 302 to the other host: a proxy or a wrong --base-url doing exactly this would hand the
+        # admin token to whoever answers the redirect
+        self.core.route_headers("GET", "/v1/keys/platform/k",
+                                lambda request: (302, {"Location": self.other.base_url + "/v1/keys/platform/k"}),
+                                {"Location": self.other.base_url + "/v1/keys/platform/k"})
+
+    def test_redirect_is_refused_and_the_credential_never_reaches_the_target(self):
+        with self.assertRaises(ApiError) as caught:
+            self.client.get_key("k")
+
+        self.assertEqual(302, caught.exception.status)
+        self.assertEqual([], self.other.requests)
 
 
 if __name__ == "__main__":

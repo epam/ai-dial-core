@@ -34,8 +34,14 @@ def build_parser():
                         help="the deployment's aidial.config.json, when it declares file keys.")
     parser.add_argument("--out", default=None,
                         help="the plan file to write (plan) or read (apply); default %s." % DEFAULT_PLAN_FILE)
+    parser.add_argument("--force", action="store_true",
+                        help="plan: overwrite an existing plan file (refused by default, so a "
+                             "reviewed plan's hand edits are not silently lost).")
     parser.add_argument("--dry-run", action="store_true",
                         help="apply: check preconditions and report, write nothing.")
+    parser.add_argument("--allow-base-url-mismatch", action="store_true",
+                        help="apply: proceed when the plan's baseUrl differs from --base-url "
+                             "(a plan made against staging applied to production); refused by default.")
     parser.add_argument("--report-out", default=None,
                         help="apply: the run report path (default <plan filename>-report.json beside the plan).")
     return parser
@@ -62,6 +68,12 @@ def main(argv=None):
     except api.NetworkError as error:
         print("error: %s" % error, file=sys.stderr)
         return 1
+
+    # a plain-http base URL is a warning, not a refusal: the credential is sent either way, and the
+    # operator should know it travels unencrypted (D13 review nit)
+    warning = api.warn_on_plain_http(client.base_url)
+    if warning:
+        print(warning, file=sys.stderr)
 
     if args.command == "plan":
         return plan_command.run(client, args)
