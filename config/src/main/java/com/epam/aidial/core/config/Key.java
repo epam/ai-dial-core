@@ -38,6 +38,9 @@ public class Key {
     @JsonIgnore
     private String uid;
     private String project;
+    /** Optional contact information, not an authenticated identity. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String owner;
     private String role;
     private boolean secured;
     private List<String> roles;
