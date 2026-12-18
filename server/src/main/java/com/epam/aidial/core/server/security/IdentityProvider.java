@@ -237,7 +237,7 @@ public class IdentityProvider {
 
         String[] loggingKeyPath = loggingKey == null ? null : parseClaimPath(loggingKey);
         enricher = enrichment == null ? null : new ClaimsEnricher(enrichment,
-                Arrays.asList(userIdPath, userEmailPath, userDisplayName, costObjectPath, loggingKeyPath), vertx, client);
+                Arrays.asList(userIdPath, userEmailPath, userDisplayName, costObjectPath, loggingKeyPath), rolePaths, rolesDelimiter, vertx, client);
 
         long period = Math.min(negativeCacheExpirationMs, positiveCacheExpirationMs);
         vertx.setPeriodic(0, period, event -> evictExpiredJwks());
@@ -338,12 +338,12 @@ public class IdentityProvider {
             return list;
         }
         if (field instanceof String string) {
-            return getRolesFromString(string);
+            return splitRoles(string, rolesDelimiter);
         }
         return EMPTY_LIST;
     }
 
-    private List<String> getRolesFromString(String rolesString) {
+    static List<String> splitRoles(String rolesString, String rolesDelimiter) {
         if (rolesDelimiter == null) {
             return List.of(rolesString);
         }
@@ -508,10 +508,11 @@ public class IdentityProvider {
     private void from(String accessToken, JsonObject userInfo, Promise<ExtractedClaims> promise) {
         String userKey = loggingKey == null ? null : userInfo.getString(loggingKey);
         Map<String, Object> map = userInfo.getMap();
-        enrich(map, accessToken).onFailure(promise::fail).onSuccess(merged -> {
+        // map, not onSuccess: a throw in an onSuccess handler would leave the promise incomplete
+        enrich(map, accessToken).map(merged -> {
             logClaims(merged);
-            promise.complete(toExtractedClaims(merged, userKey));
-        });
+            return toExtractedClaims(merged, userKey);
+        }).onComplete(promise);
     }
 
     private Future<Map<String, Object>> enrich(Map<String, Object> claims, String accessToken) {

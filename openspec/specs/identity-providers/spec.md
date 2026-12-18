@@ -77,6 +77,15 @@ new ones, without duplicates. A token claim that is neither a string nor an arra
 - **WHEN** `allowedClaims` is `["groups", "level"]` and the service answers `{"groups": ["OU_A"], "level": 3}`
 - **THEN** `userClaims` has `groups: ["OU_A"]` and no `level`
 
+### Requirement: Delimited roles of the token are kept
+When the provider's `rolePath` names a top-level claim that the token has as a string, `rolesDelimiter` is set, and the
+service answers an array for that claim, Core SHALL split the token's string by the delimiter before the union.
+
+#### Scenario: Delimited token roles
+- **WHEN** the provider's `rolePath` is `groups` and its `rolesDelimiter` is `,`, the token has `groups: "admin,G1"` and
+  the service answers `{"groups": ["OU_A"]}`
+- **THEN** `GET /v1/user/info` answers `roles: ["admin", "G1", "OU_A"]`
+
 ### Requirement: Roles and rules read the merged claims
 Core SHALL read the caller's roles from the provider's `rolePath` in the merged claims, and the claims that rules and
 org-unit role assignments match SHALL be the merged claims.
@@ -96,7 +105,7 @@ an empty JSON object.
 
 ### Requirement: Enrichment service rejects the token
 When the enrichment service answers `401`, Core SHALL reject the caller's request with `401`, whatever the block's
-`onFailure` is.
+`onFailure` is and whatever the answer's body is.
 
 #### Scenario: Service answers 401
 - **WHEN** the service answers `401` to the enrichment request
@@ -146,6 +155,15 @@ accept the token and return its claims), Core SHALL send the enrichment request 
 - **WHEN** the only provider has `userInfoEndpoint` and `claimsEnrichment`, the userinfo endpoint answers
   `{"sub": "u1"}` and the enrichment service answers `{"groups": ["OU_A"]}`
 - **THEN** `GET /v1/user/info` answers `userId: "u1"` and `userClaims` with `groups: ["OU_A"]`
+
+### Requirement: Opaque-token claims kept per token
+For an opaque-token provider, Core SHALL keep the caller's claims per token for one to two minutes, as it keeps the
+userinfo endpoint's answers, including the claims of a request whose enrichment failed with `onFailure: continue`.
+
+#### Scenario: Failure with continue, same token
+- **WHEN** the only provider has `userInfoEndpoint` and `claimsEnrichment`, the service answers `500` to a request, and
+  the same token is sent again within a minute after the service has recovered
+- **THEN** the second request has the token's claims only and the enrichment service receives no second request
 
 ### Requirement: Enrichment settings are checked at start
 Core SHALL refuse to start when an identity provider's `claimsEnrichment` block has an unknown `type`, an `http`

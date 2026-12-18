@@ -62,7 +62,7 @@ provider. Core has already accepted it. The service may check it again, and answ
 |-------------------|--------------------------------------------------------------------------------------------------|
 | `200`, JSON object | Takes the allowed claims and merges them (see below).                                           |
 | `204`, or `200 {}` | Adds nothing.                                                                                   |
-| `401`             | Rejects the caller's request with `401`, whatever `onFailure` is.                                |
+| `401`             | Rejects the caller's request with `401`, whatever `onFailure` is. The body is not read.          |
 | anything else     | A failure: see `onFailure`.                                                                      |
 
 The body is a flat JSON object. Each value is a string or an array of strings:
@@ -88,7 +88,8 @@ on with the token's claims only, so the user has only the roles the token gives.
 - A claim the token does not have is added as the service answers it.
 - A claim the token has:
   - the token has an array, or the service answers an array: the result is the union, the token's values first,
-    without duplicates;
+    without duplicates. When the claim is the provider's `rolePath` and `rolesDelimiter` is set, a token string is
+    split by the delimiter first, so `"admin,G1"` gives the roles `admin` and `G1`;
   - both are strings: the token's string is kept;
   - the token's value is of another type: it is kept.
 
@@ -105,8 +106,9 @@ Example: the token has `"groups": ["G1", "OU_A"]` and the service answers `{"gro
 - A failed call is not kept: the next request calls again.
 - Each Core instance keeps its own answers. With N instances, the service gets up to N calls per user per `cacheTtlMs`.
 - A caller without a user id is enriched on every request.
-- For an opaque-token provider, Core also keeps the merged claims per token for one to two minutes, as it keeps the
-  userinfo endpoint's answers today.
+- For an opaque-token provider, Core also keeps the claims per token for one to two minutes, as it keeps the
+  userinfo endpoint's answers today. This holds after a failed call with `onFailure: continue` too: that token keeps
+  the token's claims only for those minutes, even when the service is back. A new token calls again.
 
 A change in the service's data reaches Core within `cacheTtlMs` (plus those one to two minutes for opaque tokens).
 

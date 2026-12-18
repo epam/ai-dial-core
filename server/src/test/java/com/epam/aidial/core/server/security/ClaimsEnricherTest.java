@@ -209,7 +209,7 @@ class ClaimsEnricherTest {
     }
 
     private ClaimsEnricher enricher(JsonObject settings) {
-        return new ClaimsEnricher(settings, IDENTITY_PATHS, vertx, client);
+        return new ClaimsEnricher(settings, IDENTITY_PATHS, List.of(), null, vertx, client);
     }
 
     private void assertRefused(JsonObject settings, String message) {
