@@ -157,6 +157,15 @@ accept the token and return its claims), Core SHALL send the enrichment request 
   `{"sub": "u1"}` and the enrichment service answers `{"groups": ["OU_A"]}`
 - **THEN** `GET /v1/user/info` answers `userId: "u1"` and `userClaims` with `groups: ["OU_A"]`
 
+### Requirement: Opaque-token claims kept per token
+For an opaque-token provider, Core SHALL keep the caller's claims per token for one to two minutes, as it keeps the
+userinfo endpoint's answers, including the claims of a request whose enrichment failed with `onFailure: continue`.
+
+#### Scenario: Failure with continue, same token
+- **WHEN** the only provider has `userInfoEndpoint` and `claimsEnrichment`, the service answers `500` to a request, and
+  the same token is sent again within a minute after the service has recovered
+- **THEN** the second request has the token's claims only and the enrichment service receives no second request
+
 ### Requirement: Enrichment settings are checked at start
 Core SHALL refuse to start when an identity provider's `claimsEnrichment` block has a `type` other than `http`, has
 no `endpoint` or one that is not an `http` or `https` URL with a valid host and port, has an `allowedClaims` that is not an array of

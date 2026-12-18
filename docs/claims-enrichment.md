@@ -106,7 +106,8 @@ Example: the token has `"groups": ["G1", "OU_A"]` and the service answers `{"gro
 - A failed call is not kept: the next request calls again.
 - Each Core instance keeps its own answers. With N instances, the service gets up to N calls per user per `cacheTtlMs`.
 - A caller without a user id is enriched on every request.
-- For an opaque-token provider, Core also keeps the merged claims per token for one to two minutes, as it keeps the
-  userinfo endpoint's answers today.
+- For an opaque-token provider, Core also keeps the claims per token for one to two minutes, as it keeps the
+  userinfo endpoint's answers today. This holds after a failed call with `onFailure: continue` too: that token keeps
+  the token's claims only for those minutes, even when the service is back. A new token calls again.
 
 A change in the service's data reaches Core within `cacheTtlMs` (plus those one to two minutes for opaque tokens).
