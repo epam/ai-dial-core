@@ -358,6 +358,26 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testGoogleFullPageOfGroups() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json(googleGroupsPage(200, 1000));
+
+        JsonObject info = userInfoJson("opaque-token");
+
+        assertEquals(200, info.getJsonArray("roles").size());
+    }
+
+    @Test
+    void testGoogleAnswerOverLimitContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json(googleGroupsPage(200, 6000));
+
+        assertFalse(userClaims("opaque-token").containsKey("groups"));
+    }
+
+    @Test
     void testGoogleNoMemberships() {
         useGoogleProvider(block -> { });
         userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
@@ -386,6 +406,21 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
         assertEquals(401, userInfo("opaque-token").status());
         assertEquals(0, groupsRequests.size());
+    }
+
+    /** A Cloud Identity searchDirectGroups page in its documented item shape, each group with a description of the given length. */
+    private static String googleGroupsPage(int groups, int descriptionLength) {
+        JsonArray memberships = new JsonArray();
+        for (int i = 0; i < groups; i++) {
+            memberships.add(new JsonObject()
+                    .put("membership", "groups/g%03d/memberships/m%03d".formatted(i, i))
+                    .put("roles", new JsonArray().add(new JsonObject().put("name", "MEMBER")))
+                    .put("group", "groups/g%03d".formatted(i))
+                    .put("groupKey", new JsonObject().put("id", "team-%03d@example.com".formatted(i)))
+                    .put("displayName", "Team %03d".formatted(i))
+                    .put("description", "d".repeat(descriptionLength)));
+        }
+        return new JsonObject().put("memberships", memberships).encodePrettily();
     }
 
     private void useGoogleProvider(Consumer<JsonObject> block) {

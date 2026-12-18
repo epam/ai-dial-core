@@ -139,7 +139,8 @@ caller without `email` is a failed call, with no request sent.
 | `claim`      | `groups`                                      | The claim the group ids go to. A reserved name is refused. |
 | `timeoutMs`, `cacheTtlMs`, `onFailure` | as for `http`        |                                                          |
 
-`allowedClaims` does not apply. Only the first page of groups is read.
+`allowedClaims` does not apply. Only the first page of groups is read. An answer may be up to 1 MiB, not 64 KiB: a full
+page of 200 groups with their descriptions is larger than 64 KiB.
 
 For a provider with `userInfoEndpoint`, `rolePath: "fn:getGoogleWorkspaceGroups"` stands for `rolePath: "groups"`
 with `{"type": "googleWorkspaceGroups", "claim": "groups", "onFailure": "reject", "timeoutMs": 10000}`: the roles are

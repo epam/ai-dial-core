@@ -196,7 +196,8 @@ For a `claimsEnrichment` block of `type: "googleWorkspaceGroups"`, Core SHALL se
 ### Requirement: Google Workspace groups in the claims
 On a `200` answer, Core SHALL put the `groupKey.id` of each item of `memberships` as an array of strings under the
 claim named by the block's `claim` (default `groups`) and merge it by the rules of claims enrichment. Status codes,
-failures and the cache SHALL follow the claims enrichment requirements; `allowedClaims` does not apply.
+failures and the cache SHALL follow the claims enrichment requirements, except that an answer is a failure only when it
+is larger than 1 MiB; `allowedClaims` does not apply.
 
 #### Scenario: Groups added to the claims
 - **WHEN** the only provider has `userInfoEndpoint`, `rolePath: "groups"` and `claimsEnrichment: {"type":
@@ -204,6 +205,10 @@ failures and the cache SHALL follow the claims enrichment requirements; `allowed
   Identity answers `{"memberships": [{"groupKey": {"id": "team-a@example.com"}}]}`
 - **THEN** Cloud Identity receives one request for `member_key_id=='u1@example.com'` with the caller's token, and
   `GET /v1/user/info` answers `roles: ["team-a@example.com"]` and `userClaims` with `groups: ["team-a@example.com"]`
+
+#### Scenario: Full page of groups
+- **WHEN** Cloud Identity answers 200 memberships whose body is larger than 64 KiB and smaller than 1 MiB
+- **THEN** `GET /v1/user/info` answers 200 roles
 
 #### Scenario: No memberships
 - **WHEN** Cloud Identity answers `{}`

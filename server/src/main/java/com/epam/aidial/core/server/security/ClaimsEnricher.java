@@ -41,6 +41,8 @@ import java.util.stream.Collectors;
 class ClaimsEnricher {
 
     private static final int MAX_BODY_BYTES = 64 * 1024;
+    // a full Cloud Identity page (200 memberships, each with its group's description) is larger than an http answer
+    private static final int MAX_GOOGLE_BODY_BYTES = 1024 * 1024;
 
     private static final String GOOGLE_CLOUD_IDENTITY = "https://content-cloudidentity.googleapis.com";
     private static final String GOOGLE_GROUPS_PATH = "/v1/groups/-/memberships:searchDirectGroups?query=member_key_id=='%s'";
@@ -62,6 +64,7 @@ class ClaimsEnricher {
     private final Set<String> roleClaims;
     private final String rolesDelimiter;
     private final long timeoutMs;
+    private final int maxBodyBytes;
     private final long cacheTtlMs;
     private final boolean rejectOnFailure;
 
@@ -100,6 +103,7 @@ class ClaimsEnricher {
             allowedClaims = Set.of(groupsClaim);
         }
         checkEndpoint(endpoint);
+        maxBodyBytes = type == Type.HTTP ? MAX_BODY_BYTES : MAX_GOOGLE_BODY_BYTES;
         String onFailure = settings.getString("onFailure", "continue");
         if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
             throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
@@ -237,8 +241,8 @@ class ClaimsEnricher {
         Buffer body = Buffer.buffer();
         response.exceptionHandler(promise::tryFail);
         response.handler(chunk -> {
-            if (body.length() + chunk.length() > MAX_BODY_BYTES) {
-                promise.tryFail("answer larger than " + MAX_BODY_BYTES + " bytes");
+            if (body.length() + chunk.length() > maxBodyBytes) {
+                promise.tryFail("answer larger than " + maxBodyBytes + " bytes");
                 return;
             }
             body.appendBuffer(chunk);
