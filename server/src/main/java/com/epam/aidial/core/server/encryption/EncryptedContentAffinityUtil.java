@@ -1,8 +1,10 @@
-package com.epam.aidial.core.server.util;
+package com.epam.aidial.core.server.encryption;
 
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -48,12 +50,6 @@ public class EncryptedContentAffinityUtil {
         private static final ResolvedAffinity EMPTY = new ResolvedAffinity(null, null);
     }
 
-    /**
-     * A content stamp found in a text: its affinity and the length of the {@code dialenc:<payload>;} prefix.
-     */
-    private record ContentStamp(ResolvedAffinity affinity, int length) {
-    }
-
     public boolean hasConfiguredUpstreams(Deployment deployment) {
         // Even though there is no ambiguity when there is only one upstream,
         // we still require the upstream to be explicitly configured
@@ -86,16 +82,34 @@ public class EncryptedContentAffinityUtil {
     }
 
     /**
-     * Wraps, in place, the values of the encrypted parameters in the {@code arguments} of a {@code function_call}
-     * item. The text of {@code arguments} is kept as it is except for the inserted prefixes, so it equals the
-     * concatenation of the argument deltas stamped by {@link EncryptedArgumentsStamper}.
+     * Wraps, in place, the string values of the encrypted top-level parameters in the {@code arguments} of a
+     * {@code function_call} item. The arguments are parsed, and written again only when a value was wrapped;
+     * arguments that are not a JSON object, such as those of a call cut short, are left as they are.
      */
     public void wrapArguments(JsonNode item, String encryptedUpstreamId, String deploymentName, EncryptedToolParameters toolParameters) {
         Set<String> parameters = toolParameters.resolveFor(item);
         if (!parameters.isEmpty() && item.path("arguments").isTextual() && item instanceof ObjectNode object) {
-            String arguments = object.path("arguments").asText();
-            object.put("arguments", new EncryptedArgumentsStamper(parameters, encryptedUpstreamId, deploymentName).stamp(arguments));
+            object.put("arguments", wrapArguments(object.path("arguments").asText(), parameters, encryptedUpstreamId, deploymentName));
         }
+    }
+
+    /**
+     * Returns {@code arguments} with the string values of the top-level {@code parameters} wrapped, or the same text
+     * when nothing was wrapped.
+     */
+    public String wrapArguments(String arguments, Set<String> parameters, String encryptedUpstreamId, String deploymentName) {
+        if (!(parseArguments(arguments) instanceof ObjectNode parsed)) {
+            return arguments;
+        }
+        boolean wrapped = false;
+        for (String parameter : parameters) {
+            JsonNode value = parsed.get(parameter);
+            if (value != null && value.isTextual()) {
+                parsed.put(parameter, wrapContent(encryptedUpstreamId, deploymentName, value.asText()));
+                wrapped = true;
+            }
+        }
+        return wrapped ? writeArguments(parsed) : arguments;
     }
 
     /**
@@ -155,7 +169,8 @@ public class EncryptedContentAffinityUtil {
      * disagree). This happens when a client drops reasoning items from a turn, so that turn is routed to an arbitrary
      * upstream whose items are then echoed together with the earlier turns' items, or when an upstream was removed
      * from the model. A removed {@code function_call} takes the {@code function_call_output} items with its
-     * {@code call_id} with it, which the provider would reject alone. One warning is logged per request.
+     * {@code call_id} with it, which the provider would reject alone. One warning is logged per request, counting
+     * every removed item.
      *
      * @param model the model the request is for; its {@code upstreams} are the configured upstream ids
      * @return the upstream config id to route to; {@code null} if no kept item is stamped
@@ -206,13 +221,15 @@ public class EncryptedContentAffinityUtil {
             for (int i = 0; i < input.size(); i++) {
                 JsonNode item = input.get(i);
                 if ("function_call_output".equals(item.path("type").asText()) && droppedCallIds.contains(item.path("call_id").asText())) {
+                    dropped++;
                     input.remove(i--);
                 }
             }
         }
         if (dropped > 0) {
-            log.warn("Dropped {} item(s) with encrypted content stamped by upstreams {}: the request is routed to upstream '{}', which cannot decrypt them",
-                    dropped, droppedUpstreamIds, winningUpstreamId);
+            log.warn("Dropped {} item(s) with encrypted content stamped by upstreams {}, with the outputs of their function calls {}: "
+                            + "the request is routed to upstream '{}', which cannot decrypt them",
+                    dropped, droppedUpstreamIds, droppedCallIds, winningUpstreamId);
         }
         for (String deploymentName : deploymentNames) {
             if (!deploymentName.equals(model.getName())) {
@@ -275,65 +292,65 @@ public class EncryptedContentAffinityUtil {
 
     private ResolvedAffinity unwrapContent(Map.Entry<String, JsonNode> field) {
         String content = field.getValue().asText();
-        ContentStamp stamp = parseContentStamp(content, 0);
-        if (stamp == null) {
+        if (!content.startsWith(CONTENT_WRAP_PREFIX)) {
             return ResolvedAffinity.EMPTY;
         }
-        field.setValue(TextNode.valueOf(content.substring(stamp.length())));
-        return stamp.affinity();
+        String wrapped = content.substring(CONTENT_WRAP_PREFIX.length());
+        int separator = wrapped.indexOf(';');
+        if (separator < 0) {
+            return ResolvedAffinity.EMPTY;
+        }
+        String encodedPayload = wrapped.substring(0, separator);
+        String originalContent = wrapped.substring(separator + 1);
+        try {
+            byte[] decoded = DECODER.decode(encodedPayload);
+            JsonNode payload = ProxyUtil.MAPPER.readTree(decoded);
+            String encryptedUpstreamId = payload.path("u").asText(null);
+            if (encryptedUpstreamId == null) {
+                return ResolvedAffinity.EMPTY;
+            }
+            field.setValue(TextNode.valueOf(originalContent));
+            return new ResolvedAffinity(encryptedUpstreamId, payload.path("d").asText(null));
+        } catch (Exception e) {
+            // malformed/garbage wrapper - treat as not wrapped, pass through untouched
+            return ResolvedAffinity.EMPTY;
+        }
     }
 
     private void unwrapArguments(ObjectNode item, List<ResolvedAffinity> stamps) {
-        if (!"function_call".equals(item.path("type").asText()) || !item.path("arguments").isTextual()) {
+        if (!"function_call".equals(item.path("type").asText()) || !item.path("arguments").asText().contains(CONTENT_WRAP_PREFIX)
+                || !(parseArguments(item.path("arguments").asText()) instanceof ObjectNode arguments)) {
             return;
         }
-        String arguments = item.path("arguments").asText();
-        if (!arguments.contains(CONTENT_WRAP_PREFIX)) {
-            return;
-        }
-        StringBuilder restored = new StringBuilder(arguments.length());
-        int[] copied = {0};
-        new JsonTopLevelStringScanner().feed(arguments, (key, index) -> {
-            ContentStamp stamp = parseContentStamp(arguments, index);
-            if (stamp != null) {
-                restored.append(arguments, copied[0], index);
-                copied[0] = index + stamp.length();
-                stamps.add(stamp.affinity());
+        boolean restored = false;
+        for (Map.Entry<String, JsonNode> field : arguments.properties()) {
+            ResolvedAffinity stamp = field.getValue().isTextual() ? unwrapContent(field) : ResolvedAffinity.EMPTY;
+            if (stamp.upstreamId() != null) {
+                stamps.add(stamp);
+                restored = true;
             }
-        });
-        if (copied[0] > 0) {
-            restored.append(arguments, copied[0], arguments.length());
-            item.put("arguments", restored.toString());
+        }
+        if (restored) {
+            item.put("arguments", writeArguments(arguments));
         }
     }
 
     /**
-     * Parses a {@code dialenc:<payload>;} prefix starting at {@code start} of {@code text}.
-     *
-     * @return the stamp; {@code null} when there is none or it is malformed, which leaves the text as it is
+     * The parsed {@code arguments} of a function call; {@code null} when they are not JSON.
      */
     @Nullable
-    private ContentStamp parseContentStamp(String text, int start) {
-        if (!text.startsWith(CONTENT_WRAP_PREFIX, start)) {
-            return null;
-        }
-        int payloadStart = start + CONTENT_WRAP_PREFIX.length();
-        int separator = text.indexOf(';', payloadStart);
-        if (separator < 0) {
-            return null;
-        }
+    private JsonNode parseArguments(String arguments) {
         try {
-            byte[] decoded = DECODER.decode(text.substring(payloadStart, separator));
-            JsonNode payload = ProxyUtil.MAPPER.readTree(decoded);
-            String encryptedUpstreamId = payload.path("u").asText(null);
-            if (encryptedUpstreamId == null) {
-                return null;
-            }
-            return new ContentStamp(new ResolvedAffinity(encryptedUpstreamId, payload.path("d").asText(null)), separator + 1 - start);
-        } catch (Exception e) {
-            // malformed/garbage wrapper - treat as not wrapped, pass through untouched
+            return ProxyUtil.MAPPER.readTree(arguments);
+        } catch (JsonProcessingException e) {
+            // arguments of a call cut short, or not JSON at all: nothing to stamp or restore
             return null;
         }
+    }
+
+    @SneakyThrows
+    private String writeArguments(ObjectNode arguments) {
+        return ProxyUtil.MAPPER.writeValueAsString(arguments);
     }
 
     @SneakyThrows
@@ -345,18 +362,11 @@ public class EncryptedContentAffinityUtil {
         return ID_WRAP_PREFIX + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload));
     }
 
-    private String wrapContent(String encryptedUpstreamId, String deploymentName, String originalContent) {
-        return buildContentStamp(encryptedUpstreamId, deploymentName) + originalContent;
-    }
-
-    /**
-     * Builds the {@code dialenc:<payload>;} prefix that stamps an encrypted value; the same for the same arguments.
-     */
     @SneakyThrows
-    String buildContentStamp(String encryptedUpstreamId, String deploymentName) {
+    private String wrapContent(String encryptedUpstreamId, String deploymentName, String originalContent) {
         ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
         payload.put("u", encryptedUpstreamId);
         payload.put("d", deploymentName);
-        return CONTENT_WRAP_PREFIX + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload)) + ";";
+        return CONTENT_WRAP_PREFIX + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload)) + ";" + originalContent;
     }
 }

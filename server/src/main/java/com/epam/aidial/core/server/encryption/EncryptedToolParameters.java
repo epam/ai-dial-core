@@ -1,4 +1,4 @@
-package com.epam.aidial.core.server.util;
+package com.epam.aidial.core.server.encryption;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -64,13 +64,16 @@ public final class EncryptedToolParameters {
         if (!function.path("name").isTextual()) {
             return;
         }
-        Set<String> encrypted = new TreeSet<>();
+        Set<String> encrypted = null;
         for (Entry<String, JsonNode> property : function.path("parameters").path("properties").properties()) {
             if (property.getValue().path("encrypted").asBoolean(false)) {
+                if (encrypted == null) {
+                    encrypted = new TreeSet<>();
+                }
                 encrypted.add(property.getKey());
             }
         }
-        if (!encrypted.isEmpty()) {
+        if (encrypted != null) {
             parametersByTool.put(new ToolKey(namespace, function.path("name").asText()), encrypted);
         }
     }
@@ -112,7 +115,7 @@ public final class EncryptedToolParameters {
     }
 
     /**
-     * Returns the parameters of both: {@code other}'s win for a tool both have.
+     * Returns the parameters of both; a tool both have gets the parameters either marks.
      */
     public EncryptedToolParameters merge(EncryptedToolParameters other) {
         if (other.isEmpty()) {
@@ -122,7 +125,11 @@ public final class EncryptedToolParameters {
             return other;
         }
         Map<ToolKey, Set<String>> merged = new HashMap<>(parametersByTool);
-        merged.putAll(other.parametersByTool);
+        other.parametersByTool.forEach((tool, parameters) -> merged.merge(tool, parameters, (mine, theirs) -> {
+            Set<String> union = new TreeSet<>(mine);
+            union.addAll(theirs);
+            return union;
+        }));
         return new EncryptedToolParameters(merged);
     }
 

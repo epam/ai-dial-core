@@ -1,10 +1,15 @@
-package com.epam.aidial.core.server.util;
+package com.epam.aidial.core.server.encryption;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.List;
@@ -402,6 +407,50 @@ public class EncryptedContentAffinityUtilTest {
         assertEquals("upstream-a", EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL));
         assertEquals("{\"message\":\"CIPHER\"}", call.path("arguments").asText());
         assertEquals("{\"message\":\"dialenc:not-valid!!;CIPHER\"}", malformed.path("arguments").asText());
+    }
+
+    @Test
+    void warningCountsTheRemovedOutputs() {
+        ObjectNode foreign = functionCall("call_b", "{\"message\":\"CIPHER-B\"}");
+        EncryptedContentAffinityUtil.wrapOutputItem(foreign, "upstream-b", "deploy-x", spawnAgentParameters());
+        ObjectNode output = ProxyUtil.MAPPER.createObjectNode();
+        output.put("type", "function_call_output");
+        output.put("call_id", "call_b");
+        ArrayNode input = array(wrapped("rs_a", "cipher-a", "upstream-a"), foreign, output);
+        Logger logger = (Logger) LoggerFactory.getLogger(EncryptedContentAffinityUtil.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals(1, input.size());
+        assertEquals(1, appender.list.size());
+        String message = appender.list.getFirst().getFormattedMessage();
+        assertTrue(message.startsWith("Dropped 2 item(s)") && message.contains("[call_b]"), message);
+    }
+
+    @Test
+    void escapedMarkedKeyInArgumentsIsWrappedAndRestored() {
+        ObjectNode call = functionCall("call_1", "{\"mess\\u0061ge\":\"CIPHER\"}");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
+        assertTrue(call.path("arguments").asText().startsWith("{\"message\":\"dialenc:"), call.path("arguments").asText());
+
+        assertEquals("upstream-b", EncryptedContentAffinityUtil.resolveAndUnwrap(array(call), MODEL));
+        assertEquals("{\"message\":\"CIPHER\"}", call.path("arguments").asText());
+    }
+
+    @Test
+    void argumentsThatAreNotJsonAreLeft() {
+        ObjectNode call = functionCall("call_1", "{\"message\":\"CIPH");
+
+        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
+
+        assertEquals("{\"message\":\"CIPH", call.path("arguments").asText());
     }
 
     @Test

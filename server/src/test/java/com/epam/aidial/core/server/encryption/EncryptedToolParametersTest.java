@@ -1,5 +1,6 @@
-package com.epam.aidial.core.server.util;
+package com.epam.aidial.core.server.encryption;
 
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
@@ -75,5 +76,16 @@ public class EncryptedToolParametersTest {
                 + "{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]", text);
         assertEquals(parameters, ProxyUtil.MAPPER.readValue(text, EncryptedToolParameters.class));
         assertSame(EncryptedToolParameters.EMPTY, ProxyUtil.MAPPER.readValue("[]", EncryptedToolParameters.class));
+    }
+
+    @Test
+    void mergeUnitesTheParametersOfEachTool() throws Exception {
+        EncryptedToolParameters request = EncryptedToolParameters.from(json("[{\"type\":\"function\",\"name\":\"send_message\","
+                + "\"parameters\":{\"properties\":{\"message\":{\"encrypted\":true},\"payload\":{\"encrypted\":true}}}}]"));
+        EncryptedToolParameters answer = EncryptedToolParameters.from(json("[{\"type\":\"function\",\"name\":\"send_message\","
+                + "\"parameters\":{\"properties\":{\"message\":{\"encrypted\":true}}}}]"));
+
+        assertEquals(Set.of("message", "payload"),
+                request.merge(answer).resolveFor(json("{\"type\":\"function_call\",\"name\":\"send_message\"}")));
     }
 }

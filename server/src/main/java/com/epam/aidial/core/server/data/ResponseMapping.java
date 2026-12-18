@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.data;
 
-import com.epam.aidial.core.server.util.EncryptedToolParameters;
+import com.epam.aidial.core.server.encryption.EncryptedToolParameters;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -9,6 +10,8 @@ import lombok.NoArgsConstructor;
 
 @Data
 @Builder
+// a node that reads a mapping written by a newer one keeps working
+@JsonIgnoreProperties(ignoreUnknown = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class ResponseMapping {

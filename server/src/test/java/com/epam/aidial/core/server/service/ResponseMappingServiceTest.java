@@ -1,5 +1,7 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.NodeType;
@@ -23,6 +25,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.function.Supplier;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -220,5 +223,16 @@ public class ResponseMappingServiceTest {
         ResourceDescriptor expected = ResourceDescriptorFactory.fromDecoded(
                 ResourceTypes.RESPONSE_MAPPING, "response_mappings", "response_mappings/", "deploy1/uuid-old");
         verify(resourceService).deleteResource(eq(expected), eq(EtagHeader.ANY));
+    }
+
+    @Test
+    void mappingWithFieldsOfNewerVersionIsRead() {
+        String json = "{\"upstreamResponseId\":\"r\",\"upstreamKey\":\"k\",\"deploymentName\":\"m\",\"fieldOfNewerVersion\":1,"
+                + "\"encryptedToolParameters\":[{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]}";
+
+        ResponseMapping mapping = ProxyUtil.convertToObject(json, ResponseMapping.class);
+
+        assertEquals("r", mapping.getUpstreamResponseId());
+        assertEquals("[{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]", ProxyUtil.convertToString(mapping.getEncryptedToolParameters()));
     }
 }

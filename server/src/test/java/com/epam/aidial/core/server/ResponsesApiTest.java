@@ -2,7 +2,7 @@ package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.data.LimitStats;
 import com.epam.aidial.core.server.data.ResponseMapping;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
+import com.epam.aidial.core.server.encryption.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -629,6 +629,7 @@ public class ResponsesApiTest extends ResourceBaseTest {
             assertEquals(200, response.status());
 
             StringBuilder deltas = new StringBuilder();
+            int deltaCount = 0;
             String added = null;
             String done = null;
             String itemDone = null;
@@ -640,7 +641,10 @@ public class ResponsesApiTest extends ResourceBaseTest {
                 JsonNode event = ProxyUtil.MAPPER.readTree(line.substring("data: ".length()));
                 switch (event.path("type").asText()) {
                     case "response.output_item.added" -> added = event.path("item").path("arguments").asText();
-                    case "response.function_call_arguments.delta" -> deltas.append(event.path("delta").asText());
+                    case "response.function_call_arguments.delta" -> {
+                        deltas.append(event.path("delta").asText());
+                        deltaCount++;
+                    }
                     case "response.function_call_arguments.done" -> done = event.path("arguments").asText();
                     case "response.output_item.done" -> itemDone = event.path("item").path("arguments").asText();
                     case "response.completed" -> completed = event.path("response").path("output").get(0).path("arguments").asText();
@@ -650,6 +654,8 @@ public class ResponsesApiTest extends ResourceBaseTest {
             assertEquals("", added);
             String stampedMessage = ProxyUtil.MAPPER.readTree(done).path("message").asText();
             assertTrue(stampedMessage.startsWith("dialenc:") && stampedMessage.endsWith(";CIPHER"), stampedMessage);
+            // the deltas of a call to a marked tool are held back and sent as one, just before done
+            assertEquals(1, deltaCount);
             assertEquals(done, deltas.toString());
             assertEquals(done, itemDone);
             assertEquals(done, completed);
