@@ -525,8 +525,83 @@ class EffectiveBudgetsTest {
         assertEquals("strong", EffectiveBudgets.resolveMatchedObject(instance, ROUTED));
     }
 
+    @Test
+    void testLimitPackageIsThePackageHoldingTheMatchedObject() {
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@engineering")), packages());
+
+        assertEquals("engineering", EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages()));
+    }
+
+    @Test
+    void testLimitPackageIsNullForEveryDeployment() {
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.all(), packages());
+
+        assertNull(EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages()));
+    }
+
+    @Test
+    void testLimitPackageIsNullWhenTheObjectListsTheMatchedObjectByName() {
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@engineering", "strong")), packages());
+
+        assertNull(EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages()));
+    }
+
+    @Test
+    void testLimitPackageIsNullWhenAnotherNameOfTheChainIsListed() {
+        // the matched object is the earliest name of the chain the object holds: "m" is listed, "strong" is not
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("m")), packages());
+
+        assertNull(EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages()));
+    }
+
+    @Test
+    void testLimitPackageIsTheFirstByNameWhenSeveralHoldTheMatchedObject() {
+        Map<String, PolicyPackage> packages = Map.of("zeta", packageOf("strong"), "alpha", packageOf("strong"));
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@zeta", "@alpha")), packages);
+
+        assertEquals("alpha", EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages));
+    }
+
+    @Test
+    void testLimitPackageSkipsPackageThatDoesNotHoldTheMatchedObject() {
+        Map<String, PolicyPackage> packages = Map.of("alpha", packageOf("weak"), "zeta", packageOf("strong"));
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@zeta", "@alpha")), packages);
+
+        assertEquals("zeta", EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages));
+    }
+
+    @Test
+    void testLimitPackageSkipsPackageMissingFromTheConfig() {
+        Map<String, PolicyPackage> packages = Map.of("alpha", packageOf("strong"));
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@a-gone", "@alpha")), packages);
+
+        assertEquals("alpha", EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages));
+    }
+
+    @Test
+    void testLimitPackageSkipsPackageWithoutDeployments() {
+        Map<String, PolicyPackage> packages = Map.of("alpha", packageOf("strong"), "a-empty", new PolicyPackage());
+        BudgetInstance instance = instanceWithPackages(PolicyObjectSet.of(List.of("@a-empty", "@alpha")), packages);
+
+        assertEquals("alpha", EffectiveBudgets.resolveLimitPackage(instance, ROUTED, packages));
+    }
+
     private static BudgetInstance instanceCovering(PolicyObjectSet object) {
         return new BudgetInstance("projA/a", "p", policy(10, object), null, List.of(), object);
+    }
+
+    private static BudgetInstance instanceWithPackages(PolicyObjectSet object, Map<String, PolicyPackage> packages) {
+        return new BudgetInstance("projA/a", "p", policy(10, object), null, List.of(), object.expand(packages));
+    }
+
+    private static Map<String, PolicyPackage> packages() {
+        return Map.of("engineering", engineering());
+    }
+
+    private static PolicyPackage packageOf(String... deployments) {
+        PolicyPackage policyPackage = new PolicyPackage();
+        policyPackage.setDeployments(List.of(deployments));
+        return policyPackage;
     }
 
     private static PolicyPackage engineering() {
