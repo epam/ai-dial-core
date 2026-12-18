@@ -8,7 +8,10 @@ import java.util.Set;
 /** What a caller may see in the dependency list. Each resource is decided on its own: the right to use a root never covers its dependencies. */
 public interface DependencyAccessPolicy {
 
-    /** A reference to anything else is logged as unsupported; a supported one may still be left out by {@link #selectListable}. */
+    /**
+     * A reference to anything else is logged as unsupported; a supported one may still be left out by {@link #selectListable}, except a folder,
+     * which is never passed to it: for a folder this is the only decision.
+     */
     boolean isSupported(ResourceDescriptor target);
 
     /**

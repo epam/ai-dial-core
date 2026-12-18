@@ -154,7 +154,13 @@ public final class DependencyWalker {
                     }
                     references.put(descriptor, pointersByTarget);
                     for (ResourceDescriptor target : pointersByTarget.keySet()) {
-                        if (seen.add(target)) {
+                        if (!seen.add(target)) {
+                            continue;
+                        }
+                        if (target.isFolder()) {
+                            // terminal: not read, not authorized and not queued; the policy only decided, as it found the reference, that it is a candidate
+                            references.put(target, Map.of());
+                        } else {
                             fresh.add(target);
                         }
                     }

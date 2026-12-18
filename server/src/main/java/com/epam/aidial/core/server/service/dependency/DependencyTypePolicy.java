@@ -77,17 +77,18 @@ final class DependencyTypePolicy {
     }
 
     /**
-     * Whether the walk may follow a resource: it is not a folder, its type has a content rule, and it is an entity of the file configuration or
-     * lies in {@code platform/} or {@code public/}, in a bucket that the configuration API allows for its type. A caller's own stores are not
-     * covered: the policy of a caller who is not an admin adds them.
+     * Whether the walk may follow a resource: its type has a content rule, and it is an entity of the file configuration or lies in
+     * {@code platform/} or {@code public/}, in a bucket that the configuration API allows for its type. A folder is a candidate only when it
+     * is not the root of a bucket and not in {@code platform/}, which has no folder rules. The stores of a user are not covered:
+     * {@link UserAccessPolicy} adds them.
      */
     static boolean isSupported(ResourceDescriptor target) {
-        if (target.isFolder()) {
-            return false;
-        }
         ResourceTypes type = resolveType(target);
         if (FileConfigEntities.isFile(target)) {
             return resolveContent(type) != Content.UNSUPPORTED;
+        }
+        if (target.isRootFolder() || target.isFolder() && ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation())) {
+            return false;
         }
         return isSupportedDependency(type, target.getBucketLocation());
     }
