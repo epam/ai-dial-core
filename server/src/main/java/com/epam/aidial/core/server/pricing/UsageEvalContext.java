@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.pricing;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -20,13 +20,13 @@ import javax.annotation.Nullable;
  */
 public final class UsageEvalContext {
 
-    private final InterfaceType activeInterface;
+    private final KnownInterface activeInterface;
     private final JsonNode aliasRoot;
     private final JsonNode jsonPathRoot;
     @Nullable
     private final CacheWriteBucket cacheWriteBucket;
 
-    private UsageEvalContext(InterfaceType activeInterface, JsonNode aliasRoot, JsonNode jsonPathRoot,
+    private UsageEvalContext(KnownInterface activeInterface, JsonNode aliasRoot, JsonNode jsonPathRoot,
             @Nullable CacheWriteBucket cacheWriteBucket) {
         this.activeInterface = activeInterface;
         this.aliasRoot = aliasRoot;
@@ -34,11 +34,11 @@ public final class UsageEvalContext {
         this.cacheWriteBucket = cacheWriteBucket;
     }
 
-    public static UsageEvalContext build(InterfaceType nativeInterface, JsonNode nativeRoot) {
+    public static UsageEvalContext build(KnownInterface nativeInterface, JsonNode nativeRoot) {
         JsonNode upstreamUsage = nativeRoot.path("custom_fields").path("upstream_usage");
         boolean translation = !upstreamUsage.isMissingNode();
 
-        InterfaceType active = translation
+        KnownInterface active = translation
                 ? tryParseInterface(upstreamUsage.path("interface").asText(null))
                 : nativeInterface;
         JsonNode aliasRoot = translation ? upstreamUsage : nativeRoot;
@@ -65,15 +65,9 @@ public final class UsageEvalContext {
         return new UsageEvalContext(activeInterface, aliasRoot, jsonPathRoot, bucket);
     }
 
-    private static InterfaceType tryParseInterface(String value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            return InterfaceType.fromValue(value);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
+    @Nullable
+    private static KnownInterface tryParseInterface(@Nullable String value) {
+        return value == null ? null : KnownInterface.find(value);
     }
 
     public Optional<JsonNode> resolve(String field) {

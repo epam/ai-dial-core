@@ -1,6 +1,9 @@
 package com.epam.aidial.core.server.token;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
+import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.buffer.Buffer;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +19,31 @@ public class TokenUsageParser {
             log.warn("Can't parse token usage: {}", e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * The usage of an answer of an {@link InterfaceDefinition}, read where the definition says, or null when the answer
+     * reports none of its token counters.
+     */
+    public TokenUsage parse(InterfaceDefinition.UsagePaths usage, Buffer body) {
+        JsonNode answer = JsonUtil.tryParse(body.getBytes());
+        if (answer.at(usage.promptTokens()).isMissingNode() && answer.at(usage.completionTokens()).isMissingNode()
+                && answer.at(usage.totalTokens()).isMissingNode()) {
+            return null;
+        }
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(usage.promptTokens(answer));
+        tokenUsage.setCompletionTokens(usage.completionTokens(answer));
+        tokenUsage.setTotalTokens(usage.totalTokens(answer));
+        long cachedTokens = usage.cachedReadTokens(answer);
+        long cacheWriteTokens = usage.cachedWriteTokens(answer);
+        if (cachedTokens > 0 || cacheWriteTokens > 0) {
+            PromptTokensDetails details = new PromptTokensDetails();
+            details.setCachedTokens(cachedTokens);
+            details.setCacheWriteTokens(cacheWriteTokens);
+            tokenUsage.setPromptTokensDetails(details);
+        }
+        return tokenUsage;
     }
 
     private TokenUsage parseUsage(Buffer body) {

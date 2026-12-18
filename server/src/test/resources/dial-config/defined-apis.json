@@ -1,0 +1,79 @@
+{
+  "models": {
+    "gemini": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"geminiDecisions": {}},
+      "upstreams": [{
+        "id": "google",
+        "baseUrl": "https://generativelanguage.googleapis.com",
+        "key": "google-key",
+        "interfaces": {"geminiDecisions": {}}
+      }],
+      "pricing": {"unit": "token", "prompt": "0.000001", "cacheRead": "0.0000001"}
+    },
+    "foundry-system-one": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"typesafeSystemOne": {}},
+      "upstreams": [{
+        "id": "foundry",
+        "baseUrl": "https://my-resource.services.ai.azure.com/providers/microsoft",
+        "key": "azure-key",
+        "interfaces": {"typesafeSystemOne": {}}
+      }],
+      "pricing": {"unit": "token", "prompt": "0.000001"}
+    },
+    "typesafe-system-one": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"typesafeSystemOne": {}},
+      "upstreams": [{
+        "id": "typesafe",
+        "baseUrl": "https://api.typesafe.ai",
+        "key": "typesafe-key",
+        "interfaces": {"typesafeSystemOne": {}}
+      }],
+      "pricing": {"unit": "token", "prompt": "0.000001"}
+    },
+    "typesafe-path": {
+      "type": "chat",
+      "overrideName": "jev-latest",
+      "interfaces": {"typesafeSystemOne": {
+        "base_url": "http://localhost:4848",
+        "overridePaths": {"postTypesafeSystemOne": "/s1/{overrideName}"}
+      }}
+    },
+    "gemini-path": {
+      "type": "chat",
+      "overrideName": "gemini-latest",
+      "interfaces": {"geminiDecisions": {
+        "base_url": "http://localhost:4848",
+        "overridePaths": {"postGeminiDecisions": "/g/{overrideName}"}
+      }}
+    },
+    "gemini-cache": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"geminiDecisions": {"features": {"autoCachingSupported": true}}},
+      "upstreams": [{"id": "google", "baseUrl": "https://generativelanguage.googleapis.com", "interfaces": {"geminiDecisions": {}}}]
+    },
+    "typesafe-cache": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"typesafeSystemOne": {"features": {"autoCachingSupported": true}}},
+      "upstreams": [{"id": "typesafe", "baseUrl": "https://api.typesafe.ai", "interfaces": {"typesafeSystemOne": {}}}]
+    },
+    "responses-only": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiResponses": {}}
+    }
+  },
+  "roles": {
+    "default": {"limits": {}}
+  },
+  "keys": {
+    "proxyKey1": {"project": "test", "role": "default"}
+  }
+}
