@@ -198,6 +198,78 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testOwnToolSetIsRootWithItsFile() throws Exception {
+        String bucket = bucketOf("user");
+        uploadFile("user", "icon.png");
+        store("Users/user/toolsets/own", "{\"endpoint\":\"http://own.invalid/mcp\",\"dependencies\":[\"files/" + bucket + "/icon.png\"]}");
+
+        JsonNode graph = graphOf(list("user", "toolsets/" + bucket + "/own"));
+
+        assertEquals("toolset", graph.get("nodes").get(0).get("type").asText());
+        assertEquals("private", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals(List.of("files/" + bucket + "/icon.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicToolSetIsRootWhenTheCallerMayReadItWhateverItsRoles() throws Exception {
+        openPublicFolder("public/");
+        store("public/toolsets/open", "{\"endpoint\":\"http://open.invalid/mcp\",\"user_roles\":[\"a-role-that-the-user-lacks\"]}");
+
+        JsonNode graph = graphOf(list("user", "toolsets/public/open"));
+
+        assertEquals("{\"id\":0,\"type\":\"toolset\",\"url\":\"toolsets/public/open\",\"name\":\"open\",\"origin\":\"public\"}",
+                graph.get("nodes").get(0).toString());
+    }
+
+    @Test
+    void testPlatformModelAndInterceptorRootsAreForbiddenWhetherOrNotTheyExist() {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+
+        Response model = list("user", "models/platform/m");
+        Response missingModel = list("user", "models/platform/gone");
+        Response interceptor = list("user", "interceptors/platform/i");
+        Response missingInterceptor = list("user", "interceptors/platform/gone");
+
+        for (Response response : List.of(model, missingModel, interceptor, missingInterceptor)) {
+            assertEquals(403, response.status());
+        }
+        assertEquals(model.body(), missingModel.body(), "the answer does not depend on whether the Model exists");
+        assertEquals(interceptor.body(), missingInterceptor.body(), "the answer does not depend on whether the Interceptor exists");
+    }
+
+    @Test
+    void testModelInUserBucketIsForbidden() throws Exception {
+        String bucket = bucketOf("user");
+
+        verify(list("user", "models/" + bucket + "/m"), 403);
+    }
+
+    @Test
+    void testModelInPublicIsForbiddenWhetherOrNotItExists() {
+        store("public/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        openPublicFolder("public/");
+
+        Response existing = list("user", "models/public/m");
+        Response missing = list("user", "models/public/gone");
+
+        assertEquals(403, existing.status());
+        assertEquals(403, missing.status());
+        assertEquals(existing.body(), missing.body(), "the answer does not depend on whether the Model exists");
+    }
+
+    @Test
+    void testMissingPublicToolSetIsNotFoundWithResourceText() {
+        openPublicFolder("public/");
+
+        Response response = list("user", "toolsets/public/gone");
+
+        assertEquals(404, response.status());
+        assertEquals("A selected resource does not exist", response.body());
+    }
+
+    @Test
     void testPlatformRootIsForbidden() {
         store("platform/applications/platform-root", "{\"endpoint\":\"http://root.invalid\"}");
         rebuildConfig();

@@ -16,7 +16,6 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -81,7 +80,7 @@ public class DependencyRequestParserTest {
         assertEquals(most, DependencyRequestParser.parse(request(rootsOf(most)), ENCRYPTION).roots().size());
 
         HttpException error = assertRejected(request(rootsOf(most + 1)));
-        assertTrue(error.getMessage().contains("resources") && error.getMessage().contains(String.valueOf(most)), error.getMessage());
+        assertEquals("resources must hold at most " + most + " items", error.getMessage(), "the text names no type, as the roots are of four");
     }
 
 
@@ -94,7 +93,7 @@ public class DependencyRequestParserTest {
     public void testMissingOrEmptyResourcesAreRejected() {
         assertRejected("{}");
         assertRejected("{\"resources\":null}");
-        assertRejected(request("[]"));
+        assertEquals("resources must hold at least one item", assertRejected(request("[]")).getMessage());
         assertRejected("null");
     }
 
@@ -120,10 +119,30 @@ public class DependencyRequestParserTest {
 
 
     @Test
-    public void testRootThatIsNotAnApplicationIsRejectedWithItsIndex() {
-        HttpException error = assertRejected(request("[" + PLATFORM_ROOT + ",{\"url\":\"models/platform/m\"}]"));
+    public void testItemOfTypeThatCannotBeRootIsRejectedWithItsIndexAndTheFourTypes() {
+        HttpException error = assertRejected(request("[" + PLATFORM_ROOT + ",{\"url\":\"prompts/public/p\"}]"));
 
-        assertTrue(error.getMessage().contains("resources[1]"), error.getMessage());
+        assertEquals("resources[1] must be an Application, a Model, an Interceptor or a ToolSet", error.getMessage());
+    }
+
+    @Test
+    public void testModelInterceptorAndToolSetAreAcceptedAsRoots() {
+        DependencyRequest result = DependencyRequestParser.parse(request("[{\"url\":\"models/platform/m\"},{\"url\":\"interceptors/platform/i\"},"
+                + "{\"url\":\"toolsets/public/team/t\"}]"), ENCRYPTION);
+
+        assertEquals(List.of(ResourceTypes.MODEL, ResourceTypes.INTERCEPTOR, ResourceTypes.TOOL_SET),
+                result.roots().stream().map(root -> root.getType()).toList());
+        assertEquals(List.of("m", "i", "t"), result.roots().stream().map(root -> root.getName()).toList());
+    }
+
+    @Test
+    public void testModelInUserBucketIsParsedAndItsLocationIsLeftToThePolicy() {
+        when(ENCRYPTION.decrypt("bucketToken")).thenReturn("Users/someone/");
+
+        DependencyRequest result = DependencyRequestParser.parse(request("[{\"url\":\"models/bucketToken/m\"}]"), ENCRYPTION);
+
+        assertEquals(ResourceTypes.MODEL, result.roots().get(0).getType());
+        assertEquals("Users/someone/", result.roots().get(0).getBucketLocation());
     }
 
     static Stream<String> badRoots() {
@@ -131,7 +150,10 @@ public class DependencyRequestParserTest {
                 "{}",
                 "null",
                 "{\"url\":null}",
-                "{\"url\":\"toolsets/platform/t\"}",
+                "{\"url\":\"prompts/public/p\"}",
+                "{\"url\":\"files/public/f.txt\"}",
+                "{\"url\":\"skills/public/s\"}",
+                "{\"url\":\"schemas/platform/s\"}",
                 "{\"url\":\"applications/" + MARKER + "/a\"}",
                 "{\"url\":\"" + MARKER + "\"}",
                 "{\"url\":\"applications/platform\"}",
