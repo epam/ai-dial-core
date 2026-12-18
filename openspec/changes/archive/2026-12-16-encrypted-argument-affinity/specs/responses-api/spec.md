@@ -2,15 +2,16 @@
 
 ### Requirement: Encrypted function call arguments stamped
 For a model with `upstreams`, Core SHALL stamp in each answer `function_call` the string value of every top-level
-argument the tool marks `"encrypted": true` (in the request's `tools`, the mapping's, or the answer's). In a stream,
-Core SHALL hold back the argument deltas of such a call and send one delta with the whole stamped arguments just
-before its `done`.
+argument the tool marks `"encrypted": true` (in the request's `tools`, or the mapping's for a stored response, or the
+answer's `tools`), inserting the content stamp
+and keeping the rest of `arguments` unchanged. Streamed deltas SHALL join to the stamped `done` arguments.
 
 #### Scenario: Streamed argument deltas match done
 - **WHEN** a streamed answer of model `m`, whose request's `tools` mark `message` of `spawn_agent` encrypted, adds a
-  `spawn_agent` call and streams its arguments in three deltas
-- **THEN** the client receives one delta for the call, just before `function_call_arguments.done`, equal to the stamped
-  arguments of that event, of `output_item.done` and of `response.completed`
+  `spawn_agent` call and streams its arguments in deltas that split the parameter name and end one delta with the
+  opening quote of the value
+- **THEN** the client's deltas concatenate to the stamped arguments of `function_call_arguments.done`, which equal
+  those of `output_item.done` and of `response.completed`
 
 
 ### Requirement: Encrypted tool parameters in the response mapping

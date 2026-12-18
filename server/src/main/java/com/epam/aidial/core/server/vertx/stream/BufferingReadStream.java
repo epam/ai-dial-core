@@ -18,8 +18,6 @@ import lombok.Getter;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import javax.annotation.Nullable;
@@ -271,16 +269,16 @@ public class BufferingReadStream implements ReadStream<Buffer> {
 
         @SneakyThrows
         private Future<Void> handle(SseEvent event) {
-            Future<List<JsonNode>> result;
+            Future<JsonNode> result;
             String data = event.getData();
             if (functions.isEmpty() || skipEvent(event) || data == null || data.isBlank()) {
-                result = Future.succeededFuture(Collections.singletonList(null));
+                result = Future.succeededFuture();
             } else {
                 try {
                     JsonNode tree = ProxyUtil.MAPPER.readTree(data);
-                    result = Future.succeededFuture(List.of(tree));
+                    result = Future.succeededFuture(tree);
                     for (BaseResponseFunction fn : functions) {
-                        result = result.compose(trees -> apply(fn, trees));
+                        result = result.compose(fn);
                     }
                 } catch (Throwable error) {
                     log.warn("Error occurred at JSON data parsing of SSE data and function calling", error);
@@ -289,44 +287,8 @@ public class BufferingReadStream implements ReadStream<Buffer> {
             }
             return result.recover(error -> {
                 log.warn("Function call is failed with error. Try to recover SSE event", error);
-                return recover(error, event).map(Collections::singletonList);
-            }).map(trees -> {
-                for (JsonNode tree : trees) {
-                    send(eventFor(event, tree), tree);
-                }
-                return null;
-            });
-        }
-
-        /**
-         * Runs {@code fn} on each event in order and returns what it expands them to, so a function can hold an event
-         * back or add events (see {@link BaseResponseFunction#expand}).
-         */
-        private static Future<List<JsonNode>> apply(BaseResponseFunction fn, List<JsonNode> trees) {
-            if (trees.size() == 1) {
-                return fn.apply(trees.getFirst()).map(fn::expand);
-            }
-            Future<List<JsonNode>> result = Future.succeededFuture(new ArrayList<>());
-            for (JsonNode tree : trees) {
-                result = result.compose(applied -> fn.apply(tree).map(out -> {
-                    applied.addAll(fn.expand(out));
-                    return applied;
-                }));
-            }
-            return result;
-        }
-
-        /**
-         * The event an added tree goes out as: a named event (not the default {@code message}) takes the tree's
-         * {@code type} when it differs.
-         */
-        private static SseEvent eventFor(SseEvent original, @Nullable JsonNode tree) {
-            String name = original.getEvent();
-            if (tree == null || name == null || name.isEmpty() || "message".equals(name) || !tree.path("type").isTextual()
-                    || name.equals(tree.path("type").asText())) {
-                return original;
-            }
-            return new SseEvent(tree.path("type").asText(), original.getData(), original.getId(), original.getRetry());
+                return recover(error, event);
+            }).map(json -> send(event, json));
         }
 
         protected Future<JsonNode> recover(Throwable error, SseEvent event) {

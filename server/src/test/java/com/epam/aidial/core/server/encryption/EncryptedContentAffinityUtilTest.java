@@ -438,19 +438,10 @@ public class EncryptedContentAffinityUtilTest {
         ObjectNode call = functionCall("call_1", "{\"mess\\u0061ge\":\"CIPHER\"}");
 
         EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
-        assertTrue(call.path("arguments").asText().startsWith("{\"message\":\"dialenc:"), call.path("arguments").asText());
+        assertTrue(call.path("arguments").asText().startsWith("{\"mess\\u0061ge\":\"dialenc:"), call.path("arguments").asText());
 
         assertEquals("upstream-b", EncryptedContentAffinityUtil.resolveAndUnwrap(array(call), MODEL));
-        assertEquals("{\"message\":\"CIPHER\"}", call.path("arguments").asText());
-    }
-
-    @Test
-    void argumentsThatAreNotJsonAreLeft() {
-        ObjectNode call = functionCall("call_1", "{\"message\":\"CIPH");
-
-        EncryptedContentAffinityUtil.wrapOutputItem(call, "upstream-b", "deploy-x", spawnAgentParameters());
-
-        assertEquals("{\"message\":\"CIPH", call.path("arguments").asText());
+        assertEquals("{\"mess\\u0061ge\":\"CIPHER\"}", call.path("arguments").asText());
     }
 
     @Test

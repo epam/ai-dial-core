@@ -6,8 +6,8 @@ For a model with `upstreams`, Core stamps each `encrypted_content` string of an 
 by prefixing `dialenc:<payload>;`, and on later requests restores the stamps and routes to their upstream. A
 `function_call` keeps its arguments as one JSON string, so ciphertext inside it is not stamped. Codex marks such
 parameters in its tool schemas (`"encrypted": true`) and copies the value into a child agent's `agent_message`.
-Streamed answers pass through a chain of functions in `BufferingReadStream`, one event at a time, and each function
-turned one event into exactly one.
+Streamed answers pass through `EncryptedContentWrapFn` one event at a time; a function that returns `null` lets the
+original event through, and no event can wait for a later one.
 
 ## Decisions
 
@@ -16,40 +16,32 @@ The request's `tools` say which parameters hold ciphertext. A name such as `mess
 would stamp text the model wrote in the clear.
 **Rejected: stamping every string argument named `message`** - wrong for any other tool with that parameter.
 
-### D2. The deltas of a call to a marked tool are held back and sent as one
-`EncryptedContentWrapFn` keeps each such call's last delta from `output_item.added` on and sends nothing for them;
-just before `function_call_arguments.done` (or `output_item.done` when the origin sends no arguments `done`) it sends
-one delta, a copy of the last one, with the whole stamped arguments. The stamp then comes from the full arguments, so
-the deltas join to `done` by construction. A call is known by its `output_index`, so an origin without item ids is
-covered. The client sees the arguments of these calls at once instead of progressively, which loses little: the
-marked value is ciphertext, and Codex does not render it. `sequence_number` skips the numbers of the held deltas.
-**Rejected: stamping each delta as it passes, with a scanner of the JSON text** - our own tokenizer, which has to
-decode key escapes and keep state across chunks; Jackson's non-blocking parser reports a string only at its closing
-quote, after the delta with the opening quote has gone out.
+### D2. The stamp is inserted into the arguments text, not written by parsing and serializing the arguments
+Insertion keeps every other byte, so a stamped full text equals the stamped deltas joined, and the client's own copy
+of the arguments differs from the origin's only by the prefix.
+**Rejected: parse, stamp the value, serialize** - key order, spacing and escapes may change, and deltas could not
+match.
 
-### D3. The arguments are parsed and written again
-The marked values are found by a Jackson parse of the arguments, which decodes escaped keys, and the arguments are
-written again only when a value was stamped or restored. Spacing and escapes of those arguments may change; the
-values do not. Arguments that are not a JSON object, as in a call cut short, are left as they are.
-**Rejected: inserting the stamp into the text at the value's offset** - needs exact offsets, which Jackson 2.18 reports
-one character off.
+### D3. Deltas are stamped as they pass by a small scanner per call
+`JsonTopLevelStringScanner` tracks depth, string and escape state and the current top-level key, with its escapes
+decoded, between chunks; when the opening quote of an encrypted parameter's value passes, the prefix goes right after
+it, in that delta. A call is known by its `output_index`, or else its item id, so an origin without item ids is
+covered. No event
+is held back, so the serial event chain cannot stall, and the state per call is a few fields and a key of at most 256
+characters, kept from `output_item.added` to `output_item.done`.
+**Rejected: buffering the deltas until `function_call_arguments.done`** - needs suppressing and re-emitting events,
+which `BufferingReadStream` does not support, and delays the stream.
 
-### D4. A stream function can hold back an event or add events
-`BaseResponseFunction.expand` returns the events to send in place of the one `apply` returned: by default that one,
-none to hold it back, or more to add events; the functions after it get each of them. An added event takes its SSE
-event name from its `type`.
-**Rejected: a separate buffering stage for Responses streams** - a second place that orders events, for one function.
-
-### D5. Restoring does not need the tools
+### D4. Restoring does not need the tools
 On a request, any top-level string value of a `function_call`'s arguments that starts with a valid stamp is restored:
 the stamp identifies itself, and a client may change its tools between turns.
 **Rejected: restoring only marked parameters** - a renamed or dropped tool would leave the stamp in the origin body.
 
-### D6. A removed `function_call` takes its `function_call_output` with it
+### D5. A removed `function_call` takes its `function_call_output` with it
 The origin rejects an output whose call is missing.
 **Rejected: removing the call alone** - the request would fail anyway.
 
-### D7. The response mapping keeps the request's encrypted parameters
+### D6. The response mapping keeps the request's encrypted parameters
 `GET /openai/v1/responses/{id}` has no request body, so the mapping written at creation holds
 `encryptedToolParameters` (tool namespace, name, parameter names; absent when none). The answer's own `tools` are read
 too, for mappings written before this field existed.
@@ -60,8 +52,7 @@ documented, and an origin that drops it would leave stored responses unstamped.
 
 | What | Today | After | Requirement |
 |---|---|---|---|
-| Encrypted arguments of a `function_call` in answers | passed as is | stamped | Encrypted function call arguments stamped |
-| Argument deltas of a call to a marked tool | streamed as they come | one delta just before `done` | Encrypted function call arguments stamped |
+| Encrypted arguments of a `function_call` in answers and deltas | passed as is | stamped | Encrypted function call arguments stamped |
 | Stamped arguments of an echoed `function_call` | forwarded as is | restored, routed by | Echoed encrypted function call arguments restored |
 | Removed foreign `function_call` | its output stayed | its output removed too | Echoed encrypted function call arguments restored |
 | Response mapping record | four fields and `router` | also `encryptedToolParameters` when the tools mark any | Encrypted tool parameters in the response mapping |
@@ -69,12 +60,10 @@ documented, and an origin that drops it would leave stored responses unstamped.
 ## Effect per request
 
 Only for models with `upstreams`. Requests: one read of `tools`; for each `function_call` in `input` whose arguments
-contain `dialenc:`, one parse and one write of its arguments. Answers: one parse of the arguments of each call to a
-marked tool, at each of `function_call_arguments.done`, `output_item.done` and `response.completed`, and one write
-when a value is stamped; the answer's own `tools` are read once per stream, and `EncryptedToolParameters.from`
-allocates a set only for a tool that marks a parameter. Every streamed event of every stream (not only Responses)
-gets one more small list from `expand`. No extra Redis or blob call; the mapping blob grows by the marked parameter
-names. Not measured.
+contain `dialenc:`, one scan of the arguments text. Answers: one scan of the arguments of each call to a marked tool,
+and of each of its deltas; the answer's own `tools` are read once per stream, and `EncryptedToolParameters.from`
+allocates a set only for a tool that marks a parameter. No extra Redis or blob call and no extra parse, except of a
+member name with escapes; the mapping blob grows by the marked parameter names. Not measured.
 
 ## Risks / Trade-offs
 
@@ -92,12 +81,14 @@ fails to read a mapping that has `encryptedToolParameters` (written only for too
 ## Code map
 
 - `encryption/` - the classes below, in their own package.
-- `EncryptedToolParameters.java:from`, `resolveFor`, `merge` (per-tool union), `toTools`, `fromTools`.
-- `EncryptedContentAffinityUtil.java:wrapArguments`, `wrapOutputItem`, `wrapOutputArray` - answers.
-- `EncryptedContentAffinityUtil.java:resolveAndUnwrap`, `unwrapArguments` - requests; the warning counts removed outputs.
-- `EncryptedContentWrapFn.java:apply`, `expand` - streamed events, the held calls.
-- `BaseResponseFunction.java:expand`, `BufferingReadStream.java:handle` - holding back and adding events.
+- `EncryptedToolParameters.java:from`, `resolveFor`, `merge` (per-tool union) - the marked parameters per tool.
+- `JsonTopLevelStringScanner.java:feed`, `decodeKey` - where a top-level string value starts, across chunks.
+- `EncryptedArgumentsStamper.java:stamp`, `restart` - inserts the stamp.
+- `EncryptedContentAffinityUtil.java:wrapArguments`, `wrapOutputItem`, `wrapOutputArray`, `buildContentStamp` - answers.
+- `EncryptedContentAffinityUtil.java:resolveAndUnwrap`, `unwrapArguments`, `parseContentStamp` - requests; the warning
+  counts removed outputs.
+- `EncryptedContentWrapFn.java:apply`, `callKey` - streamed events and the stamper per call.
 - `ResponsesController.java:handleRequestBody`, `rewriteResponseId`, `ReplaceResponseIdFn.java:saveIdMapping` - the
   request's tools, into the answer and the mapping.
-- `ResponseMapping.java` - `encryptedToolParameters`, unknown fields ignored.
+- `ResponseMapping.java` - `encryptedToolParameters`, unknown fields ignored, JSON through `EncryptedToolParameters.java:toTools`, `fromTools`.
 - `ResponseItemController.java:rewriteId`, `collectAndForwardStreaming` - the mapping's and the answer's tools.
