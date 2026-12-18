@@ -15,6 +15,8 @@ some Application names it. Naming one of them as a root costs only the root rule
   so they are a `403` for a caller who is not an admin, as a platform Application is today.
 - A Prompt, a File, a Skill, a schema or a folder is still a `400`. The `400` message names the four types, and the `404`
   message says "resource" and no longer "Application".
+- The two `400` messages of the list itself say "item" and no longer "Application": `resources must hold at least one item`
+  for an empty `resources` and `resources must hold at most 100 items` for a longer one.
 - A Model or an Interceptor named in `public/`, where none can be kept, is refused: a `400` with a message of its own for
   an admin, and a `403` for anyone else.
 - A Model, an Interceptor or a ToolSet that only `aidial.config.json` defines has no URL and cannot be named.

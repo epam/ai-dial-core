@@ -186,7 +186,6 @@ public class DependencyListController implements Controller {
         return walker.walk(roots, policy);
     }
 
-
     private UserAccessPolicy newUserPolicy() {
         return new UserAccessPolicy(targets -> accessService.lookupInitiatorPermissions(targets, context), context.getUserRoles());
     }

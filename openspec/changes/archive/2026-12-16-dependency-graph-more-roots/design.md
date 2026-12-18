@@ -27,7 +27,7 @@ They lie only in `platform/`, and a root in `platform/` is refused with `403` fo
 **Rejected: admit a caller to a platform root when the roles of the deployment admit them** - a second rule for roots next to the dependency rule, and a `403` that depends on the existence of the resource.
 
 ### D5. The `400` message names the four types and the `404` message says "resource"
-The message of the parser says that the item must be an Application, a Model, an Interceptor or a ToolSet, and holds no submitted value. A root that does not exist is `A selected resource does not exist`, for every type, because the text must be true for a Model and cannot depend on the caller.
+The message of the parser says that the item must be an Application, a Model, an Interceptor or a ToolSet, and holds no submitted value. A root that does not exist is `A selected resource does not exist`, for every type, because the text must be true for a Model and cannot depend on the caller. The two messages of the list itself, for an empty `resources` and for more than 100 items, say "item" and no longer "Application", for the same reason.
 
 **Rejected: keep "Application" in both messages** - it says Application about a missing Model.
 
@@ -60,6 +60,8 @@ A Model and an Interceptor lie only in `platform/`, so `models/public/m` names a
 | A Model or an Interceptor in `public/` as a root | `400` (`must be an Application`) | explicit admin: `400` with the message of the location; another caller: `403` | A root in a location that does not hold its type is refused |
 | The text of the `400` for a type that cannot be a root | `must be an Application` | `must be an Application, a Model, an Interceptor or a ToolSet` | An invalid request is refused with 400 |
 | The text of the `404` for a root that does not exist | `A selected Application does not exist` | `A selected resource does not exist` | The dependency list is the list-dependencies operation of POST /v1/ops/resource |
+| The text of the `400` for an empty `resources` | `resources must hold at least one Application` | `resources must hold at least one item` | An invalid request is refused with 400 |
+| The text of the `400` for more than 100 items | `resources must hold at most 100 Applications` | `resources must hold at most 100 items` | An invalid request is refused with 400 |
 | A Model, an Interceptor or a ToolSet as a root, when the merged configuration skipped its platform blob as invalid | not a root | examined, as a selected Application already is, while the same blob reached as a dependency is missing | A URL-form reference names the stored resource |
 
 ## Effect per request
@@ -68,7 +70,7 @@ None: a root is read once and bound to its type, as an Application root is, and 
 
 ## Risks / Trade-offs
 
-- **A client that relied on the `400` for a Model root gets a `200` or a `403`, and a client that matches the `404` text gets a new text (D5)** → the endpoint is `x-preview`, and the table above lists both.
+- **A client that relied on the `400` for a Model root gets a `200` or a `403`, and a client that matches the `404` text or the `400` text of an empty or an over-long `resources` gets a new text (D5)** → the endpoint is `x-preview`, and the table above lists each text.
 - **A ToolSet in a user bucket is a root for the owner and for those it is shared with (D2)** → the same right to read that lists it as a dependency; the spec has a scenario for the own bucket and one for `public/`.
 - **A Model that only the file defines cannot be a root (D6)** → the docs say so; a form without a URL is a separate change.
 - **An admin sees the whole graph of a Model or an Interceptor** → nothing new: an admin already sees every dependency in `public/`, `platform/` and the file configuration.
