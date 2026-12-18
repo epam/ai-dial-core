@@ -7,10 +7,12 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.ExternalService;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Plugin;
@@ -873,6 +875,7 @@ public final class ConfigPostProcessor {
             }
             String field = "interfaces." + entry.getKey();
             if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+                validateTranslatorAllowed(deployment, entry.getKey(), field, warnings);
                 validateTranslatedInterface(deployment, entry.getKey(), declared, translators, field, warnings);
             } else if (declared.getTranslator() != null) {
                 warnings.add(new ValidationWarning(field, messageWithEntityPrefix(entityLabel, deployment.getName(), "A translator requires mode 'translator'")));
@@ -886,7 +889,8 @@ public final class ConfigPostProcessor {
     }
 
     /**
-     * Validates the deployment's plugin urls and every interface entry's {@code overridePaths} on a deployment whose interfaces get
+     * Validates the deployment's plugin urls, every interface entry's {@code overridePaths} and that no entry of an
+     * {@link InterfaceDefinition} is served by a translator, on a deployment whose interfaces get
      * no other semantic validation — applications, interceptors and toolsets. Models and routers run the same per-entry
      * checks inside {@link #validateDeploymentInterfaces}. Shared by every write surface, each of which turns
      * the warnings into its own layer's failure: a result object for the admin services, a response
@@ -904,6 +908,9 @@ public final class ConfigPostProcessor {
                 continue;
             }
             String field = "interfaces." + entry.getKey();
+            if (declared.getMode() == InterfaceMode.TRANSLATOR) {
+                validateTranslatorAllowed(deployment, entry.getKey(), field, warnings);
+            }
             validatePluginReference(deployment, declared, field, warnings);
             validateOverridePaths(deployment, entry.getKey(), declared, field, warnings);
         }
@@ -934,28 +941,51 @@ public final class ConfigPostProcessor {
             return;
         }
         for (Map.Entry<String, String> entry : overridePaths.entrySet()) {
-            InterfacePathMapping pathMapping = InterfacePathMapping.find(entry.getKey());
-            if (pathMapping == null) {
+            OverridePathKey key = OverridePathKey.find(entry.getKey());
+            if (key == null) {
                 continue;
             }
             String keyField = field + ".overridePaths." + entry.getKey();
-            if (pathMapping.getInterfaceType() != InterfaceType.find(type)) {
+            if (!key.interfaceValue().equals(type)) {
                 warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "Override path key '" + entry.getKey()
-                        + "' belongs to interface '" + pathMapping.getInterfaceType().getValue() + "'")));
+                        + "' belongs to interface '" + key.interfaceValue() + "'")));
                 continue;
             }
-            validateOverridePathTemplate(deployment, pathMapping, entry.getValue(), keyField, warnings);
+            validateOverridePathTemplate(deployment, key.idApplicable(), entry.getValue(), keyField, warnings);
         }
     }
 
-    private static void validateOverridePathTemplate(Deployment deployment, InterfacePathMapping pathMapping, @Nullable String template,
+    /**
+     * An {@code overridePaths} key this Core knows: a built-in operation's, or the name of an operation of a definition,
+     * none of which addresses an id.
+     */
+    private record OverridePathKey(String interfaceValue, boolean idApplicable) {
+
+        @Nullable
+        static OverridePathKey find(String key) {
+            InterfacePathMapping pathMapping = InterfacePathMapping.find(key);
+            if (pathMapping != null) {
+                return new OverridePathKey(pathMapping.getInterfaceType().getValue(), pathMapping.isIdApplicable());
+            }
+            for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+                for (InterfaceDefinition.Operation operation : definition.operations()) {
+                    if (operation.name().equals(key)) {
+                        return new OverridePathKey(definition.value(), false);
+                    }
+                }
+            }
+            return null;
+        }
+    }
+
+    private static void validateOverridePathTemplate(Deployment deployment, boolean idApplicable, @Nullable String template,
                                                      String keyField, List<ValidationWarning> warnings) {
         String entityLabel = deployment.getClass().getSimpleName();
         if (template == null || template.isBlank()) {
             warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "Override path is empty")));
             return;
         }
-        if (!pathMapping.isIdApplicable() && PathTemplateUtil.referencesId(template)) {
+        if (!idApplicable && PathTemplateUtil.referencesId(template)) {
             warnings.add(new ValidationWarning(keyField, messageWithEntityPrefix(entityLabel, deployment.getName(), "The operation carries no id: {id} cannot render")));
         }
     }
@@ -1013,6 +1043,18 @@ public final class ConfigPostProcessor {
     private static boolean namesNoPlugin(@Nullable String url) {
         String name = DeploymentEndpointUtil.pluginName(url);
         return name != null && name.isBlank();
+    }
+
+    /**
+     * A translator converts between the built-in interfaces, and mode 'translator' exempts the entry from limits, so an
+     * interface of an {@link InterfaceDefinition} cannot be served by one. Checked on every deployment kind, so that no
+     * kind serves such an interface unmetered.
+     */
+    private static void validateTranslatorAllowed(Deployment deployment, String type, String field, List<ValidationWarning> warnings) {
+        if (KnownInterface.find(type) instanceof InterfaceDefinition) {
+            warnings.add(new ValidationWarning(field, messageWithEntityPrefix(deployment.getClass().getSimpleName(), deployment.getName(),
+                    "Interface '" + type + "' cannot be served by a translator: a translator converts only the built-in interfaces")));
+        }
     }
 
     private static void validateTranslatedInterface(Deployment deployment, String type, DeploymentInterface declared,

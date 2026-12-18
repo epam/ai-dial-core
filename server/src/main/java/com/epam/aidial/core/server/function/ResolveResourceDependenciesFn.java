@@ -2,7 +2,7 @@ package com.epam.aidial.core.server.function;
 
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.Proxy;
@@ -48,9 +48,9 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
     /** The interface the route serves; null where no interceptor chain applies (MCP). */
     @Nullable
-    private final InterfaceType type;
+    private final KnownInterface type;
 
-    public ResolveResourceDependenciesFn(Proxy proxy, ProxyContext context, @Nullable InterfaceType type) {
+    public ResolveResourceDependenciesFn(Proxy proxy, ProxyContext context, @Nullable KnownInterface type) {
         super(proxy, context);
         this.type = type;
     }

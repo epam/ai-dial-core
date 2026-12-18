@@ -11,7 +11,7 @@ import java.util.List;
  * The string {@link #value} is the key used in {@link Deployment#getInterfaces()}.
  */
 @Getter
-public enum InterfaceType {
+public enum InterfaceType implements KnownInterface {
 
     OPENAI_CHAT_COMPLETIONS(
             "openaiChatCompletions",

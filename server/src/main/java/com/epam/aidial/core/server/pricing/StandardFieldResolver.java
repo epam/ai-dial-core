@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.pricing;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.LongNode;
@@ -11,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 /**
  * Resolves a {@link StandardField} against the usage shape of a specific upstream {@link InterfaceType},
@@ -41,13 +44,24 @@ class StandardFieldResolver {
     private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
             InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
 
-    static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
-        if (type == null) {
-            return MissingNode.getInstance();
-        }
-        return TABLE.getOrDefault(type, Map.of())
-                .getOrDefault(field, r -> MissingNode.getInstance())
-                .apply(root);
+    static JsonNode resolve(@Nullable KnownInterface type, StandardField field, JsonNode root) {
+        return switch (type) {
+            case null -> MissingNode.getInstance();
+            case InterfaceType builtIn -> TABLE.getOrDefault(builtIn, Map.of())
+                    .getOrDefault(field, r -> MissingNode.getInstance())
+                    .apply(root);
+            case InterfaceDefinition definition -> resolve(definition.usagePaths(), field, root);
+        };
+    }
+
+    // a counter the answer lacks reads as 0, not as unresolved
+    private static JsonNode resolve(InterfaceDefinition.UsagePaths usage, StandardField field, JsonNode root) {
+        return switch (field) {
+            case CACHED_READ_TOKENS -> LongNode.valueOf(usage.cachedReadTokens(root));
+            case CACHED_WRITE_TOKENS -> LongNode.valueOf(usage.cachedWriteTokens(root));
+            case PROMPT_TOKENS -> LongNode.valueOf(usage.promptTokens(root));
+            case SERVICE_TIER, TTL -> MissingNode.getInstance();
+        };
     }
 
     /**
@@ -55,11 +69,11 @@ class StandardFieldResolver {
      * buckets with a positive count are returned. Empty for any other shape. The list is ordered longest TTL first,
      * which callers rely on when the buckets add up to more than the call's cache-write total.
      */
-    static List<CacheWriteBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
-        if (type == null) {
+    static List<CacheWriteBucket> cacheWriteBuckets(@Nullable KnownInterface type, JsonNode root) {
+        if (!(type instanceof InterfaceType builtIn)) {
             return List.of();
         }
-        return CACHE_WRITE_BUCKETS.getOrDefault(type, r -> List.of()).apply(root);
+        return CACHE_WRITE_BUCKETS.getOrDefault(builtIn, r -> List.of()).apply(root);
     }
 
     private static List<CacheWriteBucket> anthropicCacheWriteBuckets(JsonNode root) {
