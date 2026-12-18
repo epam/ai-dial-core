@@ -33,8 +33,8 @@ it would repeat the rule of ownership that `AccessService` already holds.
 ### D2. A folder is a node that the walk does not read, check or authorize
 A folder has no body and no existence of its own (it is a prefix of blobs), so the walker makes a node of it as soon as it finds the
 reference, without `hasResource`, without a call to the policy's `selectListable` and without queueing it, as it holds no references, and the
-edge to it carries the pointers like every edge. Its node therefore comes right after the first resource that names it, ahead of the other
-resources of the next level, and "A resource is one node, in the order reached" says so. The policy only decides, through `isSupported`, whether a folder of that type in that location is
+edge to it carries the pointers like every edge. Its node therefore comes right after the first resource that names it, even ahead of that
+resource's later siblings, and "A resource is one node, in the order reached" says so. The policy only decides, through `isSupported`, whether a folder of that type in that location is
 a candidate. `isSupported` today answers `false` for any folder; it answers by the type and the location, as for a resource of that
 type, but only in `public/` and in a user bucket: a folder in `platform/` is never a candidate, as there are no folder rules there and a folder URL must
 not bypass the roles of a deployment, and the root folder of a bucket is never one, as it has no name for the node. The roots stay as they are: the parser refuses a folder root, and both policies still require a root that is not a folder. A

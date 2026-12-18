@@ -75,8 +75,8 @@ To find what a root needs, follow the edges from its node. The graph holds each 
 The graph follows these rules:
 
 - A resource is one node, however many paths, reference forms, cycles or roots lead to it. The roots come first, in the order of the request, and the
-  other nodes follow breadth first in the order reached. A folder is not read, so its node comes right after the first resource that names it, ahead
-  of the other nodes of the next level. An Application that another one needs is one node, and the edge to it is an edge like any other.
+  other nodes follow breadth first in the order reached. A folder is the exception: it is not read, so its node comes right after the first resource that names
+  it, even ahead of that resource's later siblings. An Application that another one needs is one node, and the edge to it is an edge like any other.
 - There is one edge for each ordered pair of nodes, with all the pointers. When one resource names another in two places, as in `dependencies[0]` and
   in a marked property, the edge holds both. An Application that names itself has an edge from its node to itself.
 - `edges` are ordered by `from` and then `to`, and `pointers` are ordered as text, so `/dependencies/10` comes before `/dependencies/2`. The order does not

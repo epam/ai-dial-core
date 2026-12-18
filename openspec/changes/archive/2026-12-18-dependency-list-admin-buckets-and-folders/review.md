@@ -41,7 +41,7 @@
   `DependencyListApiTest` covers it.
 - The change was first written against the list answer and was ported to the graph answer of `2026-12-14-dependency-graph-response`: a folder is a
   node with an edge and pointers, where it was an item with a `url` only. The order of the nodes follows the order reached; a folder is not read, so
-  its node comes right after the first resource that names it, ahead of the other resources of the next level (review of PR 2538).
+  its node comes right after the first resource that names it, even ahead of that resource's later siblings (review of PR 2538).
 
 ## Not done
 

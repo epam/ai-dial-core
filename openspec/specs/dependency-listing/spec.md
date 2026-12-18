@@ -522,7 +522,7 @@ A successful answer SHALL be `{"roots": [...], "nodes": [...], "edges": [...]}` 
 - **THEN** `roots` is `[0, 1]`, node `0` is `b`, node `1` is `a`, and `b` is not listed a second time
 
 ### Requirement: A resource is one node, in the order reached
-Every resource the walk lists SHALL be exactly one node, however many paths, reference forms, cycles or roots reach it. `id` SHALL be the position of the node in `nodes`, counted from 0, and is meaningful in one answer only. The roots come first, in the order of the request, then the other resources breadth first in the order reached. A folder comes right after the first resource that names it, ahead of the next level. A resource SHALL be read once.
+Every resource the walk lists SHALL be exactly one node, however many paths, reference forms, cycles or roots reach it. `id` SHALL be the position of the node in `nodes`, counted from 0, and is meaningful in one answer only. The roots come first, in the order of the request, then the other resources breadth first in the order reached. A folder is the exception: it comes right after the first resource that names it. A resource SHALL be read once.
 
 #### Scenario: Cycle between two Applications
 - **WHEN** Application `a` depends on `b`, `b` on `a`, and `a` is the root
@@ -547,6 +547,10 @@ Every resource the walk lists SHALL be exactly one node, however many paths, ref
 #### Scenario: Order with a folder
 - **WHEN** a root depends on Application `x`, folder `d` and Application `y`, and `x` depends on `z`
 - **THEN** `nodes` lists the root, `d`, `x`, `y`, `z` in that order
+
+#### Scenario: Folder ahead of a sibling
+- **WHEN** a root depends on Applications `x` and `y`, and `x` depends on folder `d`
+- **THEN** `nodes` lists the root, `x`, `d`, `y` in that order
 
 ### Requirement: A node holds its id, type, url, name and origin
 A node SHALL hold `id`, `type`, `url`, `name` and `origin`, and no other field. `type` SHALL be one of `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt`. `name` SHALL be the name of the resource: the last segment of its path, the name of a deployment of the file configuration, and the digest of its `$id` for a schema of the file configuration, which has no path.

@@ -518,6 +518,15 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testFolderComesAheadOfLaterSiblingOfTheResourceThatNamesIt() {
+        app("root", "x", "y");
+        app("x", "files/public/d/");
+        app("y");
+
+        assertEquals(List.of("application:root", "application:x", "file:d", "application:y"), nodesOf(walk("root")));
+    }
+
+    @Test
     void testModelToInterceptorToFile() {
         app("a", "models/platform/m");
         stored.put("models/platform/m", "{\"type\":\"chat\",\"displayName\":\"M\",\"endpoint\":\"http://m.invalid/v1\","
