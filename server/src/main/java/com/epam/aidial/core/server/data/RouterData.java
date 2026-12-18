@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.data;
 
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
@@ -59,7 +60,7 @@ public class RouterData extends DeploymentData {
         if (DeploymentEndpointUtil.isInterfaceDeclared(router, InterfaceType.OPENAI_EMBEDDINGS)) {
             interfaces.add("embedding");
         }
-        for (InterfaceType type : InterfaceType.values()) {
+        for (KnownInterface type : KnownInterface.values()) {
             if (DeploymentEndpointUtil.isInterfaceDeclared(router, type)) {
                 interfaces.add(type.getValue());
             }

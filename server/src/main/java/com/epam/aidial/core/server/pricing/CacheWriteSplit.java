@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.pricing;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -61,7 +61,7 @@ public class CacheWriteSplit {
      * @param nativeRoot the usage pricing reads: the usage a streamed answer accumulated, or the parsed response body
      */
     @Nullable
-    public static Map<String, Long> forCall(InterfaceType interfaceType, TokenUsage tokenUsage, JsonNode nativeRoot) {
+    public static Map<String, Long> forCall(KnownInterface interfaceType, TokenUsage tokenUsage, JsonNode nativeRoot) {
         if (!hasCacheWrites(tokenUsage)) {
             return null;
         }
