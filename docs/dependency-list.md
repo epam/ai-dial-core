@@ -64,8 +64,8 @@ one of them names another:
 | `roots` | answer | The `id` of each selected Application, in the order of the request, each once |
 | `id` | node | The position of the node in `nodes`, from 0. It means something in this answer only |
 | `type` | node | `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
-| `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines |
-| `name` | node | The last segment of the path; for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path |
+| `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form; a folder URL ends with `/` and is not valid as a root. `null` for an entity that only `aidial.config.json` defines |
+| `name` | node | The last segment of the path (the last folder, for a folder); for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path |
 | `origin` | node | `public`, `platform`, `file`, or `private` for a resource in a user bucket, whose location is never disclosed |
 | `from`, `to` | edge | The `id` of the resource that holds the references and of the one they name |
 | `pointers` | edge | The [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer of every reference of `from` that names `to`, into the normalized entity of `from` (see the rules below) |
@@ -85,8 +85,13 @@ The graph follows these rules:
   with `iconUrl` gives `/icon_url`). For an entity that only `aidial.config.json` defines it is a pointer into the entity itself, such as
   `/dependencies/0`, not into the file. Array indices are zero-based. `~` is written `~0` and `/` is written `~1`, and no other character is
   changed: a property name with a line break holds the line break, as JSON writes it.
-- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an
+- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at an
   absolute URL or at a type the list does not support gives no node and no edge. It does not fail the request.
+- A folder that a resource names in `dependencies` or under a `dial:resource` or `dial:file` marker is a node whose `url` ends with `/`, for every
+  caller, when it lies in `public/` or in a user bucket and its type is one that a resource is listed as there. Core does not check that the folder
+  exists or that the caller may read it, and lists nothing under it, so a folder that nothing holds or that the caller may not read is a node too.
+  The edge to it holds the pointers of the references that name it. A folder in `platform/`, a folder of an unsupported type, the root folder of a
+  bucket and a folder in `icon_url` give no node and no edge. A folder is never a valid root.
 - A dependency whose stored body cannot be read as its type (a body with a field that the type does not have included) is a node, but what it
   refers to is not followed through it. It does not fail the request either; a selected Application in that state does (see the statuses below).
 
@@ -100,11 +105,13 @@ An administrator (a caller that matches `access.admin.rules`) and any other call
 resources.
 
 **An administrator** may name Applications in `public/` and `platform/` and gets the dependencies in `public/`, in `platform/` and in the file
-configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and an Application outside
-`public/` and `platform/`, a user bucket included, is a `400`.
+configuration. The `user_roles` of a deployment are not checked. In a user bucket an administrator is a caller like any other: they may name an
+Application in their own bucket or in a bucket shared with them, and a resource there is listed when they may read it. Administrator standing does not
+widen that, so another user's bucket that is not shared with them is not read. An Application anywhere else (another user's bucket that is not shared
+with the administrator, a review bucket) is a `400`, whether or not it exists.
 
 **Any other caller** may name an Application in their own bucket, in a bucket shared with them or in `public/`, and only when they may read it.
-Each dependency is checked on its own, so naming an Application never opens its dependencies:
+Each dependency is checked on its own, so naming an Application never opens its dependencies (a folder is the exception, see above):
 
 - A resource in `public/`, in the caller's own bucket or in a shared bucket is listed when the caller may read it. The right to read comes
   from the caller's own bucket, what is shared with them and the rules of the public folders. A global-reader or administrator standing and the
@@ -151,7 +158,7 @@ record is at DEBUG instead, as is the record about a body that cannot be read, b
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, an Application outside `public/`, `platform/` and the buckets they may read is also a `400`, and the message says that the item must be in `public/`, `platform/` or a bucket you may read. The message names `resources` or the index of the item, never the submitted value |
 | `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application or names one in `platform/` |
 | `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |

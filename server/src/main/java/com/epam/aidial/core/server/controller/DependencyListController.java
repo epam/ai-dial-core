@@ -93,7 +93,7 @@ public class DependencyListController implements Controller {
                             body = @ApiSchema(implementation = DependencyGraphResponse.class), contentTypes = {"application/json"}),
                     @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
                             + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications; "
-                            + "for an administrator, also a selected Application outside public/ and platform/; "
+                            + "for an administrator, also a selected Application outside public/, platform/ and the buckets the administrator may read; "
                             + "the request reaches more resources than dependencyList.maxResources allows ("
                             + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default) or holds more references than "
                             + "dependencyList.maxReferences allows (" + DependencyListSettings.DEFAULT_MAX_REFERENCES + " by default)"),
@@ -173,13 +173,13 @@ public class DependencyListController implements Controller {
 
     /** Blocks: runs on a task thread. A root that does not exist ends the walk with 404. */
     private DependencyGraphResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
-        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy() : newUserPolicy();
+        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy(newUserPolicy()) : newUserPolicy();
         List<ResourceDescriptor> roots = request.roots();
         Set<ResourceDescriptor> allowed = policy.selectAllowedRoots(new LinkedHashSet<>(roots));
         for (int i = 0; i < roots.size(); i++) {
             if (!allowed.contains(roots.get(i))) {
                 // an admin is told what is wrong with the root; any other caller is told nothing that depends on whether it exists
-                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/ or platform/")
+                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/, platform/ or a bucket you may read")
                         : new HttpException(HttpStatus.FORBIDDEN, "Forbidden");
             }
         }
