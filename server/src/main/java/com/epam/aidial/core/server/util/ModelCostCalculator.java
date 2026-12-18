@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.util;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.Pricing;
@@ -33,7 +33,7 @@ public class ModelCostCalculator {
 
     public static BigDecimal calculate(
             RoleBasedEntity roleBasedEntity, TokenUsage tokenUsage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode) {
+            KnownInterface interfaceType, JsonNode liveUsageNode) {
         if (!(roleBasedEntity instanceof Model model)) {
             return null;
         }
@@ -51,7 +51,7 @@ public class ModelCostCalculator {
         };
     }
 
-    private static BigDecimal calculate(TokenUsage tokenUsage, Pricing pricing, InterfaceType interfaceType,
+    private static BigDecimal calculate(TokenUsage tokenUsage, Pricing pricing, KnownInterface interfaceType,
             Buffer responseBody, JsonNode liveUsageNode) {
         if (tokenUsage == null) {
             return null;

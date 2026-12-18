@@ -2,9 +2,11 @@ package com.epam.aidial.core.server.util;
 
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.InterfacePathMapping;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.Router;
@@ -73,7 +75,7 @@ public class DeploymentEndpointUtil {
      * callers answer 503. Doubles as the synthetic upstream id when a deployment declares no upstreams.
      */
     @Nullable
-    public String resolveServingEndpoint(Deployment deployment, InterfaceType type, Map<String, Translator> translators) {
+    public String resolveServingEndpoint(Deployment deployment, KnownInterface type, Map<String, Translator> translators) {
         String baseUrl = resolveInterfaceBaseUrl(deployment, type, translators);
         return baseUrl != null ? baseUrl : resolveLegacyEndpoint(deployment, type);
     }
@@ -90,7 +92,7 @@ public class DeploymentEndpointUtil {
      * failure — the request path answers 503 for it — not a listing one, exactly as an application whose
      * backend is missing still lists.
      */
-    public boolean isInterfaceDeclared(Deployment deployment, InterfaceType type) {
+    public boolean isInterfaceDeclared(Deployment deployment, KnownInterface type) {
         DeploymentInterface deploymentInterface = findInterface(deployment, type);
         if (deploymentInterface != null && deploymentInterface.getMode() == InterfaceMode.TRANSLATOR) {
             return deploymentInterface.getTranslator() != null;
@@ -102,10 +104,11 @@ public class DeploymentEndpointUtil {
             return false;
         }
         return switch (type) {
-            case OPENAI_CHAT_COMPLETIONS -> !isEmbeddingModel(deployment);
-            case OPENAI_EMBEDDINGS -> isEmbeddingModel(deployment);
-            case OPENAI_RESPONSES -> true;
-            default -> false;
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS -> !isEmbeddingModel(deployment);
+            case InterfaceType.OPENAI_EMBEDDINGS -> isEmbeddingModel(deployment);
+            case InterfaceType.OPENAI_RESPONSES -> true;
+            case InterfaceType.ANTHROPIC_MESSAGES -> false;
+            case InterfaceDefinition definition -> false;
         };
     }
 
@@ -117,7 +120,7 @@ public class DeploymentEndpointUtil {
      * that same shape.
      */
     public boolean hasRoutingInterface(Deployment deployment) {
-        for (InterfaceType type : InterfaceType.values()) {
+        for (KnownInterface type : KnownInterface.values()) {
             if (findInterface(deployment, type) != null && isInterfaceDeclared(deployment, type)) {
                 return true;
             }
@@ -134,18 +137,19 @@ public class DeploymentEndpointUtil {
      * @param ingressPath the inbound request path, without the query
      * @param query       the inbound query string, or null when absent
      */
-    public String resolveRequestUri(Deployment deployment, InterfaceType type, Map<String, Translator> translators,
+    public String resolveRequestUri(Deployment deployment, KnownInterface type, Map<String, Translator> translators,
                                     String ingressPath, @Nullable String query) {
         String baseUrl = resolveInterfaceBaseUrl(deployment, type, translators);
         String uri;
         if (baseUrl == null) {
             uri = resolveLegacyEndpoint(deployment, type);
         } else {
-            InterfacePathMapping pathMapping = findRequestPathMapping(type, ingressPath);
-            String template = findOverridePath(deployment, type, pathMapping);
+            InterfacePathMapping pathMapping = type instanceof InterfaceType builtIn ? findRequestPathMapping(builtIn, ingressPath) : null;
+            String template = findOverridePath(deployment, type, overridePathKey(type, pathMapping, ingressPath));
+            boolean idApplicable = pathMapping != null && pathMapping.isIdApplicable();
             uri = template != null
                     ? baseUrl + leadingSlash(PathTemplateUtil.render(template, resolveDeploymentName(deployment),
-                            pathMapping.isIdApplicable() ? deployment.getName() : null))
+                            idApplicable ? deployment.getName() : null))
                     : baseUrl + rewriteDeploymentName(ingressPath, resolveDeploymentName(deployment));
         }
         return query == null ? uri : uri + "?" + query;
@@ -162,7 +166,7 @@ public class DeploymentEndpointUtil {
     public String resolveResponseItemUri(Deployment deployment, Map<String, Translator> translators,
                                          InterfacePathMapping pathMapping, String responseId, @Nullable String query) {
         String baseUrl = resolveInterfaceBaseUrl(deployment, InterfaceType.OPENAI_RESPONSES, translators);
-        String template = baseUrl == null ? null : findOverridePath(deployment, InterfaceType.OPENAI_RESPONSES, pathMapping);
+        String template = baseUrl == null ? null : findOverridePath(deployment, InterfaceType.OPENAI_RESPONSES, pathMapping.getValue());
         String uri;
         if (template != null) {
             uri = baseUrl + leadingSlash(PathTemplateUtil.render(template, resolveDeploymentName(deployment), responseId));
@@ -201,7 +205,7 @@ public class DeploymentEndpointUtil {
      * How the deployment serves the type. Both an interface declaring no {@code mode} and a type served by
      * a pre-{@code interfaces} endpoint are {@link InterfaceMode#PASSTHROUGH}.
      */
-    public InterfaceMode resolveMode(Deployment deployment, InterfaceType type) {
+    public InterfaceMode resolveMode(Deployment deployment, KnownInterface type) {
         DeploymentInterface deploymentInterface = findInterface(deployment, type);
         InterfaceMode mode = deploymentInterface == null ? null : deploymentInterface.getMode();
         return mode == null ? InterfaceMode.PASSTHROUGH : mode;
@@ -213,7 +217,7 @@ public class DeploymentEndpointUtil {
      * name is returned whether or not an entry by that name exists: the request finds that out when it calls the plugin.
      */
     @Nullable
-    public String resolvePlugin(Deployment deployment, InterfaceType type, Map<String, Translator> translators) {
+    public String resolvePlugin(Deployment deployment, KnownInterface type, Map<String, Translator> translators) {
         DeploymentInterface deploymentInterface = findInterface(deployment, type);
         return deploymentInterface == null ? null : pluginName(resolveBaseUrl(deployment, deploymentInterface, translators));
     }
@@ -221,7 +225,7 @@ public class DeploymentEndpointUtil {
     /**
      * Whether Core asks the router which deployment serves the type: the router is in decision mode and declares it.
      */
-    public boolean decides(Router router, InterfaceType type) {
+    public boolean decides(Router router, KnownInterface type) {
         return router.getMode() == Router.Mode.DECISION && findInterface(router, type) != null;
     }
 
@@ -229,7 +233,7 @@ public class DeploymentEndpointUtil {
      * Where a decision router is asked about the type: the interface's {@code base_url}, or the router's
      * {@code baseUrl} when it declares none, followed by {@code /decide}.
      */
-    public String resolveDecideUri(Router router, InterfaceType type) {
+    public String resolveDecideUri(Router router, KnownInterface type) {
         return resolveInterfaceBaseUrl(router, type, Map.of()) + DECIDE_PATH;
     }
 
@@ -239,7 +243,7 @@ public class DeploymentEndpointUtil {
      * own serves nothing — an interface has to be declared to claim it.
      */
     @Nullable
-    private String resolveInterfaceBaseUrl(Deployment deployment, InterfaceType type, Map<String, Translator> translators) {
+    private String resolveInterfaceBaseUrl(Deployment deployment, KnownInterface type, Map<String, Translator> translators) {
         DeploymentInterface deploymentInterface = findInterface(deployment, type);
         if (deploymentInterface == null) {
             return null;
@@ -300,6 +304,19 @@ public class DeploymentEndpointUtil {
         };
     }
 
+    /**
+     * The {@code overridePaths} key of the request: the built-in operation's, or the name of the definition's operation
+     * the ingress path reached. Null when the operation has none.
+     */
+    @Nullable
+    private String overridePathKey(KnownInterface type, @Nullable InterfacePathMapping pathMapping, String ingressPath) {
+        if (type instanceof InterfaceDefinition definition) {
+            InterfaceDefinition.Operation operation = definition.findOperation(ingressPath);
+            return operation == null ? null : operation.name();
+        }
+        return pathMapping == null ? null : pathMapping.getValue();
+    }
+
     private boolean isChatCompletionsPath(String ingressPath) {
         Matcher matcher = DEPLOYMENT_SEGMENT.matcher(ingressPath);
         return matcher.find() && "chat/completions".equals(matcher.group("action"));
@@ -311,8 +328,8 @@ public class DeploymentEndpointUtil {
      * plugin url to its plugin, so overrides never apply to either.
      */
     @Nullable
-    private String findOverridePath(Deployment deployment, InterfaceType type, @Nullable InterfacePathMapping pathMapping) {
-        if (pathMapping == null) {
+    private String findOverridePath(Deployment deployment, KnownInterface type, @Nullable String overridePathKey) {
+        if (overridePathKey == null) {
             return null;
         }
         DeploymentInterface deploymentInterface = findInterface(deployment, type);
@@ -321,7 +338,7 @@ public class DeploymentEndpointUtil {
             return null;
         }
         Map<String, String> overridePaths = deploymentInterface.getOverridePaths();
-        return overridePaths == null ? null : overridePaths.get(pathMapping.getValue());
+        return overridePaths == null ? null : overridePaths.get(overridePathKey);
     }
 
     private String leadingSlash(String path) {
@@ -333,7 +350,7 @@ public class DeploymentEndpointUtil {
      * explicit {@code null} reads the same as an absent one.
      */
     @Nullable
-    private DeploymentInterface findInterface(Deployment deployment, InterfaceType type) {
+    private DeploymentInterface findInterface(Deployment deployment, KnownInterface type) {
         Map<String, DeploymentInterface> interfaces = deployment.getInterfaces();
         return interfaces == null ? null : interfaces.get(type.getValue());
     }
@@ -348,14 +365,15 @@ public class DeploymentEndpointUtil {
      * resolves to no url here either, so it is neither served nor advertised.
      */
     @Nullable
-    private String resolveLegacyEndpoint(Deployment deployment, InterfaceType type) {
+    private String resolveLegacyEndpoint(Deployment deployment, KnownInterface type) {
         if (resolveMode(deployment, type) == InterfaceMode.TRANSLATOR) {
             return null;
         }
         return switch (type) {
-            case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS -> deployment.getEndpoint();
-            case OPENAI_RESPONSES -> deployment.getResponsesEndpoint();
-            default -> null;
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.OPENAI_EMBEDDINGS -> deployment.getEndpoint();
+            case InterfaceType.OPENAI_RESPONSES -> deployment.getResponsesEndpoint();
+            case InterfaceType.ANTHROPIC_MESSAGES -> null;
+            case InterfaceDefinition definition -> null;
         };
     }
 

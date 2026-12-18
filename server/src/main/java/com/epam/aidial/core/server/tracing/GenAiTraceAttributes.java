@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.tracing;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
@@ -14,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,6 +39,7 @@ public final class GenAiTraceAttributes {
     private static final String PARENT_SPAN_ATTRIBUTE = "dial.request.parent_span.id";
     private static final String RESPONSE_STATUS_ATTRIBUTE = "gen_ai.response.status";
     private static final String API_ATTRIBUTE = "dial.api";
+    private static final Pattern CAMEL_HUMP = Pattern.compile("(?<=[a-z0-9])([A-Z])");
     private static final int MAX_ATTRIBUTE_LENGTH = 256;
     private static final int MAX_ATTRIBUTE_VALUES = 32;
 
@@ -49,16 +53,17 @@ public final class GenAiTraceAttributes {
         });
     }
 
-    public static void setRequestAttributes(ProxyContext context, InterfaceType type, ObjectNode request) {
+    public static void setRequestAttributes(ProxyContext context, KnownInterface type, ObjectNode request) {
         enrich(context, () -> collectRequestAttributes(context, type, request));
     }
 
-    private static void collectRequestAttributes(ProxyContext context, InterfaceType type, ObjectNode request) {
+    private static void collectRequestAttributes(ProxyContext context, KnownInterface type, ObjectNode request) {
         setOperationAttributes(context, type, operationName(type));
-        set(context, stringKey("gen_ai.request.model"), text(request.get("model")));
+        JsonNode model = type instanceof InterfaceDefinition definition ? request.at(definition.modelPointer()) : request.get("model");
+        set(context, stringKey("gen_ai.request.model"), text(model));
         set(context, booleanKey("gen_ai.request.stream"), booleanValue(request.get("stream")));
         switch (type) {
-            case OPENAI_CHAT_COMPLETIONS -> {
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS -> {
                 set(context, longKey("gen_ai.request.max_tokens"),
                         longValue(firstNode(request, "max_tokens", "max_completion_tokens")));
                 set(context, doubleKey("gen_ai.request.temperature"), doubleValue(request.get("temperature")));
@@ -70,9 +75,9 @@ public final class GenAiTraceAttributes {
                 set(context, longKey("gen_ai.request.seed"), longValue(request.get("seed")));
                 set(context, stringKey("gen_ai.request.reasoning.level"), text(request.get("reasoning_effort")));
             }
-            case OPENAI_EMBEDDINGS -> set(context, stringArrayKey("gen_ai.request.encoding_formats"),
+            case InterfaceType.OPENAI_EMBEDDINGS -> set(context, stringArrayKey("gen_ai.request.encoding_formats"),
                     stringList(firstNode(request, "encoding_format", "encoding_formats")));
-            case OPENAI_RESPONSES -> {
+            case InterfaceType.OPENAI_RESPONSES -> {
                 set(context, longKey("gen_ai.request.max_tokens"), longValue(request.get("max_output_tokens")));
                 set(context, doubleKey("gen_ai.request.temperature"), doubleValue(request.get("temperature")));
                 set(context, doubleKey("gen_ai.request.top_p"), doubleValue(request.get("top_p")));
@@ -81,14 +86,14 @@ public final class GenAiTraceAttributes {
                 set(context, stringKey("gen_ai.request.reasoning.level"),
                         text(request.path("reasoning").get("effort")));
             }
-            case ANTHROPIC_MESSAGES -> {
+            case InterfaceType.ANTHROPIC_MESSAGES -> {
                 set(context, longKey("gen_ai.request.max_tokens"), longValue(request.get("max_tokens")));
                 set(context, doubleKey("gen_ai.request.temperature"), doubleValue(request.get("temperature")));
                 set(context, doubleKey("gen_ai.request.top_p"), doubleValue(request.get("top_p")));
                 set(context, stringArrayKey("gen_ai.request.stop_sequences"), stringList(request.get("stop_sequences")));
             }
-            default -> {
-                // a future interface type gets the common attributes only, never a failed request
+            case InterfaceDefinition definition -> {
+                // a definition gets the common attributes only
             }
         }
     }
@@ -98,7 +103,7 @@ public final class GenAiTraceAttributes {
      *                   for tracing: an upstream id is not what the client sees, and the outcome comes from the
      *                   client-facing status.
      */
-    public static void setResponseAttributes(ProxyContext context, InterfaceType type, String responseId) {
+    public static void setResponseAttributes(ProxyContext context, KnownInterface type, String responseId) {
         enrich(context, () -> {
             setOperationAttributes(context, type, operationName(type));
             collectResponseAttributes(context, responseId);
@@ -212,23 +217,30 @@ public final class GenAiTraceAttributes {
         set(context, longKey("dial.usage.total_tokens"), usage.getTotalTokens());
     }
 
-    private static void setOperationAttributes(ProxyContext context, InterfaceType type, String operation) {
+    private static void setOperationAttributes(ProxyContext context, KnownInterface type, String operation) {
         set(context, stringKey("gen_ai.operation.name"), operation);
         set(context, stringKey(API_ATTRIBUTE), switch (type) {
-            case OPENAI_CHAT_COMPLETIONS -> "openai_chat_completions";
-            case OPENAI_EMBEDDINGS -> "openai_embeddings";
-            case OPENAI_RESPONSES -> "openai_responses";
-            case ANTHROPIC_MESSAGES -> "anthropic_messages";
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS -> "openai_chat_completions";
+            case InterfaceType.OPENAI_EMBEDDINGS -> "openai_embeddings";
+            case InterfaceType.OPENAI_RESPONSES -> "openai_responses";
+            case InterfaceType.ANTHROPIC_MESSAGES -> "anthropic_messages";
+            case InterfaceDefinition definition -> snakeCase(definition.value());
         });
         set(context, stringKey("gen_ai.provider.name"), "dial");
     }
 
-    private static String operationName(InterfaceType type) {
+    private static String operationName(KnownInterface type) {
         return switch (type) {
-            case OPENAI_CHAT_COMPLETIONS, ANTHROPIC_MESSAGES -> "chat";
-            case OPENAI_EMBEDDINGS -> "embeddings";
-            case OPENAI_RESPONSES -> "generate_content";
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.ANTHROPIC_MESSAGES -> "chat";
+            case InterfaceType.OPENAI_EMBEDDINGS -> "embeddings";
+            case InterfaceType.OPENAI_RESPONSES -> "generate_content";
+            case InterfaceDefinition definition -> definition.genAiOperation();
         };
+    }
+
+    // openaiDecisions -> openai_decisions, the spelling of the built-in types' values
+    private static String snakeCase(String value) {
+        return CAMEL_HUMP.matcher(value).replaceAll("_$1").toLowerCase(Locale.ROOT);
     }
 
     private static String responseStatus(ProxyContext context) {
