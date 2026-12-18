@@ -72,4 +72,18 @@ public class DependencyListLimitApiTest extends ResourceBaseTest {
         assertTrue(overLimit.body().contains(String.valueOf(REFERENCE_LIMIT)), overLimit.body());
         assertFalse(overLimit.body().contains("nodes"), "no partial graph: " + overLimit.body());
     }
+
+    @Test
+    void testFoldersDoNotCountAgainstTheResourceLimit() throws Exception {
+        storeApplication("b");
+        storeApplication("c");
+        DependencyListApiSupport.storeJson(dial, "platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":["
+                + "\"applications/platform/b\",\"applications/platform/c\",\"files/public/f1/\",\"files/public/f2/\"]}");
+
+        Response response = list("root");
+
+        verify(response, 200);
+        assertEquals(LIMIT + 2, ProxyUtil.MAPPER.readTree(response.body()).get("nodes").size(),
+                "three resources, the limit, and two folders, which are never read");
+    }
 }

@@ -36,7 +36,8 @@ import javax.annotation.Nullable;
  *
  * <p>Covered: {@code interceptors}, {@code dependencies}, {@code icon_url}, {@code catalog_schema_id}, the markers of {@code catalog_properties}
  * and, for an Application, its application type schema id and the markers of {@code application_properties}. A schema that cannot be
- * evaluated is still a candidate and is reported as an issue.
+ * evaluated is still a candidate and is reported as an issue. A folder named in {@code dependencies} or under a marker is a candidate when
+ * the walk reports folders of its type and location.
  */
 final class DeploymentEdgeDiscovery {
 
@@ -194,13 +195,17 @@ final class DeploymentEdgeDiscovery {
             return new DiscoveredEdge("/icon_url", EdgeStatus.EXTERNAL, null);
         }
         if (reference.form() == ReferenceForm.RESOURCE_URL && reference.descriptor().getType() == ResourceTypes.FILE) {
-            return classifyDescriptor("/icon_url", reference.descriptor());
+            ResourceDescriptor descriptor = reference.descriptor();
+            // an icon is a file: a folder there is a broken icon, not a folder that the Application uses
+            return descriptor.isFolder() ? new DiscoveredEdge("/icon_url", EdgeStatus.UNSUPPORTED, descriptor) : classifyDescriptor("/icon_url", descriptor);
         }
         return new DiscoveredEdge("/icon_url", EdgeStatus.MISSING, null);
     }
 
+    /** A folder is a candidate when the walk reports folders of its type and location; it is never read, so the access policy is not asked. */
     private DiscoveredEdge classifyDescriptor(String pointer, ResourceDescriptor descriptor) {
-        return new DiscoveredEdge(pointer, supportsTarget.test(descriptor) ? null : EdgeStatus.UNSUPPORTED, descriptor);
+        boolean isCandidate = descriptor.isFolder() ? DependencyTypePolicy.isReportedFolder(descriptor) : supportsTarget.test(descriptor);
+        return new DiscoveredEdge(pointer, isCandidate ? null : EdgeStatus.UNSUPPORTED, descriptor);
     }
 
     private DiscoveredEdge classifyResolution(String pointer, ShortNameResolution resolution, EdgeStatus statusWhenNothingHoldsTheName) {

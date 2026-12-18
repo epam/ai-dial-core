@@ -93,11 +93,12 @@ public class DependencyListController implements Controller {
                             body = @ApiSchema(implementation = DependencyGraphResponse.class), contentTypes = {"application/json"}),
                     @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
                             + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications; "
-                            + "for an administrator, also a selected Application outside public/ and platform/; "
+                            + "for an administrator, also a selected Application outside public/, platform/ and user buckets; "
                             + "the request reaches more resources than dependencyList.maxResources allows ("
                             + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default) or holds more references than "
                             + "dependencyList.maxReferences allows (" + DependencyListSettings.DEFAULT_MAX_REFERENCES + " by default)"),
-                    @ApiResponse(code = 403, description = "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"),
+                    @ApiResponse(code = 403, description = "The caller authenticates with a per-request key, or may not use a selected root: for an "
+                            + "administrator, one in a user bucket that is not theirs and not shared with them"),
                     @ApiResponse(code = 404, description = "A selected Application does not exist"),
                     @ApiResponse(code = 413, description = "The body is larger than " + DependencyRequestParser.MAX_BODY_BYTES + " bytes"),
                     @ApiResponse(code = 500)
@@ -173,13 +174,16 @@ public class DependencyListController implements Controller {
 
     /** Blocks: runs on a task thread. A root that does not exist ends the walk with 404. */
     private DependencyGraphResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
-        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy() : newUserPolicy();
+        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy(newUserPolicy()) : newUserPolicy();
         List<ResourceDescriptor> roots = request.roots();
         Set<ResourceDescriptor> allowed = policy.selectAllowedRoots(new LinkedHashSet<>(roots));
         for (int i = 0; i < roots.size(); i++) {
-            if (!allowed.contains(roots.get(i))) {
-                // an admin is told what is wrong with the root; any other caller is told nothing that depends on whether it exists
-                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/ or platform/")
+            ResourceDescriptor root = roots.get(i);
+            if (!allowed.contains(root)) {
+                // an admin is told that a location is not supported; in a supported location, a user bucket, an admin is told nothing that
+                // depends on whether the root exists, as any other caller
+                throw isAdmin && !policy.isSupported(root)
+                        ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/, platform/ or a user bucket")
                         : new HttpException(HttpStatus.FORBIDDEN, "Forbidden");
             }
         }

@@ -2,7 +2,7 @@
 
 `POST /v1/ops/resource/list-dependencies` answers one question: what do these Applications need. For the Applications you name, it returns a graph of
 the resources they reach through their references: other Applications, Models, ToolSets, Interceptors, application type and catalog schemas,
-Files, Skills and Prompts, and, for every reference, the places where it is written. The call only reads. It copies, moves and changes nothing.
+Files, Skills and Prompts, the folders they name, and, for every reference, the places where it is written. The call only reads. It copies, moves and changes nothing.
 
 The endpoint is a preview (`x-preview`) and is described in the [OpenAPI specification](open_api_core.yaml). Every authenticated caller can
 use it, and what the answer holds depends on who asks (see [Who sees what](#who-sees-what)). It is an operation of the same route as
@@ -23,7 +23,7 @@ use it, and what the answer holds depends on who asks (see [Who sees what](#who-
 The same Application named twice is listed once. Any other field, including a `type` (the URL already holds it), a URL that does not parse or
 a URL of another resource type is a `400`. A body larger than 409600 bytes is a `413`, whatever it holds: it is refused before it is parsed, and
 before it is read when the request declares its length. A body without a declared length is counted as it arrives: Core keeps no more than the limit of it, answers `413` as soon as it is passed and closes the connection. The limit of the body is not configurable. A request whose roots reach more distinct resources than `dependencyList.maxResources` allows (1000 by default), the roots included and whether or not a resource
-exists or the caller may read it, is a `400`: it is refused as soon as a resource that was read names the one that passes the limit, before any target of that
+exists or the caller may read it (a folder does not count, because it is never read), is a `400`: it is refused as soon as a resource that was read names the one that passes the limit, before any target of that
 resource is read, checked or authorized, and no partial graph is answered. A request whose resources hold more references than `dependencyList.maxReferences`
 allows (50000 by default), counting the ones that are followed and the ones that are not, and a resource named many times once for each time, is also a
 `400`: the references that a resource declares in `interceptors` and `dependencies` are counted before any of them is classified, and the marked values
@@ -63,9 +63,9 @@ one of them names another:
 |---|---|---|
 | `roots` | answer | The `id` of each selected Application, in the order of the request, each once |
 | `id` | node | The position of the node in `nodes`, from 0. It means something in this answer only |
-| `type` | node | `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
-| `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines |
-| `name` | node | The last segment of the path; for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path |
+| `type` | node | `application`, `model`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill`, `prompt`, or `folder` for a folder (see [Folders](#folders)) |
+| `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form. `null` for an entity that only `aidial.config.json` defines. A folder has the URL of the folder, ending in `/`, which is not valid as a `url` of a request |
+| `name` | node | The last segment of the path; for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path. For a folder the last segment without the `/`, and empty for the root folder of a bucket |
 | `origin` | node | `public`, `platform`, `file`, or `private` for a resource in a user bucket, whose location is never disclosed |
 | `from`, `to` | edge | The `id` of the resource that holds the references and of the one they name |
 | `pointers` | edge | The [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901) JSON Pointer of every reference of `from` that names `to`, into the normalized entity of `from` (see the rules below) |
@@ -75,7 +75,8 @@ To find what a root needs, follow the edges from its node. The graph holds each 
 The graph follows these rules:
 
 - A resource is one node, however many paths, reference forms, cycles or roots lead to it. The roots come first, in the order of the request, and the
-  other nodes follow breadth first in the order reached. An Application that another one needs is one node, and the edge to it is an edge like any other.
+  other resources follow breadth first in the order reached. The folders come last, in the order of their `url` as text, so a folder never changes the
+  `id` of a resource. An Application that another one needs is one node, and the edge to it is an edge like any other.
 - There is one edge for each ordered pair of nodes, with all the pointers. When one resource names another in two places, as in `dependencies[0]` and
   in a marked property, the edge holds both. An Application that names itself has an edge from its node to itself.
 - `edges` are ordered by `from` and then `to`, and `pointers` are ordered as text, so `/dependencies/10` comes before `/dependencies/2`. The order does not
@@ -85,8 +86,8 @@ The graph follows these rules:
   with `iconUrl` gives `/icon_url`). For an entity that only `aidial.config.json` defines it is a pointer into the entity itself, such as
   `/dependencies/0`, not into the file. Array indices are zero-based. `~` is written `~0` and `/` is written `~1`, and no other character is
   changed: a property name with a line break holds the line break, as JSON writes it.
-- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at a folder, at an
-  absolute URL or at a type the list does not support gives no node and no edge. It does not fail the request.
+- A reference that points at a resource that does not exist (a platform blob that the platform skipped as invalid counts as missing), at an absolute URL
+  or at a type the list does not support gives no node and no edge, and so does a folder that is not reported (see [Folders](#folders)). It does not fail the request.
 - A dependency whose stored body cannot be read as its type (a body with a field that the type does not have included) is a node, but what it
   refers to is not followed through it. It does not fail the request either; a selected Application in that state does (see the statuses below).
 
@@ -100,8 +101,11 @@ An administrator (a caller that matches `access.admin.rules`) and any other call
 resources.
 
 **An administrator** may name Applications in `public/` and `platform/` and gets the dependencies in `public/`, in `platform/` and in the file
-configuration. The `user_roles` of a deployment are not checked. A resource in a user bucket is never listed, and an Application outside
-`public/` and `platform/`, a user bucket included, is a `400`.
+configuration. The `user_roles` of a deployment are not checked. In a user bucket an administrator has the rule of any other caller: their
+own bucket and what is shared with them, and their administrator standing does not widen it. So they may name an Application in their own
+bucket or one shared with them, and a resource in a user bucket is listed only when one of those lets them read it. An Application in another
+user's bucket that is not shared with them is a `403`, whether or not it exists, and a dependency there is left out without a trace. An
+Application anywhere else, such as a review bucket, is a `400`, and a reference there is not followed.
 
 **Any other caller** may name an Application in their own bucket, in a bucket shared with them or in `public/`, and only when they may read it.
 Each dependency is checked on its own, so naming an Application never opens its dependencies:
@@ -146,14 +150,31 @@ schema (`instance-invalid`) are logged as a record that the references of the re
 never holds the value, and a control character in a property name is written in the pointer of a record as `{U+000A}` and the like, so a record is one line (the answer holds the exact pointer). A record is at WARN, and at INFO for an absolute URL. When the resource that holds the reference is in a user bucket, the
 record is at DEBUG instead, as is the record about a body that cannot be read, because the user wrote it and the operator is not the one to fix it.
 
+## Folders
+
+A folder that a value of `dependencies` or a value under a `dial:file` or `dial:resource` marker names by URL, such as `files/<bucket>/docs/`, is a node
+of type `folder`, with an edge from each resource that names it. This lets a client find the folders an Application uses, for example to copy or share
+them, without walking the schemas itself.
+
+- A folder is reported when it holds Applications, ToolSets, Files or Prompts and lies in `public/` or in a user bucket. A folder of Skills (a Skill
+  is itself stored as a folder, so its URL cannot be told from a Skill), of another type, or in `platform/` is not followed and is logged as
+  `unsupported`. An `icon_url` that names a folder is not followed either: an icon is a file.
+- A folder is reported whatever the caller's right on it: one in another user's bucket that is not shared with the caller, or a public folder whose
+  rules do not let the caller read it, is reported too. Core never reads, lists or expands a folder and never checks that it exists, so the answer does
+  not depend on what the folder holds. A folder node is not a promise of access: opening the folder may still be refused.
+- A folder is reported only when a resource that the caller may read names it. For an administrator that is every listed resource. For any other
+  caller it is a listed resource in `public/`, in their own bucket or in a bucket shared with them; a `platform/` or file-configuration deployment
+  that they see by its roles, or an Interceptor, does not report its folders to them.
+- A reported folder, and one held back by the rule above, leave no record in the log.
+
 ## Statuses
 
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, an Application outside `public/` and `platform/` is also a `400`, and the message says that the item must be in `public/` or `platform/`. The message names `resources` or the index of the item, never the submitted value |
-| `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and may not read a selected Application or names one in `platform/` |
-| `404` | A selected Application does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not a valid Application. A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, an Application outside `public/`, `platform/` and user buckets, such as one in a review bucket, is also a `400`, and the message says that the item must be in `public/`, `platform/` or a user bucket. The message names `resources` or the index of the item, never the submitted value |
+| `403` | The caller authenticates with a per-request key (an application, not a person), or may not read a selected Application in a user bucket (an administrator too), or is not an administrator and may not read a selected Application in `public/` or names one in `platform/` |
+| `404` | A selected Application does not exist (in a user bucket, and for a caller who is not an administrator anywhere, only one that they may read), also when it is deleted after the access check and before the walk reads it |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |
 | `500` | The walk failed, for example because the stored body of a selected Application cannot be read as an Application. The log holds a record that names the resource (at DEBUG for a resource in a user bucket) or, for any other failure, one ERROR record with the class of the error and nothing of its message |
 

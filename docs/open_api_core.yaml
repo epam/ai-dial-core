@@ -11750,9 +11750,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/DependencyGraphResponse"
         "400":
-          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default) or holds more references than dependencyList.maxReferences allows (50000 by default)"
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/, platform/ and user buckets; the request reaches more resources than dependencyList.maxResources allows (1000 by default) or holds more references than dependencyList.maxReferences allows (50000 by default)"
         "403":
-          description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
+          description: "The caller authenticates with a per-request key, or may not use a selected root: for an administrator, one in a user bucket that is not theirs and not shared with them"
         "404":
           description: A selected Application does not exist
         "413":

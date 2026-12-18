@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -72,7 +73,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 public class DependencyWalkerTest {
 
-    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy();
+    /** An admin who may read nothing in a user bucket. */
+    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
     private static final JsonSchemaFactory CATALOG_SCHEMA_FACTORY = ReferenceSchemaFactory.of(getMetaschemaBuilder()
             .keyword(new DialMetaKeyword())
             .keyword(new DialFileKeyword())
@@ -140,7 +142,7 @@ public class DependencyWalkerTest {
 
     /** The admin policy with a filter on what it lists and a hook that runs for every call of a level. */
     private static final class WrappedPolicy implements DependencyAccessPolicy {
-        private final DependencyAccessPolicy delegate = new AdminAccessPolicy();
+        private final DependencyAccessPolicy delegate = ADMIN;
         private final UnaryOperator<Set<ResourceDescriptor>> filter;
         private final Runnable onCall;
         /** The configuration that every call of a level was given. */
@@ -166,6 +168,11 @@ public class DependencyWalkerTest {
             onCall.run();
             snapshots.add(configuration);
             return filter.apply(delegate.selectListable(targets, configuration));
+        }
+
+        @Override
+        public boolean isBodyReadable(ResourceDescriptor listed) {
+            return delegate.isBodyReadable(listed);
         }
     }
 
@@ -1028,5 +1035,91 @@ public class DependencyWalkerTest {
         assertEquals(3, policyCalls[0], "the levels are the m, the n and the files");
         assertEquals(50, response.nodes().size(), "two roots, 16 m, 16 n and 16 files, each once");
         assertEquals(80, response.edges().size(), "32 from the roots, 16 m to n, 16 n to m and 16 n to files");
+    }
+
+    @Test
+    void testFoldersComeAfterTheResourcesInTheOrderOfTheirUrlsAndMoveNoResourceNode() {
+        file("x.png");
+        app("r", "files/public/b/", "files/public/x.png", "files/public/a/");
+        app("plain", "files/public/x.png");
+
+        DependencyGraphResponse response = walk("r");
+
+        assertEquals(List.of("application:r", "file:x.png", "folder:a", "folder:b"), nodesOf(response));
+        assertEquals(List.of("application:r -> file:x.png [/dependencies/1]", "application:r -> folder:a [/dependencies/2]",
+                "application:r -> folder:b [/dependencies/0]"), edgesOf(response));
+        assertEquals(List.of(new DependencyNode(2, "folder", "files/public/a/", "a", "public"),
+                new DependencyNode(3, "folder", "files/public/b/", "b", "public")), response.nodes().subList(2, 4));
+        assertEquals(response.nodes().subList(1, 2), walk("plain").nodes().subList(1, 2), "the file has the id it has without the folders");
+    }
+
+    @Test
+    void testFolderNamedInSeveralPlacesIsOneNodeAndIsNeitherReadNorCheckedNorAuthorizedNorLogged() {
+        app("r", "a", "b");
+        app("a", "files/public/docs/", "files/public/docs/");
+        app("b", "files/public/docs/");
+        Set<ResourceDescriptor> askedOfThePolicy = new HashSet<>();
+        DependencyAccessPolicy policy = new WrappedPolicy(allowed -> {
+            askedOfThePolicy.addAll(allowed);
+            return allowed;
+        }, () -> { });
+
+        DependencyGraphResponse response = walk(walker(), policy, "r");
+
+        assertEquals(List.of("application:r", "application:a", "application:b", "folder:docs"), nodesOf(response));
+        assertEquals(List.of("application:r -> application:a [/dependencies/0]", "application:r -> application:b [/dependencies/1]",
+                "application:a -> folder:docs [/dependencies/0, /dependencies/1]", "application:b -> folder:docs [/dependencies/0]"), edgesOf(response));
+        assertFalse(reads.contains("files/public/docs/"), "a folder is not read");
+        assertFalse(existenceChecks.contains("files/public/docs/"), "nor checked for existence");
+        assertTrue(askedOfThePolicy.stream().noneMatch(ResourceDescriptor::isFolder), "nor given to the policy: " + askedOfThePolicy);
+        assertEquals(List.of(), logs.list.stream().map(ILoggingEvent::getFormattedMessage).filter(message -> message.contains("pointer=")).toList(),
+                "and leaves no log record");
+    }
+
+    @Test
+    void testRootFolderOfBucketIsFolderNodeWithEmptyName() {
+        app("r", "files/public/");
+
+        DependencyGraphResponse response = walk("r");
+
+        assertEquals(new DependencyNode(1, "folder", "files/public/", "", "public"), response.nodes().get(1));
+    }
+
+    @Test
+    void testFoldersDoNotCountAgainstTheResourceLimit() {
+        app("r", "files/public/a/", "files/public/b/", "files/public/c/");
+
+        DependencyGraphResponse response = walk(walkerWithLimit(1), ADMIN, "r");
+
+        assertEquals(List.of("application:r", "folder:a", "folder:b", "folder:c"), nodesOf(response));
+    }
+
+    /**
+     * A public root and the platform Model that it names both name {@code docs}, and the Model also names {@code model-only}. The user may read the
+     * root but not the body of the Model, which they see by its roles; the admin reads both.
+     */
+    @Test
+    void testFolderOfBodyThatTheCallerMayNotReadIsHeldBackForUserAndReportedForAdmin() {
+        stored.put("applications/public/root", "{\"endpoint\":\"http://root.invalid\"," + dependencies("models/platform/m", "files/public/docs/") + "}");
+        model("m", "files/public/docs/", "files/public/model-only/");
+        Config merged = new Config();
+        merged.setModels(new HashMap<>(Map.of("m", new Model())));
+        ResourceDescriptor root = descriptor(ResourceTypes.APPLICATION, "public", "public/", "root");
+        UserAccessPolicy user = new UserAccessPolicy(targets -> {
+            Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = new HashMap<>();
+            targets.forEach(target -> permissions.put(target, ResourceAccessType.READ_ONLY));
+            return permissions;
+        }, List.of("user"));
+
+        DependencyGraphResponse forUser = walker(() -> merged, () -> null).walk(List.of(root), user);
+        DependencyGraphResponse forAdmin = walker(() -> merged, () -> null).walk(List.of(root), new AdminAccessPolicy(user));
+
+        assertEquals(List.of("application:root", "model:m", "folder:docs"), nodesOf(forUser));
+        assertEquals(List.of("application:root -> model:m [/dependencies/0]", "application:root -> folder:docs [/dependencies/1]"), edgesOf(forUser),
+                "no edge from the Model to a folder");
+        assertEquals(List.of(), warnings(), "a folder held back is no finding");
+        assertEquals(List.of("application:root", "model:m", "folder:docs", "folder:model-only"), nodesOf(forAdmin));
+        assertEquals(List.of("application:root -> model:m [/dependencies/0]", "application:root -> folder:docs [/dependencies/1]",
+                "model:m -> folder:docs [/dependencies/0]", "model:m -> folder:model-only [/dependencies/1]"), edgesOf(forAdmin));
     }
 }

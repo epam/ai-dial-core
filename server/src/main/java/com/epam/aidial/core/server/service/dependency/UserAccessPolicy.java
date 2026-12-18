@@ -79,6 +79,12 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return allowed;
     }
 
+    /** A resource of the configuration is listed by its roles or always, but the caller may not read its body. */
+    @Override
+    public boolean isBodyReadable(ResourceDescriptor listed) {
+        return !isConfiguration(listed);
+    }
+
     /** A resource in {@code public/} or in a user bucket: the right to read decides. */
     private static boolean isInStoredBucket(ResourceDescriptor target) {
         String location = target.getBucketLocation();
@@ -90,12 +96,12 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return FileConfigEntities.isFile(target) || ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation());
     }
 
-    private static boolean isUserBucket(String location) {
+    static boolean isUserBucket(String location) {
         return location.startsWith(USER_BUCKET_PREFIX) || location.startsWith(API_KEY_BUCKET_PREFIX);
     }
 
     /** A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key. */
-    private static boolean isUserBucketResource(ResourceDescriptor target) {
+    static boolean isUserBucketResource(ResourceDescriptor target) {
         return !target.isFolder() && isUserBucket(target.getBucketLocation()) && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target));
     }
 

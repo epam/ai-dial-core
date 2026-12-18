@@ -13,6 +13,7 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import javax.annotation.Nullable;
 
@@ -61,7 +62,29 @@ final class DependencyTypePolicy {
             Map.entry(ResourceTypes.SKILL, new Traits("skill", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.PROMPT, new Traits("prompt", false, Content.LEAF, null)));
 
+    /** The type of a folder node in the answer, whatever the type of what the folder holds. */
+    static final String FOLDER = "folder";
+
+    /**
+     * The types of a folder that the walk reports: the types of a user bucket that it lists, but a Skill, which is itself stored as a folder,
+     * so a folder of Skills cannot be told from a Skill.
+     */
+    private static final Set<ResourceTypes> FOLDER_TYPES = Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET, ResourceTypes.FILE,
+            ResourceTypes.PROMPT);
+
     private DependencyTypePolicy() {
+    }
+
+    /**
+     * Whether a reference to this folder makes a folder node: a folder of a type in {@link #FOLDER_TYPES}, in {@code public/} or in a user bucket.
+     * It does not depend on the caller, as a folder is reported whatever the caller's right on it.
+     */
+    static boolean isReportedFolder(ResourceDescriptor target) {
+        if (!target.isFolder() || !FOLDER_TYPES.contains(resolveType(target))) {
+            return false;
+        }
+        String location = target.getBucketLocation();
+        return ResourceDescriptor.PUBLIC_LOCATION.equals(location) || UserAccessPolicy.isUserBucket(location);
     }
 
     private static Traits resolveTraits(ResourceTypes type) {

@@ -24,4 +24,7 @@ public interface DependencyAccessPolicy {
      * @param configuration the snapshot of the walk
      */
     Set<ResourceDescriptor> selectListable(Set<ResourceDescriptor> targets, ConfigState configuration);
+
+    /** Whether the caller may read the body of a resource that the walk lists, so that a value of it, the URL of a folder, may reach the answer. */
+    boolean isBodyReadable(ResourceDescriptor listed);
 }

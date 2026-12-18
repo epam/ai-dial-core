@@ -6,6 +6,8 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import org.junit.jupiter.api.Test;
 
@@ -149,5 +151,28 @@ public class DependencyTypePolicyTest {
         assertEquals(Model.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.MODEL));
         assertEquals(Interceptor.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.INTERCEPTOR));
         assertEquals(ToolSet.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.TOOL_SET));
+    }
+
+    /** Every type in every location, written out like the dispositions above: a folder is reported for four types, in public/ and a user bucket. */
+    @Test
+    public void testFolderIsReportedForApplicationsToolSetsFilesAndPromptsInPublicAndUserBucketsOnly() {
+        Set<ResourceTypes> reportedTypes = Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET, ResourceTypes.FILE, ResourceTypes.PROMPT);
+        for (ResourceTypes type : ResourceTypes.values()) {
+            for (String location : List.of(PUBLIC, "Users/someone/", "Keys/an-app/")) {
+                assertEquals(reportedTypes.contains(type), DependencyTypePolicy.isReportedFolder(folder(type, location)), type + " in " + location);
+            }
+            for (String location : List.of(PLATFORM, "public/publications/p1/")) {
+                assertFalse(DependencyTypePolicy.isReportedFolder(folder(type, location)), type + " in " + location);
+            }
+        }
+        assertFalse(DependencyTypePolicy.isReportedFolder(ResourceDescriptorFactory.fromDecoded(ResourceTypes.FILE, "public", PUBLIC, "a.txt")),
+                "a file is not a folder");
+        assertTrue(DependencyTypePolicy.isReportedFolder(ResourceDescriptorFactory.fromDecoded(ResourceTypes.FILE, "public", PUBLIC, null)),
+                "the root folder of a bucket");
+        assertFalse(DependencyTypePolicy.isSupported(folder(ResourceTypes.FILE, PUBLIC)), "a folder is still not a resource that the walk reads");
+    }
+
+    private static ResourceDescriptor folder(ResourceTypes type, String location) {
+        return ResourceDescriptorFactory.fromDecoded(type, "bucketToken", location, "team/");
     }
 }

@@ -159,7 +159,7 @@ public class DeploymentEdgeDiscoveryTest {
     private DeploymentEdgeDiscovery newDiscovery() {
         return new DeploymentEdgeDiscovery(new ConfigState(merged, file, invalid, PlatformBlobPathsTestSupport.createScanning(resourceService)), schemaService,
                 catalogSchemaService, encryptionService,
-                new AdminAccessPolicy()::isSupported);
+                new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()))::isSupported);
     }
 
     /**
@@ -408,10 +408,40 @@ public class DeploymentEdgeDiscoveryTest {
 
 
     @Test
-    public void testFolderMarkerIsUnsupported() {
-        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/folder", "files/public/folder/")));
+    public void testFolderInMarkerOrDependenciesIsCandidateInPublicAndUserBuckets() {
+        when(encryptionService.decrypt("bucketToken")).thenReturn("Users/someone/");
+        Application application = new Application();
+        application.setDependencies(List.of("prompts/public/team/", "applications/bucketToken/apps/", "toolsets/public/"));
 
-        assertEquals(EdgeStatus.UNSUPPORTED, edge.status());
+        List<DiscoveredEdge> edges = discover(application, resourceMarker("/folder", "files/public/folder/")).edges();
+
+        assertEquals(List.of("/dependencies/0", "/dependencies/1", "/dependencies/2", "/catalog_properties/folder"),
+                edges.stream().map(DiscoveredEdge::pointer).toList());
+        for (DiscoveredEdge edge : edges) {
+            assertNull(edge.status(), edge.pointer());
+            assertTrue(edge.target().isFolder(), edge.pointer());
+        }
+        assertEquals("Users/someone/", edges.get(1).target().getBucketLocation());
+        assertTrue(edges.get(2).target().isRootFolder(), "the root folder of a bucket is a folder too");
+    }
+
+    @Test
+    public void testFolderOfAnotherTypeOrLocationIsUnsupported() {
+        List<DiscoveredEdge> edges = discover(new Application(),
+                resourceMarker("/conversations", "conversations/public/team/"),
+                resourceMarker("/skills", "skills/public/team/"),
+                resourceMarker("/models", "models/platform/team/")).edges();
+
+        assertEquals(3, edges.size());
+        edges.forEach(edge -> assertEquals(EdgeStatus.UNSUPPORTED, edge.status(), edge.pointer()));
+    }
+
+    @Test
+    public void testFolderInIconUrlIsUnsupported() {
+        DiscoveredEdge edge = iconEdge("files/public/icons/");
+
+        assertEquals("/icon_url", edge.pointer());
+        assertEquals(EdgeStatus.UNSUPPORTED, edge.status(), "an icon is a file");
     }
 
     @Test

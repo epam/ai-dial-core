@@ -228,6 +228,69 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         }
     }
 
+    @Test
+    void testFolderUnderMarkerOfOwnApplicationIsFolderNodeWithEncryptedUrl() throws Exception {
+        store("platform/app_type_schemas/kb-type", "{\"$schema\":\"https://dial.epam.com/application_type_schemas/schema#\","
+                + "\"$id\":\"https://dial.test/kb-type\",\"dial:applicationTypeDisplayName\":\"KB type\","
+                + "\"dial:applicationTypeEditorUrl\":\"https://editor.invalid\",\"dial:applicationTypeViewerUrl\":\"https://viewer.invalid\","
+                + "\"dial:applicationTypeCompletionEndpoint\":\"http://completion.invalid\",\"type\":\"object\","
+                + "\"properties\":{\"kb\":{\"type\":\"string\",\"dial:file\":true}}}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"application_type_schema_id\":\"https://dial.test/kb-type\","
+                + "\"application_properties\":{\"kb\":\"files/" + own + "/docs/\"}}");
+
+        Response response = list("user", "applications/" + own + "/app");
+
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("schemas/platform/kb-type", "files/" + own + "/docs/"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals("{\"id\":2,\"type\":\"folder\",\"url\":\"files/" + own + "/docs/\",\"name\":\"docs\",\"origin\":\"private\"}",
+                graph.get("nodes").get(2).toString());
+        assertEquals(List.of("0->1 [/application_type_schema_id]", "0->2 [/application_properties/kb]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(response.body().contains("Users/"), "the answer holds no decrypted bucket");
+    }
+
+    @Test
+    void testFolderTheCallerMayNotReadIsFolderNode() throws Exception {
+        Rule adminsOnly = new Rule();
+        adminsOnly.setSource("roles");
+        adminsOnly.setFunction(Rule.Function.EQUAL);
+        adminsOnly.setTargets(List.of("admin"));
+        dial.getProxy().getRuleService().storeRules("public/closed/", List.of(adminsOnly));
+        String own = bucketOf("user");
+        String other = bucketOf("admin");
+        uploadFile("admin", "private/theirs.png");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/" + other + "/private/\","
+                + "\"files/public/closed/\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("files/" + other + "/private/", "files/public/closed/"), DependencyListApiSupport.describeDependencies(graph),
+                "a folder in another user's bucket that is not shared, and a public folder that the rules close, are reported");
+        assertEquals("private", graph.get("nodes").get(1).get("origin").asText());
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/dependencies/1]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testFolderNamedByPlatformModelIsHeldBackForTheCaller() throws Exception {
+        store("platform/models/withfolder", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"dependencies\":[\"files/public/docs/\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/withfolder\"]}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("user", "applications/" + own + "/app");
+            log = logs.text();
+        }
+
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("models/platform/withfolder"), DependencyListApiSupport.describeDependencies(graph),
+                "the user sees the Model by its roles but may not read its body");
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(log.contains("model:platform:withfolder"), "a folder held back leaves no record: " + log);
+    }
+
     /** A caller whose only standing is a global reader gets nothing more than their own reach. */
     public static class GlobalReader extends ResourceBaseTest {
 

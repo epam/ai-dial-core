@@ -41,7 +41,8 @@ import javax.annotation.Nullable;
  *
  * <p>The {@link DependencyAccessPolicy} decides, once per level, which targets may be listed; the others are left out without a trace, and so
  * is every edge to them. A reference that is not followed is one log record with the resource key, the pointer and a reason, never the value, at
- * DEBUG when the holder is in a user bucket. The instance holds no state of a walk.
+ * DEBUG when the holder is in a user bucket. A folder that a reference names is never read, listed or authorized: it is a node when the caller may
+ * read the body that names it, after every resource, and it leaves no log record. The instance holds no state of a walk.
  */
 @Slf4j
 public final class DependencyWalker {
@@ -123,8 +124,8 @@ public final class DependencyWalker {
         private final ConfigState configuration;
         private final DependencyAccessPolicy policy;
         /**
-         * The resources that exist and were examined, in the order reached (the roots first), each with the resources it refers to and the
-         * pointers of the references that name each, in the order its references were found.
+         * The resources that exist and were examined, in the order reached (the roots first), each with the resources and the reported folders
+         * it refers to and the pointers of the references that name each, in the order its references were found.
          */
         private final Map<ResourceDescriptor, Map<ResourceDescriptor, List<String>>> references = new LinkedHashMap<>();
         /** The roots and every target met so far, listed by the policy or not: each is examined, or refused, once. */
@@ -154,7 +155,8 @@ public final class DependencyWalker {
                     }
                     references.put(descriptor, pointersByTarget);
                     for (ResourceDescriptor target : pointersByTarget.keySet()) {
-                        if (seen.add(target)) {
+                        // a folder is never read, so it is not a resource of the walk and does not count against the limit
+                        if (!target.isFolder() && seen.add(target)) {
                             fresh.add(target);
                         }
                     }
@@ -261,9 +263,14 @@ public final class DependencyWalker {
                         DependencyResourceNames.formatReason(issue.kind()), new LoggedPointer(issue.pointer()));
             }
             Map<ResourceDescriptor, List<String>> pointersByTarget = new LinkedHashMap<>();
+            boolean isBodyReadable = policy.isBodyReadable(descriptor);
             for (DiscoveredEdge edge : found.edges()) {
                 if (edge.status() != null) {
                     recordNotFollowed(descriptor, edge.pointer(), edge.status());
+                    continue;
+                }
+                if (edge.target().isFolder() && !isBodyReadable) {
+                    // the URL of the folder is a value of a body that the caller may not read; the reference is valid, so it is no finding
                     continue;
                 }
                 List<String> pointers = pointersByTarget.computeIfAbsent(edge.target(), target -> new ArrayList<>());
@@ -327,9 +334,10 @@ public final class DependencyWalker {
         }
 
         /**
-         * The nodes are the examined resources in the order reached, so the roots come first. An edge is kept when its target is a node, which
-         * leaves out what is missing, skipped or not listed by the policy, as it never was examined. The sources go in the order of the nodes, so
-         * sorting the edges of one source by target gives the order of the answer.
+         * The nodes are the examined resources in the order reached, so the roots come first, and then the folders in the order of their URLs, so
+         * that a folder moves no resource node. An edge is kept when its target is a node, which leaves out what is missing, skipped or not listed
+         * by the policy, as it never was examined. The sources go in the order of the nodes, so sorting the edges of one source by target gives the
+         * order of the answer.
          */
         private DependencyGraphResponse buildAnswer(List<ResourceDescriptor> roots) {
             Map<ResourceDescriptor, Integer> idByDescriptor = new HashMap<>();
@@ -337,6 +345,12 @@ public final class DependencyWalker {
             for (ResourceDescriptor descriptor : references.keySet()) {
                 idByDescriptor.put(descriptor, nodes.size());
                 nodes.add(toNode(nodes.size(), descriptor));
+            }
+            List<ResourceDescriptor> folders = references.values().stream().flatMap(pointersByTarget -> pointersByTarget.keySet().stream())
+                    .filter(ResourceDescriptor::isFolder).distinct().sorted(Comparator.comparing(ResourceDescriptor::getUrl)).toList();
+            for (ResourceDescriptor folder : folders) {
+                idByDescriptor.put(folder, nodes.size());
+                nodes.add(toNode(nodes.size(), folder));
             }
             List<DependencyEdge> edges = new ArrayList<>();
             for (Map.Entry<ResourceDescriptor, Map<ResourceDescriptor, List<String>>> source : references.entrySet()) {
@@ -355,9 +369,11 @@ public final class DependencyWalker {
         }
 
         private DependencyNode toNode(int id, ResourceDescriptor descriptor) {
-            String type = DependencyTypePolicy.resolveTypeName(DependencyTypePolicy.resolveType(descriptor));
+            String type = descriptor.isFolder() ? DependencyTypePolicy.FOLDER : DependencyTypePolicy.resolveTypeName(DependencyTypePolicy.resolveType(descriptor));
             String url = FileConfigEntities.isFile(descriptor) ? null : descriptor.getUrl();
-            return new DependencyNode(id, type, url, descriptor.getName(), DependencyResourceNames.resolveOrigin(descriptor));
+            // the root folder of a bucket has no name
+            String name = descriptor.isRootFolder() ? "" : descriptor.getName();
+            return new DependencyNode(id, type, url, name, DependencyResourceNames.resolveOrigin(descriptor));
         }
     }
 }

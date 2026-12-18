@@ -255,27 +255,197 @@ public class DependencyListApiTest extends ResourceBaseTest {
         assertFalse(log.contains("secret@") || log.contains("token=abc") || log.contains("sk-abc123"), "the log holds no value of a reference");
     }
 
-    @Test
-    void testRootInUserBucketIsRefusedForExplicitAdmin() throws Exception {
-        String userRoot = userApplicationUrl("user", "own");
+    /** A bucket of review copies of the admin, as a publication request makes it: the walk never supports it for an admin. */
+    private String reviewApplicationUrl(String appName) {
+        return "applications/" + dial.getProxy().getEncryptionService().encrypt("Users/admin/publications/p1/") + "/" + appName;
+    }
 
-        Response response = list("admin", DependencyListApiSupport.rootsRequest(userRoot));
+    /** The bucket of {@code role}, from the URL of an Application in it. */
+    private String bucketOf(String role) throws Exception {
+        return userApplicationUrl(role, "x").split("/")[1];
+    }
+
+    @Test
+    void testAnotherUsersApplicationIsForbiddenForAdminWhetherOrNotItExists() throws Exception {
+        store("Users/user/applications/own", "{\"endpoint\":\"http://own.invalid\"}");
+        String existing = userApplicationUrl("user", "own");
+        String missing = userApplicationUrl("user", "gone");
+
+        Response forExisting = list("admin", DependencyListApiSupport.rootsRequest(existing));
+        Response forMissing = list("admin", DependencyListApiSupport.rootsRequest(missing));
+
+        verify(forExisting, 403, "Forbidden");
+        verify(forMissing, 403, "Forbidden");
+    }
+
+    @Test
+    void testAdminListsApplicationInTheirOwnBucketWithItsFile() throws Exception {
+        String bucket = bucketOf("admin");
+        verify(upload(HttpMethod.PUT, "/v1/files/" + bucket + "/icon.png", null, "content", "authorization", "admin"), 200);
+        store("Users/admin/applications/own", "{\"endpoint\":\"http://own.invalid\",\"dependencies\":[\"files/" + bucket + "/icon.png\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/" + bucket + "/own"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":0,\"type\":\"application\",\"url\":\"applications/" + bucket + "/own\",\"name\":\"own\",\"origin\":\"private\"}",
+                graph.get("nodes").get(0).toString());
+        assertEquals(List.of("files/" + bucket + "/icon.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals("private", graph.get("nodes").get(1).get("origin").asText());
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(response.body().contains("Users/"), "the answer holds no decrypted bucket");
+    }
+
+    @Test
+    void testAdminListsApplicationSharedWithThem() throws Exception {
+        store("Users/user/applications/shared", "{\"endpoint\":\"http://shared.invalid\"}");
+        String shared = userApplicationUrl("user", "shared");
+        Response created = send(HttpMethod.POST, "/v1/ops/resource/share/create", null, """
+                {"invitationType": "link", "resources": [{"url": "%s", "permissions": ["READ"]}]}
+                """.formatted(shared), "authorization", "user");
+        verify(created, 200);
+        String link = ProxyUtil.MAPPER.readTree(created.body()).get("invitationLink").asText();
+        verify(send(HttpMethod.GET, link, "accept=true", null, "authorization", "admin"), 200);
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(shared));
+
+        verify(response, 200);
+        assertEquals(shared, ProxyUtil.MAPPER.readTree(response.body()).get("nodes").get(0).get("url").asText());
+    }
+
+    @Test
+    void testAdminDependencyInAnotherUsersBucketIsLeftOutWithoutTraceAndInReviewBucketIsNotFollowed() throws Exception {
+        String other = bucketOf("user");
+        verify(upload(HttpMethod.PUT, "/v1/files/" + other + "/theirs.png", null, "content", "authorization", "user"), 200);
+        store("public/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"files/" + other + "/theirs.png\",\""
+                + reviewApplicationUrl("reviewed") + "\"]}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("applications/public/root"));
+            log = logs.text();
+        }
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(log.contains("pointer=/dependencies/0"), "a file the admin may not read leaves no record: " + log);
+        assertTrue(log.contains("pointer=/dependencies/1 reason=unsupported"), "a review bucket is not supported: " + log);
+    }
+
+    @Test
+    void testMissingRootInAdminsOwnBucketIsNotFound() throws Exception {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(userApplicationUrl("admin", "gone")));
+
+        verify(response, 404, "A selected Application does not exist");
+    }
+
+    @Test
+    void testRootInReviewBucketIsRefusedForExplicitAdmin() {
+        String reviewRoot = reviewApplicationUrl("reviewed");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(reviewRoot));
 
         assertEquals(400, response.status());
-        assertFalse(response.body().contains(userRoot), "the answer does not repeat the URL");
-        assertTrue(response.body().contains("resources[0] must be in public/ or platform/"),
+        assertFalse(response.body().contains(reviewRoot), "the answer does not repeat the URL");
+        assertTrue(response.body().contains("resources[0] must be in public/, platform/ or a user bucket"),
                 "the Application is a valid one, so the message says what is wrong with its location: " + response.body());
     }
 
     @Test
-    void testRefusedRootIsReportedWithItsIndexInTheRequestWhateverTheDuplicatesBeforeIt() throws Exception {
+    void testRefusedRootIsReportedWithItsIndexInTheRequestWhateverTheDuplicatesBeforeIt() {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
         String root = "applications/platform/root";
 
-        Response response = list("admin", DependencyListApiSupport.rootsRequest(root, root, userApplicationUrl("user", "own")));
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(root, root, reviewApplicationUrl("reviewed")));
 
         assertEquals(400, response.status());
         assertTrue(response.body().contains("resources[2]"), response.body());
+    }
+
+    @Test
+    void testFolderInDependenciesIsOneFolderNodeThatIsNeverReadOrLogged() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"applications/platform/a\","
+                + "\"files/public/team/docs/\"]}");
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"files/public/team/docs/\",\"files/public/team/docs/\"]}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+            log = logs.text();
+        }
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":2,\"type\":\"folder\",\"url\":\"files/public/team/docs/\",\"name\":\"docs\",\"origin\":\"public\"}",
+                graph.get("nodes").get(2).toString(), "a folder that holds nothing is reported, as it is never listed");
+        assertEquals(3, graph.get("nodes").size(), "the folder named in three places is one node");
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/dependencies/1]", "1->2 [/dependencies/0, /dependencies/1]"),
+                DependencyListApiSupport.edgeLines(graph));
+        assertFalse(log.contains("reason=unsupported"), "a reported folder leaves no record: " + log);
+    }
+
+    @Test
+    void testFolderOfAnotherTypeOrLocationAndFolderInIconUrlGiveNoElement() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"conversations/public/team/\","
+                + "\"skills/public/team/\",\"models/platform/team/\"],\"icon_url\":\"files/public/icons/\"}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+            log = logs.text();
+        }
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph));
+        for (String pointer : List.of("/dependencies/0", "/dependencies/1", "/dependencies/2", "/icon_url")) {
+            assertTrue(log.contains("pointer=" + pointer + " reason=unsupported"), pointer + ": " + log);
+        }
+    }
+
+    @Test
+    void testFolderNamedByPlatformModelIsReportedForAdmin() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"models/platform/withfolder\"]}");
+        store("platform/models/withfolder", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"dependencies\":[\"files/public/docs/\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("models/platform/withfolder", "files/public/docs/"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testFoldersComeAfterTheResourcesInTheOrderOfTheirUrls() throws Exception {
+        verify(upload(HttpMethod.PUT, "/v1/files/public/x.png", null, "x", "authorization", "admin"), 200);
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"files/public/b/\",\"files/public/x.png\","
+                + "\"files/public/a/\"]}");
+        store("platform/applications/plain", "{\"endpoint\":\"http://plain.invalid\",\"dependencies\":[\"files/public/x.png\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+        Response withoutFolders = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/plain"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("files/public/x.png", "files/public/a/", "files/public/b/"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/1]", "0->2 [/dependencies/2]", "0->3 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertEquals(ProxyUtil.MAPPER.readTree(withoutFolders.body()).get("nodes").get(1), graph.get("nodes").get(1),
+                "the file has the id it has when the root names no folder");
+    }
+
+    @Test
+    void testRootFolderOfBucketIsFolderNodeWithEmptyName() throws Exception {
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"files/public/\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        assertEquals("{\"id\":1,\"type\":\"folder\",\"url\":\"files/public/\",\"name\":\"\",\"origin\":\"public\"}",
+                ProxyUtil.MAPPER.readTree(response.body()).get("nodes").get(1).toString());
     }
 
     @Test
