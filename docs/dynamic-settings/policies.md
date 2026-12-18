@@ -26,7 +26,9 @@ an empty or whitespace-only string is accepted and retained.
 
 ## User budget responses
 
-`GET /v1/user/limits` and `GET /v1/user/usage` include a `displayName` in each entry of `budgets[]`.
+`GET /v1/user/limits` and `GET /v1/user/usage` include a `displayName` in each entry of `budgets[]`. `budgets[]` there is
+deprecated: read `GET /v1/user/budgets` (see below), which lists the same budgets with more fields. Both routes still
+return it unchanged, and it will be removed in a later release.
 The value is the assignment's non-blank name, else the policy's non-blank name, each unchanged, else the **budget
 value** `<costObject>/<id>`, the one `X-DIAL-BUDGET` takes. A name that is absent, null, empty or whitespace-only
 counts as not set. Assigned and self-applying policies follow the same rule. Before this rule the last fallback was
@@ -68,11 +70,14 @@ budget check. It works in every `spendingLimits.mode`; with `off` the list is em
   "autoBudgetSelection": true,
   "budgetMandatory": false,
   "defaultBudget": "projA/eng-alice",
+  "costObject": "projA",
   "budgets": [
     {
       "budget": "projA/eng-alice",
       "displayName": "Engineering Pro",
       "costObject": "projA",
+      "policy": "engineering",
+      "priority": 10,
       "packages": ["@engineering", "gpt-6-luna"],
       "default": true,
       "per": ["subject"],
@@ -91,6 +96,12 @@ budget check. It works in every `spendingLimits.mode`; with `off` the list is em
 ```
 
 - `budget` is the exact `X-DIAL-BUDGET` value. `displayName` follows the rule above.
+- `policy` is the path of the budget's policy and `priority` is that policy's priority. `budget` identifies the budget
+  instance and the spend counter belongs to it, so when an assignment is pointed at another policy, `budget` and the spend
+  stay and `policy` changes.
+- The top-level `costObject` is the cost object the caller's model calls are charged to, as in `GET /v1/user/limits`: the
+  token's project claim, else `spendingLimits.defaultCostObject`. It is absent when `spendingLimits.mode` is `off` and
+  when the root caller is an API key. Only the entries with this `costObject` can pay the caller's calls.
 - `packages` is the policy's `object` as written, sorted: `@<package>` for a package, a deployment name, or `*`. The
   models inside a package are never listed.
 - `default` is `true` on the caller's own default budget (see below); `defaultBudget` repeats its id, or is `null`.

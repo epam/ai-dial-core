@@ -94,6 +94,43 @@ class SkillPublicationApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @SneakyThrows
+    void testPublishedSkillKeepsFileTimestamps() {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("SKILL.md", MANIFEST.getBytes(StandardCharsets.UTF_8));
+        files.put("scripts/run.sh", "echo hi".getBytes(StandardCharsets.UTF_8));
+        verify(uploadSkill("/ts-skill", files), 200);
+        JsonNode source = fileMetadata("skills/" + bucket + "/ts-skill/files/scripts/run.sh");
+        Thread.sleep(50);
+
+        verify(operationRequest("/v1/ops/publication/create", """
+                {
+                  "name": "Publish skill",
+                  "targetFolder": "public/folder/",
+                  "resources": [
+                    {"action":"ADD","sourceUrl":"skills/%s/ts-skill","targetUrl":"skills/public/folder/ts-skill"}
+                  ],
+                  "rules": [{"source":"roles","function":"TRUE"}]
+                }
+                """.formatted(bucket)), 200);
+        verify(operationRequest("/v1/ops/publication/approve", """
+                {"url":"publications/%s/0123"}
+                """.formatted(bucket), "authorization", "admin"), 200);
+
+        JsonNode published = fileMetadata("skills/public/folder/ts-skill/files/scripts/run.sh");
+        for (String field : new String[] {"createdAt", "updatedAt", "author"}) {
+            assertEquals(source.get(field), published.get(field), field);
+        }
+    }
+
+    @SneakyThrows
+    private JsonNode fileMetadata(String url) {
+        Response response = send(HttpMethod.GET, "/v1/metadata/" + url, null, "");
+        verify(response, 200);
+        return ProxyUtil.MAPPER.readTree(response.body());
+    }
+
+    @Test
     void testRejectSkillPublicationCleansUpReviewCopy() {
         Map<String, byte[]> files = Map.of("SKILL.md", MANIFEST.getBytes(StandardCharsets.UTF_8));
         verify(uploadSkill("/reject-skill", files), 200);

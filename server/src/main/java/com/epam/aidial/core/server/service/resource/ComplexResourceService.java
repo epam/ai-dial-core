@@ -221,8 +221,9 @@ public class ComplexResourceService {
                         ResourceDescriptor file = versionFile(resource, versionId, relativePath);
                         FileMetadata written = resourceService.putFile(file, content, EtagHeader.ANY,
                                 BlobStorageUtil.getContentType(relativePath), author);
-                        fileMetadata.put(relativePath,
-                                new FolderResourceMarker.ResourceFileMetadata(content.length, written.getEtag()));
+                        FolderResourceMarker.ResourceFileMetadata previous = before.get(relativePath);
+                        fileMetadata.put(relativePath, previous != null && Objects.equals(previous.getEtag(), written.getEtag())
+                                ? kept(previous, written) : stamped(content.length, written, previous, author));
                     }
                     String aggregateEtag = commitMarker(marker, resource, versionId, aggregateEtag(fileMetadata),
                             handler.buildMarkerMetadata(files), fileMetadata, existing, author);
@@ -392,7 +393,12 @@ public class ComplexResourceService {
         }
         ResourceDescriptor file = versionFile(resource, current.getCurrentVersion(), normalized);
         FileMetadata metadata = (FileMetadata) resourceService.getResourceMetadata(file);
-        return metadata == null ? null : projectFileMetadata(resource, current.getEtag(), metadata);
+        if (metadata == null) {
+            return null;
+        }
+        FileMetadata projected = projectFileMetadata(resource, current.getEtag(), metadata);
+        overlayStored(projected, storedFile(current, normalized));
+        return projected;
     }
 
     public void validateFileDeleteLocked(ResourceDescriptor resource, ComplexResourceHandler handler, String relativePath) {
@@ -438,7 +444,7 @@ public class ComplexResourceService {
                 (versionId, after) -> {
                     ResourceDescriptor destination = versionFile(resource, versionId, normalized);
                     FileMetadata copied = copyPhysicalFile(source, destination, sourceMetadata, author);
-                    putCopiedFile(resource, after, normalized, copied);
+                    putCopiedFile(resource, after, normalized, copied, author);
                     return new MutationResult(refreshed, copied);
                 });
     }
@@ -479,7 +485,7 @@ public class ComplexResourceService {
                     if (move) {
                         after.remove(from);
                     }
-                    putCopiedFile(resource, after, to, copied);
+                    putCopiedFile(resource, after, to, copied, author);
                     return new MutationResult(refreshed, copied);
                 }).resourceEtag();
     }
@@ -510,8 +516,8 @@ public class ComplexResourceService {
 
     /** Adds the copied file to the version's file map; its copied size, not the source snapshot's, is checked. */
     private void putCopiedFile(ResourceDescriptor resource, Map<String, FolderResourceMarker.ResourceFileMetadata> files,
-                               String path, FileMetadata copied) {
-        files.put(path, new FolderResourceMarker.ResourceFileMetadata(copied.getContentLength(), copied.getEtag()));
+                               String path, FileMetadata copied, String author) {
+        files.put(path, stamped(copied.getContentLength(), copied, files.get(path), replacedAuthor(files.get(path), copied, author)));
         validateSizes(settings.resolveLimits(resource.getType()), files, path);
     }
 
@@ -573,6 +579,52 @@ public class ComplexResourceService {
         }
     }
 
+    /**
+     * The marker entry of a file just written: the blob's {@code updatedAt}, the {@code createdAt} of the entry it
+     * replaces, if any, and {@code entryAuthor}. A file new at its path whose blob has no {@code createdAt} (a copied
+     * blob stores none) is created at its {@code updatedAt}. Storage keeps the author and creation time of the blob it
+     * overwrites, so the entry, not the blob, is the truth; {@code written} is aligned with it, so the response of
+     * the write agrees with the marker.
+     */
+    private static FolderResourceMarker.ResourceFileMetadata stamped(long size, FileMetadata written,
+                                                                     @Nullable FolderResourceMarker.ResourceFileMetadata previous,
+                                                                     @Nullable String entryAuthor) {
+        Long createdAt = ObjectUtils.firstNonNull(previous == null ? null : previous.getCreatedAt(), written.getCreatedAt(), written.getUpdatedAt());
+        FolderResourceMarker.ResourceFileMetadata entry =
+                new FolderResourceMarker.ResourceFileMetadata(size, written.getEtag(), createdAt, written.getUpdatedAt(), entryAuthor);
+        overlayStored(written, entry);
+        return entry;
+    }
+
+    /** A replacing write keeps the author of the file it replaces, as for a plain file; a new file has the caller. */
+    @Nullable
+    private static String replacedAuthor(@Nullable FolderResourceMarker.ResourceFileMetadata previous, FileMetadata written, String caller) {
+        return ObjectUtils.firstNonNull(previous == null ? null : previous.getAuthor(), written.getAuthor(), caller);
+    }
+
+    /** An unchanged file's entry, with the fields it lacks (a marker written before they were stored) taken from the new blob. */
+    private static FolderResourceMarker.ResourceFileMetadata kept(FolderResourceMarker.ResourceFileMetadata previous, FileMetadata written) {
+        return new FolderResourceMarker.ResourceFileMetadata(previous.getSize(), previous.getEtag(),
+                ObjectUtils.firstNonNull(previous.getCreatedAt(), written.getCreatedAt()),
+                ObjectUtils.firstNonNull(previous.getUpdatedAt(), written.getUpdatedAt()),
+                ObjectUtils.firstNonNull(previous.getAuthor(), written.getAuthor()));
+    }
+
+    /** Reports the timestamps and author kept in the marker, if it has them, instead of the blob's. */
+    private static void overlayStored(ResourceItemMetadata target, @Nullable FolderResourceMarker.ResourceFileMetadata stored) {
+        if (stored == null) {
+            return;
+        }
+        target.setCreatedAt(ObjectUtils.firstNonNull(stored.getCreatedAt(), target.getCreatedAt()));
+        target.setUpdatedAt(ObjectUtils.firstNonNull(stored.getUpdatedAt(), target.getUpdatedAt()));
+        target.setAuthor(ObjectUtils.firstNonNull(stored.getAuthor(), target.getAuthor()));
+    }
+
+    @Nullable
+    private static FolderResourceMarker.ResourceFileMetadata storedFile(FolderResourceMarker marker, String path) {
+        return marker.getFileMetadata() == null ? null : marker.getFileMetadata().get(path);
+    }
+
     /** Overwrites the copied file, so storage keeps its author and createdAt. */
     private VersionMutation writeFile(ResourceDescriptor resource, ComplexResourceHandler handler, String normalized,
                                       byte[] content, String contentType, String author) {
@@ -581,7 +633,7 @@ public class ComplexResourceService {
             Map<String, Object> refreshed = handler.refreshMetadataOnPut(normalized, content);
             FileMetadata written = resourceService.putFile(versionFile(resource, versionId, normalized),
                     content, EtagHeader.ANY, contentType, author);
-            files.put(normalized, new FolderResourceMarker.ResourceFileMetadata(content.length, written.getEtag()));
+            files.put(normalized, stamped(content.length, written, files.get(normalized), replacedAuthor(files.get(normalized), written, author)));
             return new MutationResult(refreshed, written);
         };
     }
@@ -733,7 +785,8 @@ public class ComplexResourceService {
             if (meta != null) {
                 String relativePath = versionFolder.getRelativePath(file);
                 long size = meta instanceof FileMetadata fileMeta ? fileMeta.getContentLength() : 0L;
-                fileMetadata.put(relativePath, new FolderResourceMarker.ResourceFileMetadata(size, meta.getEtag()));
+                fileMetadata.put(relativePath, new FolderResourceMarker.ResourceFileMetadata(size, meta.getEtag(),
+                        meta.getCreatedAt(), meta.getUpdatedAt(), meta.getAuthor()));
             }
         }
         return fileMetadata;
@@ -1174,6 +1227,7 @@ public class ComplexResourceService {
                 file.setUpdatedAt(source.getUpdatedAt());
                 file.setAuthor(source.getAuthor());
             }
+            overlayStored(file, storedFile(marker, relativePath));
             items.add(file);
         }
         return new ResourceFolderMetadata(filesListingFolder(resource), items, raw.getNextToken());
