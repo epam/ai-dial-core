@@ -208,6 +208,7 @@ class HttpClaimsEnricher {
     private void readAnswer(HttpClientResponse response, Promise<Answer> promise) {
         if (response.statusCode() == 401) {
             // before the body: a body that is too large, late or cut off must not turn the rejection into onFailure
+            response.exceptionHandler(ignore -> { }); // the reset that follows is expected, not an error to log
             promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
             return;
         }
