@@ -19,3 +19,6 @@ src/main/resources/version
 .settings/
 ### Personal Claude commands (not shared) ###
 .claude/commands/review-unified-config.md
+### Python ###
+__pycache__/
+*.pyc
