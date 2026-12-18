@@ -13,6 +13,7 @@ import io.vertx.core.http.RequestOptions;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpHeaders;
 
 import java.net.MalformedURLException;
@@ -24,19 +25,27 @@ import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Adds claims from an enrichment service to the claims of an accepted token: {@code GET {endpoint}} with the caller's
- * token, the allowed fields of a JSON object answer merged in. Answers are kept per user id on this instance.
+ * Adds claims to the claims of an accepted token, from an enrichment service ({@code type: http}: {@code GET {endpoint}}
+ * with the caller's token, the allowed fields of a JSON object answer) or from Google Cloud Identity
+ * ({@code type: googleWorkspaceGroups}: the user's direct groups under one claim). Answers are kept per user id on this
+ * instance.
  */
 @Slf4j
-class HttpClaimsEnricher {
+class ClaimsEnricher {
 
     private static final int MAX_BODY_BYTES = 64 * 1024;
+    // a full Cloud Identity page (200 memberships, each with its group's description) is larger than an http answer
+    private static final int MAX_GOOGLE_BODY_BYTES = 1024 * 1024;
+
+    private static final String GOOGLE_CLOUD_IDENTITY = "https://content-cloudidentity.googleapis.com";
+    private static final String GOOGLE_GROUPS_PATH = "/v1/groups/-/memberships:searchDirectGroups?query=member_key_id=='%s'";
 
     private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
 
@@ -47,12 +56,15 @@ class HttpClaimsEnricher {
 
     private final Vertx vertx;
     private final HttpClient client;
+    private final Type type;
     private final String endpoint;
+    private final String groupsClaim;
     private final Set<String> allowedClaims;
     private final Set<String> reservedClaims;
     private final Set<String> roleClaims;
     private final String rolesDelimiter;
     private final long timeoutMs;
+    private final int maxBodyBytes;
     private final long cacheTtlMs;
     private final boolean rejectOnFailure;
 
@@ -62,26 +74,8 @@ class HttpClaimsEnricher {
      * The first segment of each of {@code identityPaths} is never taken from the service. A token string at one of
      * {@code rolePaths} is a list of roles when {@code rolesDelimiter} is set.
      */
-    HttpClaimsEnricher(JsonObject settings, List<String[]> identityPaths, List<String[]> rolePaths, String rolesDelimiter,
-                       Vertx vertx, HttpClient client) {
-        String type = settings.getString("type");
-        if (!"http".equals(type)) {
-            throw new IllegalArgumentException("claimsEnrichment.type must be \"http\", got: " + type);
-        }
-        endpoint = settings.getString("endpoint");
-        if (endpoint == null || endpoint.isBlank()) {
-            throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
-        }
-        checkEndpoint(endpoint);
-        String onFailure = settings.getString("onFailure", "continue");
-        if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
-            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
-        }
-        rejectOnFailure = "reject".equals(onFailure);
-        allowedClaims = Set.copyOf(readAllowedClaims(settings));
-        timeoutMs = readPositive(settings, "timeoutMs", 2000);
-        cacheTtlMs = readPositive(settings, "cacheTtlMs", 60_000);
-
+    ClaimsEnricher(JsonObject settings, List<String[]> identityPaths, List<String[]> rolePaths, String rolesDelimiter,
+                   Vertx vertx, HttpClient client) {
         Set<String> reserved = new HashSet<>(STANDARD_CLAIMS);
         for (String[] path : identityPaths) {
             if (path != null && path.length > 0) {
@@ -91,6 +85,32 @@ class HttpClaimsEnricher {
         reservedClaims = Set.copyOf(reserved);
         roleClaims = rolePaths.stream().filter(path -> path.length == 1).map(path -> path[0]).collect(Collectors.toUnmodifiableSet());
         this.rolesDelimiter = rolesDelimiter;
+
+        type = Type.of(settings.getString("type"));
+        if (type == Type.HTTP) {
+            endpoint = settings.getString("endpoint");
+            if (endpoint == null || endpoint.isBlank()) {
+                throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
+            }
+            groupsClaim = null;
+            allowedClaims = Set.copyOf(readAllowedClaims(settings));
+        } else {
+            endpoint = StringUtils.removeEnd(settings.getString("endpoint", GOOGLE_CLOUD_IDENTITY), "/");
+            groupsClaim = settings.getString("claim", "groups");
+            if (groupsClaim.isBlank() || reservedClaims.contains(groupsClaim)) {
+                throw new IllegalArgumentException("claimsEnrichment.claim cannot be '" + groupsClaim + "': the name is never taken from enrichment");
+            }
+            allowedClaims = Set.of(groupsClaim);
+        }
+        checkEndpoint(endpoint);
+        maxBodyBytes = type == Type.HTTP ? MAX_BODY_BYTES : MAX_GOOGLE_BODY_BYTES;
+        String onFailure = settings.getString("onFailure", "continue");
+        if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
+            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
+        }
+        rejectOnFailure = "reject".equals(onFailure);
+        timeoutMs = readPositive(settings, "timeoutMs", 2000);
+        cacheTtlMs = readPositive(settings, "cacheTtlMs", 60_000);
 
         this.vertx = vertx;
         this.client = client;
@@ -146,7 +166,7 @@ class HttpClaimsEnricher {
      * service answers 401, and on any other failure when {@code onFailure} is {@code reject}.
      */
     Future<Map<String, Object>> enrich(Map<String, Object> tokenClaims, String userId, String accessToken) {
-        return lookup(userId, accessToken).transform(result -> {
+        return lookup(userId, tokenClaims, accessToken).transform(result -> {
             if (result.succeeded()) {
                 return Future.succeededFuture(merge(tokenClaims, result.result().claims()));
             }
@@ -160,15 +180,15 @@ class HttpClaimsEnricher {
         });
     }
 
-    private Future<Answer> lookup(String userId, String accessToken) {
+    private Future<Answer> lookup(String userId, Map<String, Object> tokenClaims, String accessToken) {
         if (userId == null) {
-            return call(accessToken);
+            return call(tokenClaims, accessToken);
         }
         Future<Answer> cached = answers.get(userId);
         if (cached != null && isExpired(cached)) {
             answers.remove(userId, cached);
         }
-        return FutureUtil.shareLookup(answers, userId, () -> call(accessToken));
+        return FutureUtil.shareLookup(answers, userId, () -> call(tokenClaims, accessToken));
     }
 
     private boolean isExpired(Future<Answer> future) {
@@ -184,11 +204,18 @@ class HttpClaimsEnricher {
         }
     }
 
-    private Future<Answer> call(String accessToken) {
+    private Future<Answer> call(Map<String, Object> tokenClaims, String accessToken) {
+        String url = endpoint;
+        if (type == Type.GOOGLE_WORKSPACE_GROUPS) {
+            if (!(tokenClaims.get("email") instanceof String email)) {
+                return Future.failedFuture("no email claim to look up Google groups");
+            }
+            url = endpoint + GOOGLE_GROUPS_PATH.formatted(email);
+        }
         Future<HttpClientRequest> started;
         try {
             started = client.request(new RequestOptions()
-                    .setAbsoluteURI(endpoint)
+                    .setAbsoluteURI(url)
                     .setMethod(HttpMethod.GET)
                     .addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken));
         } catch (RuntimeException e) {
@@ -214,8 +241,8 @@ class HttpClaimsEnricher {
         Buffer body = Buffer.buffer();
         response.exceptionHandler(promise::tryFail);
         response.handler(chunk -> {
-            if (body.length() + chunk.length() > MAX_BODY_BYTES) {
-                promise.tryFail("answer larger than " + MAX_BODY_BYTES + " bytes");
+            if (body.length() + chunk.length() > maxBodyBytes) {
+                promise.tryFail("answer larger than " + maxBodyBytes + " bytes");
                 return;
             }
             body.appendBuffer(chunk);
@@ -230,13 +257,39 @@ class HttpClaimsEnricher {
             } else if (status != 200) {
                 promise.tryFail("status " + status);
             } else {
+                JsonObject answer;
                 try {
-                    promise.tryComplete(new Answer(body.toJsonObject(), computeExpiry()));
+                    answer = body.toJsonObject();
                 } catch (Exception e) {
                     promise.tryFail("answer is not a JSON object");
+                    return;
+                }
+                try {
+                    promise.tryComplete(new Answer(type == Type.HTTP ? answer : toGroupsClaims(answer), computeExpiry()));
+                } catch (RuntimeException e) {
+                    promise.tryFail("answer is not a Cloud Identity memberships list");
                 }
             }
         });
+    }
+
+    private JsonObject toGroupsClaims(JsonObject cloudIdentityAnswer) {
+        List<String> groups = extractGroups(cloudIdentityAnswer);
+        return groups.isEmpty() ? new JsonObject() : new JsonObject().put(groupsClaim, new JsonArray(groups));
+    }
+
+    /** The {@code groupKey.id} of each item of a Cloud Identity {@code searchDirectGroups} answer's {@code memberships}. */
+    private static List<String> extractGroups(JsonObject response) {
+        JsonArray memberships = response.getJsonArray("memberships");
+        List<String> groups = new ArrayList<>();
+        if (memberships != null) {
+            for (int i = 0; i < memberships.size(); i++) {
+                Optional.ofNullable(memberships.getJsonObject(i))
+                        .map(membership -> membership.getJsonObject("groupKey"))
+                        .map(groupKey -> groupKey.getString("id")).ifPresent(groups::add);
+            }
+        }
+        return groups;
     }
 
     private long computeExpiry() {
@@ -294,6 +347,25 @@ class HttpClaimsEnricher {
         LinkedHashSet<Object> union = new LinkedHashSet<>(tokenValues);
         union.addAll(serviceValues);
         return new ArrayList<>(union);
+    }
+
+    private enum Type {
+        HTTP("http"), GOOGLE_WORKSPACE_GROUPS("googleWorkspaceGroups");
+
+        private final String setting;
+
+        Type(String setting) {
+            this.setting = setting;
+        }
+
+        static Type of(String setting) {
+            for (Type type : values()) {
+                if (type.setting.equals(setting)) {
+                    return type;
+                }
+            }
+            throw new IllegalArgumentException("claimsEnrichment.type must be \"http\" or \"googleWorkspaceGroups\", got: " + setting);
+        }
     }
 
     private record Answer(JsonObject claims, long expiresAt) {

@@ -33,18 +33,18 @@ In the static settings, inside one identity provider:
 
 | Setting         | Default      | Meaning                                                                                                     |
 |-----------------|--------------|-------------------------------------------------------------------------------------------------------------|
-| `type`          | -            | Required. Only `http`.                                                                                      |
+| `type`          | -            | Required. `http`, or `googleWorkspaceGroups` (see [Google Workspace groups](#google-workspace-groups)).      |
 | `endpoint`      | -            | Required. The URL Core sends `GET` to.                                                                      |
 | `allowedClaims` | `["groups"]` | The top-level fields of the answer Core takes. Every other field is dropped.                                |
 | `timeoutMs`     | `2000`       | The longest Core waits for the whole answer. After that, the call has failed.                               |
 | `cacheTtlMs`    | `60000`      | How long Core keeps a user's answer.                                                                        |
 | `onFailure`     | `continue`   | What a failed call does: `continue` with the token's claims only, or `reject` the request with `401`.        |
 
-Core does not start when the block has another `type`, no `endpoint` or one that is not an `http(s)` URL with a
-valid host and port, an `allowedClaims` that is not an array of claim names, a `timeoutMs` or `cacheTtlMs` that is not
-a positive number, an `onFailure` other than `continue` or `reject`, or when the provider's `rolePath` names a function
-(`fn:getGoogleWorkspaceGroups`). With a function, roles come from that function and not from the claims, so enriched
-claims would never become roles.
+Core does not start when the block has another `type`, an `http` block has no `endpoint`, the `endpoint` is not an
+`http(s)` URL with a valid host and port, `allowedClaims` is not an array of claim names, `timeoutMs` or `cacheTtlMs` is not a
+positive number, `onFailure` is other than `continue` or `reject`, a `googleWorkspaceGroups` block has a blank `claim`
+or one of the names never taken from enrichment, or the provider's `rolePath` names a function (`fn:...`): a provider
+has one enricher, and `fn:getGoogleWorkspaceGroups` already stands for one.
 
 ## The request
 
@@ -111,3 +111,39 @@ Example: the token has `"groups": ["G1", "OU_A"]` and the service answers `{"gro
   the token's claims only for those minutes, even when the service is back. A new token calls again.
 
 A change in the service's data reaches Core within `cacheTtlMs` (plus those one to two minutes for opaque tokens).
+
+## Google Workspace groups
+
+For Google, whose tokens are opaque, Core gets the base claims from Google's userinfo endpoint and the user's groups
+from Google Cloud Identity:
+
+```json
+"google": {
+  "userInfoEndpoint": "https://openidconnect.googleapis.com/v1/userinfo",
+  "rolePath": "groups",
+  "claimsEnrichment": {
+    "type": "googleWorkspaceGroups",
+    "onFailure": "reject"
+  }
+}
+```
+
+Core sends `GET {endpoint}/v1/groups/-/memberships:searchDirectGroups?query=member_key_id=='<email>'` with the
+caller's token, `<email>` being the `email` claim of the userinfo answer. The `groupKey.id` of each membership goes to
+the claim named by `claim` and is merged as above, so `rolePath`, rules and org-unit role assignments can use it. A
+caller without `email` is a failed call, with no request sent.
+
+| Setting      | Default                                       | Meaning                                                  |
+|--------------|-----------------------------------------------|----------------------------------------------------------|
+| `endpoint`   | `https://content-cloudidentity.googleapis.com` | The Cloud Identity base URL, for example through a proxy. |
+| `claim`      | `groups`                                      | The claim the group ids go to. A reserved name is refused. |
+| `timeoutMs`, `cacheTtlMs`, `onFailure` | as for `http`        |                                                          |
+
+`allowedClaims` does not apply. Only the first page of groups is read. An answer may be up to 1 MiB, not 64 KiB: a full
+page of 200 groups with their descriptions is larger than 64 KiB.
+
+For a provider with `userInfoEndpoint`, `rolePath: "fn:getGoogleWorkspaceGroups"` stands for `rolePath: "groups"`
+with `{"type": "googleWorkspaceGroups", "claim": "groups", "onFailure": "reject", "timeoutMs": 10000}`: the roles are
+the group ids, the groups are also in the caller's claims (`userClaims` of `GET /v1/user/info`), and a failed groups
+call fails the request with `401`. A JWT provider reads this `rolePath` as a claim path and makes no Cloud Identity
+call.
