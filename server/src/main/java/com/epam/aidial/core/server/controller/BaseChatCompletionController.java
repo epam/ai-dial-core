@@ -26,6 +26,7 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.sse.SseEvent;
 import com.epam.aidial.core.server.token.UsagePerModel;
+import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -238,6 +239,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
                     }
                     Buffer rewritten = maybeInjectUsagePerModel(body);
                     response.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(rewritten.length()));
+                    GenAiTraceAttributes.setResponseAttributes(context, requestedInterface(), null);
                     response.end(rewritten);
                     finishAndLog(null);
                     return Future.<Void>succeededFuture();
@@ -279,6 +281,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
     private void completeProxyResponse(BufferingReadStream responseStream) {
         HttpServerResponse response = context.getResponse();
+        GenAiTraceAttributes.setResponseAttributes(context, requestedInterface(), null);
         if (isChatCompletionsPath() && isEventStreamResponse(context.getProxyResponse())) {
             List<UsagePerModel> usagePerModel = context.getUsagePerModel();
             if (usagePerModel != null && !usagePerModel.isEmpty()) {

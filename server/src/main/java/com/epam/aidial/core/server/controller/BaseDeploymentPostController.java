@@ -104,7 +104,7 @@ public class BaseDeploymentPostController {
     protected BufferingReadStream createResponseStream(ProxyResponse proxyResponse,
                                                        Supplier<BufferingReadStream.BaseEventListener> listenerSupplier) {
         BufferingReadStream.BaseEventListener eventListener = null;
-        if (isEventStreamResponse(proxyResponse)) {
+        if (proxyResponse.statusCode() == 200 && isEventStreamResponse(proxyResponse)) {
             eventListener = listenerSupplier.get();
         }
         return new BufferingReadStream(proxyResponse, ProxyUtil.contentLength(proxyResponse, 1024), eventListener);
@@ -116,7 +116,7 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<Void> collectResponseAttachments(Buffer responseBody, CollectResponseAttachmentsFn fn) {
-        if (isEventStreamResponse(context.getProxyResponse())) {
+        if (context.getProxyResponse().statusCode() != 200 || isEventStreamResponse(context.getProxyResponse())) {
             return Future.succeededFuture();
         }
         try (InputStream stream = new ByteBufInputStream(responseBody.getByteBuf())) {
@@ -368,7 +368,9 @@ public class BaseDeploymentPostController {
                     .recover(streamError -> {
                         context.getProxyRequest().reset(); // drop connection to stop origin response
                         // the span ends after the row has read the trace's record
-                        return saveBrokenStreamRow().compose(ignore -> Future.failedFuture(streamError));
+                        return responseStream.eventProcessingFuture()
+                                .transform(ignored -> saveBrokenStreamRow())
+                                .compose(ignore -> Future.failedFuture(streamError));
                     })
                     .compose(ignore -> {
                         Buffer responseBody = responseStream.getContent();
@@ -381,7 +383,7 @@ public class BaseDeploymentPostController {
         } else {
             // drop connection to stop application responding
             context.getProxyRequest().reset();
-            saveBrokenStreamRow();
+            responseStream.eventProcessingFuture().transform(ignored -> saveBrokenStreamRow());
             // the pass keeps its key and span to their TTLs, but the router row is written
             decisions.writeRouterRow().onFailure(e -> log.warn("Router row is not written", e));
         }
@@ -389,8 +391,11 @@ public class BaseDeploymentPostController {
 
     // a recorded background job's terminal row is written by BackgroundJobService, once the job ends. The row keeps its
     // bodies, so it first reads whether a secured pass is below this one
-    private Future<Void> saveBrokenStreamRow() {
-        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed() || context.isBackgroundJobRecorded()) {
+    protected Future<Void> saveBrokenStreamRow() {
+        if (!proxy.getLogStore().isErrorRowsEnabled() || !isErrorRowAllowed()) {
+            return Future.succeededFuture();
+        }
+        if (context.isBackgroundJobRecorded()) {
             return Future.succeededFuture();
         }
         return proxy.getTokenStatsTracker().readSecuredBelow(context).map(ignore -> {
@@ -400,22 +405,6 @@ public class BaseDeploymentPostController {
     }
 
     protected Future<Void> collectTokenUsage(Buffer responseBody) {
-        return collectTokenUsage(responseBody, null);
-    }
-
-    /**
-     * @param responseId DIAL's own response id when the caller knows it, null to publish none.
-     */
-    protected Future<Void> collectTokenUsage(Buffer responseBody, String responseId) {
-        if (GenAiTraceAttributes.isEnabled(context)) {
-            try {
-                // interfaceType() reads the request path, which not every deployment kind reaching here has,
-                // and this runs before the client response is completed - tracing must not fail the request
-                GenAiTraceAttributes.setResponseAttributes(context, interfaceType(), responseId);
-            } catch (Throwable e) {
-                log.warn("Failed to set GenAI response trace attributes", e);
-            }
-        }
         if (context.getDeployment() instanceof Model model) {
             if (context.getResponse().getStatusCode() != HttpStatus.OK.getCode()) {
                 return Future.succeededFuture();

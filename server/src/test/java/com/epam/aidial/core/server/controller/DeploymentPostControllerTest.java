@@ -1076,6 +1076,8 @@ public class DeploymentPostControllerTest {
 
             controller.handleResponse(bufferingReadStream);
 
+            assertEquals("completed", tracingAttributes.get("gen_ai.response.status"));
+
             assertEquals("embeddings", tracingAttributes.get("gen_ai.operation.name"));
             assertEquals("openai_embeddings", tracingAttributes.get("dial.api"));
         }
@@ -1178,6 +1180,7 @@ public class DeploymentPostControllerTest {
 
     @Test
     public void testHandleResponse_App() {
+        when(request.path()).thenReturn("/openai/deployments/app/chat/completions");
         Application app = new Application();
         when(context.getDeployment()).thenReturn(app);
 
@@ -1218,6 +1221,7 @@ public class DeploymentPostControllerTest {
      */
     @Test
     public void testHandleResponse_App_RecordsAggregatedCostPerAncestor() {
+        when(request.path()).thenReturn("/openai/deployments/app/chat/completions");
         Application app = new Application();
         when(context.getDeployment()).thenReturn(app);
         when(context.getUserId()).thenReturn("test-user");
