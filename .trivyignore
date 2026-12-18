@@ -1,0 +1,7 @@
+# busybox, busybox-binsh and ssl_client: Alpine 3.24 aarch64 provides 1.37.0-r32,
+# while these fixes require 1.37.0-r33 through r35. Remove once the arm64 image scan is clean.
+CVE-2026-124747 exp:2026-12-22
+CVE-2026-38754 exp:2026-12-22
+CVE-2026-38753 exp:2026-12-22
+CVE-2026-38755 exp:2026-12-22
+CVE-2025-60876 exp:2026-12-22
