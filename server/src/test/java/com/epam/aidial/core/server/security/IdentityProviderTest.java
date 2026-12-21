@@ -1431,4 +1431,28 @@ public class IdentityProviderTest {
         verify(taskExecutor, times(2)).submit(any(Callable.class));
     }
 
+    @Test
+    public void testEnrichmentWithFunctionRolePathRefused() {
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @Test
+    public void testProviderWithoutEnrichmentMakesNoCall() {
+        settings.remove("jwksUrl");
+        settings.put("disableJwtVerification", true);
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        DecodedJWT jwt = JWT.decode(JWT.create().withClaim("sub", "u1").withClaim("roles", List.of("r1")).sign(Algorithm.none()));
+
+        ExtractedClaims claims = identityProvider.extractClaimsFromJwt(jwt).result();
+
+        assertEquals("u1", claims.userId());
+        assertEquals(List.of("r1"), claims.userRoles());
+        verifyNoInteractions(client);
+    }
+
 }

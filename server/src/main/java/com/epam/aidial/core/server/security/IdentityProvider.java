@@ -133,6 +133,9 @@ public class IdentityProvider {
      */
     private final Level claimsLogLevel;
 
+    // null without a claimsEnrichment block
+    private final HttpClaimsEnricher enricher;
+
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client,
                             Function<String, JwkProvider> jwkProviderSupplier, GetUserRoleFunctionFactory factory,
                             String claimsLogLevel) {
@@ -222,6 +225,14 @@ public class IdentityProvider {
                                 IdentityProvider::parseClaimPath,
                                 (a, b) -> a,
                                 LinkedHashMap::new));
+
+        JsonObject enrichment = settings.getJsonObject("claimsEnrichment");
+        if (enrichment != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
+            throw new IllegalArgumentException("claimsEnrichment cannot be set with a function rolePath: roles would not come from the claims");
+        }
+        String[] loggingKeyPath = loggingKey == null ? null : parseClaimPath(loggingKey);
+        enricher = enrichment == null ? null : new HttpClaimsEnricher(enrichment,
+                Arrays.asList(userIdPath, userEmailPath, userDisplayName, costObjectPath, loggingKeyPath), rolePaths, rolesDelimiter, vertx, client);
 
         long period = Math.min(negativeCacheExpirationMs, positiveCacheExpirationMs);
         vertx.setPeriodic(0, period, event -> evictExpiredJwks());
@@ -322,12 +333,12 @@ public class IdentityProvider {
             return list;
         }
         if (field instanceof String string) {
-            return getRolesFromString(string);
+            return splitRoles(string, rolesDelimiter);
         }
         return EMPTY_LIST;
     }
 
-    private List<String> getRolesFromString(String rolesString) {
+    static List<String> splitRoles(String rolesString, String rolesDelimiter) {
         if (rolesDelimiter == null) {
             return List.of(rolesString);
         }
@@ -439,9 +450,9 @@ public class IdentityProvider {
             return Future.failedFuture(new IllegalArgumentException("decoded JWT must not be null"));
         }
         if (disableJwtVerification) {
-            return Future.succeededFuture(from(decodedJwt));
+            return from(decodedJwt);
         }
-        return verifyJwt(decodedJwt).map(this::from);
+        return verifyJwt(decodedJwt).compose(this::from);
     }
 
     Future<ExtractedClaims> extractClaimsFromUserInfo(String accessToken) {
@@ -481,11 +492,12 @@ public class IdentityProvider {
         return map;
     }
 
-    private ExtractedClaims from(DecodedJWT jwt) {
+    private Future<ExtractedClaims> from(DecodedJWT jwt) {
         String userKey = jwt.getClaim(loggingKey).asString();
-        Map<String, Object> map = claimsOf(jwt);
-        logClaims(map);
-        return toExtractedClaims(map, extractUserRoles(map), userKey);
+        return enrich(claimsOf(jwt), jwt.getToken()).map(merged -> {
+            logClaims(merged);
+            return toExtractedClaims(merged, extractUserRoles(merged), userKey);
+        });
     }
 
     private void from(String accessToken, JsonObject userInfo, Promise<ExtractedClaims> promise) {
@@ -497,9 +509,19 @@ public class IdentityProvider {
                 promise.complete(toExtractedClaims(map, roles, userKey));
             });
         } else {
-            logClaims(map);
-            promise.complete(toExtractedClaims(map, extractUserRoles(map), userKey));
+            // map, not onSuccess: a throw in an onSuccess handler would leave the promise incomplete
+            enrich(map, accessToken).map(merged -> {
+                logClaims(merged);
+                return toExtractedClaims(merged, extractUserRoles(merged), userKey);
+            }).onComplete(promise);
         }
+    }
+
+    private Future<Map<String, Object>> enrich(Map<String, Object> claims, String accessToken) {
+        if (enricher == null) {
+            return Future.succeededFuture(claims);
+        }
+        return enricher.enrich(claims, extractStringClaim(claims, userIdPath), accessToken);
     }
 
     private ExtractedClaims toExtractedClaims(Map<String, Object> map, List<String> roles, String userKey) {
@@ -543,6 +565,10 @@ public class IdentityProvider {
 
     boolean match(DecodedJWT jwt) {
         return matchesIssuer(jwt.getIssuer());
+    }
+
+    boolean hasClaimsEnrichment() {
+        return enricher != null;
     }
 
     boolean hasUserinfoUrl() {
