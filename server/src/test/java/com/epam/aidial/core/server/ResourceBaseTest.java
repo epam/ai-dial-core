@@ -419,6 +419,8 @@ public class ResourceBaseTest {
             }
 
             FileUtil.deleteDir(testDir);
+            // the inline mock maker keeps every spy and mock, with its recorded calls, until cleared
+            Mockito.framework().clearInlineMocks();
         }
     }
 
