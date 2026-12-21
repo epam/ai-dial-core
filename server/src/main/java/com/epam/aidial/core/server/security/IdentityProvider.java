@@ -565,6 +565,10 @@ public class IdentityProvider {
         return matchesIssuer(jwt.getIssuer());
     }
 
+    boolean hasClaimsEnrichment() {
+        return enricher != null;
+    }
+
     boolean hasUserinfoUrl() {
         return userInfoUrl != null;
     }
