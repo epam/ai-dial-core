@@ -7,6 +7,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpClientResponse;
+import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -191,6 +193,47 @@ class ClaimsEnricherTest {
     }
 
     @Test
+    void testBlankGroupIdSkipped() {
+        answer(200, "{\"memberships\": [{\"groupKey\": {\"id\": \"\"}}, {\"groupKey\": {\"id\": \"team-b@example.com\"}}]}");
+
+        Map<String, Object> claims = enricher(googleBlock()).enrich(Map.of("email", "u1@example.com"), "u1", "token").result();
+
+        assertEquals(List.of("team-b@example.com"), claims.get("groups"));
+    }
+
+    @Test
+    void testGoogleCustomClaim() {
+        answer(200, "{\"memberships\": [{\"groupKey\": {\"id\": \"team-a@example.com\"}}]}");
+
+        Map<String, Object> claims = enricher(googleBlock().put("claim", "teams")).enrich(Map.of("email", "u1@example.com"), "u1", "token").result();
+
+        assertEquals(List.of("team-a@example.com"), claims.get("teams"));
+        assertFalse(claims.containsKey("groups"));
+    }
+
+    @Test
+    void testGoogleDefaultEndpoint() {
+        List<RequestOptions> requests = answer(200, "{}");
+
+        enricher(googleBlock()).enrich(Map.of("email", "u1@example.com"), "u1", "token").result();
+
+        RequestOptions request = requests.getFirst();
+        assertTrue(request.isSsl());
+        assertEquals(443, request.getPort());
+        assertEquals(HttpMethod.GET, request.getMethod());
+    }
+
+    @Test
+    void testNullClaimRefusedWithMessage() {
+        assertRefused(googleBlock().put("claim", (String) null), "claimsEnrichment.claim");
+    }
+
+    @Test
+    void testNullEndpointRefusedWithMessage() {
+        assertRefused(googleBlock().put("endpoint", (String) null), "claimsEnrichment.endpoint");
+    }
+
+    @Test
     void testGoogleNoMembershipsAddsNothing() {
         answer(200, "{}");
 
@@ -207,6 +250,7 @@ class ClaimsEnricherTest {
         Future<Map<String, Object>> claims = enricher(googleBlock().put("onFailure", "reject")).enrich(Map.of("email", "u1@example.com"), "u1", "token");
 
         assertTrue(claims.failed());
+        assertTrue(claims.cause().getMessage().contains("Json"), claims.cause().getMessage());
     }
 
     @Test

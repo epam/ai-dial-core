@@ -201,6 +201,10 @@ public class IdentityProvider {
             enrichment = GOOGLE_GROUPS_ENRICHMENT.copy();
             rolePathList = List.of(GOOGLE_GROUPS_CLAIM);
         }
+        if (userInfoUrl != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
+            throw new IllegalArgumentException("rolePath has an unknown function: an opaque-token provider supports only \""
+                    + GOOGLE_GROUPS_ROLE_PATH + "\" as the whole rolePath");
+        }
 
         for (String rolePath : rolePathList) {
             rolePaths.add(rolePath.split("\\."));

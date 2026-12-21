@@ -50,6 +50,7 @@ class ClaimsEnricher {
     private static final long DEFAULT_TIMEOUT_MS = 2000;
     private static final long DEFAULT_CACHE_TTL_MS = 60_000;
     private static final List<String> DEFAULT_ALLOWED_CLAIMS = List.of("groups");
+    private static final String DEFAULT_GROUPS_CLAIM = "groups";
     private static final String ON_FAILURE_CONTINUE = "continue";
     private static final String ON_FAILURE_REJECT = "reject";
 
@@ -101,9 +102,9 @@ class ClaimsEnricher {
             groupsClaim = null;
             allowedClaims = Set.copyOf(readAllowedClaims(settings));
         } else {
-            endpoint = StringUtils.removeEnd(settings.getString("endpoint", GOOGLE_CLOUD_IDENTITY), "/");
-            groupsClaim = settings.getString("claim", "groups");
-            if (groupsClaim.isBlank() || reservedClaims.contains(groupsClaim)) {
+            endpoint = StringUtils.removeEnd(readString(settings, "endpoint", GOOGLE_CLOUD_IDENTITY), "/");
+            groupsClaim = readString(settings, "claim", DEFAULT_GROUPS_CLAIM);
+            if (reservedClaims.contains(groupsClaim)) {
                 throw new IllegalArgumentException("claimsEnrichment.claim cannot be '" + groupsClaim + "': the name is never taken from enrichment");
             }
             allowedClaims = Set.of(groupsClaim);
@@ -155,6 +156,16 @@ class ClaimsEnricher {
             names.add(string);
         }
         return names;
+    }
+
+    private static String readString(JsonObject settings, String key, String defaultValue) {
+        if (!settings.containsKey(key)) {
+            return defaultValue;
+        }
+        if (!(settings.getValue(key) instanceof String value) || value.isBlank()) {
+            throw new IllegalArgumentException("claimsEnrichment." + key + " must be a non-empty string");
+        }
+        return value;
     }
 
     private static long readPositive(JsonObject settings, String key, long defaultValue) {
@@ -216,7 +227,7 @@ class ClaimsEnricher {
         String url = endpoint;
         if (type == Type.GOOGLE_WORKSPACE_GROUPS) {
             if (!(tokenClaims.get(IdentityProvider.USER_EMAIL) instanceof String email)) {
-                return Future.failedFuture("no email claim to look up Google groups");
+                return Future.failedFuture("no '" + IdentityProvider.USER_EMAIL + "' claim to look up Google groups");
             }
             url = endpoint + GOOGLE_GROUPS_PATH.formatted(email);
         }
@@ -282,12 +293,15 @@ class ClaimsEnricher {
         try {
             promise.tryComplete(new Answer(type == Type.HTTP ? answer : toGroupsClaims(answer), computeExpiry()));
         } catch (RuntimeException e) {
-            promise.tryFail("answer is not a Cloud Identity memberships list");
+            promise.tryFail("answer is not a Cloud Identity memberships list: " + e.getMessage());
         }
     }
 
     private JsonObject toGroupsClaims(JsonObject cloudIdentityAnswer) {
         List<String> groups = extractGroups(cloudIdentityAnswer);
+        if (cloudIdentityAnswer.containsKey("nextPageToken")) {
+            log.warn("Cloud Identity at '{}' has more groups than one page: only the first {} are used", endpoint, groups.size());
+        }
         return groups.isEmpty() ? new JsonObject() : new JsonObject().put(groupsClaim, new JsonArray(groups));
     }
 
@@ -299,7 +313,7 @@ class ClaimsEnricher {
             for (int i = 0; i < memberships.size(); i++) {
                 Optional.ofNullable(memberships.getJsonObject(i))
                         .map(membership -> membership.getJsonObject("groupKey"))
-                        .map(groupKey -> groupKey.getString("id")).ifPresent(groups::add);
+                        .map(groupKey -> groupKey.getString("id")).filter(StringUtils::isNotBlank).ifPresent(groups::add);
             }
         }
         return groups;

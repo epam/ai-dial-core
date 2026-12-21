@@ -402,6 +402,38 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         groupsAnswer = json(googleGroupsPage(200, 6000));
 
         assertFalse(userClaims("opaque-token").containsKey("groups"));
+        assertEquals(1, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleRejectsTokenUnderContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = new MockResponse().setResponseCode(401);
+
+        assertEquals(401, userInfo("opaque-token").status());
+    }
+
+    @Test
+    void testGoogleAnswerKeptPerUser() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json("{\"memberships\": [{\"groupKey\": {\"id\": \"team-a@example.com\"}}]}");
+
+        userInfoJson("opaque-token-1");
+        JsonObject info = userInfoJson("opaque-token-2");
+
+        assertGroups(info.getJsonObject("userClaims"), "team-a@example.com");
+        assertEquals(1, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleCallerWithoutEmailContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+
+        assertEquals("u1", userInfoJson("opaque-token").getString("userId"));
+        assertEquals(0, groupsRequests.size());
     }
 
     @Test

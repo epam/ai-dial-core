@@ -59,6 +59,14 @@ before, and SHALL NOT call Cloud Identity.
   a caller sends a token Core accepts
 - **THEN** Core sends no request to Cloud Identity and the caller has no roles from that path
 
+### Requirement: Unknown role function refused
+Core SHALL refuse to start when a provider with `userInfoEndpoint` has a `rolePath` entry that starts with `fn:`, other
+than `rolePath: "fn:getGoogleWorkspaceGroups"` as the whole `rolePath`.
+
+#### Scenario: Misspelt function
+- **WHEN** a provider has `userInfoEndpoint` and `rolePath: "fn:getGoogleWorkspaceGroup"`
+- **THEN** Core does not start
+
 ## MODIFIED Requirements
 
 ### Requirement: Enrichment settings are checked at start

@@ -34,8 +34,8 @@ In the static settings, inside one identity provider:
 | Setting         | Default      | Meaning                                                                                                     |
 |-----------------|--------------|-------------------------------------------------------------------------------------------------------------|
 | `type`          | -            | Required. `http`, or `googleWorkspaceGroups` (see [Google Workspace groups](#google-workspace-groups)).      |
-| `endpoint`      | -            | Required. The URL Core sends `GET` to.                                                                      |
-| `allowedClaims` | `["groups"]` | The top-level fields of the answer Core takes. Every other field is dropped.                                |
+| `endpoint`      | -            | `http` only: required. The URL Core sends `GET` to. For `googleWorkspaceGroups`, see below.                 |
+| `allowedClaims` | `["groups"]` | `http` only. The top-level fields of the answer Core takes. Every other field is dropped.                    |
 | `timeoutMs`     | `2000`       | The longest Core waits for the whole answer. After that, the call has failed.                               |
 | `cacheTtlMs`    | `60000`      | How long Core keeps a user's answer.                                                                        |
 | `onFailure`     | `continue`   | What a failed call does: `continue` with the token's claims only, or `reject` the request with `401`.        |
@@ -44,7 +44,9 @@ Core does not start when the block has another `type`, an `http` block has no `e
 `http(s)` URL with a valid host and port, `allowedClaims` is not an array of claim names, `timeoutMs` or `cacheTtlMs` is not a
 positive number, `onFailure` is other than `continue` or `reject`, a `googleWorkspaceGroups` block has a blank `claim`
 or one of the names never taken from enrichment, or the provider's `rolePath` names a function (`fn:...`): a provider
-has one enricher, and `fn:getGoogleWorkspaceGroups` already stands for one.
+has one enricher, and `fn:getGoogleWorkspaceGroups` already stands for one. A provider with `userInfoEndpoint` also does
+not start when its `rolePath` has a function other than `fn:getGoogleWorkspaceGroups` as the whole `rolePath`, such as a
+misspelt one.
 
 ## The request
 
@@ -145,7 +147,8 @@ caller without `email` is a failed call, with no request sent.
 | `claim`      | `groups`                                      | The claim the group ids go to. A reserved name is refused. |
 | `timeoutMs`, `cacheTtlMs`, `onFailure` | as for `http`        |                                                          |
 
-`allowedClaims` does not apply. Only the first page of groups is read. An answer may be up to 1 MiB, not 64 KiB: a full
+`allowedClaims` does not apply. Only the first page of groups is read; when Cloud Identity has more, Core logs a
+warning. An answer may be up to 1 MiB, not 64 KiB: a full
 page of 200 groups with their descriptions is larger than 64 KiB.
 
 For a provider with `userInfoEndpoint`, `rolePath: "fn:getGoogleWorkspaceGroups"` stands for `rolePath: "groups"`

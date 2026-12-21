@@ -27,6 +27,7 @@ import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.future.FutureInternal;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -1150,6 +1153,7 @@ public class IdentityProviderTest {
         assertEquals("content-cloudidentity.googleapis.com", groupRequests.getFirst().getHost());
         assertTrue(groupRequests.getFirst().getURI().endsWith("member_key_id=='u1@example.com'"), groupRequests.getFirst().getURI());
         assertEquals("Bearer opaqueToken", groupRequests.getFirst().getHeaders().get("Authorization"));
+        verify(vertx).setTimer(eq(10_000L), any());
         verifyNoInteractions(jwkProvider);
     }
 
@@ -1468,6 +1472,30 @@ public class IdentityProviderTest {
     public void testEnrichmentWithFunctionInRolePathArrayRefused() {
         settings.put("rolePath", new JsonArray().add("roles").add("fn:getGoogleWorkspaceGroups"));
         settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @Test
+    public void testEnrichmentWithFunctionRolePathOnOpaqueProviderRefused() {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"fn:getGoogleWorkspaceGroup\"", "[\"fn:getGoogleWorkspaceGroups\"]", "[\"roles\", \"fn:other\"]"})
+    public void testUnknownFunctionRolePathOnOpaqueProviderRefused(String rolePath) {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", Json.decodeValue(rolePath));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
