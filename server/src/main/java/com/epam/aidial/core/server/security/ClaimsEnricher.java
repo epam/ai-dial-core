@@ -20,6 +20,7 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -213,7 +214,7 @@ class ClaimsEnricher {
     private Future<Answer> fetchAnswer(Map<String, Object> tokenClaims, String accessToken) {
         String url = endpoint;
         if (type == Type.GOOGLE_WORKSPACE_GROUPS) {
-            if (!(tokenClaims.get("email") instanceof String email)) {
+            if (!(tokenClaims.get(IdentityProvider.USER_EMAIL) instanceof String email)) {
                 return Future.failedFuture("no email claim to look up Google groups");
             }
             url = endpoint + GOOGLE_GROUPS_PATH.formatted(email);
@@ -255,29 +256,33 @@ class ClaimsEnricher {
             body.appendBuffer(chunk);
         });
         response.endHandler(ignore -> {
-            if (promise.future().isComplete()) {
-                return;
-            }
-            int status = response.statusCode();
-            if (status == 204) {
-                promise.tryComplete(new Answer(new JsonObject(), computeExpiry()));
-            } else if (status != 200) {
-                promise.tryFail("status " + status);
-            } else {
-                JsonObject answer;
-                try {
-                    answer = body.toJsonObject();
-                } catch (Exception e) {
-                    promise.tryFail("answer is not a JSON object");
-                    return;
-                }
-                try {
-                    promise.tryComplete(new Answer(type == Type.HTTP ? answer : toGroupsClaims(answer), computeExpiry()));
-                } catch (RuntimeException e) {
-                    promise.tryFail("answer is not a Cloud Identity memberships list");
-                }
+            if (!promise.future().isComplete()) {
+                completeAnswer(response.statusCode(), body, promise);
             }
         });
+    }
+
+    private void completeAnswer(int status, Buffer body, Promise<Answer> promise) {
+        if (status == 204) {
+            promise.tryComplete(new Answer(new JsonObject(), computeExpiry()));
+            return;
+        }
+        if (status != 200) {
+            promise.tryFail("status " + status);
+            return;
+        }
+        JsonObject answer;
+        try {
+            answer = body.toJsonObject();
+        } catch (Exception e) {
+            promise.tryFail("answer is not a JSON object");
+            return;
+        }
+        try {
+            promise.tryComplete(new Answer(type == Type.HTTP ? answer : toGroupsClaims(answer), computeExpiry()));
+        } catch (RuntimeException e) {
+            promise.tryFail("answer is not a Cloud Identity memberships list");
+        }
     }
 
     private JsonObject toGroupsClaims(JsonObject cloudIdentityAnswer) {
@@ -371,7 +376,8 @@ class ClaimsEnricher {
                     return type;
                 }
             }
-            throw new IllegalArgumentException("claimsEnrichment.type must be \"http\" or \"googleWorkspaceGroups\", got: " + setting);
+            String settings = Arrays.stream(values()).map(type -> "\"" + type.setting + "\"").collect(Collectors.joining(" or "));
+            throw new IllegalArgumentException("claimsEnrichment.type must be " + settings + ", got: " + setting);
         }
     }
 
