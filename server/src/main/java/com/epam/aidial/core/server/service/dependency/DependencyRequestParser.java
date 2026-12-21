@@ -49,10 +49,10 @@ public final class DependencyRequestParser {
             throw newBadRequestException("The request body is not valid for this endpoint");
         }
         if (raw == null || raw.resources() == null || raw.resources().isEmpty()) {
-            throw newBadRequestException("resources must hold at least one Application");
+            throw newBadRequestException("resources must hold at least one item");
         }
         if (raw.resources().size() > MAX_ROOTS) {
-            throw newBadRequestException("resources must hold at most " + MAX_ROOTS + " Applications");
+            throw newBadRequestException("resources must hold at most " + MAX_ROOTS + " items");
         }
 
         List<ResourceDescriptor> roots = new ArrayList<>();
@@ -63,7 +63,7 @@ public final class DependencyRequestParser {
     }
 
     private static ResourceDescriptor toRoot(int index, @Nullable ResourceLink root, EncryptionService encryptionService) {
-        String message = "resources[" + index + "] must be an Application";
+        String message = "resources[" + index + "] must be an Application, a Model, an Interceptor or a ToolSet";
         if (root == null || root.url() == null) {
             throw newBadRequestException(message);
         }

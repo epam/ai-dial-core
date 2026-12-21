@@ -1,0 +1,45 @@
+{
+  "spendingLimits": {
+    "mode": "enforce"
+  },
+  "models": {
+    "d-base": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiDecisions": {}},
+      "pricing": {"unit": "token", "prompt": "0.025", "completion": "0.025"}
+    }
+  },
+  "roles": {
+    "user": {
+      "limits": {
+        "d-base": {}
+      }
+    },
+    "apps": {
+      "limits": {
+        "d-base": {}
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "id": "keys/platform/proxy-key-1",
+      "project": "test",
+      "role": "user",
+      "budget": {
+        "policy": "proxy-key-1",
+        "costObject": "test"
+      }
+    },
+    "imf-secret": {
+      "id": "keys/platform/imf-app",
+      "project": "platform-team",
+      "roles": ["apps"],
+      "budget": {
+        "policy": "IMF/apps",
+        "costObject": "IMF"
+      }
+    }
+  }
+}

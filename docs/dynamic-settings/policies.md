@@ -26,7 +26,9 @@ an empty or whitespace-only string is accepted and retained.
 
 ## User budget responses
 
-`GET /v1/user/limits` and `GET /v1/user/usage` include a `displayName` in each entry of `budgets[]`.
+`GET /v1/user/limits` and `GET /v1/user/usage` include a `displayName` in each entry of `budgets[]`. `budgets[]` there is
+deprecated: read `GET /v1/user/budgets` (see below), which lists the same budgets with more fields. Both routes still
+return it unchanged, and it will be removed in a later release.
 The value is the assignment's non-blank name, else the policy's non-blank name, each unchanged, else the **budget
 value** `<costObject>/<id>`, the one `X-DIAL-BUDGET` takes. A name that is absent, null, empty or whitespace-only
 counts as not set. Assigned and self-applying policies follow the same rule. Before this rule the last fallback was
@@ -68,11 +70,14 @@ budget check. It works in every `spendingLimits.mode`; with `off` the list is em
   "autoBudgetSelection": true,
   "budgetMandatory": false,
   "defaultBudget": "projA/eng-alice",
+  "costObject": "projA",
   "budgets": [
     {
       "budget": "projA/eng-alice",
       "displayName": "Engineering Pro",
       "costObject": "projA",
+      "policy": "engineering",
+      "priority": 10,
       "packages": ["@engineering", "gpt-6-luna"],
       "default": true,
       "per": ["subject"],
@@ -91,6 +96,12 @@ budget check. It works in every `spendingLimits.mode`; with `off` the list is em
 ```
 
 - `budget` is the exact `X-DIAL-BUDGET` value. `displayName` follows the rule above.
+- `policy` is the path of the budget's policy and `priority` is that policy's priority. `budget` identifies the budget
+  instance and the spend counter belongs to it, so when an assignment is pointed at another policy, `budget` and the spend
+  stay and `policy` changes.
+- The top-level `costObject` is the cost object the caller's model calls are charged to, as in `GET /v1/user/limits`: the
+  token's project claim, else `spendingLimits.defaultCostObject`. It is absent when `spendingLimits.mode` is `off` and
+  when the root caller is an API key. Only the entries with this `costObject` can pay the caller's calls.
 - `packages` is the policy's `object` as written, sorted: `@<package>` for a package, a deployment name, or `*`. The
   models inside a package are never listed.
 - `default` is `true` on the caller's own default budget (see below); `defaultBudget` repeats its id, or is `null`.
@@ -366,14 +377,15 @@ right after `project`:
 ```json
 "project": { "id": "project-a" },
 "spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid",
-                     "policy": "engineering-pro", "assignment": "project-a/42" },
+                     "package": "engineering", "policy": "engineering-pro", "assignment": "project-a/42" },
 ```
 
 | Key           | Value                                                                                                  |
 |---------------|--------------------------------------------------------------------------------------------------------|
 | `mode`        | `spendingLimits.mode`: `off`, `shadow` or `enforce`. Always present; with `off` it is the only key       |
 | `cost_object` | The cost object the call is charged to: the token's project claim, the cost object the request named where the identity provider sets no `costObjectPath`, or `spendingLimits.defaultCostObject` |
-| `outcome`     | `paid`: a budget pays. `no_budget`: a 403 refusal: no budget covers the caller and the model, the indicated or default budget is not held or does not cover the call, or the walk is off. `exhausted`: the budget that would pay is used up. Absent when a budget counter could not be read |
+| `outcome`     | `paid`: a budget pays. `no_budget`: a 403 refusal: no budget covers the caller and the model, the indicated or default budget is not held or does not cover the call, or the walk is off. `exhausted`: the budget that would pay, or a cap, is used up; a standalone cap sets it only in `enforce`, as in `shadow` the call goes on and the cap is only logged and counted. Absent when a budget counter could not be read |
+| `package`     | With `paid` or `exhausted`: the name, without `@`, of the package through which the budget that decided covers the call, the budget that pays or the budget or cap behind the refusal; absent when its `object` is `*`, lists the covered deployment by name, or has no package holding it. With several packages holding it, the first by name |
 | `policy`      | With `paid`: the path of the budget's policy, as `budgets[].policy` of `GET /v1/user/limits` reports it |
 | `assignment`  | With `paid`: the path of the policy assignment that grants the budget, `<costObject>/<id>`; absent for a policy that applies by itself |
 
@@ -391,9 +403,11 @@ call with `no_budget` with 403 and error code `no_budget`, except on the Message
 - With an interceptor in front of the model, global interceptors included, the refusal is made on the interceptor's
   call, so the client gets what the interceptor answers (see [Codex spend limits](../codex-spend-limits.md)).
 
-Core writes no analytics row for a refused call, so `no_budget` and `exhausted` appear in `shadow` mode only, where
-the call goes through. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
-the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, or one of the
+In `enforce` mode Core answers every refusal itself (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`,
+`budget_exhausted`, `cap_exhausted`), so a row is written only when `analytics.collectFailedRequests` is on (the default):
+an error row with `no_budget` or `exhausted` in `spending_limits`. The call to an interceptor writes no such row, see
+[error rows](../tracing.md#error-rows-in-the-analytics-log). In `shadow` mode the call goes through and its row has them. The metric `dial_budget_rejections_total` counts refusals in both modes, with `reason` set to
+the error code (`no_budget`, `budget_not_applicable`, `default_budget_not_applicable`, `budget_exhausted`, `cap_exhausted`, or one of the
 400 codes) and `mode` to `spendingLimits.mode`.
 
 A row has no `spending_limits` when:
@@ -420,7 +434,7 @@ came from. It follows `spending_limits`, or `project` when the row has none:
 
 ```json
 "project": { "id": "project-a" },
-"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "policy": "engineering-pro" },
+"spending_limits": { "mode": "enforce", "cost_object": "project-a", "outcome": "paid", "package": "engineering", "policy": "engineering-pro" },
 "cost_object": { "id": "project-a", "source": "claim" },
 ```
 

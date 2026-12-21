@@ -1,7 +1,7 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.config.Features;
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.data.cache.CachePolicy;
@@ -71,7 +71,7 @@ public class UpstreamCacheService {
      * @param initiatorId the request initiator, or null when unknown, in which case prefixes are shared
      */
     public CacheBreakpointContext buildCacheBreakpointContext(RequestObject request, CachePolicy policy, Model model,
-                                                                InterfaceType interfaceType, String initiatorId) {
+                                                                KnownInterface interfaceType, String initiatorId) {
         boolean autoCaching = isAutoCaching(model, interfaceType);
         String initiatorHash = autoCaching && initiatorId != null ? HashUtil.sha256Hex(initiatorId) : null;
         List<String> fieldsOrder = interfaceType.getFieldsHashingOrder();
@@ -163,7 +163,7 @@ public class UpstreamCacheService {
         }
     }
 
-    private boolean isAutoCaching(Model model, InterfaceType interfaceType) {
+    private boolean isAutoCaching(Model model, KnownInterface interfaceType) {
         Features features = model.resolveFeatures(interfaceType);
         if (features == null) {
             return false;

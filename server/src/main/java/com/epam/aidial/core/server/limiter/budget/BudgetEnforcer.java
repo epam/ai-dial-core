@@ -12,6 +12,7 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.config.policy.CostObjectIndex;
 import com.epam.aidial.core.config.policy.PolicyAmounts;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
+import com.epam.aidial.core.config.policy.PolicyPackage;
 import com.epam.aidial.core.config.policy.PolicyQuantity;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -134,13 +135,17 @@ public class BudgetEnforcer {
         // without an outcome until the counters are read, so a failed read leaves the row without one
         BudgetCheck started = BudgetCheck.started(settings.getMode(), costObject);
         context.setBudgetCheck(started);
+        List<String> chain = resolveCoverageChain(context);
+        // read with the chain, before a counter is loaded, so the package is looked up in the packages the check started with
+        Map<String, PolicyPackage> packages = context.getConfig().getPackages();
         List<EffectiveCap> standaloneCaps = EffectiveBudgets.resolveStandaloneCaps(context.getConfig().getCostObjectIndex(), costObject, caller,
-                resolveCoverageChain(context), Instant.ofEpochMilli(timestamp));
+                chain, Instant.ofEpochMilli(timestamp));
         return checkStandaloneCaps(standaloneCaps, caller.resolveSubjectId(), timestamp, schedule, isWithSpendCaps).compose(capRefusal -> {
             if (capRefusal != null) {
-                RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model, capRefusal);
+                RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model,
+                        capRefusal.result());
                 if (refused.status() != HttpStatus.OK) {
-                    context.setBudgetCheck(started.exhausted());
+                    context.setBudgetCheck(started.exhausted(resolveLimitPackage(packages, chain, capRefusal.cap())));
                     return Future.succeededFuture(refused);
                 }
             }
@@ -170,23 +175,25 @@ public class BudgetEnforcer {
     /**
      * Reads every effective standalone cap before the payer is resolved.
      *
-     * @return the refusal when a cap has no room in a window, else {@code null}
+     * @return the refusal, with the cap that decided it, when a cap has no room in a window, else {@code null}
      */
-    private Future<RateLimitResult> checkStandaloneCaps(List<EffectiveCap> caps, String userId, long timestamp, RateLimitSchedule schedule,
-                                                        boolean isWithSpendCaps) {
+    private Future<CapRefusal> checkStandaloneCaps(List<EffectiveCap> caps, String userId, long timestamp, RateLimitSchedule schedule,
+                                                   boolean isWithSpendCaps) {
         if (caps.isEmpty()) {
             return Future.succeededFuture(null);
         }
         return loadCaps(caps, userId, timestamp, schedule)
-                .<RateLimitResult>map(usages -> {
+                .<CapRefusal>map(usages -> {
                     long resetAt = 0;
                     SpendCap reported = null;
+                    BudgetInstance decider = null;
                     for (int i = 0; i < caps.size(); i++) {
                         long capResetAt = dryResetAt(caps.get(i).cap(), usages.get(i));
                         // every dry cap must reset before the call can pass, so the one that resets last is the one to report
                         if (capResetAt > resetAt) {
                             resetAt = capResetAt;
                             reported = toSpendCaps(caps.get(i).cap(), usages.get(i)).reported();
+                            decider = caps.get(i).cap();
                         }
                     }
                     if (resetAt == 0) {
@@ -196,8 +203,9 @@ public class BudgetEnforcer {
                     SpendingRefusal refusal = SpendingRefusal.CAP_EXHAUSTED;
                     RateLimitResult exhausted = new RateLimitResult(refusal.status(), "Spending cap reached",
                             isWithSpendCaps ? null : "You've reached a spending cap", retryAfter, null, null, false, refusal);
-                    return isWithSpendCaps
-                            ? exhausted.withSpendCaps(reported == null ? SpendCaps.EMPTY : new SpendCaps(List.of(reported), reported)) : exhausted;
+                    return new CapRefusal(isWithSpendCaps
+                            ? exhausted.withSpendCaps(reported == null ? SpendCaps.EMPTY : new SpendCaps(List.of(reported), reported)) : exhausted,
+                            decider);
                 })
                 .recover(error -> Future.failedFuture(isWithSpendCaps && caps.stream().anyMatch(cap -> hasLimitedWindow(cap.cap()))
                         ? new SpendReadException(error) : error));
@@ -272,7 +280,9 @@ public class BudgetEnforcer {
                                                   List<EffectiveCap> standaloneCaps, String costObject, BudgetCheck started, long timestamp,
                                                   RateLimitSchedule schedule, boolean isWithSpendCaps) {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
-        Future<Outcome> picked = pickPayer(context, caller, candidates, standaloneCaps, resolveCoverageChain(context), costObject,
+        List<String> chain = resolveCoverageChain(context);
+        Map<String, PolicyPackage> packages = context.getConfig().getPackages();
+        Future<Outcome> picked = pickPayer(context, caller, candidates, standaloneCaps, chain, costObject,
                 caller.resolveSubjectId(), timestamp, schedule);
         if (isWithSpendCaps) {
             picked = picked.recover(error -> Future.failedFuture(candidates.stream().anyMatch(BudgetEnforcer::hasLimitedWindow)
@@ -280,13 +290,14 @@ public class BudgetEnforcer {
         }
         return picked.map(outcome -> {
             if (outcome.payer != null) {
-                context.setBudgetCheck(started.paidBy(outcome.payer));
+                context.setBudgetCheck(started.paidBy(outcome.payer, resolveLimitPackage(packages, chain, outcome.payer.instance())));
                 if (!isWithSpendCaps) {
                     return RateLimitResult.SUCCESS;
                 }
                 return RateLimitResult.SUCCESS.withSpendCaps(toSpendCaps(outcome.payer.instance(), outcome.payerUsage));
             }
-            context.setBudgetCheck(started.exhausted());
+            String packageName = resolveLimitPackage(packages, chain, outcome.decider);
+            context.setBudgetCheck(started.exhausted(packageName));
             // with spend caps there is no display message: a client builds it from the cap's period
             RateLimitResult exhausted = buildExhaustedResult(costObject, isWithSpendCaps ? null : "You've exceeded your budget",
                     outcome, timestamp);
@@ -462,8 +473,7 @@ public class BudgetEnforcer {
      */
     public BudgetReport collectStats(ProxyContext context, long timestamp, RateLimitSchedule schedule) {
         ExtractedClaims claims = context.getExtractedClaims();
-        SpendingLimits settings = context.getConfig().getSpendingLimits();
-        if (settings.getMode() == SpendingLimitMode.OFF || claims == null) {
+        if (resolveReportedCostObject(context) == null) {
             return new BudgetReport(null, List.of());
         }
         List<BudgetStats> stats = new ArrayList<>();
@@ -483,6 +493,15 @@ public class BudgetEnforcer {
     }
 
     /**
+     * The cost object that {@code GET /v1/user/limits}, {@code /usage} and {@code /budgets} report: the root caller's
+     * effective one, {@code null} when spending limits are off or the root caller is an API key.
+     */
+    private static String resolveReportedCostObject(ProxyContext context) {
+        boolean isOff = context.getConfig().getSpendingLimits().getMode() == SpendingLimitMode.OFF;
+        return isOff || context.getExtractedClaims() == null ? null : resolveCostObject(context);
+    }
+
+    /**
      * The budgets the caller can indicate: every budget instance they hold in any cost object, with the spend of the slice
      * they draw on and the caps that reach them, for {@code GET /v1/user/budgets}. A key caller holds its bound budget; a
      * per-request key reads as the caller that started the chain. Blocks, so it is for a caller that is already on the
@@ -492,7 +511,8 @@ public class BudgetEnforcer {
         SpendingLimits settings = context.getConfig().getSpendingLimits();
         BudgetCaller caller = context.getExtractedClaims() != null || context.getKeyId() != null ? resolveCaller(context) : null;
         if (settings.getMode() == SpendingLimitMode.OFF || caller == null) {
-            return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(), null, List.of());
+            return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(), null, resolveReportedCostObject(context),
+                    List.of());
         }
         Instant now = Instant.ofEpochMilli(timestamp);
         CostObjectIndex index = context.getConfig().getCostObjectIndex();
@@ -526,7 +546,7 @@ public class BudgetEnforcer {
         }
         return new UserBudgets(settings.isAutoBudgetSelection(), settings.isBudgetMandatory(),
                 defaultBudget == null || held.stream().noneMatch(instance -> instance.id().equals(defaultBudget.id())) ? null : defaultBudget.id(),
-                budgets);
+                resolveReportedCostObject(context), budgets);
     }
 
     private UserBudgets.Budget toDiscoveredBudget(String costObject, BudgetInstance instance, boolean isDefault, String subjectId,
@@ -542,7 +562,8 @@ public class BudgetEnforcer {
         } else {
             windows = toWindows(instance, store.loadBlocking(costObject, instance, subjectId, null, timestamp, schedule), schedule);
         }
-        return new UserBudgets.Budget(instance.id(), instance.displayName(), costObject, instance.packages(), isDefault,
+        return new UserBudgets.Budget(instance.id(), instance.displayName(), costObject, instance.policyPath(),
+                instance.policy().getPriority(), instance.packages(), isDefault,
                 resolvePer(instance), windows, slices, caps);
     }
 
@@ -636,7 +657,7 @@ public class BudgetEnforcer {
      */
     private Future<Outcome> pickPayer(ProxyContext context, BudgetCaller caller, List<BudgetInstance> candidates, List<EffectiveCap> standaloneCaps,
                                       List<String> chain, String costObject, String userId, long timestamp, RateLimitSchedule schedule) {
-        Future<Outcome> result = Future.succeededFuture(new Outcome(null, null, Long.MAX_VALUE, null));
+        Future<Outcome> result = Future.succeededFuture(new Outcome(null, null, Long.MAX_VALUE, null, null));
         for (BudgetInstance instance : candidates) {
             result = result.compose(previous -> {
                 if (previous.payer != null) {
@@ -669,24 +690,26 @@ public class BudgetEnforcer {
         BudgetInstance instance = candidate.instance();
         long resetAt = dryResetAt(instance, candidate.usage());
         SpendCap reported = resetAt == 0 ? null : toSpendCaps(instance, candidate.usage()).reported();
+        BudgetInstance decider = instance;
         for (int i = 0; i < candidate.caps().size(); i++) {
             BudgetInstance cap = candidate.caps().get(i).cap();
             long capResetAt = dryResetAt(cap, candidate.capUsages().get(i));
             if (capResetAt > resetAt) {
                 resetAt = capResetAt;
                 reported = toSpendCaps(cap, candidate.capUsages().get(i)).reported();
+                decider = cap;
             }
         }
         if (resetAt == 0) {
             List<EffectiveCap> caps = new ArrayList<>(candidate.caps());
             caps.addAll(standaloneCaps);
             return new Outcome(new BudgetPayer(costObject, instance, userId, EffectiveBudgets.resolveMatchedObject(instance, chain), caps),
-                    candidate.usage(), 0, null);
+                    candidate.usage(), 0, null, null);
         }
         if (resetAt >= previous.earliestResetAt) {
             return previous;
         }
-        return new Outcome(null, null, resetAt, reported);
+        return new Outcome(null, null, resetAt, reported, decider);
     }
 
     /**
@@ -745,8 +768,20 @@ public class BudgetEnforcer {
      * @param payerUsage  the payer's spend as loaded, null when no candidate pays
      * @param earliestCap the cap of the dry candidate that pays again first, null when a candidate pays or when the
      *                    dry candidate only has a window of 0, which is enforced but never reported
+     * @param decider     the budget or cap of that candidate whose window sets the reset, null when a candidate pays
      */
     private record Outcome(@Nullable BudgetPayer payer, @Nullable BudgetUsage payerUsage, long earliestResetAt,
-                           @Nullable SpendCap earliestCap) {
+                           @Nullable SpendCap earliestCap, @Nullable BudgetInstance decider) {
+    }
+
+    /**
+     * @param cap the dry cap that resets last: its window sets the {@code retry-after} of the refusal, and its package is the one the row names
+     */
+    private record CapRefusal(RateLimitResult result, BudgetInstance cap) {
+    }
+
+    @Nullable
+    private static String resolveLimitPackage(Map<String, PolicyPackage> packages, List<String> chain, @Nullable BudgetInstance decider) {
+        return decider == null ? null : EffectiveBudgets.resolveLimitPackage(decider, chain, packages);
     }
 }

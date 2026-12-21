@@ -96,14 +96,32 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testRootMustBeAnApplicationOfPublicOrPlatform() {
+    public void testRootOfAdminIsApplicationModelInterceptorOrToolSetWhereItsTypeIsKept() {
         DependencyAccessPolicy policy = new AdminAccessPolicy();
 
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.APPLICATION, "a")));
         assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "team/a__1.0")));
-        assertFalse(isRootAllowed(policy, platform(ResourceTypes.MODEL, "m")), "only an Application is a root");
+        assertTrue(isRootAllowed(policy, platform(ResourceTypes.MODEL, "m")), "a Model lives in platform/");
+        assertTrue(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor lives in platform/");
+        assertTrue(isRootAllowed(policy, platform(ResourceTypes.TOOL_SET, "t")));
+        assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.TOOL_SET, "t")));
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "m")), "a Model does not live in public/");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor does not live in public/");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.APP_TYPE_SCHEMA, "s")), "a schema is a leaf, not a root");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.FILE, "f.txt")), "a File is not a root");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")), "a ToolSet in a user bucket");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "folder/")), "a folder");
+    }
+
+    @Test
+    public void testRefusedRootOfAdminIsExplainedByItsPlace() {
+        assertEquals("resources[2] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(2, publicResource(ResourceTypes.MODEL, "m")));
+        assertEquals("resources[0] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(0, publicResource(ResourceTypes.INTERCEPTOR, "i")));
+        assertEquals("resources[1] must be in public/ or platform/",
+                AdminAccessPolicy.describeRefusedRoot(1, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")));
+        assertEquals("resources[0] must be in public/ or platform/",
+                AdminAccessPolicy.describeRefusedRoot(0, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")));
     }
 
     private static boolean isRootAllowed(DependencyAccessPolicy policy, ResourceDescriptor root) {
@@ -262,7 +280,9 @@ public class DependencyAccessPolicyTest {
         setup.readable.add("open");
 
         assertEquals(Set.of(own, open), listed(setup.policy(), setup.snapshot(), own, others, open));
-        assertFalse(isRootAllowed(setup.policy(), own), "only an Application is a root");
+        assertTrue(isRootAllowed(setup.policy(), own), "a ToolSet in the own bucket is a root, by the right to read");
+        assertTrue(isRootAllowed(setup.policy(), open), "a ToolSet in public/ is a root, by the right to read and not by its roles");
+        assertFalse(isRootAllowed(setup.policy(), others), "a ToolSet that the caller may not read is not a root");
     }
 
     @Test
@@ -292,7 +312,12 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "closed")), "a public folder that does not allow the caller");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.APPLICATION, "mine")), "platform is never a root of a caller");
         assertFalse(isRootAllowed(policy, FileConfigEntities.newDescriptor(ResourceTypes.APPLICATION, "mine")), "the file configuration is not a root");
-        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.FILE, "tokenMe", OWN, "mine")), "only an Application is a root");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.FILE, "tokenMe", OWN, "mine")), "a File is not a root");
+        assertTrue(isRootAllowed(policy, descriptor(ResourceTypes.TOOL_SET, "tokenMe", OWN, "mine")), "a ToolSet in the own bucket");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.MODEL, "mine")), "a platform Model is for an admin only");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "mine")), "a platform Interceptor is for an admin only");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "open")), "a Model does not live in public/");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.MODEL, "tokenMe", OWN, "mine")), "a Model does not live in a user bucket");
     }
 
     @Test

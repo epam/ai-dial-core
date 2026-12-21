@@ -432,6 +432,97 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /gemini/v1beta/decisions:
+    post:
+      tags:
+      - LLM
+      summary: /gemini/v1beta/decisions
+      operationId: postGeminiDecisions
+      parameters:
+      - name: Content-Type
+        in: header
+        description: Must be application/json
+        required: true
+        schema:
+          type: string
+      - name: X-DIAL-CACHE-POLICY
+        in: header
+        description: Upstream selection policy for prompt-caching deployments (availability-priority or cache-priority).
+        required: false
+        schema:
+          type: string
+          enum:
+          - availability-priority
+          - cache-priority
+      - name: X-UPSTREAM-ID
+        in: header
+        description: "Pin the request to one configured upstream, matched by upstream id"
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxyRequest"
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            X-UPSTREAM-ATTEMPTS:
+              description: Number of upstream attempts performed before returning the response
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "415":
+          description: Unsupported Media Type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "502":
+          description: Bad Gateway - failed to connect to upstream server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "503":
+          description: "The engine is currently overloaded, please try again later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /openai/applications:
     get:
       tags:
@@ -1886,6 +1977,97 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorData"
+  /openai/v1/decisions:
+    post:
+      tags:
+      - LLM
+      summary: /openai/v1/decisions
+      operationId: postOpenaiDecisions
+      parameters:
+      - name: Content-Type
+        in: header
+        description: Must be application/json
+        required: true
+        schema:
+          type: string
+      - name: X-DIAL-CACHE-POLICY
+        in: header
+        description: Upstream selection policy for prompt-caching deployments (availability-priority or cache-priority).
+        required: false
+        schema:
+          type: string
+          enum:
+          - availability-priority
+          - cache-priority
+      - name: X-UPSTREAM-ID
+        in: header
+        description: "Pin the request to one configured upstream, matched by upstream id"
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxyRequest"
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            X-UPSTREAM-ATTEMPTS:
+              description: Number of upstream attempts performed before returning the response
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "415":
+          description: Unsupported Media Type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "502":
+          description: Bad Gateway - failed to connect to upstream server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "503":
+          description: "The engine is currently overloaded, please try again later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /openai/v1/responses:
     post:
       tags:
@@ -2164,6 +2346,97 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /typesafe/v1/systemone:
+    post:
+      tags:
+      - LLM
+      summary: /typesafe/v1/systemone
+      operationId: postTypesafeSystemOne
+      parameters:
+      - name: Content-Type
+        in: header
+        description: Must be application/json
+        required: true
+        schema:
+          type: string
+      - name: X-DIAL-CACHE-POLICY
+        in: header
+        description: Upstream selection policy for prompt-caching deployments (availability-priority or cache-priority).
+        required: false
+        schema:
+          type: string
+          enum:
+          - availability-priority
+          - cache-priority
+      - name: X-UPSTREAM-ID
+        in: header
+        description: "Pin the request to one configured upstream, matched by upstream id"
+        required: false
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProxyRequest"
+        required: true
+      responses:
+        "200":
+          description: Success
+          headers:
+            X-UPSTREAM-ATTEMPTS:
+              description: Number of upstream attempts performed before returning the response
+              required: false
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProxyResponse"
+        "400":
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "403":
+          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "415":
+          description: Unsupported Media Type
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "502":
+          description: Bad Gateway - failed to connect to upstream server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "503":
+          description: "The engine is currently overloaded, please try again later."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
   /v1/admin-consent/{deployment_id}:
     get:
       tags:
@@ -11471,17 +11744,17 @@ paths:
         required: true
       responses:
         "200":
-          description: "The graph of the resources that the selected Applications reach: roots, nodes and edges with the JSON Pointers of the references"
+          description: "The graph of the resources that the selected resources reach: roots, nodes and edges with the JSON Pointers of the references"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/DependencyGraphResponse"
         "400":
-          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications; for an administrator, also a selected Application outside public/ and platform/; the request reaches more resources than dependencyList.maxResources allows (1000 by default) or holds more references than dependencyList.maxReferences allows (50000 by default)"
+          description: "The body is missing, holds a field other than resources, holds more than 100 items, or is not a valid selection of Applications, Models, Interceptors or ToolSets; for an administrator, also a selected resource outside public/ and platform/, or in a location that does not hold its type; the request reaches more resources than dependencyList.maxResources allows (1000 by default) or holds more references than dependencyList.maxReferences allows (50000 by default)"
         "403":
           description: "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"
         "404":
-          description: A selected Application does not exist
+          description: A selected resource does not exist
         "413":
           description: The body is larger than 409600 bytes
         "500":
@@ -21417,6 +21690,8 @@ components:
         id:
           type: string
           writeOnly: true
+        owner:
+          type: string
     KeyBudget:
       type: object
       properties:
@@ -23767,6 +24042,9 @@ components:
             $ref: "#/components/schemas/UserBudgetsBudget"
         defaultBudget:
           type: string
+        costObject:
+          type: string
+          description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can pay them. Absent when spending limits are off or the caller is an API key."
     UserBudgetsBudget:
       type: object
       properties:
@@ -23796,6 +24074,12 @@ components:
             $ref: "#/components/schemas/UserBudgetsSlice"
         windows:
           $ref: "#/components/schemas/UserBudgetsWindows"
+        policy:
+          type: string
+          description: "The path of the budget's policy. It changes when the assignment is pointed at another policy, `budget` does not."
+        priority:
+          type: integer
+          description: "The priority of the budget's policy, lower first."
     UserBudgetsCap:
       type: object
       properties:
@@ -23881,6 +24165,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BudgetStats"
+          deprecated: true
+          description: "Deprecated: use `GET /v1/user/budgets`, which lists the same budgets with their instance ids, policies, priorities, default marks and caps. Still returned unchanged; it will be removed in a later release."
         costObject:
           type: string
           description: "The cost object whose budgets the caller's model calls are charged to: only the `budgets` entries with this `costObject` can be charged. Absent when spending limits are off or the caller is an API key."
