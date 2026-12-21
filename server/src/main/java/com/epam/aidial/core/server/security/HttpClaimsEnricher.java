@@ -37,6 +37,11 @@ import java.util.stream.Collectors;
 class HttpClaimsEnricher {
 
     private static final int MAX_BODY_BYTES = 64 * 1024;
+    private static final long DEFAULT_TIMEOUT_MS = 2000;
+    private static final long DEFAULT_CACHE_TTL_MS = 60_000;
+    private static final List<String> DEFAULT_ALLOWED_CLAIMS = List.of("groups");
+    private static final String ON_FAILURE_CONTINUE = "continue";
+    private static final String ON_FAILURE_REJECT = "reject";
 
     private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
 
@@ -56,7 +61,7 @@ class HttpClaimsEnricher {
     private final long cacheTtlMs;
     private final boolean rejectOnFailure;
 
-    private final ConcurrentHashMap<String, Future<Answer>> answers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Future<Answer>> answersByUserId = new ConcurrentHashMap<>();
 
     /**
      * The first segment of each of {@code identityPaths} is never taken from the service. A token string at one of
@@ -73,14 +78,15 @@ class HttpClaimsEnricher {
             throw new IllegalArgumentException("claimsEnrichment.endpoint is missed");
         }
         checkEndpoint(endpoint);
-        String onFailure = settings.getString("onFailure", "continue");
-        if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
-            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
+        String onFailure = settings.getString("onFailure", ON_FAILURE_CONTINUE);
+        if (!ON_FAILURE_CONTINUE.equals(onFailure) && !ON_FAILURE_REJECT.equals(onFailure)) {
+            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"%s\" or \"%s\", got: %s"
+                    .formatted(ON_FAILURE_CONTINUE, ON_FAILURE_REJECT, onFailure));
         }
-        rejectOnFailure = "reject".equals(onFailure);
+        rejectOnFailure = ON_FAILURE_REJECT.equals(onFailure);
         allowedClaims = Set.copyOf(readAllowedClaims(settings));
-        timeoutMs = readPositive(settings, "timeoutMs", 2000);
-        cacheTtlMs = readPositive(settings, "cacheTtlMs", 60_000);
+        timeoutMs = readPositive(settings, "timeoutMs", DEFAULT_TIMEOUT_MS);
+        cacheTtlMs = readPositive(settings, "cacheTtlMs", DEFAULT_CACHE_TTL_MS);
 
         Set<String> reserved = new HashSet<>(STANDARD_CLAIMS);
         for (String[] path : identityPaths) {
@@ -115,7 +121,7 @@ class HttpClaimsEnricher {
     private static List<String> readAllowedClaims(JsonObject settings) {
         Object value = settings.getValue("allowedClaims");
         if (value == null) {
-            return List.of("groups");
+            return DEFAULT_ALLOWED_CLAIMS;
         }
         if (!(value instanceof JsonArray array)) {
             throw new IllegalArgumentException("claimsEnrichment.allowedClaims must be an array of claim names");
@@ -162,13 +168,13 @@ class HttpClaimsEnricher {
 
     private Future<Answer> lookup(String userId, String accessToken) {
         if (userId == null) {
-            return call(accessToken);
+            return fetchAnswer(accessToken);
         }
-        Future<Answer> cached = answers.get(userId);
+        Future<Answer> cached = answersByUserId.get(userId);
         if (cached != null && isExpired(cached)) {
-            answers.remove(userId, cached);
+            answersByUserId.remove(userId, cached);
         }
-        return FutureUtil.shareLookup(answers, userId, () -> call(accessToken));
+        return FutureUtil.shareLookup(answersByUserId, userId, () -> fetchAnswer(accessToken));
     }
 
     private boolean isExpired(Future<Answer> future) {
@@ -177,14 +183,14 @@ class HttpClaimsEnricher {
     }
 
     private void evictExpired() {
-        for (Map.Entry<String, Future<Answer>> entry : answers.entrySet()) {
+        for (Map.Entry<String, Future<Answer>> entry : answersByUserId.entrySet()) {
             if (isExpired(entry.getValue())) {
-                answers.remove(entry.getKey(), entry.getValue());
+                answersByUserId.remove(entry.getKey(), entry.getValue());
             }
         }
     }
 
-    private Future<Answer> call(String accessToken) {
+    private Future<Answer> fetchAnswer(String accessToken) {
         Future<HttpClientRequest> started;
         try {
             started = client.request(new RequestOptions()

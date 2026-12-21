@@ -494,9 +494,9 @@ public class IdentityProvider {
 
     private Future<ExtractedClaims> from(DecodedJWT jwt) {
         String userKey = jwt.getClaim(loggingKey).asString();
-        return enrich(claimsOf(jwt), jwt.getToken()).map(map -> {
-            logClaims(map);
-            return toExtractedClaims(map, extractUserRoles(map), userKey);
+        return enrich(claimsOf(jwt), jwt.getToken()).map(merged -> {
+            logClaims(merged);
+            return toExtractedClaims(merged, extractUserRoles(merged), userKey);
         });
     }
 
