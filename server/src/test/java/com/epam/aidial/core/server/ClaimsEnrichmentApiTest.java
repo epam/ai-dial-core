@@ -36,6 +36,8 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
 
     private MockWebServer services;
     private final List<RecordedRequest> enrichmentRequests = new CopyOnWriteArrayList<>();
+    private final List<RecordedRequest> groupsRequests = new CopyOnWriteArrayList<>();
+    private volatile MockResponse groupsAnswer = json("{}");
     private volatile MockResponse enrichmentAnswer = json("{}");
     private volatile MockResponse userInfoAnswer = json("{}");
 
@@ -50,6 +52,10 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
                 }
                 if ("/jwks".equals(request.getPath())) {
                     return new MockResponse().setResponseCode(404);
+                }
+                if (request.getPath().startsWith("/v1/groups/")) {
+                    groupsRequests.add(request);
+                    return groupsAnswer;
                 }
                 enrichmentRequests.add(request);
                 return enrichmentAnswer;
@@ -360,6 +366,129 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         assertEquals("u1", info.getString("userId"));
         assertGroups(info.getJsonObject("userClaims"), "OU_A");
         assertEquals("Bearer opaque-token", enrichmentRequests.getFirst().getHeader("Authorization"));
+    }
+
+    @Test
+    void testGoogleGroupsAdded() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json("{\"memberships\": [{\"groupKey\": {\"id\": \"team-a@example.com\"}}]}");
+
+        JsonObject info = userInfoJson("opaque-token");
+
+        assertEquals(new JsonArray().add("team-a@example.com"), info.getJsonArray("roles"));
+        assertGroups(info.getJsonObject("userClaims"), "team-a@example.com");
+        assertEquals(1, groupsRequests.size());
+        assertEquals("/v1/groups/-/memberships:searchDirectGroups", groupsRequests.getFirst().getRequestUrl().encodedPath());
+        assertEquals("member_key_id=='u1@example.com'", groupsRequests.getFirst().getRequestUrl().queryParameter("query"));
+        assertEquals("Bearer opaque-token", groupsRequests.getFirst().getHeader("Authorization"));
+    }
+
+    @Test
+    void testGoogleFullPageOfGroups() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json(googleGroupsPage(200, 1000));
+
+        JsonObject info = userInfoJson("opaque-token");
+
+        assertEquals(200, info.getJsonArray("roles").size());
+    }
+
+    @Test
+    void testGoogleAnswerOverLimitContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json(googleGroupsPage(200, 6000));
+
+        assertFalse(userClaims("opaque-token").containsKey("groups"));
+        assertEquals(1, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleRejectsTokenUnderContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = new MockResponse().setResponseCode(401);
+
+        assertEquals(401, userInfo("opaque-token").status());
+    }
+
+    @Test
+    void testGoogleAnswerKeptPerUser() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json("{\"memberships\": [{\"groupKey\": {\"id\": \"team-a@example.com\"}}]}");
+
+        userInfoJson("opaque-token-1");
+        JsonObject info = userInfoJson("opaque-token-2");
+
+        assertGroups(info.getJsonObject("userClaims"), "team-a@example.com");
+        assertEquals(1, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleCallerWithoutEmailContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+
+        assertEquals("u1", userInfoJson("opaque-token").getString("userId"));
+        assertEquals(0, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleNoMemberships() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = json("{}");
+
+        JsonObject info = userInfoJson("opaque-token");
+
+        assertEquals(new JsonArray(), info.getJsonArray("roles"));
+        assertFalse(info.getJsonObject("userClaims").containsKey("groups"));
+    }
+
+    @Test
+    void testGoogleGroupsFailureContinue() {
+        useGoogleProvider(block -> { });
+        userInfoAnswer = json("{\"sub\": \"u1\", \"email\": \"u1@example.com\"}");
+        groupsAnswer = new MockResponse().setResponseCode(403);
+
+        assertFalse(userClaims("opaque-token").containsKey("groups"));
+        assertEquals(1, groupsRequests.size());
+    }
+
+    @Test
+    void testGoogleCallerWithoutEmail() {
+        useGoogleProvider(block -> block.put("onFailure", "reject"));
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+
+        assertEquals(401, userInfo("opaque-token").status());
+        assertEquals(0, groupsRequests.size());
+    }
+
+    /** A Cloud Identity searchDirectGroups page in its documented item shape, each group with a description of the given length. */
+    private static String googleGroupsPage(int groups, int descriptionLength) {
+        JsonArray memberships = new JsonArray();
+        for (int i = 0; i < groups; i++) {
+            memberships.add(new JsonObject()
+                    .put("membership", "groups/g%03d/memberships/m%03d".formatted(i, i))
+                    .put("roles", new JsonArray().add(new JsonObject().put("name", "MEMBER")))
+                    .put("group", "groups/g%03d".formatted(i))
+                    .put("groupKey", new JsonObject().put("id", "team-%03d@example.com".formatted(i)))
+                    .put("displayName", "Team %03d".formatted(i))
+                    .put("description", "d".repeat(descriptionLength)));
+        }
+        return new JsonObject().put("memberships", memberships).encodePrettily();
+    }
+
+    private void useGoogleProvider(Consumer<JsonObject> block) {
+        JsonObject enrichment = new JsonObject().put("type", "googleWorkspaceGroups").put("endpoint", services.url("/").toString());
+        block.accept(enrichment);
+        useValidator(new JsonObject()
+                .put("userInfoEndpoint", services.url("/userinfo").toString())
+                .put("rolePath", "groups")
+                .put("claimsEnrichment", enrichment));
     }
 
     @Test
