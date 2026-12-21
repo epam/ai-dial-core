@@ -16,6 +16,7 @@ A list of defined API keys and their [parameters](#keysparameters).
 An object containing properties an each [API key](#keys).
 
 * `project`: Project name assigned to this key. **Required** 
+* `owner`: Optional contact information for this key, such as a name or email address.
 * `role`: A role assigned to a specific key. **Note**: At least one of `role`, `roles` must be provided. **Required**
 * `roles`: A list of roles assigned to a specific key. **Note**: At least one of `role`, `roles` must be provided. **Required**
 * `secured`: A boolean flag that indicates if the key is a secured key. If it's set to `true`, user request and deployment response won't be saved to the prompt log storage; the rows still keep which MCP tools were called and their outcome, see [Tool trace](analytics.md#tool-trace). Refer to [Secured Keys](https://docs.dialx.ai/platform/core/privacy#applications-audit-logs) for more details. To do the same for JWT users, picked by role, email or claim, use the [`analytics.securedSubject`](analytics.md#analyticssecuredsubject) dynamic setting; to do it for the calls of a deployment, whoever the caller, set its `analyticsSecured` (see [Secured deployments](analytics.md#secured-deployments)).

@@ -205,7 +205,7 @@ public final class DependencyWalker {
             }
             if (pointersByTarget == null) {
                 if (isRoot) {
-                    throw new HttpException(HttpStatus.NOT_FOUND, "A selected Application does not exist");
+                    throw new HttpException(HttpStatus.NOT_FOUND, "A selected resource does not exist");
                 }
                 logMissing(descriptor);
             }

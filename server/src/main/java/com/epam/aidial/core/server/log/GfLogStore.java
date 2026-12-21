@@ -58,6 +58,7 @@ public class GfLogStore implements LogStore {
     // the ,"name":" fragments of the optional spending_limits fields
     private static final String COST_OBJECT_KEY = ",\"cost_object\":\"";
     private static final String OUTCOME_KEY = ",\"outcome\":\"";
+    private static final String PACKAGE_KEY = ",\"package\":\"";
     private static final String POLICY_KEY = ",\"policy\":\"";
     private static final String ASSIGNMENT_KEY = ",\"assignment\":\"";
     private static final String SOURCE_KEY = ",\"source\":\"";
@@ -247,6 +248,7 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
             appendField(entry, COST_OBJECT_KEY, budgetCheck.costObject());
             appendField(entry, OUTCOME_KEY, budgetCheck.outcome() == null ? null : budgetCheck.outcome().toValue());
+            appendField(entry, PACKAGE_KEY, budgetCheck.packageName());
             BudgetPayer payer = budgetCheck.payer();
             if (payer != null) {
                 appendField(entry, POLICY_KEY, payer.instance().policyPath());

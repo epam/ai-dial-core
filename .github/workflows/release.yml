@@ -14,9 +14,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write # version commit, tag, GitHub release, dependency graph
+  packages: write # image push, package publish
+  security-events: write # Trivy SARIF upload
+
 jobs:
   release:
-    uses: epam/ai-dial-ci/.github/workflows/java_release.yml@5.1.0
+    uses: epam/ai-dial-ci/.github/workflows/java_release.yml@6.0.1
     with:
       promote: ${{ github.event_name == 'workflow_dispatch' && inputs.promote }}
       platforms: "linux/amd64,linux/arm64"
@@ -24,4 +29,5 @@ jobs:
       trivy-severity: "CRITICAL,HIGH,MEDIUM,LOW"
       trivy-severity-for-sarif: "CRITICAL,HIGH,MEDIUM,LOW"
       publish-enabled: true
+      dockerhub-enabled: true
     secrets: inherit

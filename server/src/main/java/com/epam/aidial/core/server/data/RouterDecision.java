@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.data;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Router;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -25,7 +25,7 @@ public class RouterDecision {
      * The router that decided, as configured when it was asked.
      */
     private final Router router;
-    private final InterfaceType api;
+    private final KnownInterface api;
     /**
      * The deployments the router named, in order of preference, each verdict's after the previous one's: the ones
      * that may serve the request, tried one after another until one serves it.
@@ -88,7 +88,7 @@ public class RouterDecision {
     @Setter
     private String answerName;
 
-    public RouterDecision(Router router, InterfaceType api, List<String> candidates, long decideMs) {
+    public RouterDecision(Router router, KnownInterface api, List<String> candidates, long decideMs) {
         this.router = router;
         this.api = api;
         this.candidates = new ArrayList<>(candidates);

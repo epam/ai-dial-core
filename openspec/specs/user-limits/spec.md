@@ -165,3 +165,12 @@ be absent when the root caller is an API key and when spending limits are `off`.
 - **WHEN** `spendingLimits.mode` is `shadow` and an application, called with an API key whose key sets a project,
   calls the endpoint with its per-request key
 - **THEN** the response has no `costObject` and `budgets` is empty
+
+### Requirement: Budgets in the user stats are deprecated
+The OpenAPI document SHALL mark `budgets[]` of `GET /v1/user/limits` and `GET /v1/user/usage` as deprecated in favour
+of `GET /v1/user/budgets`. Both routes SHALL keep returning it, and `costObject`, unchanged.
+
+#### Scenario: Still returned
+- **WHEN** a caller who holds a budget calls `GET /v1/user/limits` or `GET /v1/user/usage`
+- **THEN** `budgets` has the entry with the fields the "Budgets in the user stats" requirement lists
+- **Test:** `UserBudgetsApiTest` (the existing scenarios of that requirement)

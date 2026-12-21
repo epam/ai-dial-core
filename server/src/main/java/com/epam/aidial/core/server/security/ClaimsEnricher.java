@@ -46,6 +46,11 @@ class ClaimsEnricher {
 
     private static final String GOOGLE_CLOUD_IDENTITY = "https://content-cloudidentity.googleapis.com";
     private static final String GOOGLE_GROUPS_PATH = "/v1/groups/-/memberships:searchDirectGroups?query=member_key_id=='%s'";
+    private static final long DEFAULT_TIMEOUT_MS = 2000;
+    private static final long DEFAULT_CACHE_TTL_MS = 60_000;
+    private static final List<String> DEFAULT_ALLOWED_CLAIMS = List.of("groups");
+    private static final String ON_FAILURE_CONTINUE = "continue";
+    private static final String ON_FAILURE_REJECT = "reject";
 
     private static final Set<String> STANDARD_CLAIMS = Set.of("sub", "iss", "aud", "exp", "iat", "nbf", "azp", "scp", "scope");
 
@@ -68,7 +73,7 @@ class ClaimsEnricher {
     private final long cacheTtlMs;
     private final boolean rejectOnFailure;
 
-    private final ConcurrentHashMap<String, Future<Answer>> answers = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Future<Answer>> answersByUserId = new ConcurrentHashMap<>();
 
     /**
      * The first segment of each of {@code identityPaths} is never taken from the service. A token string at one of
@@ -104,13 +109,14 @@ class ClaimsEnricher {
         }
         checkEndpoint(endpoint);
         maxBodyBytes = type == Type.HTTP ? MAX_BODY_BYTES : MAX_GOOGLE_BODY_BYTES;
-        String onFailure = settings.getString("onFailure", "continue");
-        if (!"continue".equals(onFailure) && !"reject".equals(onFailure)) {
-            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"continue\" or \"reject\", got: " + onFailure);
+        String onFailure = settings.getString("onFailure", ON_FAILURE_CONTINUE);
+        if (!ON_FAILURE_CONTINUE.equals(onFailure) && !ON_FAILURE_REJECT.equals(onFailure)) {
+            throw new IllegalArgumentException("claimsEnrichment.onFailure must be \"%s\" or \"%s\", got: %s"
+                    .formatted(ON_FAILURE_CONTINUE, ON_FAILURE_REJECT, onFailure));
         }
-        rejectOnFailure = "reject".equals(onFailure);
-        timeoutMs = readPositive(settings, "timeoutMs", 2000);
-        cacheTtlMs = readPositive(settings, "cacheTtlMs", 60_000);
+        rejectOnFailure = ON_FAILURE_REJECT.equals(onFailure);
+        timeoutMs = readPositive(settings, "timeoutMs", DEFAULT_TIMEOUT_MS);
+        cacheTtlMs = readPositive(settings, "cacheTtlMs", DEFAULT_CACHE_TTL_MS);
 
         this.vertx = vertx;
         this.client = client;
@@ -135,7 +141,7 @@ class ClaimsEnricher {
     private static List<String> readAllowedClaims(JsonObject settings) {
         Object value = settings.getValue("allowedClaims");
         if (value == null) {
-            return List.of("groups");
+            return DEFAULT_ALLOWED_CLAIMS;
         }
         if (!(value instanceof JsonArray array)) {
             throw new IllegalArgumentException("claimsEnrichment.allowedClaims must be an array of claim names");
@@ -182,13 +188,13 @@ class ClaimsEnricher {
 
     private Future<Answer> lookup(String userId, Map<String, Object> tokenClaims, String accessToken) {
         if (userId == null) {
-            return call(tokenClaims, accessToken);
+            return fetchAnswer(tokenClaims, accessToken);
         }
-        Future<Answer> cached = answers.get(userId);
+        Future<Answer> cached = answersByUserId.get(userId);
         if (cached != null && isExpired(cached)) {
-            answers.remove(userId, cached);
+            answersByUserId.remove(userId, cached);
         }
-        return FutureUtil.shareLookup(answers, userId, () -> call(tokenClaims, accessToken));
+        return FutureUtil.shareLookup(answersByUserId, userId, () -> fetchAnswer(tokenClaims, accessToken));
     }
 
     private boolean isExpired(Future<Answer> future) {
@@ -197,14 +203,14 @@ class ClaimsEnricher {
     }
 
     private void evictExpired() {
-        for (Map.Entry<String, Future<Answer>> entry : answers.entrySet()) {
+        for (Map.Entry<String, Future<Answer>> entry : answersByUserId.entrySet()) {
             if (isExpired(entry.getValue())) {
-                answers.remove(entry.getKey(), entry.getValue());
+                answersByUserId.remove(entry.getKey(), entry.getValue());
             }
         }
     }
 
-    private Future<Answer> call(Map<String, Object> tokenClaims, String accessToken) {
+    private Future<Answer> fetchAnswer(Map<String, Object> tokenClaims, String accessToken) {
         String url = endpoint;
         if (type == Type.GOOGLE_WORKSPACE_GROUPS) {
             if (!(tokenClaims.get("email") instanceof String email)) {
@@ -235,6 +241,7 @@ class ClaimsEnricher {
     private void readAnswer(HttpClientResponse response, Promise<Answer> promise) {
         if (response.statusCode() == 401) {
             // before the body: a body that is too large, late or cut off must not turn the rejection into onFailure
+            response.exceptionHandler(ignore -> { }); // the reset that follows is expected, not an error to log
             promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
             return;
         }
