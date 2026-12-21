@@ -48,6 +48,9 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
                 if ("/userinfo".equals(request.getPath())) {
                     return userInfoAnswer;
                 }
+                if ("/jwks".equals(request.getPath())) {
+                    return new MockResponse().setResponseCode(404);
+                }
                 enrichmentRequests.add(request);
                 return enrichmentAnswer;
             }
@@ -125,7 +128,7 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     void testUserIdNeverTaken() {
         useJwtProvider(enrichment -> enrichment.put("allowedClaims", new JsonArray().add("groups").add("oid")),
                 provider -> provider.put("userIdPath", "oid"));
-        enrichmentAnswer = json("{\"oid\": \"other-user\"}");
+        enrichmentAnswer = json("{\"oid\": [\"other-user\"]}");
 
         JsonObject info = userInfoJson(token(jwt -> jwt.withClaim("oid", "u1")));
 
@@ -308,6 +311,30 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testAnswersKeptPerUser() {
+        useJwtProvider();
+        enrichmentAnswer = json("{\"groups\": [\"OU_A\"]}");
+        userInfo(token("u1"));
+        enrichmentAnswer = json("{\"groups\": [\"OU_B\"]}");
+
+        JsonObject claims = userClaims(token("u2"));
+
+        assertGroups(claims, "OU_B");
+        assertEquals(2, enrichmentRequests.size());
+    }
+
+    @Test
+    void testTokenThatFailsVerificationNotEnriched() {
+        useValidator(new JsonObject()
+                .put("jwksUrl", services.url("/jwks").toString())
+                .put("rolePath", "groups")
+                .put("claimsEnrichment", enrichmentBlock()));
+
+        assertEquals(401, userInfo(token("u1")).status());
+        assertEquals(0, enrichmentRequests.size());
+    }
+
+    @Test
     void testFailureNotKept() {
         useJwtProvider();
         enrichmentAnswer = new MockResponse().setResponseCode(500);
@@ -350,6 +377,45 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
         assertInstanceOf(PatternSyntaxException.class, error.getCause());
     }
 
+    @Test
+    void testRejectionNotBypassedByAnotherUserInfoProvider() {
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+        enrichmentAnswer = new MockResponse().setResponseCode(401);
+        String userInfoUrl = services.url("/userinfo").toString();
+        JsonObject enriched = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups")
+                .put("claimsEnrichment", enrichmentBlock());
+        JsonObject plain = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups");
+        useValidators(new JsonObject().put("a", enriched).put("b", plain));
+
+        assertEquals(401, userInfo("opaque-token").status());
+    }
+
+    @Test
+    void testRejectionUnderRejectNotBypassedByAnotherUserInfoProvider() {
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+        enrichmentAnswer = new MockResponse().setResponseCode(500);
+        String userInfoUrl = services.url("/userinfo").toString();
+        JsonObject enriched = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups")
+                .put("claimsEnrichment", enrichmentBlock().put("onFailure", "reject"));
+        JsonObject plain = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups");
+        useValidators(new JsonObject().put("a", enriched).put("b", plain));
+
+        assertEquals(401, userInfo("opaque-token").status());
+    }
+
+    @Test
+    void testFailureUnderContinueWithAnotherUserInfoProvider() {
+        userInfoAnswer = json("{\"sub\": \"u1\"}");
+        enrichmentAnswer = new MockResponse().setResponseCode(500);
+        String userInfoUrl = services.url("/userinfo").toString();
+        JsonObject enriched = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups")
+                .put("claimsEnrichment", enrichmentBlock());
+        JsonObject plain = new JsonObject().put("userInfoEndpoint", userInfoUrl).put("rolePath", "groups");
+        useValidators(new JsonObject().put("a", enriched).put("b", plain));
+
+        assertEquals("u1", userInfoJson("opaque-token").getString("userId"));
+    }
+
     private void useJwtProvider() {
         useJwtProvider(enrichment -> { });
     }
@@ -374,7 +440,11 @@ class ClaimsEnrichmentApiTest extends ResourceBaseTest {
     }
 
     private AccessTokenValidator useValidator(JsonObject provider) {
-        AccessTokenValidator real = new AccessTokenValidator(new JsonObject().put("idp", provider), dial.getVertx(),
+        return useValidators(new JsonObject().put("idp", provider));
+    }
+
+    private AccessTokenValidator useValidators(JsonObject providers) {
+        AccessTokenValidator real = new AccessTokenValidator(providers, dial.getVertx(),
                 new AsyncTaskExecutor(dial.getVertx(), new JsonObject()), dial.getClient(), "DEBUG");
         Mockito.doAnswer(invocation -> real.extractClaims(invocation.getArgument(0)))
                 .when(validator).extractClaims(ArgumentMatchers.startsWith("Bearer "));

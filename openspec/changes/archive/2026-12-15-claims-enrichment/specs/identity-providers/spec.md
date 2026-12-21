@@ -9,7 +9,8 @@ caller's claims and roles come from, including the claims an enrichment service 
 
 ### Requirement: Claims enrichment request
 When the identity provider that accepted a caller's token has a `claimsEnrichment` block, Core SHALL send
-`GET {endpoint}` to the enrichment service with the caller's `Authorization` header and no body, after the token is
+`GET {endpoint}` to the enrichment service with the caller's token as `Authorization: Bearer <token>`, whatever
+scheme the caller used, and no body, after the token is
 accepted and before the request is authorized. An identity provider without the block SHALL resolve the caller as
 before, with no request to any enrichment service.
 
@@ -156,6 +157,16 @@ accept the token and return its claims), Core SHALL send the enrichment request 
 - **WHEN** the only provider has `userInfoEndpoint` and `claimsEnrichment`, the userinfo endpoint answers
   `{"sub": "u1"}` and the enrichment service answers `{"groups": ["OU_A"]}`
 - **THEN** `GET /v1/user/info` answers `userId: "u1"` and `userClaims` with `groups: ["OU_A"]`
+
+### Requirement: Enrichment rejection with several opaque-token providers
+When several providers have `userInfoEndpoint` and a provider's userinfo endpoint accepts the token but its enrichment
+rejects the caller (`401`, or a failure with `onFailure: reject`), Core SHALL reject the request with `401`, even when
+another provider accepts the same token.
+
+#### Scenario: Another provider accepts the token
+- **WHEN** providers `a` and `b` have `userInfoEndpoint`, both endpoints accept the token, only `a` has
+  `claimsEnrichment` and its service answers `401`
+- **THEN** `GET /v1/user/info` is answered `401`
 
 ### Requirement: Opaque-token claims kept per token
 For an opaque-token provider, Core SHALL keep the caller's claims per token for one to two minutes, as it keeps the

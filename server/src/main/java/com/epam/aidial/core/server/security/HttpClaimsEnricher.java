@@ -113,7 +113,7 @@ class HttpClaimsEnricher {
             throw new IllegalArgumentException(error, e);
         }
         boolean http = "http".equalsIgnoreCase(url.getProtocol()) || "https".equalsIgnoreCase(url.getProtocol());
-        if (!http || !AUTHORITY.matcher(url.getAuthority()).matches() || url.getPort() > 65535) {
+        if (!http || url.getAuthority() == null || !AUTHORITY.matcher(url.getAuthority()).matches() || url.getPort() > 65535) {
             throw new IllegalArgumentException(error);
         }
     }
@@ -148,8 +148,8 @@ class HttpClaimsEnricher {
     }
 
     /**
-     * The token's claims with the service's claims merged in. Fails with {@link EnrichmentRejectedException} when the
-     * service answers 401, and on any other failure when {@code onFailure} is {@code reject}.
+     * The token's claims with the service's claims merged in. Fails with {@link ClaimsEnrichmentRejectedException} when
+     * the service answers 401, and on any other failure when {@code onFailure} is {@code reject}.
      */
     Future<Map<String, Object>> enrich(Map<String, Object> tokenClaims, String userId, String accessToken) {
         return lookup(userId, accessToken).transform(result -> {
@@ -157,9 +157,10 @@ class HttpClaimsEnricher {
                 return Future.succeededFuture(merge(tokenClaims, result.result().claims()));
             }
             Throwable error = result.cause();
-            if (error instanceof EnrichmentRejectedException || rejectOnFailure) {
+            if (error instanceof ClaimsEnrichmentRejectedException || rejectOnFailure) {
                 log.warn("Claims enrichment at '{}' failed, request rejected: {}", endpoint, error.getMessage());
-                return Future.failedFuture(error);
+                return Future.failedFuture(error instanceof ClaimsEnrichmentRejectedException
+                        ? error : new ClaimsEnrichmentRejectedException(error.getMessage(), error));
             }
             log.warn("Claims enrichment at '{}' failed, continuing with the token's claims: {}", endpoint, error.getMessage());
             return Future.succeededFuture(tokenClaims);
@@ -167,7 +168,7 @@ class HttpClaimsEnricher {
     }
 
     private Future<Answer> lookup(String userId, String accessToken) {
-        if (userId == null) {
+        if (userId == null || userId.isBlank()) {
             return fetchAnswer(accessToken);
         }
         Future<Answer> cached = answersByUserId.get(userId);
@@ -215,7 +216,7 @@ class HttpClaimsEnricher {
         if (response.statusCode() == 401) {
             // before the body: a body that is too large, late or cut off must not turn the rejection into onFailure
             response.exceptionHandler(ignore -> { }); // the reset that follows is expected, not an error to log
-            promise.tryFail(new EnrichmentRejectedException("the enrichment service rejected the token"));
+            promise.tryFail(new ClaimsEnrichmentRejectedException("the enrichment service rejected the token", null));
             return;
         }
         Buffer body = Buffer.buffer();
@@ -304,12 +305,5 @@ class HttpClaimsEnricher {
     }
 
     private record Answer(JsonObject claims, long expiresAt) {
-    }
-
-    /** The enrichment service answered 401: the caller's request is rejected whatever {@code onFailure} is. */
-    private static class EnrichmentRejectedException extends RuntimeException {
-        EnrichmentRejectedException(String message) {
-            super(message);
-        }
     }
 }

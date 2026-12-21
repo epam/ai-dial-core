@@ -49,7 +49,7 @@ class HttpClaimsEnricherTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"ftp://enrich/claims", "file:///tmp/claims", "http:///claims", "not a url", "http://enrich:99999/claims", "http://enrich:65536/claims",
-        "http://enrich:-1/claims", "http://enrich:/claims", "http://-enrich-/claims", "http://%20/claims", "http://enrich..svc/claims"})
+        "http://enrich:-1/claims", "http://enrich:/claims", "http:/claims", "http://-enrich-/claims", "http://%20/claims", "http://enrich..svc/claims"})
     void testUnusableEndpointRefused(String endpoint) {
         assertRefused(block().put("endpoint", endpoint), "claimsEnrichment.endpoint");
     }
@@ -108,9 +108,26 @@ class HttpClaimsEnricherTest {
         answer(200, "{\"sub\": \"other\", \"iss\": \"other\", \"email\": \"other@example.com\", \"groups\": [\"G1\"]}");
         HttpClaimsEnricher enricher = enricher(block().put("allowedClaims", List.of("sub", "iss", "email", "groups")));
 
-        Map<String, Object> claims = enricher.enrich(Map.of("sub", "u1"), "u1", "token").result();
+        Map<String, Object> claims = enricher.enrich(Map.of(), "u1", "token").result();
 
-        assertEquals(Map.of("sub", "u1", "groups", List.of("G1")), claims);
+        assertEquals(Map.of("groups", List.of("G1")), claims);
+    }
+
+    @Test
+    void testCallerWithBlankUserIdNotCached() {
+        answer(200, "{\"groups\": [\"G1\"]}");
+        HttpClaimsEnricher enricher = enricher(block());
+
+        enricher.enrich(Map.of("sub", ""), "", "token-of-user-a").result();
+        enricher.enrich(Map.of("sub", ""), "", "token-of-user-b").result();
+
+        verify(client, times(2)).request(any(RequestOptions.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"endpoint\": 5}", "{\"endpoint\": null}", "{\"endpoint\": \" \"}"})
+    void testEndpointOtherThanUrlRefused(String settings) {
+        assertRefused(new JsonObject(settings).put("type", "http"), "claimsEnrichment.endpoint");
     }
 
     @Test

@@ -53,8 +53,9 @@ GET {endpoint}
 Authorization: Bearer <the caller's token>
 ```
 
-No body and no query. The token is the one the caller sent to Core: a JWT, or the token of an opaque-token
-provider. Core has already accepted it. The service may check it again, and answers `401` when it does not accept it.
+Only `GET`, with no body and no query. The token is the one the caller sent to Core: a JWT, or the token of an
+opaque-token provider. Core has already accepted it. The service may check it again, and answers `401` when it does not
+accept it. The scheme is always `Bearer`, whatever scheme the caller's `Authorization` header used.
 
 ## The answer
 
@@ -65,7 +66,7 @@ provider. Core has already accepted it. The service may check it again, and answ
 | `401`             | Rejects the caller's request with `401`, whatever `onFailure` is. The body is not read.          |
 | anything else     | A failure: see `onFailure`.                                                                      |
 
-The body is a flat JSON object. Each value is a string or an array of strings:
+The body is a flat JSON object; Core does not look at `Content-Type`. Each value is a string or an array of strings:
 
 ```json
 {
@@ -76,6 +77,11 @@ The body is a flat JSON object. Each value is a string or an array of strings:
 These are also failures: a body that is not a JSON object, a body larger than 64 KiB, a connection error, and no
 complete answer within `timeoutMs`. On a failure with `onFailure: continue`, Core logs a warning and the request goes
 on with the token's claims only, so the user has only the roles the token gives.
+
+With several opaque-token providers (each with `userInfoEndpoint`), Core asks all of them, as it does without
+enrichment. A provider whose userinfo endpoint accepts the token and whose enrichment rejects the caller (`401`, or a
+failure with `onFailure: reject`) rejects the request even when another provider accepts the same token. To be sure of
+that, Core waits for every provider's answer instead of the first success when any of them has `claimsEnrichment`.
 
 ## Merge
 
