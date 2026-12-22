@@ -17,6 +17,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
+import io.vertx.core.Handler;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
@@ -26,6 +27,7 @@ import io.vertx.core.http.HttpClientResponse;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.impl.ContextInternal;
 import io.vertx.core.impl.future.FutureInternal;
+import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import lombok.RequiredArgsConstructor;
@@ -33,6 +35,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -45,6 +49,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HexFormat;
@@ -55,6 +60,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,7 +71,6 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -88,9 +93,6 @@ public class IdentityProviderTest {
     @Mock
     private HttpClient client;
 
-    @Mock
-    private GetUserRoleFunctionFactory factory;
-
     private JsonObject settings;
 
     private static KeyPair keyPair;
@@ -112,7 +114,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_00() {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
 
         Future<ExtractedClaims> result = identityProvider.extractClaimsFromJwt(null);
 
@@ -129,7 +131,7 @@ public class IdentityProviderTest {
         try (LogContext logContext = LogContext.create()) {
             settings.put("disableJwtVerification", Boolean.TRUE);
             // claimPathsToLog NOT set - should default to [sub, oid, email]
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
             String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -154,7 +156,7 @@ public class IdentityProviderTest {
     public void testExtractClaims_03() throws JwkException {
         try (LogContext logContext = LogContext.create()) {
             settings.put("claimPathsToLog", List.of("roles"));
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
             String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", List.of("manager")).sign(algorithm);
@@ -182,7 +184,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_04() throws JwkException {
         settings.put("rolePath", "p0.p1.p2.p3");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Jwk jwk = mock(Jwk.class);
@@ -208,7 +210,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testUserHashUnderConcurrentValidation() throws Exception {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Jwk jwk = mock(Jwk.class);
@@ -246,7 +248,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_05() throws JwkException {
         settings.put("rolePath", "p0.p1");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Jwk jwk = mock(Jwk.class);
@@ -273,7 +275,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_06() throws JwkException {
         settings.put("rolePath", "p0.p1.p2.p3");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         Jwk jwk = mock(Jwk.class);
         when(jwk.getPublicKey()).thenReturn(keyPair.getPublic());
@@ -298,7 +300,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_07() throws JwkException {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         Jwk jwk = mock(Jwk.class);
         when(jwk.getPublicKey()).thenReturn(keyPair.getPublic());
@@ -322,7 +324,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_08() throws JwkException {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         when(jwkProvider.get(eq("kid1"))).thenThrow(new JwkException("no key found by kid1"));
         when(taskExecutor.submit(any(Callable.class))).thenAnswer(invocation -> {
@@ -343,7 +345,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_10() throws JwkException, NoSuchAlgorithmException {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         KeyPair wrongKeyPair = generateRsa256Pair();
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) wrongKeyPair.getPublic(), (RSAPrivateKey) wrongKeyPair.getPrivate());
         Jwk jwk = mock(Jwk.class);
@@ -367,7 +369,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_11() throws JwkException {
         settings.put("rolePath", "p0.p1.p2.p3");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         Jwk jwk = mock(Jwk.class);
         when(jwk.getPublicKey()).thenReturn(keyPair.getPublic());
@@ -394,7 +396,7 @@ public class IdentityProviderTest {
         try (LogContext logContext = LogContext.create()) {
             settings.put("disableJwtVerification", Boolean.TRUE);
             settings.put("claimPathsToLog", List.of("email"));
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
             String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -422,7 +424,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_13() {
         settings.put("disableJwtVerification", Boolean.TRUE);
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -457,7 +459,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_14() {
         settings.put("disableJwtVerification", Boolean.TRUE);
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -493,7 +495,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_15() throws JwkException {
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", "r1 r2 r3").sign(algorithm);
@@ -519,7 +521,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_16() throws JwkException {
         settings.put("rolesDelimiter", ":");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", "r1 r2 r3").sign(algorithm);
@@ -545,7 +547,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_17() throws JwkException {
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", List.of("r1", "r2 r3")).sign(algorithm);
@@ -571,7 +573,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_18() throws JwkException {
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", (String) null).sign(algorithm);
@@ -597,7 +599,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_19() throws JwkException {
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", "").sign(algorithm);
@@ -623,7 +625,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_20() throws JwkException {
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("roles", "r1 r2  r3   r4").sign(algorithm);
@@ -650,7 +652,7 @@ public class IdentityProviderTest {
     public void testExtractClaims_21() throws JwkException {
         settings.put("rolePath", List.of("roles", "roles2"));
         settings.put("rolesDelimiter", " ");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -679,7 +681,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_22() throws JwkException {
         settings.put("rolePath", List.of("roles", "roles2"));
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -708,7 +710,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_23() throws JwkException {
         settings.put("rolePath", List.of("roles", "roles2"));
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -736,7 +738,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_24() throws JwkException {
         settings.put("rolePath", List.of("roles", "roles2"));
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -765,7 +767,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_25() throws JwkException {
         settings.put("rolePath", List.of("p0.p1.p2.p3", "p0.p1.p2.p4"));
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Jwk jwk = mock(Jwk.class);
@@ -794,7 +796,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_26() throws JwkException {
         settings.put("projectPath", "p0.p1.p2.p3");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Map<String, Object> claim = Map.of("some", "val", "k1", 12, "p1",
@@ -824,7 +826,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_27() throws JwkException {
         settings.put("projectPath", "p0");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Map<String, Object> claim = Map.of("some", "val", "k1", 12, "p1",
@@ -853,7 +855,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_28() throws JwkException {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         Map<String, Object> claim = Map.of("some", "val", "k1", 12, "p1",
@@ -883,7 +885,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_29() throws JwkException {
         settings.put("projectPath", "azp");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("azp", "project1").sign(algorithm);
@@ -936,7 +938,7 @@ public class IdentityProviderTest {
     }
 
     private String extractCostObject(Map<String, String> claims) throws JwkException {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         var builder = JWT.create().withHeader(Map.of("kid", "kid1"));
         claims.forEach(builder::withClaim);
@@ -958,7 +960,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_30() throws JwkException {
         settings.put("audience", "dial");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("aud", "dial").withClaim("roles", List.of("manager")).sign(algorithm);
@@ -984,7 +986,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_31() throws JwkException {
         settings.put("audience", "dial");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1")).withClaim("aud", "wrong_aud").withClaim("roles", List.of("manager")).sign(algorithm);
@@ -1009,7 +1011,7 @@ public class IdentityProviderTest {
     @Test
     public void testExtractClaims_32() throws JwkException {
         settings.put("userIdPath", "oid");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -1035,11 +1037,11 @@ public class IdentityProviderTest {
 
     @Test
     public void testExtractClaims_33() throws JwkException {
-        IdentityProvider byDefault = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider byDefault = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         settings.put("userEmailPath", "upn");
-        IdentityProvider byUpn = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider byUpn = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         settings.put("userEmailPath", "profile.mail");
-        IdentityProvider byNestedPath = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider byNestedPath = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
         String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -1068,7 +1070,7 @@ public class IdentityProviderTest {
     public void testExtractClaims_FromUserInfo_01() {
         settings.remove("jwksUrl");
         settings.put("userInfoEndpoint", "http://host/userinfo");
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
 
         String token = "opaqueToken";
         HttpClientRequest request = mock(HttpClientRequest.class);
@@ -1093,7 +1095,7 @@ public class IdentityProviderTest {
             settings.put("userInfoEndpoint", "http://host/userinfo");
             settings.put("rolePath", "app.roles");
             settings.put("claimPathsToLog", List.of("sub", "oid", "app.roles"));
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
 
             String token = "opaqueToken";
             HttpClientRequest request = mock(HttpClientRequest.class);
@@ -1131,47 +1133,72 @@ public class IdentityProviderTest {
     }
 
     @Test
-    public void testExtractClaims_FromUserInfo_03() {
-        try (LogContext logContext = LogContext.create()) {
-            settings.remove("jwksUrl");
-            settings.put("userInfoEndpoint", "http://host/userinfo");
-            settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
-            settings.put("claimPathsToLog", List.of("sub", "email"));
-            GetUserRoleFn fn = mock(GetUserRoleFn.class);
-            when(factory.getUserRoleFn(eq("fn:getGoogleWorkspaceGroups"))).thenReturn(fn);
+    public void testFunctionRolePathAlias() {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
+        List<RequestOptions> groupRequests = new ArrayList<>();
+        answerUserInfoAndGroups("""
+                {"sub": "u1", "email": "u1@example.com"}
+                """, 200, """
+                {"memberships": [{"groupKey": {"id": "team-a@example.com"}}]}
+                """, groupRequests);
 
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        ExtractedClaims claims = identityProvider.extractClaimsFromUserInfo("opaqueToken").result();
 
-            String token = "opaqueToken";
+        assertEquals(List.of("team-a@example.com"), claims.userRoles());
+        assertEquals("team-a@example.com", claims.userClaims().get("groups").get(0).asText());
+        assertEquals(1, groupRequests.size());
+        assertEquals("content-cloudidentity.googleapis.com", groupRequests.getFirst().getHost());
+        assertTrue(groupRequests.getFirst().getURI().endsWith("member_key_id=='u1@example.com'"), groupRequests.getFirst().getURI());
+        assertEquals("Bearer opaqueToken", groupRequests.getFirst().getHeaders().get("Authorization"));
+        verify(vertx).setTimer(eq(10_000L), any());
+        verifyNoInteractions(jwkProvider);
+    }
+
+    @Test
+    public void testFunctionRolePathGroupsFailure() {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
+        answerUserInfoAndGroups("""
+                {"sub": "u1", "email": "u1@example.com"}
+                """, 500, "{}", new ArrayList<>());
+
+        Future<ExtractedClaims> result = identityProvider.extractClaimsFromUserInfo("opaqueToken");
+
+        assertTrue(result.failed());
+    }
+
+    // userinfo at http://host answers userInfo; every other host is Cloud Identity, answering groupsStatus and groups
+    @SuppressWarnings("unchecked")
+    private void answerUserInfoAndGroups(String userInfo, int groupsStatus, String groups, List<RequestOptions> groupRequests) {
+        when(client.request(any(RequestOptions.class))).thenAnswer(invocation -> {
+            RequestOptions options = invocation.getArgument(0);
             HttpClientRequest request = mock(HttpClientRequest.class);
-            when(client.request(any(RequestOptions.class))).thenReturn(Future.succeededFuture(request));
             HttpClientResponse response = mock(HttpClientResponse.class);
-            when(response.statusCode()).thenReturn(200);
             when(request.send()).thenReturn(Future.succeededFuture(response));
-            Buffer buffer = Buffer.buffer("""
-                    {
-                      "sub": "sub",
-                      "email": "email"
-                    }
-                    """);
-            when(response.body()).thenReturn(Future.succeededFuture(buffer));
-            when(fn.apply(eq(token), anyMap())).thenReturn(Future.succeededFuture(List.of("role1")));
-
-            Future<ExtractedClaims> result = identityProvider.extractClaimsFromUserInfo(token);
-
-            verifyNoInteractions(jwkProvider);
-
-            assertNotNull(result);
-            result.onComplete(res -> {
-                assertTrue(res.succeeded());
-                ExtractedClaims claims = res.result();
-                assertNotNull(claims);
-                assertEquals(List.of("role1"), claims.userRoles());
-                assertEquals("sub", claims.userId());
-                assertNotNull(claims.userHash());
-                logContext.assertMessages("[DEBUG] User login: sub=sub, email=email");
-            });
-        }
+            if ("host".equals(options.getHost())) {
+                when(response.statusCode()).thenReturn(200);
+                when(response.body()).thenReturn(Future.succeededFuture(Buffer.buffer(userInfo)));
+            } else {
+                groupRequests.add(options);
+                when(response.statusCode()).thenReturn(groupsStatus);
+                AtomicReference<Handler<Buffer>> data = new AtomicReference<>();
+                when(response.handler(any())).thenAnswer(call -> {
+                    data.set(call.getArgument(0));
+                    return response;
+                });
+                when(response.endHandler(any())).thenAnswer(call -> {
+                    data.get().handle(Buffer.buffer(groups));
+                    ((Handler<Void>) call.getArgument(0)).handle(null);
+                    return response;
+                });
+            }
+            return Future.succeededFuture(request);
+        });
     }
 
     @Test
@@ -1179,7 +1206,7 @@ public class IdentityProviderTest {
         try (LogContext logContext = LogContext.create()) {
             settings.put("disableJwtVerification", Boolean.TRUE);
             settings.put("claimPathsToLog", List.of("email", "sub"));
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "INFO");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "INFO");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
             String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -1205,7 +1232,7 @@ public class IdentityProviderTest {
             settings.put("disableJwtVerification", Boolean.TRUE);
             settings.put("claimPathsToLog", List.of("email"));
             // logClaimsAtInfoLevel NOT set - should default to false (DEBUG level)
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
 
             String token = JWT.create().withHeader(Map.of("kid", "kid1"))
@@ -1231,7 +1258,7 @@ public class IdentityProviderTest {
             settings.put("userInfoEndpoint", "http://host/userinfo");
             settings.put("rolePath", "app.roles");
             settings.put("claimPathsToLog", List.of("sub", "email"));
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "INFO");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "INFO");
 
             String token = "opaqueToken";
             HttpClientRequest request = mock(HttpClientRequest.class);
@@ -1264,7 +1291,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testMatch_Failure() {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         String token = JWT.create().withClaim("iss", "bad-iss").sign(algorithm);
         DecodedJWT jwt = JWT.decode(token);
@@ -1274,7 +1301,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testMatch_Success() {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         String token = JWT.create().withClaim("iss", "issuer").sign(algorithm);
         DecodedJWT jwt = JWT.decode(token);
@@ -1329,7 +1356,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testOfflineClientAbsentByDefault() {
-        IdentityProvider provider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider provider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         assertNull(provider.getOfflineClient());
     }
 
@@ -1342,7 +1369,7 @@ public class IdentityProviderTest {
                 .put("tokenEndpoint", "http://idp/token")
                 .put("scopes", new JsonArray().add("openid").add("offline_access").add("dial")));
 
-        IdentityProvider provider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider provider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         ResourceAuthSettings offline = provider.getOfflineClient();
 
         assertNotNull(offline);
@@ -1358,7 +1385,7 @@ public class IdentityProviderTest {
         settings.put("offlineClient", new JsonObject().put("clientId", "dial-credentials-manager"));
 
         assertThrows(NullPointerException.class,
-                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
     }
 
     @Test
@@ -1366,7 +1393,7 @@ public class IdentityProviderTest {
         Vertx realVertx = Vertx.vertx();
         try {
             ContextInternal requestContext = (ContextInternal) realVertx.getOrCreateContext();
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
             String token = JWT.create().withHeader(Map.of("kid", "kid1")).sign(algorithm);
             Jwk jwk = mock(Jwk.class);
@@ -1395,7 +1422,7 @@ public class IdentityProviderTest {
     public void testWaiterOnSharedJwkContinuesOnItsOwnContext() throws Exception {
         Vertx realVertx = Vertx.vertx();
         try {
-            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+            IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
             Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
             DecodedJWT jwt = JWT.decode(JWT.create().withHeader(Map.of("kid", "kid1")).sign(algorithm));
             Promise<Object> lookup = Promise.promise();
@@ -1419,7 +1446,7 @@ public class IdentityProviderTest {
 
     @Test
     public void testFailedJwkLookupIsNotCached() {
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         Algorithm algorithm = Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate());
         DecodedJWT jwt = JWT.decode(JWT.create().withHeader(Map.of("kid", "kid1")).sign(algorithm));
         // an Error escapes the lookup's own catch: the shared future fails and carries no result for the evictor to expire
@@ -1437,15 +1464,77 @@ public class IdentityProviderTest {
         settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG"));
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
         assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @Test
+    public void testEnrichmentWithFunctionInRolePathArrayRefused() {
+        settings.put("rolePath", new JsonArray().add("roles").add("fn:getGoogleWorkspaceGroups"));
+        settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @Test
+    public void testEnrichmentWithFunctionRolePathOnOpaqueProviderRefused() {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        settings.put("claimsEnrichment", new JsonObject().put("type", "http").put("endpoint", "http://enrich/claims"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"fn:getGoogleWorkspaceGroup\"", "[\"fn:getGoogleWorkspaceGroups\"]", "[\"roles\", \"fn:other\"]"})
+    public void testUnknownFunctionRolePathOnOpaqueProviderRefused(String rolePath) {
+        settings.remove("jwksUrl");
+        settings.put("userInfoEndpoint", "http://host/userinfo");
+        settings.put("rolePath", Json.decodeValue(rolePath));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("rolePath"), error.getMessage());
+    }
+
+    @Test
+    public void testGoogleGroupsClaimOfProviderIdentityPathRefused() {
+        settings.put("userDisplayName", "upn");
+        settings.put("claimsEnrichment", new JsonObject().put("type", "googleWorkspaceGroups").put("claim", "upn"));
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG"));
+        assertTrue(error.getMessage().contains("claimsEnrichment.claim"), error.getMessage());
+    }
+
+    @Test
+    public void testFunctionRolePathOnJwtProviderMakesNoCall() {
+        settings.put("disableJwtVerification", Boolean.TRUE);
+        settings.put("rolePath", "fn:getGoogleWorkspaceGroups");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
+        String token = JWT.create().withHeader(Map.of("kid", "kid1"))
+                .withClaim("sub", "u1")
+                .withClaim("email", "u1@example.com")
+                .withClaim("groups", List.of("jwt-group"))
+                .sign(Algorithm.RSA256((RSAPublicKey) keyPair.getPublic(), (RSAPrivateKey) keyPair.getPrivate()));
+
+        Future<ExtractedClaims> result = identityProvider.extractClaimsFromJwt(JWT.decode(token));
+
+        assertTrue(result.succeeded());
+        assertEquals(List.of(), result.result().userRoles());
+        verifyNoInteractions(client);
     }
 
     @Test
     public void testProviderWithoutEnrichmentMakesNoCall() {
         settings.remove("jwksUrl");
         settings.put("disableJwtVerification", true);
-        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, factory, "DEBUG");
+        IdentityProvider identityProvider = new IdentityProvider(settings, vertx, taskExecutor, client, url -> jwkProvider, "DEBUG");
         DecodedJWT jwt = JWT.decode(JWT.create().withClaim("sub", "u1").withClaim("roles", List.of("r1")).sign(Algorithm.none()));
 
         ExtractedClaims claims = identityProvider.extractClaimsFromJwt(jwt).result();

@@ -187,14 +187,16 @@ final class DeploymentEdgeDiscovery {
         };
     }
 
-    /** {@code icon_url} is a fixed field: a file of the platform is a file edge, an absolute URL is external, anything else is malformed. */
+    /** {@code icon_url} is a fixed field: a file of the platform is a file edge, an absolute URL is external, a folder is unsupported, anything else is malformed. */
     private DiscoveredEdge classifyIcon(String value) {
         ClassifiedReference reference = ReferenceClassifier.classify(value, encryptionService);
         if (reference.form() == ReferenceForm.EXTERNAL_URL) {
             return new DiscoveredEdge("/icon_url", EdgeStatus.EXTERNAL, null);
         }
         if (reference.form() == ReferenceForm.RESOURCE_URL && reference.descriptor().getType() == ResourceTypes.FILE) {
-            return classifyDescriptor("/icon_url", reference.descriptor());
+            ResourceDescriptor icon = reference.descriptor();
+            // an icon is a file: a folder there is unsupported, whatever the policy says of a folder elsewhere
+            return icon.isFolder() ? new DiscoveredEdge("/icon_url", EdgeStatus.UNSUPPORTED, icon) : classifyDescriptor("/icon_url", icon);
         }
         return new DiscoveredEdge("/icon_url", EdgeStatus.MISSING, null);
     }
