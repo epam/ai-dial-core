@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -174,7 +175,7 @@ public final class DependencyWalker {
             }
         }
 
-        private static int countEntries(@Nullable List<String> list) {
+        private static int countEntries(@Nullable List<?> list) {
             return list == null ? 0 : list.size();
         }
 
@@ -252,7 +253,8 @@ public final class DependencyWalker {
         /** The targets that the references name, in the order they were found, each with the pointers of the references that name it. */
         private Map<ResourceDescriptor, List<String>> listTargets(ResourceDescriptor descriptor, Deployment entity) {
             // the declared lists are counted before a reference is classified, so a body with a huge list costs no more than reading it
-            checkReferences(countEntries(entity.getInterceptors()) + countEntries(entity.getDependencies()));
+            checkReferences(countEntries(entity.getInterceptors()) + countEntries(entity.getDependencies())
+                    + (entity instanceof Router router ? countEntries(router.getResourceDependencies()) : 0));
             DiscoveryResult found = discovery.discover(entity);
             referenceCount += found.edges().size();
             checkReferences(0);

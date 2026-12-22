@@ -5,6 +5,9 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
@@ -95,6 +98,8 @@ public class DeploymentEdgeDiscoveryTest {
         merged.setApplications(new LinkedHashMap<>());
         merged.setToolsets(new LinkedHashMap<>());
         merged.setInterceptors(new LinkedHashMap<>());
+        merged.setRouters(new LinkedHashMap<>());
+        file.setRouters(new LinkedHashMap<>());
         file.setModels(new LinkedHashMap<>());
         file.setApplications(new LinkedHashMap<>());
         file.setToolsets(new LinkedHashMap<>());
@@ -144,6 +149,22 @@ public class DeploymentEdgeDiscoveryTest {
     private void givenPlatformToolSet(String name) {
         merged.getToolsets().put(name, new ToolSet());
         listPlatformBlob(ResourceTypes.TOOL_SET, name);
+    }
+
+    private void givenPlatformRouter(String name) {
+        merged.getRouters().put(name, new Router());
+        listPlatformBlob(ResourceTypes.ROUTER, name);
+    }
+
+    private static Router routerLinking(String... urls) {
+        Router router = new Router();
+        List<ResourceDependency> links = new ArrayList<>();
+        for (int i = 0; i < urls.length; i++) {
+            links.add(new ResourceDependency().setKind(ResourceDependency.KIND).setLinkId("l" + i)
+                    .setTarget(new ResourceDependency.Target().setUrl(urls[i])).setAccess(Set.of(ResourceAccessType.READ)).setDelegate(true));
+        }
+        router.setResourceDependencies(links);
+        return router;
     }
 
     private void givenFileOnlyModel(String name) {
@@ -784,6 +805,118 @@ public class DeploymentEdgeDiscoveryTest {
             case INTERCEPTOR -> new Interceptor();
             default -> new Application();
         };
+    }
+
+    @Test
+    public void testRouterReadsItsApplicationTypeSchemaAndMarkersLikeAnApplication() {
+        givenPlatformSchema(ResourceTypes.APP_TYPE_SCHEMA, "b", SCHEMA_ID);
+        givenPlatformModel("t");
+        Router router = new Router();
+        router.setApplicationTypeSchemaId(URI.create(SCHEMA_ID));
+        router.setApplicationProperties(new LinkedHashMap<>(Map.of("tool", "models/platform/t")));
+        givenSchemaOfApplicationProperties("{\"tool\":{\"type\":\"string\",\"dial:resource\":true}}");
+
+        DiscoveryResult result = newDiscovery().discover(router);
+
+        assertEquals(List.of("/application_type_schema_id", "/application_properties/tool"), result.edges().stream().map(DiscoveredEdge::pointer).toList());
+        assertEquals(ResourceTypes.APP_TYPE_SCHEMA, typeOf(result.edges().get(0)));
+        assertEquals(ResourceTypes.MODEL, typeOf(result.edges().get(1)));
+        assertNull(result.edges().get(1).status());
+        assertEquals(List.of(), result.issues());
+    }
+
+    @Test
+    public void testLinkOfRouterToPlatformModelIsEdgeWithItsPointer() {
+        givenPlatformModel("m");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("models/platform/m")));
+
+        assertEquals("/resource_dependencies/0/target/url", edge.pointer());
+        assertNull(edge.status());
+        assertEquals(ResourceTypes.MODEL, typeOf(edge));
+        assertEquals("models/platform/m", edge.target().getUrl());
+    }
+
+    @Test
+    public void testLinkToRouterIsEdgeToIt() {
+        givenPlatformRouter("r2");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("routers/platform/r2")));
+
+        assertNull(edge.status());
+        assertEquals(ResourceTypes.ROUTER, typeOf(edge));
+        assertEquals("routers/platform/r2", edge.target().getUrl());
+    }
+
+    @Test
+    public void testLinkToModelThatOnlyTheFileDefinesIsEdgeToTheEntity() {
+        givenFileOnlyModel("fm");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("models/platform/fm")));
+
+        assertNull(edge.status(), "the link names a deployment of the configuration, so no blob is needed");
+        assertTrue(FileConfigEntities.isFile(edge.target()));
+        assertEquals(ResourceTypes.MODEL, typeOf(edge));
+        assertEquals("fm", edge.target().getName());
+    }
+
+    @Test
+    public void testLinkToSkippedModelIsMissing() {
+        invalid.put(ResourceTypes.MODEL, Map.of("models/platform/bad", new InvalidEntityRecord(
+                "bad", "models/platform/bad", "validation", List.of(), "api", null)));
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("models/platform/bad")));
+
+        assertEquals(EdgeStatus.MISSING, edge.status());
+    }
+
+    @Test
+    public void testLinkToAnAliasIsUnsupported() {
+        List<DiscoveredEdge> edges = newDiscovery().discover(routerLinking("aliases/platform/a", "aliases/public/a")).edges();
+
+        assertEquals(List.of(EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED), edges.stream().map(DiscoveredEdge::status).toList());
+        assertEquals(List.of("/resource_dependencies/0/target/url", "/resource_dependencies/1/target/url"),
+                edges.stream().map(DiscoveredEdge::pointer).toList());
+    }
+
+    @Test
+    public void testLinkOfAnotherFormOrWithFolderInItsPathIsNotFollowed() {
+        givenPlatformModel("gpt");
+        givenPlatformApplication("a");
+
+        List<DiscoveredEdge> edges = newDiscovery().discover(routerLinking("models/platform/team/gpt", "toolsets/platform/t", "models/public/m",
+                "applications/platform/team/a")).edges();
+
+        assertEquals(List.of(EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED),
+                edges.stream().map(DiscoveredEdge::status).toList(), "the name of a longer path is not taken from its last segment");
+    }
+
+    @Test
+    public void testLinkToDeploymentThatNothingHoldsIsMissing() {
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("models/platform/gone")));
+
+        assertEquals(EdgeStatus.MISSING, edge.status());
+    }
+
+    @Test
+    public void testLinkWhoseNameAnotherTypeHoldsIsNotFollowed() {
+        givenPlatformApplication("x");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(routerLinking("models/platform/x")));
+
+        assertEquals(EdgeStatus.MISSING, edge.status(), "the type of the URL decides: there is no Model x");
+    }
+
+    @Test
+    public void testLinkWithoutTargetOrWithExternalUrlOrShortNameIsNotFollowed() {
+        Router router = routerLinking("https://example.com/x", "models/platform/m", "m");
+        router.getResourceDependencies().get(1).setTarget(null);
+        router.getResourceDependencies().add(null);
+
+        List<DiscoveredEdge> edges = newDiscovery().discover(router).edges();
+
+        assertEquals(List.of(EdgeStatus.EXTERNAL, EdgeStatus.MISSING, EdgeStatus.MISSING, EdgeStatus.MISSING),
+                edges.stream().map(DiscoveredEdge::status).toList());
     }
 
     private static final List<ResourceTypes> OTHER_DEPLOYMENTS = List.of(ResourceTypes.MODEL, ResourceTypes.INTERCEPTOR);

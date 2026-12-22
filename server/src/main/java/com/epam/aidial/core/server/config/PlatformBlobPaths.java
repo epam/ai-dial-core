@@ -34,7 +34,7 @@ public final class PlatformBlobPaths {
 
     /** The types that paths are kept for. */
     private static final Set<ResourceTypes> INDEXED_TYPES = EnumSet.of(ResourceTypes.MODEL, ResourceTypes.APPLICATION,
-            ResourceTypes.INTERCEPTOR, ResourceTypes.TOOL_SET, ResourceTypes.APP_TYPE_SCHEMA, ResourceTypes.CATALOG_SCHEMA);
+            ResourceTypes.INTERCEPTOR, ResourceTypes.ROUTER, ResourceTypes.TOOL_SET, ResourceTypes.APP_TYPE_SCHEMA, ResourceTypes.CATALOG_SCHEMA);
     private static final Set<ResourceTypes> SCHEMA_TYPES = EnumSet.of(ResourceTypes.APP_TYPE_SCHEMA, ResourceTypes.CATALOG_SCHEMA);
 
     /** The blobs of one page that the scan lists; the bodies are read one by one, not with the page. */
@@ -57,7 +57,7 @@ public final class PlatformBlobPaths {
         return SCHEMA_TYPES.contains(type);
     }
 
-    /** The key of a Model, an Application, an Interceptor or a ToolSet: the last segment of its blob path. Every writer of the paths derives it here. */
+    /** The key of a Model, an Application, an Interceptor, a Router or a ToolSet: the last segment of its blob path. Every writer of the paths derives it here. */
     static String shortNameKey(String blobPath) {
         return blobPath.substring(blobPath.lastIndexOf(ResourceDescriptor.PATH_SEPARATOR) + 1);
     }

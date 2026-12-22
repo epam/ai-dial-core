@@ -32,6 +32,22 @@ public class DependencyListLimitApiTest extends ResourceBaseTest {
                 "{\"endpoint\":\"http://" + name + ".invalid\",\"dependencies\":[" + urls + "]}");
     }
 
+    @Test
+    void testLinksOfRouterCountTowardsTheLimitOfReferences() {
+        String link = "models/platform/g";
+        DependencyListApiSupport.storeJson(dial, "platform/routers/atLimit", DependencyListApiSupport.routerBody(link, link, link, link));
+        DependencyListApiSupport.storeJson(dial, "platform/routers/overLimit", DependencyListApiSupport.routerBody(link, link, link, link, link));
+
+        Response atLimit = send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("routers/platform/atLimit"),
+                "authorization", "admin");
+        Response overLimit = send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("routers/platform/overLimit"),
+                "authorization", "admin");
+
+        assertEquals(200, atLimit.status(), "four links are four references, the limit");
+        assertEquals(400, overLimit.status(), "five links are five references, one resource");
+        assertTrue(overLimit.body().contains(String.valueOf(REFERENCE_LIMIT)), overLimit.body());
+    }
+
     private Response list(String root) {
         return send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("applications/platform/" + root),
                 "authorization", "admin");

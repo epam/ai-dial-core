@@ -3,6 +3,8 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
@@ -26,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -35,13 +38,16 @@ import javax.annotation.Nullable;
  * target exists. Short names go through the resolver, so one walk looks every name up in one generation.
  *
  * <p>Covered: {@code interceptors}, {@code dependencies}, {@code icon_url}, {@code catalog_schema_id}, the markers of {@code catalog_properties}
- * and, for an Application, its application type schema id and the markers of {@code application_properties}. A schema that cannot be
- * evaluated is still a candidate and is reported as an issue.
+ * and, for an Application or a Router, its application type schema id and the markers of {@code application_properties}. A Router's
+ * {@code resource_dependencies} are delegated links, and each names its target by type and name. A schema that cannot be evaluated is still a
+ * candidate and is reported as an issue.
  */
 final class DeploymentEdgeDiscovery {
 
     private static final String CATALOG_PROPERTIES_POINTER = "/catalog_properties";
     private static final String APPLICATION_PROPERTIES_POINTER = "/application_properties";
+    /** The types that a delegated link of a Router may target in {@code platform/} and that the walk follows. */
+    private static final Set<ResourceTypes> LINK_TYPES = Set.of(ResourceTypes.MODEL, ResourceTypes.APPLICATION, ResourceTypes.ROUTER);
 
     private final Config snapshotConfig;
     private final ShortNameResolver resolver;
@@ -75,18 +81,23 @@ final class DeploymentEdgeDiscovery {
      * @param deployment only read, never changed
      */
     DiscoveryResult discover(Deployment deployment) {
-        Application application = deployment instanceof Application candidate ? candidate : null;
-        MarkerCollection markers = application == null ? MarkerCollection.EMPTY
-                : collectMarkers(application.getApplicationTypeSchemaId(), application.getApplicationProperties(), builtSchemas,
-                        schemaService::buildReferenceSchema);
+        URI typeSchemaId = null;
+        Map<String, Object> typeProperties = null;
+        if (deployment instanceof Application application) {
+            typeSchemaId = application.getApplicationTypeSchemaId();
+            typeProperties = application.getApplicationProperties();
+        } else if (deployment instanceof Router router) {
+            typeSchemaId = router.getApplicationTypeSchemaId();
+            typeProperties = router.getApplicationProperties();
+        }
+        MarkerCollection markers = collectMarkers(typeSchemaId, typeProperties, builtSchemas, schemaService::buildReferenceSchema);
         MarkerCollection catalogMarkers = collectMarkers(deployment.getCatalogSchemaId(), deployment.getCatalogProperties(), builtCatalogSchemas,
                 catalogSchemaService::buildReferenceSchema);
 
         List<DiscoveredEdge> edges = new ArrayList<>();
         List<CollectionIssue> issues = new ArrayList<>();
-        if (application != null && application.getApplicationTypeSchemaId() != null) {
-            addSchemaEdge(edges, issues, "/application_type_schema_id", ResourceTypes.APP_TYPE_SCHEMA,
-                    application.getApplicationTypeSchemaId(), markers);
+        if (typeSchemaId != null) {
+            addSchemaEdge(edges, issues, "/application_type_schema_id", ResourceTypes.APP_TYPE_SCHEMA, typeSchemaId, markers);
         }
         List<String> interceptors = deployment.getInterceptors();
         for (int i = 0; interceptors != null && i < interceptors.size(); i++) {
@@ -95,6 +106,10 @@ final class DeploymentEdgeDiscovery {
         List<String> dependencies = deployment.getDependencies();
         for (int i = 0; dependencies != null && i < dependencies.size(); i++) {
             edges.add(classifyValue("/dependencies/" + i, dependencies.get(i), false));
+        }
+        List<ResourceDependency> links = deployment instanceof Router router ? router.getResourceDependencies() : null;
+        for (int i = 0; links != null && i < links.size(); i++) {
+            edges.add(classifyLink("/resource_dependencies/" + i + "/target/url", links.get(i)));
         }
         if (deployment.getCatalogSchemaId() != null) {
             addSchemaEdge(edges, issues, "/catalog_schema_id", ResourceTypes.CATALOG_SCHEMA, deployment.getCatalogSchemaId(), catalogMarkers);
@@ -185,6 +200,33 @@ final class DeploymentEdgeDiscovery {
             case SHORT_NAME -> classifyResolution(pointer, resolver.resolve(value), unresolved);
             case MALFORMED -> new DiscoveredEdge(pointer, unresolved, null);
         };
+    }
+
+    /**
+     * A delegated link names a deployment of the configuration as {@code <type>/platform/<name>}, which is a stored blob or an entity that only the
+     * file configuration defines, so a Model, an Application or a Router is found by its type and name and not as the stored resource that the URL
+     * would name. Any other URL, an alias and a path below a folder included, is not followed: the configuration allows no other link, and a stored
+     * Router is not checked as the configuration is, so the name must not be taken from the last segment of a longer path.
+     */
+    private DiscoveredEdge classifyLink(String pointer, @Nullable ResourceDependency link) {
+        String url = link == null || link.getTarget() == null ? null : link.getTarget().getUrl();
+        ClassifiedReference reference = ReferenceClassifier.classify(url, encryptionService);
+        return switch (reference.form()) {
+            case EXTERNAL_URL -> new DiscoveredEdge(pointer, EdgeStatus.EXTERNAL, null);
+            case RESOURCE_URL -> classifyLinkTarget(pointer, reference.descriptor());
+            case SHORT_NAME, MALFORMED -> new DiscoveredEdge(pointer, EdgeStatus.MISSING, null);
+        };
+    }
+
+    private DiscoveredEdge classifyLinkTarget(String pointer, ResourceDescriptor descriptor) {
+        ResourceTypes type = (ResourceTypes) descriptor.getType();
+        boolean isConfigurationDeployment = LINK_TYPES.contains(type) && !descriptor.isFolder() && descriptor.getParentPath() == null
+                && ResourceDescriptor.PLATFORM_LOCATION.equals(descriptor.getBucketLocation());
+        if (!isConfigurationDeployment) {
+            return new DiscoveredEdge(pointer, EdgeStatus.UNSUPPORTED, descriptor);
+        }
+        // unlike a URL, a target found by name does not pass the access policy's isSupported: selectListable decides whether it is listed, as for a short name
+        return classifyResolution(pointer, resolver.resolve(type, descriptor.getName()), EdgeStatus.MISSING);
     }
 
     /** {@code icon_url} is a fixed field: a file of the platform is a file edge, an absolute URL is external, anything else is malformed. */

@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.config.FileConfigStore;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -95,6 +96,12 @@ abstract class MergedConfigStoreTestSupport {
         return config;
     }
 
+    protected static Config fileConfig(Router router, String name) {
+        Config config = new Config();
+        config.setRouters(new LinkedHashMap<>(Map.of(name, router)));
+        return config;
+    }
+
     protected static Model model(String endpoint) {
         Model model = new Model();
         model.setEndpoint(endpoint);
@@ -109,6 +116,16 @@ abstract class MergedConfigStoreTestSupport {
 
     protected static String modelBody(String endpoint) {
         return "{\"type\":\"chat\",\"endpoint\":\"" + endpoint + "\"}";
+    }
+
+    protected static Router router() {
+        Router router = new Router();
+        router.setBaseUrl("http://router.example");
+        return router;
+    }
+
+    protected static String routerBody() {
+        return "{\"baseUrl\":\"http://router.example\"}";
     }
 
     protected static String applicationBody(String endpoint) {

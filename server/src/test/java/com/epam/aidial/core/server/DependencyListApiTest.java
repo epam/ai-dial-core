@@ -53,6 +53,11 @@ public class DependencyListApiTest extends ResourceBaseTest {
         DependencyListApiSupport.storeJson(dial, blobPath, json);
     }
 
+    /** A blob stored as it is reaches the merged configuration, which finds a short name and the target of a link, at the next rebuild. */
+    private void rebuildConfig() {
+        ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
+    }
+
     @Test
     void testRouteAnswersWithTheGraphOfTheRoots() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"applications/platform/dep\"]}");
@@ -296,6 +301,65 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRouterOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/m"));
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"router\",\"url\":\"routers/platform/r\",\"name\":\"r\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testRouterLinkedToFileModelAndToAliasAnswersTheModelAndNothingForTheAlias() throws Exception {
+        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/chat-gpt-35-turbo", "aliases/public/a"));
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph), "the Model has no blob and no URL");
+        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]"), DependencyListApiSupport.edgeLines(graph), "no edge for the alias");
+    }
+
+    @Test
+    void testRouterInPublicIsRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/public/r"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[0] is in a location that does not hold its type", response.body());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void testRouterThatOnlyTheFileDefinesCannotBeRoot() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r1"));
+
+        assertEquals(404, response.status(), "the Router is defined by aidial.config.json only, so no stored resource lies at the URL");
+        assertEquals("A selected resource does not exist", response.body());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void testRouterOfTheFileConfigurationIsListedByItsShortName() throws Exception {
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"r1\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("router:r1:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
     void testToolSetIsRootForAnAdmin() throws Exception {
         store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\",\"icon_url\":\"files/public/a/t.png\"}");
         verify(upload(HttpMethod.PUT, "/v1/files/public/a/t.png", null, "x", "authorization", "admin"), 200);
@@ -314,17 +378,18 @@ public class DependencyListApiTest extends ResourceBaseTest {
         store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\"}");
         store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+        store("platform/routers/r", DependencyListApiSupport.routerBody());
         store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\"}");
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "models/platform/m",
-                "interceptors/platform/i", "toolsets/public/t"));
+                "interceptors/platform/i", "routers/platform/r", "toolsets/public/t"));
 
         verify(response, 200);
         JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
-        assertEquals("[0,1,2,3]", graph.get("roots").toString());
+        assertEquals("[0,1,2,3,4]", graph.get("roots").toString());
         List<String> types = new ArrayList<>();
         graph.get("nodes").forEach(node -> types.add(node.get("type").asText()));
-        assertEquals(List.of("application", "model", "interceptor", "toolset"), types);
+        assertEquals(List.of("application", "model", "interceptor", "router", "toolset"), types);
     }
 
     @Test
@@ -362,7 +427,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("prompts/public/p"));
 
         assertEquals(400, response.status());
-        assertEquals("resources[0] must be an Application, a Model, an Interceptor or a ToolSet", response.body());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router or a ToolSet", response.body());
     }
 
     @Test

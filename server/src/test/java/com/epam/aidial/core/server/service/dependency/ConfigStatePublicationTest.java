@@ -75,6 +75,16 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
     }
 
     @Test
+    public void testRebuildSeedsThePathsOfRouters() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.ROUTER, "team/r", routerBody()));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(Map.of("r", List.of("team/r")), pathsOf(store).listBlobPaths(ResourceTypes.ROUTER));
+        verifyNoScan();
+    }
+
+    @Test
     public void testBlobThatDoesNotParseIsStillModelOfPlatformButNotSchemaWithId() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "broken", "{ this is not json "),
@@ -112,6 +122,46 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         verify(resourceService, times(1)).getFolderMetadata(any(), any(), anyInt(), eq(true));
         assertEquals(Map.of("m", List.of("m")), before.platformBlobPaths().listBlobPaths(ResourceTypes.MODEL),
                 "the older state keeps what it saw");
+    }
+
+    @Test
+    public void testWriteOfRouterPassesOnThePathsOfOtherTypesAndRescansOnlyRouters() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)), blob(ResourceTypes.ROUTER, "r", routerBody()));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        ConfigState before = store.getState();
+        lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
+            ResourceDescriptor folder = invocation.getArgument(0);
+            List<MetadataBase> items = List.of(new ResourceItemMetadata(platformDescriptor(ResourceTypes.ROUTER, "r")),
+                    new ResourceItemMetadata(platformDescriptor(ResourceTypes.ROUTER, "s")));
+            return new ResourceFolderMetadata(folder, items, null);
+        });
+
+        store.applyEntityWrite(ResourceTypes.ROUTER, "s", router());
+        ConfigState after = store.getState();
+
+        assertEquals(Map.of("m", List.of("m")), after.platformBlobPaths().listBlobPaths(ResourceTypes.MODEL), "the models were not touched");
+        verifyNoScan();
+        assertEquals(List.of("s"), after.platformBlobPaths().listBlobPaths(ResourceTypes.ROUTER).get("s"), "the routers are scanned for the new state");
+        verify(resourceService, times(1)).getFolderMetadata(any(), any(), anyInt(), eq(true));
+        assertEquals(Map.of("r", List.of("r")), before.platformBlobPaths().listBlobPaths(ResourceTypes.ROUTER), "the older state keeps what it saw");
+    }
+
+    @Test
+    public void testDeleteOfRouterRescansOnlyRouters() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)), blob(ResourceTypes.ROUTER, "r", routerBody()));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation ->
+                new ResourceFolderMetadata(invocation.getArgument(0), List.<MetadataBase>of(), null));
+
+        store.applyEntityDelete(ResourceTypes.ROUTER, "r");
+        PlatformBlobPaths paths = pathsOf(store);
+
+        assertEquals(Map.of("m", List.of("m")), paths.listBlobPaths(ResourceTypes.MODEL), "the models were not touched");
+        verifyNoScan();
+        assertEquals(Map.of(), paths.listBlobPaths(ResourceTypes.ROUTER), "the deleted Router is no longer indexed");
+        verify(resourceService, times(1)).getFolderMetadata(any(), any(), anyInt(), eq(true));
     }
 
     @Test

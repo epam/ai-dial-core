@@ -173,6 +173,34 @@ public class PlatformBlobPathsTest {
     }
 
     @Test
+    public void testRouterIsIndexedByShortNameWhateverFolderItLiesIn() {
+        PlatformBlobPaths paths = PlatformBlobPathsTestSupport.createScanning(resourceService);
+        listBlobsOf(ResourceTypes.ROUTER, "top", "team/r");
+
+        Map<String, List<String>> blobPaths = paths.listBlobPaths(ResourceTypes.ROUTER);
+
+        assertEquals(List.of("top"), blobPaths.get("top"));
+        assertEquals(List.of("team/r"), blobPaths.get("r"));
+        assertEquals(0, reads.get(), "only a schema is read, for its id");
+    }
+
+    @Test
+    public void testPublicationThatChangesRoutersScansThemOnceAndPassesOnTheOtherTypes() {
+        PlatformBlobPaths before = PlatformBlobPaths.createSeeded(resourceService, Map.of(
+                ResourceTypes.MODEL, Map.of("m", List.of("m")),
+                ResourceTypes.ROUTER, Map.of("r", List.of("r"))));
+        listBlobsOf(ResourceTypes.ROUTER, "r", "s");
+
+        PlatformBlobPaths after = before.deriveForPublication(Set.of(ResourceTypes.ROUTER));
+
+        assertSame(before.listBlobPaths(ResourceTypes.MODEL), after.listBlobPaths(ResourceTypes.MODEL), "the paths of the Models are passed on");
+        assertEquals(0, listings.get());
+        assertEquals(Set.of("r", "s"), after.listBlobPaths(ResourceTypes.ROUTER).keySet(), "the changed type is scanned for the new state");
+        assertEquals(1, listings.get());
+        assertEquals(Map.of("r", List.of("r")), before.listBlobPaths(ResourceTypes.ROUTER), "the older state keeps what it saw");
+    }
+
+    @Test
     public void testDeploymentBlobThatIsListedButWhoseResourceIsGoneIsNotIndexed() {
         PlatformBlobPaths paths = PlatformBlobPathsTestSupport.createScanning(resourceService);
         listBlobsOf(ResourceTypes.MODEL, "kept", "team/gone");

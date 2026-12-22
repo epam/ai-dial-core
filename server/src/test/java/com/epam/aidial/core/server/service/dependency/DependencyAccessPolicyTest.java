@@ -5,6 +5,7 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.PlatformBlobPaths;
@@ -91,22 +92,25 @@ public class DependencyAccessPolicyTest {
 
     @Test
     public void testTypeOutsideTheTableAndFolderAreNotSupported() {
-        assertFalse(ADMIN.isSupported(platform(ResourceTypes.ROUTER, "r")));
+        assertFalse(ADMIN.isSupported(platform(ResourceTypes.ALIAS, "a")));
+        assertTrue(ADMIN.isSupported(platform(ResourceTypes.ROUTER, "r")), "a Router is in the table");
         assertFalse(ADMIN.isSupported(publicResource(ResourceTypes.FILE, "folder/")));
     }
 
     @Test
-    public void testRootOfAdminIsApplicationModelInterceptorOrToolSetWhereItsTypeIsKept() {
+    public void testRootOfAdminIsApplicationModelInterceptorRouterOrToolSetWhereItsTypeIsKept() {
         DependencyAccessPolicy policy = new AdminAccessPolicy();
 
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.APPLICATION, "a")));
         assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "team/a__1.0")));
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.MODEL, "m")), "a Model lives in platform/");
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor lives in platform/");
+        assertTrue(isRootAllowed(policy, platform(ResourceTypes.ROUTER, "r")), "a Router lives in platform/");
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.TOOL_SET, "t")));
         assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.TOOL_SET, "t")));
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "m")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor does not live in public/");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ROUTER, "r")), "a Router does not live in public/");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.APP_TYPE_SCHEMA, "s")), "a schema is a leaf, not a root");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.FILE, "f.txt")), "a File is not a root");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket");
@@ -118,6 +122,7 @@ public class DependencyAccessPolicyTest {
     public void testRefusedRootOfAdminIsExplainedByItsPlace() {
         assertEquals("resources[2] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(2, publicResource(ResourceTypes.MODEL, "m")));
         assertEquals("resources[0] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(0, publicResource(ResourceTypes.INTERCEPTOR, "i")));
+        assertEquals("resources[3] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(3, publicResource(ResourceTypes.ROUTER, "r")));
         assertEquals("resources[1] must be in public/ or platform/",
                 AdminAccessPolicy.describeRefusedRoot(1, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")));
         assertEquals("resources[0] must be in public/ or platform/",
@@ -145,6 +150,7 @@ public class DependencyAccessPolicyTest {
                 config.setApplications(new HashMap<>());
                 config.setInterceptors(new HashMap<>());
                 config.setToolsets(new HashMap<>());
+                config.setRouters(new HashMap<>());
             }
         }
 
@@ -162,6 +168,13 @@ public class DependencyAccessPolicyTest {
         private ConfigState snapshot() {
             return new ConfigState(merged, file, Map.of(), NO_BLOBS);
         }
+    }
+
+    /** No argument: no roles at all, which admits every caller. */
+    private static Router routerWithRoles(String... roles) {
+        Router router = new Router();
+        router.setUserRoles(roles.length == 0 ? null : Set.of(roles));
+        return router;
     }
 
     /** No argument: no roles at all, which admits every caller. */
@@ -220,6 +233,43 @@ public class DependencyAccessPolicyTest {
         assertEquals(Set.of(open, fileOnly), setup.policy("user").selectListable(all, setup.snapshot()),
                 "no role of the caller, empty roles, or no entity");
         assertEquals(Set.of(open, power, fileOnly, application), setup.policy("user", "power-user").selectListable(all, setup.snapshot()));
+    }
+
+    @Test
+    public void testRouterOfTheConfigurationNeedsRoleThatAdmitsTheCaller() {
+        UserSetup setup = new UserSetup();
+        setup.merged.getRouters().put("open", routerWithRoles());
+        setup.merged.getRouters().put("power", routerWithRoles("power-user"));
+        Router nobody = new Router();
+        nobody.setUserRoles(Set.of());
+        setup.merged.getRouters().put("nobody", nobody);
+        setup.file.getRouters().put("fileOnly", routerWithRoles("user"));
+        ResourceDescriptor open = platform(ResourceTypes.ROUTER, "open");
+        ResourceDescriptor power = platform(ResourceTypes.ROUTER, "power");
+        ResourceDescriptor empty = platform(ResourceTypes.ROUTER, "nobody");
+        ResourceDescriptor fileOnly = FileConfigEntities.newDescriptor(ResourceTypes.ROUTER, "fileOnly");
+        ResourceDescriptor unknown = platform(ResourceTypes.ROUTER, "unknown");
+        Set<ResourceDescriptor> all = new LinkedHashSet<>(List.of(open, power, empty, fileOnly, unknown));
+
+        assertEquals(Set.of(open, fileOnly), setup.policy("user").selectListable(all, setup.snapshot()),
+                "no role of the caller, empty roles, or no entity");
+        assertEquals(Set.of(open, power, fileOnly), setup.policy("user", "power-user").selectListable(all, setup.snapshot()));
+        assertEquals(0, setup.lookups.get(), "the roles decide, no lookup of the right to read");
+    }
+
+    @Test
+    public void testRouterWhoseShortNameSeveralPlatformBlobsHoldAdmitsNoCaller() {
+        UserSetup setup = new UserSetup();
+        setup.merged.getRouters().put("shared", routerWithRoles());
+        setup.merged.getRouters().put("solo", routerWithRoles());
+        PlatformBlobPaths blobs = PlatformBlobPathsTestSupport.createSeeded(mock(ResourceService.class), Map.of(ResourceTypes.ROUTER,
+                Map.of("shared", List.of("open/shared", "restricted/shared"), "solo", List.of("solo"))));
+        ConfigState snapshot = new ConfigState(setup.merged, setup.file, Map.of(), blobs);
+        ResourceDescriptor oneOfTwo = platform(ResourceTypes.ROUTER, "restricted/shared");
+        ResourceDescriptor alone = platform(ResourceTypes.ROUTER, "solo");
+
+        assertEquals(Set.of(alone), setup.policy("user").selectListable(new LinkedHashSet<>(List.of(oneOfTwo, alone)), snapshot),
+                "the roles of the entity under the short name may be those of the other blob");
     }
 
     @Test
@@ -316,6 +366,7 @@ public class DependencyAccessPolicyTest {
         assertTrue(isRootAllowed(policy, descriptor(ResourceTypes.TOOL_SET, "tokenMe", OWN, "mine")), "a ToolSet in the own bucket");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.MODEL, "mine")), "a platform Model is for an admin only");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "mine")), "a platform Interceptor is for an admin only");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.ROUTER, "mine")), "a platform Router is for an admin only");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "open")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.MODEL, "tokenMe", OWN, "mine")), "a Model does not live in a user bucket");
     }

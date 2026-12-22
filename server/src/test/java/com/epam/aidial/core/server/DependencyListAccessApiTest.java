@@ -240,6 +240,48 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testPlatformRouterRootIsForbiddenWhetherOrNotItExists() {
+        store("platform/routers/r", DependencyListApiSupport.routerBody());
+
+        Response existing = list("user", "routers/platform/r");
+        Response missing = list("user", "routers/platform/gone");
+
+        assertEquals(403, existing.status());
+        assertEquals(403, missing.status());
+        assertEquals(existing.body(), missing.body(), "the answer does not depend on whether the Router exists");
+    }
+
+    @Test
+    void testRouterNamedByUserApplicationIsListedWhenItsRolesAdmitTheUser() throws Exception {
+        store("platform/routers/open", "{\"baseUrl\":\"http://router.invalid\"}");
+        store("platform/routers/hidden", "{\"baseUrl\":\"http://router.invalid\",\"user_roles\":[\"power-user\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"routers/platform/open\",\"routers/platform/hidden\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("routers/platform/open"), DependencyListApiSupport.describeDependencies(graph), "the Router that the roles do not admit is left out");
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testLinksOfRouterAreDecidedTargetByTargetForUser() throws Exception {
+        store("platform/models/m1", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/models/m2", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"user_roles\":[\"power-user\"]}");
+        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/m1", "models/platform/m2"));
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"routers/platform/r\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("routers/platform/r", "models/platform/m1"), DependencyListApiSupport.describeDependencies(graph),
+                "the Model that the roles do not admit is not disclosed by the Router that links it");
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/resource_dependencies/0/target/url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
     void testModelInUserBucketIsForbidden() throws Exception {
         String bucket = bucketOf("user");
 

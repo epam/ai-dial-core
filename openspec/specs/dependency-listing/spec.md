@@ -1,7 +1,7 @@
 # dependency-listing Specification
 
 ## Purpose
-The graph of the resources that the selected roots (an Application, a Model, an Interceptor or a ToolSet) reach through their references: what the request and the answer look like, how a resource is identified as a node, how the references between resources are recorded as edges with their pointers, what the walk follows, the limits on resources and references, and what each kind of caller may see in the answer.
+The graph of the resources that the selected roots (an Application, a Model, an Interceptor, a Router or a ToolSet) reach through their references: what the request and the answer look like, how a resource is identified as a node, how the references between resources are recorded as edges with their pointers, what the walk follows, the limits on resources and references, and what each kind of caller may see in the answer.
 
 ## Requirements
 

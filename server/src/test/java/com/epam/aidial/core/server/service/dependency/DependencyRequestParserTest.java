@@ -119,10 +119,10 @@ public class DependencyRequestParserTest {
 
 
     @Test
-    public void testItemOfTypeThatCannotBeRootIsRejectedWithItsIndexAndTheFourTypes() {
+    public void testItemOfTypeThatCannotBeRootIsRejectedWithItsIndexAndTheFiveTypes() {
         HttpException error = assertRejected(request("[" + PLATFORM_ROOT + ",{\"url\":\"prompts/public/p\"}]"));
 
-        assertEquals("resources[1] must be an Application, a Model, an Interceptor or a ToolSet", error.getMessage());
+        assertEquals("resources[1] must be an Application, a Model, an Interceptor, a Router or a ToolSet", error.getMessage());
     }
 
     @Test
@@ -133,6 +133,14 @@ public class DependencyRequestParserTest {
         assertEquals(List.of(ResourceTypes.MODEL, ResourceTypes.INTERCEPTOR, ResourceTypes.TOOL_SET),
                 result.roots().stream().map(root -> root.getType()).toList());
         assertEquals(List.of("m", "i", "t"), result.roots().stream().map(root -> root.getName()).toList());
+    }
+
+    @Test
+    public void testRouterParsesAsRoot() {
+        DependencyRequest result = DependencyRequestParser.parse(request("[{\"url\":\"routers/platform/r\"}]"), ENCRYPTION);
+
+        assertEquals(List.of(ResourceTypes.ROUTER), result.roots().stream().map(root -> root.getType()).toList());
+        assertEquals("r", result.roots().get(0).getName());
     }
 
     @Test

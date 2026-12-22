@@ -39,7 +39,7 @@ import java.util.function.Supplier;
 
 /**
  * {@code POST /v1/ops/resource/list-dependencies}: the graph of the resources that the roots named in the body reach (an Application, a Model, an
- * Interceptor or a ToolSet), with the places where one resource names another.
+ * Interceptor, a Router or a ToolSet), with the places where one resource names another.
  *
  * <p>Every authenticated caller is served and the policy decides what the answer holds. A caller that holds a per-request key (an
  * application, not a person) is refused before the body is read. A body larger than {@link DependencyRequestParser#MAX_BODY_BYTES} is refused
@@ -92,7 +92,7 @@ public class DependencyListController implements Controller {
                             + "the JSON Pointers of the references",
                             body = @ApiSchema(implementation = DependencyGraphResponse.class), contentTypes = {"application/json"}),
                     @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
-                            + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications, Models, Interceptors or ToolSets; "
+                            + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications, Models, Interceptors, Routers or ToolSets; "
                             + "for an administrator, also a selected resource outside public/ and platform/, or in a location that does not hold its type; "
                             + "the request reaches more resources than dependencyList.maxResources allows ("
                             + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default) or holds more references than "

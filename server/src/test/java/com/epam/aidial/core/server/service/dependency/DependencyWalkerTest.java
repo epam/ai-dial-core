@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -204,6 +205,20 @@ public class DependencyWalkerTest {
 
     private void toolSet(String name, String... dependencies) {
         stored.put("toolsets/platform/" + name, "{\"endpoint\":\"http://" + name + ".invalid/mcp\"," + dependencies(dependencies) + "}");
+    }
+
+    private static ResourceDescriptor platformRouter(String name) {
+        return descriptor(ResourceTypes.ROUTER, "platform", "platform/", name);
+    }
+
+    /** A Router whose {@code resource_dependencies} are delegated links to these URLs, as the configuration allows them. */
+    private void router(String name, String... linkUrls) {
+        List<String> links = new ArrayList<>();
+        for (int i = 0; i < linkUrls.length; i++) {
+            links.add("{\"kind\":\"dial.resourceLink\",\"link_id\":\"l" + i + "\",\"target\":{\"url\":\"" + linkUrls[i]
+                    + "\"},\"access\":[\"read\"],\"delegate\":true}");
+        }
+        stored.put("routers/platform/" + name, "{\"baseUrl\":\"http://" + name + ".invalid\",\"resource_dependencies\":[" + String.join(",", links) + "]}");
     }
 
     private void file(String path) {
@@ -709,6 +724,96 @@ public class DependencyWalkerTest {
 
         assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus(), "2 of a and 2 of b are 4 references");
         assertEquals(4, walk(walkerWithReferenceLimit(4), ADMIN, "a").edges().size(), "4 references are answered, as 4 edges");
+    }
+
+    @Test
+    void testRouterNamedByDeploymentIsListedWithItsReferences() {
+        app("a", "~r");
+        stored.put("routers/platform/r", "{\"baseUrl\":\"http://r.invalid\",\"icon_url\":\"files/public/icons/r.png\"}");
+        file("icons/r.png");
+        Config config = new Config();
+        config.setRouters(new HashMap<>(Map.of("r", new Router())));
+
+        DependencyGraphResponse response = walk(walker(() -> config, () -> null), ADMIN, "a");
+
+        assertEquals(List.of("application:a", "router:r", "file:r.png"), nodesOf(response));
+        assertEquals(new DependencyNode(1, "router", "routers/platform/r", "r", "platform"), response.nodes().get(1));
+        assertEquals(List.of("application:a -> router:r [/dependencies/0]", "router:r -> file:r.png [/icon_url]"), edgesOf(response));
+    }
+
+    @Test
+    void testRoutersThatLinkEachOtherAreOneNodeEach() {
+        router("r1", "routers/platform/r2");
+        router("r2", "routers/platform/r1");
+        Config config = new Config();
+        config.setRouters(new HashMap<>(Map.of("r1", new Router(), "r2", new Router())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(platformRouter("r1")), ADMIN);
+
+        assertEquals(List.of("router:r1", "router:r2"), nodesOf(response));
+        assertEquals(List.of("router:r1 -> router:r2 [/resource_dependencies/0/target/url]",
+                "router:r2 -> router:r1 [/resource_dependencies/0/target/url]"), edgesOf(response));
+    }
+
+    @Test
+    void testTwoLinksToOneTargetAreOneEdgeWithBothPointers() {
+        router("r", "models/platform/m", "models/platform/m");
+        model("m");
+        Config config = new Config();
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(platformRouter("r")), ADMIN);
+
+        assertEquals(List.of("router:r", "model:m"), nodesOf(response));
+        assertEquals(List.of("router:r -> model:m [/resource_dependencies/0/target/url, /resource_dependencies/1/target/url]"), edgesOf(response));
+    }
+
+    @Test
+    void testLinkToModelThatOnlyTheFileDefinesIsNodeWithoutUrl() {
+        router("r", "models/platform/fm");
+        Config file = new Config();
+        file.setModels(new HashMap<>(Map.of("fm", new Model())));
+
+        DependencyGraphResponse response = walker(() -> file, () -> file).walk(List.of(platformRouter("r")), ADMIN);
+
+        assertEquals(new DependencyNode(1, "model", null, "fm", "file"), response.nodes().get(1), "no blob lies at models/platform/fm");
+        assertEquals(List.of(new DependencyEdge(0, 1, List.of("/resource_dependencies/0/target/url"))), response.edges());
+    }
+
+    @Test
+    void testLinkToAnAliasProducesNoNodeAndIsLoggedAsUnsupported() {
+        router("r", "aliases/platform/a", "aliases/public/a");
+
+        DependencyGraphResponse response = walker().walk(List.of(platformRouter("r")), ADMIN);
+
+        assertEquals(List.of("router:r"), nodesOf(response));
+        assertEquals(List.of(), response.edges());
+        String all = String.join(" | ", warnings());
+        assertEquals(2, warnings().size(), all);
+        assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/0/target/url reason=unsupported"), all);
+        assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/1/target/url reason=unsupported"), all);
+    }
+
+    @Test
+    void testAnApplicationThatNamesAnAliasStillGetsNoElement() {
+        app("a", "aliases/platform/x");
+
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("application:a"), nodesOf(response));
+        assertTrue(warnings().get(0).contains("reason=unsupported"), warnings().toString());
+    }
+
+    @Test
+    void testDeclaredLinksOfRouterAreCountedBeforeTheyAreClassified() {
+        router("r", "models/platform/g1", "models/platform/g2", "models/platform/g3", "https://example.com/x");
+
+        HttpException refused = assertThrows(HttpException.class, () -> walkerWithReferenceLimit(2).walk(List.of(platformRouter("r")), ADMIN));
+
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals(List.of(), warnings(), "no link was classified, so none was logged as missing");
+        assertEquals(List.of(), eventsAt(Level.INFO), "nor as external");
+        assertEquals(List.of(), existenceChecks, "and nothing it names was checked");
     }
 
     @Test

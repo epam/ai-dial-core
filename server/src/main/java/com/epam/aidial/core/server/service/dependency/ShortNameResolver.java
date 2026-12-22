@@ -48,6 +48,14 @@ final class ShortNameResolver {
     }
 
     /**
+     * Looks the name up among the entities of one type: the type that a URL names, as in the link of a Router, decides, and another type that
+     * holds the same name is not looked at.
+     */
+    ShortNameResolution resolve(ResourceTypes type, String name) {
+        return resolveAmong(List.of(type), name);
+    }
+
+    /**
      * Looks the name up among the interceptors only.
      */
     ShortNameResolution resolveInterceptor(String name) {
