@@ -30,6 +30,12 @@ public class TokenUsage {
      */
     @JsonIgnore
     private Map<String, Long> cacheWriteTokensByTtl;
+    /**
+     * The rates per token Core priced a model call at, null unless Core priced it per token at a positive cost. Only the
+     * analytics row writes it: it is neither read from a body nor sent to a client.
+     */
+    @JsonIgnore
+    private AppliedRates rates;
 
     public boolean isEmpty() {
         return completionTokens == 0 && promptTokens == 0 && totalTokens == 0
@@ -72,6 +78,7 @@ public class TokenUsage {
         completionTokensDetails = other.completionTokensDetails;
         cacheWriteTokensByTtl = other.cacheWriteTokensByTtl;
         cost = other.cost;
+        rates = other.rates;
         increaseAggCost(other.aggCost);
     }
 

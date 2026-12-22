@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.security.RuleMatcher;
+import com.epam.aidial.core.server.token.AppliedRates;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -27,6 +28,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.concurrent.BasicThreadFactory;
 import org.apache.commons.lang3.mutable.MutableBoolean;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -320,6 +322,9 @@ public class GfLogStore implements LogStore {
             if (tokenUsage.getCost() != null) {
                 append(entry, ",\"deployment_price\":", false);
                 append(entry, tokenUsage.getCost().toString(), true);
+            }
+            if (tokenUsage.getRates() != null) {
+                appendRates(entry, tokenUsage.getRates());
             }
             if (tokenUsage.getAggCost() != null) {
                 append(entry, ",\"price\":", false);
@@ -627,6 +632,36 @@ public class GfLogStore implements LogStore {
         append(entry, value, true);
         append(entry, "\"", false);
         return true;
+    }
+
+    private static void appendRates(LogEntry entry, AppliedRates rates) {
+        append(entry, ",\"rates\":{", false);
+        MutableBoolean firstMember = new MutableBoolean(true);
+        appendRate(entry, "prompt", rates.prompt(), firstMember);
+        appendRate(entry, "completion", rates.completion(), firstMember);
+        appendRate(entry, "cache_read", rates.cacheRead(), firstMember);
+        appendRate(entry, "cache_write", rates.cacheWrite(), firstMember);
+        if (!rates.cacheWriteByTtl().isEmpty()) {
+            appendSeparator(entry, firstMember);
+            append(entry, "\"cache_write_by_ttl\":{", false);
+            MutableBoolean firstTtl = new MutableBoolean(true);
+            for (Map.Entry<String, BigDecimal> rateByTtl : rates.cacheWriteByTtl().entrySet()) {
+                appendRate(entry, rateByTtl.getKey(), rateByTtl.getValue(), firstTtl);
+            }
+            append(entry, "}", false);
+        }
+        append(entry, "}", false);
+    }
+
+    private static void appendRate(LogEntry entry, String name, @Nullable BigDecimal rate, MutableBoolean firstMember) {
+        if (rate == null) {
+            return;
+        }
+        appendSeparator(entry, firstMember);
+        append(entry, "\"", false);
+        append(entry, name, true);
+        append(entry, "\":", false);
+        append(entry, rate.toPlainString(), false);
     }
 
     private static void appendSeparator(LogEntry entry, MutableBoolean firstMember) {

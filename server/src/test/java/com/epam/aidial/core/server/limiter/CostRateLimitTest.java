@@ -208,7 +208,7 @@ public class CostRateLimitTest {
         try (MockedStatic<ModelCostCalculator> mockedCalculator = Mockito.mockStatic(ModelCostCalculator.class)) {
             // The first call returns $0.05 (below the limit)
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), any(), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.05"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.05"), null));
 
             // First increase and limit check should succeed
             Future<Void> increaseLimitFuture = rateLimiter.increase(
@@ -223,7 +223,7 @@ public class CostRateLimitTest {
 
             // The second call returns $0.15 (above the limit)
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), any(), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.15"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.15"), null));
 
             // Second increase and limit check should fail due to cost limit
             increaseLimitFuture = rateLimiter.increase(
@@ -305,7 +305,7 @@ public class CostRateLimitTest {
         // Mock ModelCostCalculator to return a cost
         try (MockedStatic<ModelCostCalculator> mockedCalculator = Mockito.mockStatic(ModelCostCalculator.class)) {
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), any(), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.05"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.05"), null));
 
             // Increase limit to record usage
             Future<Void> increaseLimitFuture = rateLimiter.increase(
@@ -409,11 +409,11 @@ public class CostRateLimitTest {
         try (MockedStatic<ModelCostCalculator> mockedCalculator = Mockito.mockStatic(ModelCostCalculator.class)) {
             // The first user gets $0.05 cost
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), same(tokenUsage1), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.05"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.05"), null));
 
             // The second user gets $0.08 cost
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), same(tokenUsage2), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.08"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.08"), null));
 
             // First user increases limit
             Future<Void> increaseLimitFuture1 = rateLimiter.increase(
@@ -457,7 +457,7 @@ public class CostRateLimitTest {
 
             // Now make first user exceed their limit
             mockedCalculator.when(() -> ModelCostCalculator.calculate(any(), eq(tokenUsage1), any(), any(), any(), any()))
-                    .thenReturn(new BigDecimal("0.06"));
+                    .thenReturn(new ModelCostCalculator.CallCost(new BigDecimal("0.06"), null));
 
             // First user increases limit again
             increaseLimitFuture1 = rateLimiter.increase(model, bucketLocation1, tokenUsage1, null, null, InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
