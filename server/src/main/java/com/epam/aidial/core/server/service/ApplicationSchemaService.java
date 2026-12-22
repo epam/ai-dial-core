@@ -707,6 +707,9 @@ public class ApplicationSchemaService {
         Set<ValidationMessage> validationResult = appSchema.validate(customPropsJson, InputFormat.JSON,
                 e -> e.setCollectorContext(collectorContext));
         if (!validationResult.isEmpty()) {
+            if (application.getApplicationProperties() == null) {
+                throw new ApplicationTypeSchemaValidationException("Typed application's properties not set");
+            }
             throw new ApplicationTypeSchemaValidationException("Failed to validate custom app against the schema", validationResult);
         }
         return collectorContext.getCollectorMap().get(collectorName);

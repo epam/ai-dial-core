@@ -26,6 +26,7 @@ import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.ResourceOperationService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.server.validation.ApplicationTypeSchemaValidationException;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.ResourceEvent;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -454,6 +455,8 @@ public class ResourceOperationController {
     private void handleServiceError(Throwable error) {
         if (error instanceof IllegalArgumentException) {
             context.respond(HttpStatus.BAD_REQUEST, error.getMessage());
+        } else if (error instanceof ApplicationTypeSchemaValidationException e) {
+            context.respond(HttpStatus.BAD_REQUEST, "Custom application validation failed " + e.getValidationMessages());
         } else if (error instanceof PermissionDeniedException httpException) {
             context.respond(HttpStatus.FORBIDDEN, httpException.getMessage());
         } else if (error instanceof HttpException httpException) {
