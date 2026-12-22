@@ -879,6 +879,19 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testPlatformAliasThatTargetsResourceInUserBucketIsListed() {
+        app("a", "~x");
+        alias("x", "applications/someBucket/app");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("x", new Alias())));
+
+        DependencyGraphResponse response = walk(walker(() -> config, () -> null), ADMIN, "a");
+
+        assertEquals(List.of("application:a", "alias:x"), nodesOf(response),
+                "the configuration accepts a platform alias that targets a resource of a user bucket, so the walk lists it");
+    }
+
+    @Test
     void testOtherTypesProduceNoElement() {
         app("a", "plugins/platform/p", "conversations/public/c");
 

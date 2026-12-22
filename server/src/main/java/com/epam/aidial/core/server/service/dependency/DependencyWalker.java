@@ -260,9 +260,10 @@ public final class DependencyWalker {
             if (text == null) {
                 return null;
             }
-            if (DependencyTypePolicy.resolveType(descriptor) == ResourceTypes.ALIAS) {
-                // an alias that breaks the rules of a stored alias is ignored at run time, so it does not exist for the walk
-                return StoredAliases.parse(text, ResourceDescriptor.PUBLIC_LOCATION.equals(descriptor.getBucketLocation())).alias();
+            if (DependencyTypePolicy.resolveType(descriptor) == ResourceTypes.ALIAS && ResourceDescriptor.PUBLIC_LOCATION.equals(descriptor.getBucketLocation())) {
+                // a public alias that breaks the rules of a stored alias is ignored at run time, so it does not exist for the walk; a platform
+                // alias is read like any entity of the configuration, which accepts what a stored alias may not (a target in a user bucket)
+                return StoredAliases.parse(text, true).alias();
             }
             return bindStored(descriptor, text);
         }

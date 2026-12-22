@@ -79,7 +79,7 @@ None: no stored data, setting or stored shape changes. It is a release of an `x-
 Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 
 **Changed**
-- `service/dependency/DependencyWalker.java:Exploration.loadDeployment`: a stored alias is bound by `StoredAliases.parse`, as `AliasService` does, and one that Core ignores is not found.
+- `service/dependency/DependencyWalker.java:Exploration.loadDeployment`: a public alias is bound by `StoredAliases.parse`, as `AliasService` does, and one that Core ignores is not found; a platform alias is bound like any entity of the configuration, which accepts a target in a user bucket that a stored alias may not have.
 - `service/dependency/DependencyTypePolicy.java:TRAITS`, `ALIAS_ENTITY` and `isSupported`: the Alias is examined, not a root, with `Config::getAliases`, and a public alias is supported only directly in `aliases/public/` (`AliasService.isStoredAliasLocation`).
 - `service/dependency/DeploymentEdgeDiscovery.java:discover`: an Alias gives the edges of its `target.path` and `icon_url` only; `classifyAliasTarget` uses `AliasTargets.parse` with `ShortNameResolver.resolve(type, name)` and `AliasTargets.isResourcePath` with `ReferenceClassifier.classify`; `classifyLinkTarget` finds `aliases/platform/<name>` by name and takes `aliases/public/<name>` as a URL.
 - `service/dependency/UserAccessPolicy.java:ROLE_CHECKED_TYPES`: the Alias is role-checked; a public alias is a stored resource and is decided by `selectReadable` as it is.

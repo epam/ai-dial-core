@@ -87,8 +87,8 @@ final class DependencyTypePolicy {
     /**
      * Whether the walk may follow a resource: its type has a content rule, and it is an entity of the file configuration or lies in
      * {@code platform/} or {@code public/}, in a bucket that the configuration API allows for its type. A folder is a candidate only when it
-     * is not the root of a bucket and not in {@code platform/}, which has no folder rules. The stores of a user are not covered:
-     * {@link UserAccessPolicy} adds them.
+     * is not the root of a bucket and not in {@code platform/}, which has no folder rules. An alias in {@code public/} is a candidate only directly in
+     * {@code aliases/public/}. The stores of a user are not covered: {@link UserAccessPolicy} adds them.
      */
     static boolean isSupported(ResourceDescriptor target) {
         ResourceTypes type = resolveType(target);

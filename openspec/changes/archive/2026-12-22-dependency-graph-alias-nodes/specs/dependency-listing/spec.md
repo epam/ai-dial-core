@@ -269,6 +269,10 @@ A platform Alias SHALL be found by its short name or its URL `aliases/platform/<
 - **WHEN** a user's Application names a platform Alias whose `user_roles` the user does not hold
 - **THEN** the Alias is neither listed nor followed
 
+#### Scenario: Platform Alias that targets a resource of a user bucket
+- **WHEN** a platform Alias targets `applications/<user bucket>/app`, which the configuration accepts for a platform alias and a stored alias does not
+- **THEN** the Alias is listed, because a platform alias is read as the configuration reads it
+
 #### Scenario: Public Alias by URL
 - **WHEN** a user's Application names `aliases/public/fast` and the rules of its public folder allow the user to read it
 - **THEN** the Alias is listed whatever its `userRoles`, with `origin` `public`, and its target is followed

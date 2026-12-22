@@ -21,7 +21,8 @@
 
 - D3 first said that a caller sees a public alias when they may read it, and the spec had a scenario for a caller who may not. A public alias lies directly in `aliases/public/`, where the rule of a folder did not hide it in a test, so that scenario cannot be shown. It became "Public Alias in a folder", and D3 and the docs no longer promise that every caller reads one.
 - A public alias must lie directly in `aliases/public/`: `DependencyTypePolicy.isSupported` takes it from `AliasService.isStoredAliasLocation`, and an existing test of folder candidates now leaves the Alias out. This was not in the first design.
-- A review showed that the walk read a public alias with the lenient binder, so an alias that Core ignores (a target that is a router) was listed. `DependencyWalker.loadDeployment` now reads an alias through `StoredAliases.parse`, as `AliasService` does; D3, the Code map and the spec say so.
+- A review showed that the walk read a public alias with the lenient binder, so an alias that Core ignores (a target that is a router) was listed. `DependencyWalker.loadDeployment` now reads a public alias through `StoredAliases.parse`, as `AliasService` does; D3, the Code map and the spec say so.
+- A later review showed that the same read was applied to a platform alias blob, which the configuration validates by its own rules and which may target a resource of a user bucket, so such an alias was dropped. The stored-alias rules now apply to a public alias only, and the spec has the scenario "Platform Alias that targets a resource of a user bucket".
 - The claim "no cycle goes through an alias" was wrong: a cycle through an alias is possible and is cut by the visited set. The texts now say that aliases do not chain.
 
 ## Not done
