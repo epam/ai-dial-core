@@ -22552,19 +22552,16 @@ components:
           items:
             $ref: "#/components/schemas/ResourceAccessType"
         covered:
-          description: The rights the application gets for the caller.
+          description: "The rights covered by administrator approval or user resource consent, not a guarantee of effective resource access. Initiator reach and existing authorization still apply."
           type: array
           items:
             $ref: "#/components/schemas/ResourceAccessType"
         url:
           description: "As declared, or `*`."
           type: string
-        required:
-          description: True for an entry other than the star that the application declares `required`; absent otherwise.
-          type: boolean
     ResourceDependency:
       description: |
-        A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
+        A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy `required` property is unsupported and ignored regardless of presence or JSON value; Core accepts and discards it from model serialization and application/consent API output. Raw system-export/import payloads remain unchanged.
       type: object
       properties:
         access:
@@ -22578,10 +22575,6 @@ components:
         link_id:
           description: Unique identity of this record within the application's declaration.
           type: string
-        required:
-          description: |
-            When true, an unresolvable or unconsented dependency fails the call with 403. When false (default), the dependency degrades silently. Not allowed on the star (`*`): a write answers 400; a config file ignores it.
-          type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
         delegate:
@@ -22876,7 +22869,7 @@ components:
       type: object
       properties:
         accepted:
-          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry shows in `resourceConsentStatus` and `dependencyResourceConsentStatus` and never prevents the application from starting."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"

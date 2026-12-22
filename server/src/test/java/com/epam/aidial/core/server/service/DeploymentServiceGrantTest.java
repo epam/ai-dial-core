@@ -12,7 +12,10 @@ import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouterDecision;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.HashMap;
 import java.util.List;
@@ -88,7 +91,8 @@ class DeploymentServiceGrantTest {
     @Test
     void linkGrantNamesOneLinkedDeployment() {
         Config config = context(new ApiKeyData(), model("hidden-model"), model("broken")).getConfig();
-        List<ResourceDependency> links = List.of(link("models/platform/hidden-model"), link("models/platform/broken").setRequired(true));
+        List<ResourceDependency> links = List.of(link("models/platform/hidden-model"),
+                link("models/platform/broken").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)));
 
         assertEquals("models/platform/hidden-model", DeploymentGrants.linkGrant(config, links, "hidden-model"));
         assertNull(DeploymentGrants.linkGrant(config, links, "private-model"));
@@ -179,7 +183,7 @@ class DeploymentServiceGrantTest {
         Application linked = new Application();
         linked.setResourceDependencies(List.of(link("models/platform/hidden-model"), link("routers/platform/r-linked")));
         Application broken = new Application();
-        broken.setResourceDependencies(List.of(link("models/platform/hidden-model").setRequired(true)));
+        broken.setResourceDependencies(List.of(link("models/platform/hidden-model").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
         Application shared = new Application();
         shared.setResourceDependencies(List.of(link("models/platform/hidden-model")));
         config.setApplications(Map.of("linked-app", linked, "broken-app", broken, "shared-name", shared));
@@ -193,6 +197,53 @@ class DeploymentServiceGrantTest {
         config.getRoutes().put("shared-name", new Route());
         config.getRoutes().put("shared-alias", new Route());
         return config;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyLinkReadByHolderAuthority(String value) {
+        Config config = holderConfig();
+        String section = "\"resource_dependencies\":[" + legacyLinkJson(value) + "]";
+        Application holder = ProxyUtil.convertToObject("{" + section + "}", Application.class);
+        Router proxy = ProxyUtil.convertToObject("{" + section + "}", Router.class);
+        Router decision = ProxyUtil.convertToObject("{\"mode\":\"decision\"," + section + "}", Router.class);
+        config.setApplications(Map.of("linked-app", holder, "shared-name", holder));
+        config.setRouters(Map.of("r-proxy", proxy, "r-decide", decision));
+
+        for (String name : List.of("linked-app", "r-proxy")) {
+            ProxyContext context = keyOf(config, name);
+            assertEquals("models/platform/hidden-model", DeploymentService.holderLinkGrant(context, "hidden-model"));
+            assertNull(DeploymentService.holderLinkGrant(context, "private-model"));
+            assertNull(DeploymentService.holderLinkGrant(context, "files/public/a.txt"));
+            assertTrue(context.getApiKeyData().getPerRequestSharedResources().isEmpty(), "a link is not a user-resource grant");
+        }
+        assertNull(DeploymentService.holderLinkGrant(keyOf(config, "r-decide"), "hidden-model"));
+        assertNull(DeploymentService.holderLinkGrant(keyOf(config, "shared-name"), "hidden-model"));
+        assertNull(DeploymentService.holderLinkGrant(keyOf(config, "applications/public/untrusted"), "hidden-model"));
+        assertFalse(ProxyUtil.convertToString(holder).contains("\"required\""));
+        assertFalse(ProxyUtil.convertToString(proxy).contains("\"required\""));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyDuplicateLinkIdRuntimeParity(String value) {
+        Config config = holderConfig();
+        Application holder = ProxyUtil.convertToObject("{\"resource_dependencies\":[" + legacyLinkJson(value) + ","
+                + legacyLinkJson(value) + "]}", Application.class);
+        config.setApplications(Map.of("linked-app", holder));
+        ProxyContext context = keyOf(config, "linked-app");
+
+        assertEquals("models/platform/hidden-model", DeploymentService.holderLinkGrant(context, "hidden-model"));
+        assertNull(DeploymentService.holderLinkGrant(context, "private-model"));
+        assertNull(DeploymentService.holderLinkGrant(context, "files/public/a.txt"));
+        assertTrue(ResourceDependencyValidator.findShapeError(holder, true).contains("duplicate linkId"));
+        assertTrue(ResourceDependencyValidator.findRouterError(holder.getResourceDependencies()).contains("duplicate linkId"));
+    }
+
+    private static String legacyLinkJson(String value) {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        return "{\"kind\":\"dial.resourceLink\",\"link_id\":\"l1\",\"target\":{\"url\":\"models/platform/hidden-model\"},"
+                + "\"access\":[\"read\"],\"delegate\":true" + legacy + "}";
     }
 
     private static ResourceDependency link(String url) {

@@ -33,14 +33,11 @@ import javax.annotation.Nullable;
  * Bakes the called application's covered resource dependencies into its per-request key, each explicit entry only as far
  * as the initiator can reach the target on their own standing, and records the star: baked when the administrator's
  * approval covers it, pending when the user's consent does or nothing does. An entry is covered by the
- * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. A {@code required}
- * star never fails the call: it is decided on use.
+ * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. Ungranted entries
+ * never fail the call; an uncovered star is decided on use.
  */
 @Slf4j
 public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
-
-    private static final String UNDELIVERABLE_REASON = "dependency grants cannot be delivered: mcp.forwardPerRequestKey is false";
-    private static final String UNDELIVERABLE_MESSAGE = "dependency grants cannot be delivered to this application";
 
     public ResolveResourceDependenciesFn(Proxy proxy, ProxyContext context) {
         super(proxy, context);
@@ -84,13 +81,6 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
         ResourceDependencyAuditLog.grant(context, applicationId, Consent.toResourceEntries(resolution.granted()));
         ResourceDependencyAuditLog.denial(context, applicationId, Consent.toResourceEntries(resolution.unresolved()));
-        List<String> requiredFailures = requiredUrlsOf(resolution.unresolved());
-        if (!requiredFailures.isEmpty()) {
-            ResourceDependencyAuditLog.runtimeFail(context, applicationId, requiredFailures,
-                    hasKeyToBakeInto ? "required dependencies unresolvable" : UNDELIVERABLE_REASON);
-            String message = "Required resource dependencies are not accessible: " + String.join(", ", requiredFailures);
-            throw new HttpException(HttpStatus.FORBIDDEN, hasKeyToBakeInto ? message : message + " — " + UNDELIVERABLE_MESSAGE);
-        }
     }
 
     /** A star no administrator covers at issue is decided when the key is used: the user's consent may be widened or withdrawn by then. */
@@ -195,14 +185,6 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
     private void bakeGrant(ResourceDescriptor target, Set<ResourceAccessType> requestedAccess) {
         context.getProxyApiKeyData().grant(target.getUrl(), requestedAccess);
-    }
-
-    private static List<String> requiredUrlsOf(List<ResourceDependency> unresolved) {
-        // a star is decided on use: its flag never fails the call
-        return unresolved.stream()
-                .filter(dependency -> dependency.isRequired() && !ResourceDependencyValidator.isStar(dependency))
-                .map(dependency -> Objects.requireNonNullElse(ResourceDependencyValidator.readTargetUrl(dependency), "<missing target.url>"))
-                .toList();
     }
 
     /**

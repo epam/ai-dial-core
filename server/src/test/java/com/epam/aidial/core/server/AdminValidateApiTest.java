@@ -6,6 +6,8 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
@@ -299,9 +301,10 @@ public class AdminValidateApiTest extends ResourceBaseTest {
         assertEquals("FAILED", parsed.get("results").get(0).get("status").asText());
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @SneakyThrows
-    void testValidateRejectsInvalidResourceDependencies() {
+    void testValidateRejectsInvalidResourceDependencies(boolean emptyAccess) {
         String body = """
                 {
                   "manifests": [
@@ -311,13 +314,13 @@ public class AdminValidateApiTest extends ResourceBaseTest {
                       "spec": {
                         "endpoint": "http://example.com/v1/completions",
                         "resourceDependencies": [
-                          {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "users/bob/files/f/"}, "access": ["read"]}
+                          {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "%s"}, "access": %s}
                         ]
                       }
                     }
                   ]
                 }
-                """;
+                """.formatted(emptyAccess ? "files/public/f/" : "users/bob/files/f/", emptyAccess ? "[]" : "[\"read\"]");
         Response response = send(HttpMethod.POST, "/v1/admin/validate", null, body, "authorization", "admin");
         verify(response, 422);
         JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
@@ -327,18 +330,17 @@ public class AdminValidateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
-    void testValidateRejectsRequiredStar() {
+    void testValidateAcceptsRequiredStar() {
         String body = """
                 {"manifests": [{"kind": "Application", "name": "applications/platform/validate-required-star",
                   "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
                     {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "*"}, "access": ["read"], "required": true}]}}]}
                 """;
         Response response = send(HttpMethod.POST, "/v1/admin/validate", null, body, "authorization", "admin");
-        verify(response, 422);
+        verify(response, 200);
         JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
-        assertEquals("FAILED", result.get("status").asText(), () -> "Body: " + response.body());
-        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
-                result.get("error").asText(), () -> "Body: " + response.body());
+        assertEquals("VALID", result.get("status").asText(), response::body);
+        verify(send(HttpMethod.GET, "/v1/applications/platform/validate-required-star", null, "", "authorization", "admin"), 404);
     }
 
     @Test

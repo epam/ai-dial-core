@@ -62,7 +62,7 @@ Approved:
 }
 ```
 
-Approved, but the list has changed since — the application receives nothing until the new list is approved:
+Approved, but the request list has changed since — the application receives no grants from that approval until the new list is approved; entries may still be covered by the user's own consent:
 
 ```json
 {
@@ -123,7 +123,7 @@ Approving again replaces the previous approval.
 
 #### **Description**
 
-Withdraws the approval. Calls started after the withdrawal no longer receive the application's resource dependencies, and a `required` entry fails them with `403`. A per request API key already issued for a call in progress keeps its grants until it expires. Withdrawing when there is no approval succeeds and changes nothing.
+Withdraws the approval. Later calls still start, but no longer receive grants from that approval; entries may still be covered by the user's own consent. Resource access remains subject to the existing rights and consent-on-use checks. A per request API key already issued for a call in progress keeps its explicit grants until it expires; withdrawal of an approval covering its star takes effect on the next resource request, as described in Lifecycle. Withdrawing when there is no approval succeeds and changes nothing.
 
 #### **Errors**
 
@@ -137,7 +137,7 @@ Withdraws the approval. Calls started after the withdrawal no longer receive the
 
 ## **4. Lifecycle**
 
-* Any change of the application's `resource_dependencies` — an added, removed or reordered entry, or changed rights — requires a new approval. Until then the status is `stale` (after an administrator's edit; a non-admin's edit deletes the approval, see below) and the application receives nothing.
+* A change to the ordered request list — an added, removed or reordered request entry, or a changed `target.url` or `access` — requires a new approval. Until then the status is `stale` (after an administrator's edit; a non-admin's edit deletes the approval, see below) and the application receives no grants from that approval. Changing only the unsupported legacy `required` property does not change the list or its coverage: Core accepts and ignores it regardless of presence or JSON value and omits it from subsequent serialization. Delegated links remain outside the approval list, as described in Grant Admin Consent.
 * Deleting an application deletes its approval. An application created again at the same path starts unapproved. An update that removes the list deletes the approval too: restoring the list needs a new approval.
 * A non-admin write keeps the approval only when the only fields that changed are display fields — `display_name`, `display_version`, `icon_url`, `description`, `intro`, `description_keywords` — or `reference`; any other change — including `endpoint`, routing interfaces, `function`, the list itself — deletes the approval. A non-admin write of the application's external services (`PUT` or `DELETE /v1/applications/{deployment_id}/external-services/{id}`) deletes it too. The application is compared as it will be stored: fields `GET` adds or computes (`author`, `created_at`, `updated_at`, an external service's auth statuses), what the write keeps from the stored application (a function application's deployment state, omitted `external_services`, omitted secrets) and an external service's secret are not changes, so a read-modify-write that changes only a display field keeps it. A non-admin write that omits `resource_dependencies` inherits the stored list. An administrator's edit to other fields keeps it.
 * Moving an application, publishing it included, takes its approval to the new deployment id. A copy is another application and starts unapproved, also when it overwrites an approved application and when it fails after writing the application. A publication updated to another source application starts its review copy unapproved, even under the same target.
@@ -158,10 +158,9 @@ DIAL Core logs resource dependency events to the dedicated logger `DIAL_RESOURCE
 | `resource_dependency_grant`        | A call's resource dependencies were added to its per request API key. A star the user's consent covers is logged as granted at issue but decided on use (see `resource_dependency_star_use`); only a star an administrator's approval covers goes into the key. | `outcome`, `actor`, `user_id`, `application_id`, `source_deployment`, `targets`, `access_types`, `trace_id` |
 | `resource_dependency_denial`       | Some entries of a call were not granted: not approved, not accessible to the user, or no per request API key to add them to. | same as `resource_dependency_grant`                                                                         |
 | `resource_dependency_star_use`     | A star decided on use (`pendingStar`) gave its key a right the other rules had not: logged once per request in which it did, with the rights it gave. | same as `resource_dependency_grant`, with `targets` `*` and the rights the star gave |
-| `resource_dependency_runtime_fail` | A `required` entry could not be granted and the call was rejected.                        | `outcome`, `actor`, `user_id`, `application_id`, `source_deployment`, `targets`, `trace_id`, `reason`        |
 | `resource_dependency_consent_required` | An application's access to one resource was refused with `resource_consent_required` because the user's consent to its star would allow it. | `outcome` (`CONSENT_REQUIRED`), `actor`, `user_id`, `application_id`, `source_deployment`, `applications`, `resource` (the resource refused), `trace_id` |
 
-* `outcome`: `SUCCESS`; `DENIED` when the caller is not an administrator; `NOT_FOUND`; `ERROR` for any other refusal (`400`, `403` for an application that cannot be approved, `409`) or failure. `resource_dependency_runtime_fail` is always `RUNTIME_FAIL`, `resource_dependency_consent_required` always `CONSENT_REQUIRED`.
+* `outcome`: `SUCCESS`; `DENIED` when the caller is not an administrator; `NOT_FOUND`; `ERROR` for any other refusal (`400`, `403` for an application that cannot be approved, `409`) or failure. `resource_dependency_consent_required` is always `CONSENT_REQUIRED`.
 * `actor`: Non-secret evidence of the caller: `project:<API key project>` and/or `azp:<JWT authorized party>`, or `unknown`.
 * `admin_user_id`: The administrator's user id, or the project of the API key used — the same value as `grantedBy`.
 * `source_deployment`: The deployment that made the call, or `root` for a call made directly by the user.

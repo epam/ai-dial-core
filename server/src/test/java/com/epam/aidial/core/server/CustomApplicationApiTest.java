@@ -17,6 +17,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import okhttp3.mockwebserver.MockResponse;
 import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
@@ -37,6 +38,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -2268,6 +2270,16 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
                         {"kind": "dial.resourceLink", "link_id": "lnk_policies", "target": {"url": "files/public/policies/"}, "access": ["read"]}"""),
                 "authorization", "admin");
         verify(response, 200);
+
+        Response stored = send(HttpMethod.GET, "/v1/applications/public/resource-dependency-app", null, "", "authorization", "admin");
+        verify(stored, 200);
+        JsonArray entries = new JsonObject(stored.body()).getJsonArray("resource_dependencies");
+        assertEquals(2, entries.size(), stored::body);
+        assertEquals("skills/{current-user}/", entries.getJsonObject(0).getJsonObject("target").getString("url"));
+        assertEquals(List.of("WRITE"), entries.getJsonObject(0).getJsonArray("access").getList());
+        assertEquals("files/public/policies/", entries.getJsonObject(1).getJsonObject("target").getString("url"));
+        assertEquals(List.of("READ"), entries.getJsonObject(1).getJsonArray("access").getList());
+        assertFalse(stored.body().contains("\"required\""), stored::body);
 
         // User-authored (own bucket): accepted.
         response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,

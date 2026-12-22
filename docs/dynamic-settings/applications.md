@@ -327,11 +327,13 @@ An entry is a request, not a grant: it gives the application no access of its ow
 
 An entry passes only when the user holds every right it declares; the entries that pass are added to the [per request API key](https://github.com/epam/ai-dial/blob/main/docs/platform/3.core/3.per-request-keys.md) the application receives for that call. An entry the user cannot access, or one that neither an administrator's approval nor the user's consent covers, adds nothing. When the application calls another application, that application's own `resourceDependencies` are checked for the same user.
 
+An ungranted entry never prevents the application from starting. Resource access still requires the appropriate rights; the application handles a refusal during the call and can ask for the user's consent only when that consent would allow the access (see [Asking during the call](#asking-during-the-call)).
+
 An administrator approves the list as a whole through the [Admin Consent API](./admin_consent_api.md). The approval covers each entry's `target.url` and `access`, in order: an added, removed or reordered entry, or changed rights, require a new approval. Users may add or change resource dependencies of their applications, under the same shape rules; a user's write that leaves the list out keeps the stored list, a user's change of the list withdraws its approval, and a copy of an application keeps its list. A user's list grants nothing until an administrator approves it or the calling user consents to it. An administrator approves a user's application when it is published, on the publication's review copy; an unpublished application in a user's bucket cannot be approved, even by an administrator who can read it. The former static setting `applications.allowUserAuthoredDependencies` is ignored, with a warning at startup.
 
-The user consent document of an application (`GET /v1/consent/{id}`) lists its entries in `resources` and carries `resourceConsentStatus`: `adminConsented`, and one entry per declared entry, and for a consented star, with `url`, `access` (declared), `consented` (the caller's) and `covered` (what the application gets). The document is returned also when it is accepted; its acceptance follows `features.consentRequired` alone, and a changed list does not ask the deployment consent again.
+The user consent document of an application (`GET /v1/consent/{id}`) lists its entries in `resources` and carries `resourceConsentStatus`: `adminConsented`, and one entry per declared entry, and for a consented star, with `url`, `access` (declared), `consented` (the caller's) and `covered` (rights covered by administrator approval or user resource consent, not a guarantee of effective resource access). Initiator reach and existing authorization still apply. The document is returned also when it is accepted; its acceptance follows `features.consentRequired` alone, and a changed list does not ask the deployment consent again.
 
-Resource dependencies are added on chat completion, completion and embedding calls (`/openai/deployments/<deployment name>/...` and `/openai/v1/chat/completions`), Responses API calls (`/openai/v1/responses`, `/openai/responses`), Anthropic Messages calls (`/anthropic/v1/messages`, including `/anthropic/v1/messages/count_tokens`) and MCP calls (`/v1/deployments/<deployment name>/mcp`, for a JSON request body that is an object); application routes, feature endpoints, `/v1/deployments/<deployment name>/mcp/resources` and toolsets do not receive them, and a `required` entry does not fail them. An MCP application receives them only with `mcp.forwardPerRequestKey` set to `true`; otherwise a `required` entry fails the call.
+Resource dependencies are added on chat completion, completion and embedding calls (`/openai/deployments/<deployment name>/...` and `/openai/v1/chat/completions`), Responses API calls (`/openai/v1/responses`, `/openai/responses`), Anthropic Messages calls (`/anthropic/v1/messages`, including `/anthropic/v1/messages/count_tokens`) and MCP calls (`/v1/deployments/<deployment name>/mcp`, for a JSON request body that is an object); application routes, feature endpoints, `/v1/deployments/<deployment name>/mcp/resources` and toolsets do not receive them. An MCP application receives them only with `mcp.forwardPerRequestKey` set to `true`; otherwise the call continues without a per-request key or dependency grants.
 
 Each entry is an object with the following fields:
 
@@ -339,8 +341,9 @@ Each entry is an object with the following fields:
 * `link_id`: The entry identifier, unique within the application.
 * `target.url`: The resource or folder: `<type>/{current-user}/<path>` for one in the bucket of whoever calls the application, `<type>/<bucket>/<path>` for a fixed location, or `*`, [the star](#the-star). `<type>` is one of `applications`, `conversations`, `files`, `projects`, `prompts`, `skills`, `toolsets`. A URL ending with `/` is a folder and covers everything inside it. A URL with leading or trailing whitespace is rejected.
 * `access`: A non-empty list of `read` and `write`. `write` is not allowed on `applications` and `toolsets`: with it the application could change where the user's applications and toolsets send later calls and stored credentials.
-* `required`: If `true`, a call fails with `403` when the entry cannot be granted. Default is `false`: the call goes on without the entry. `required` is not allowed on the star: a write of an application whose star has it answers `400`, and in a config file it is ignored, so the star never fails a call. A stored application that already has it keeps working, and a write that sends its `resource_dependencies` again answers `400` until `required` is removed from the star; a write without that field keeps the stored list, and the administrator's approval stays. Admin config apply, validate and file migrate fail such an application with the same message.
 * `delegate`: If `true`, the entry is a [delegated link](#delegated-links), not a request. Default is `false`.
+
+Legacy input: `required` is unsupported and ignored on resource dependency entries, including the star and delegated links. Core accepts and discards it regardless of presence or JSON value (`false`, `true`, `null`, string, number, object or array) in API writes, admin config apply/validate/migrate, config files and stored records. Its presence/value does not change validation, grants, consent coverage, status or whether a call starts. It is omitted from model serialization and application/consent API output. Read-only access leaves old stored bytes unchanged; raw system export/import preserves/restores original blob payloads, including this property. A later model-based rewrite omits it; no migration is needed. An otherwise-valid legacy delegated link grants only its permitted READ by the holder's authority. Other entry rules still apply.
 
 An application may declare up to 100 entries, delegated links included. A list that breaks these rules is rejected with `400` when the application is saved through the API; in a config file, an entry with a wrong `kind`, an empty or invalid `access`, `write` on `applications` or `toolsets`, or an invalid `target.url` is never granted.
 
@@ -355,8 +358,7 @@ An application may declare up to 100 entries, delegated links included. A list t
                 "kind": "dial.resourceLink",
                 "link_id": "lnk_reports",
                 "target": { "url": "files/{current-user}/reports/" },
-                "access": ["read", "write"],
-                "required": true
+                "access": ["read", "write"]
             }
         ]
     }
@@ -388,7 +390,7 @@ An entry is covered by the administrator's approval of the list with the declare
 
 ##### The status of the chain
 
-The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. An entry other than the star has `required: true` when the application declares it `required`. A client can show the status and let the user consent in advance where nobody can be asked during the call, such as a scheduled task.
+The document of an application with `dependencies` has `dependencyResourceConsentStatus`: for each application of the chain that the user may call, other than the one asked about and its alias target, the same status as `resourceConsentStatus`, keyed by the id to post to (an alias stays an alias) and with the application's name in `application`. Neither status includes the unsupported legacy `required` property. A client can show the status and let the user consent in advance where nobody can be asked during the call, such as a scheduled task.
 
 ##### Asking during the call
 
@@ -416,7 +418,7 @@ A delegated link lets the application call a deployment that its callers may not
 ```
 
 * Only an application of the config file or of the `platform` bucket may hold a link. A write of any other application with one answers `400`, an administrator's included.
-* A link targets one deployment by its url: `<models|applications|routers|aliases>/platform/<name>`, or `aliases/public/<name>` for a stored alias. It has `access: ["read"]` and no `required`. A write that breaks these rules answers `400`; in a config file such a link grants nothing.
+* A link targets one deployment by its url: `<models|applications|routers|aliases>/platform/<name>`, or `aliases/public/<name>` for a stored alias. It has `access: ["read"]`. A write that breaks these rules answers `400`; in a config file such a link grants nothing. The unsupported legacy `required` property is ignored, as described above.
 * When the application calls DIAL Core back with the per-request key it received, a link grants the deployment the request names: a call, a feature request, a request for a stored response the deployment created, and its views (`/v1/deployments/<name>`, its limits and usage, and its single-item endpoints such as `/openai/models/<name>`). It does not cover listings, the MCP endpoint, MCP resources or the routes of a linked application.
 * A link to a router grants a call of the router; the router grants its own candidates by its own links. A link to an alias grants what the alias grants. A link to an alias of type toolset grants nothing.
 * The key acts for the application: anything the application hands it to can use the links while the key lives.

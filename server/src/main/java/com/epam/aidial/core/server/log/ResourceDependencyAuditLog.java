@@ -17,7 +17,7 @@ import static com.epam.aidial.core.server.log.AuditLogSanitizer.sanitizeToken;
 
 /**
  * Distinct audit stream for resource-dependency events (admin consent decisions, and the
- * request-start grant/denial/runtime-fail outcomes that land with the resolver). Kept separate
+ * request-start grant/denial outcomes that land with the resolver). Kept separate
  * from the OBO stream so operators can route/retain it independently. Never logs credential
  * material or resource content — only identities, targets and outcomes.
  */
@@ -87,17 +87,6 @@ public final class ResourceDependencyAuditLog {
                         + "access_types={} trace_id={}",
                 event, outcome, actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
                 sourceDeployment(context), targetsOf(entries), accessTypesOf(entries), context.getTraceId());
-    }
-
-    /** One event when a required dependency failed to resolve and the call is rejected. */
-    public static void runtimeFail(ProxyContext context, String applicationId, List<String> requiredFailures, String reason) {
-        AUDIT.info("event=resource_dependency_runtime_fail outcome=RUNTIME_FAIL actor={} user_id={} "
-                        + "application_id={} source_deployment={} targets={} trace_id={} reason=\"{}\"",
-                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
-                sourceDeployment(context),
-                requiredFailures.stream().map(AuditLogSanitizer::sanitizeToken)
-                        .collect(Collectors.joining(",")),
-                context.getTraceId(), reason);
     }
 
     /**

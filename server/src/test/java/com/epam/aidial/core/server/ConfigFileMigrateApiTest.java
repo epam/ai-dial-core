@@ -13,12 +13,14 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -340,17 +342,60 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
     @Test
     @SneakyThrows
     @DialConfigLocation("dial-config/required-star.json")
-    void testDryRunFailsApplicationWithRequiredStar() {
+    void testDryRunRejectsInvalidResourceDependencies() {
+        Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null,
+                "{\"types\":[\"applications\"],\"dryRun\":true}", "authorization", "admin");
+        verify(response, 200);
+        JsonNode result = findByResourceUrl(ProxyUtil.MAPPER.readTree(response.body()).get("results"), "applications/platform/empty-access-app");
+        assertEquals("would_fail", result.get("status").asText(), response::body);
+        assertTrue(result.get("reason").asText().startsWith("Invalid resource dependencies"), response::body);
+        verify(send(HttpMethod.GET, "/v1/applications/platform/empty-access-app", null, "", "authorization", "admin"), 404);
+    }
+
+    @Test
+    @SneakyThrows
+    @DialConfigLocation("dial-config/required-star.json")
+    void testDryRunMigratesApplicationWithRequiredStar() {
         Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"applications\"], \"dryRun\": true}",
                 "authorization", "admin");
         verify(response, 200);
         JsonNode results = ProxyUtil.MAPPER.readTree(response.body()).get("results");
 
         JsonNode starApp = findByResourceUrl(results, "applications/platform/star-app");
-        assertEquals("would_fail", starApp.get("status").asText(), () -> "Body: " + response.body());
-        assertEquals("Invalid resource dependencies: resourceDependencies[0]: required is not allowed on the star",
-                starApp.get("reason").asText(), () -> "Body: " + response.body());
+        assertEquals("would_migrate", starApp.get("status").asText(), () -> "Body: " + response.body());
         assertTrue(idsWithStatus(results, "would_migrate").contains("applications/platform/star-caller"), () -> "Body: " + response.body());
+        verify(send(HttpMethod.GET, "/v1/applications/platform/star-app", null, "", "authorization", "admin"), 404);
+        Response migrated = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"applications\"], \"dryRun\": false}",
+                "authorization", "admin");
+        verify(migrated, 200);
+        assertEquals("migrated", findByResourceUrl(ProxyUtil.MAPPER.readTree(migrated.body()).get("results"),
+                "applications/platform/star-app").get("status").asText(), migrated::body);
+        Response stored = send(HttpMethod.GET, "/v1/applications/platform/star-app", null, "", "authorization", "admin");
+        verify(stored, 200);
+        assertFalse(stored.body().contains("\"required\""), stored::body);
+        JsonNode application = ProxyUtil.MAPPER.readTree(stored.body());
+        assertEquals(1, application.get("resource_dependencies").size());
+        assertEquals("*", application.get("resource_dependencies").get(0).get("target").get("url").asText());
+        assertEquals("READ", application.get("resource_dependencies").get(0).get("access").get(0).asText());
+        String userBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "user").body()).getString("bucket");
+        String file = "/v1/files/" + userBucket + "/after-migration.txt";
+        verify(upload(HttpMethod.PUT, file, null, "file", "authorization", "user"), 200);
+        AtomicReference<Response> read = new AtomicReference<>();
+        try (TestWebServer origin = new TestWebServer(4848, request -> {
+            String key = request.getHeader("Api-Key");
+            assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty());
+            read.set(send(HttpMethod.GET, file, null, "", "api-key", key));
+            return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                    "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/star-app/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        verify(read.get(), 403);
+        JsonObject error = new JsonObject(read.get().body()).getJsonObject("error");
+        assertEquals("resource_consent_required", error.getString("code"));
+        assertEquals(new io.vertx.core.json.JsonArray().add("star-app"), error.getJsonArray("applications"));
     }
 
     @Test

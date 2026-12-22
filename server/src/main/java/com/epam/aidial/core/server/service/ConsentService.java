@@ -122,8 +122,7 @@ public class ConsentService {
                 continue;
             }
             entries.add(new ResourceConsentStatus.Entry().setUrl(url).setAccess(dependency.getAccess())
-                    .setConsented(userOnly.coverEntry(dependency)).setCovered(cover.coverEntry(dependency))
-                    .setRequired(dependency.isRequired()));
+                    .setConsented(userOnly.coverEntry(dependency)).setCovered(cover.coverEntry(dependency)));
         }
         if (declaredStar == null) {
             InitiatorAccess star = userOnly.coverStar(null);

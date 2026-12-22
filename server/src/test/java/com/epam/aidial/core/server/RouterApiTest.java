@@ -1,17 +1,27 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.server.config.FileConfigStore;
+import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ExtractedClaims;
+import com.epam.aidial.core.server.service.RouterDecisionClient;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonArray;
+import io.vertx.core.json.JsonObject;
 import okhttp3.mockwebserver.RecordedRequest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -19,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -37,6 +48,108 @@ class RouterApiTest extends ResourceBaseTest {
             + "\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
     private static final String TYPED = "dial-config/routers-typed.json";
     private static final String PROPERTIES = "X-DIAL-APPLICATION-PROPERTIES";
+
+    @TempDir
+    Path dependencyConfigDirectory;
+
+    @Test
+    void testConfigFileInvalidDelegatedLinksRejected() throws Exception {
+        JsonObject valid = new JsonObject("""
+                {"kind":"dial.resourceLink","linkId":"l1","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"]}""");
+        JsonObject missingDelegate = valid.copy();
+        missingDelegate.remove("delegate");
+        List<JsonArray> invalidLists = List.of(
+                new JsonArray().add(missingDelegate),
+                new JsonArray().add(valid.copy().put("delegate", null)),
+                new JsonArray().add(valid.copy().put("delegate", false)),
+                new JsonArray().add(valid.copy().put("access", new JsonArray().add("read").add("write"))),
+                new JsonArray().add(valid.copy().put("linkId", null)),
+                new JsonArray().add(valid.copy().put("linkId", "")),
+                new JsonArray().add(valid.copy()).add(valid.copy()),
+                new JsonArray().add(valid.copy().put("kind", "dial.resource")),
+                new JsonArray().addNull());
+        for (JsonArray links : invalidLists) {
+            assertInvalidRouterConfig(links);
+        }
+        JsonArray tooMany = new JsonArray();
+        for (int i = 0; i < 101; i++) {
+            tooMany.add(valid.copy().put("linkId", "l" + i));
+        }
+        assertInvalidRouterConfig(tooMany);
+    }
+
+    @Test
+    void testConfigFileForbiddenLinkTargetsRejected() throws Exception {
+        for (String target : List.of("toolsets/platform/search", "applications/public/app", "aliases/platform/", "files/public/f")) {
+            assertInvalidRouterConfig(new JsonArray().add(new JsonObject().put("kind", "dial.resourceLink").put("linkId", "l1")
+                    .put("target", new JsonObject().put("url", target)).put("delegate", true).put("access", new JsonArray().add("read"))));
+        }
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/required-star.json")
+    void testConfigFileUnknownLinkTargetLoads() throws Exception {
+        Config config = dial.getProxy().getConfigStore().get();
+        assertEquals("models/platform/no-such-model", config.getRouters().get("dependency-unknown").getResourceDependencies().getFirst().getTarget().getUrl());
+        assertFalse(config.getModels().containsKey("no-such-model"));
+        AtomicInteger hits = new AtomicInteger();
+        try (TestWebServer origin = new TestWebServer(4848, request -> {
+            hits.incrementAndGet();
+            assertEquals("/unknown/decide", request.getPath());
+            assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(request.getHeader(Proxy.HEADER_API_KEY)));
+            return TestWebServer.createResponse(200, "{\"candidates\":[\"no-such-model\"]}", "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/dependency-unknown/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 502);
+        }
+        assertEquals(RouterDecisionClient.maxDecisions(config.getRouters().get("dependency-unknown")), hits.get(),
+                "the unknown link allows config load and every configured decision attempt before exhaustion");
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/required-star.json")
+    void testConfigFileProxyRouterLinksLoad() throws Exception {
+        Config config = dial.getProxy().getConfigStore().get();
+        assertEquals("http://localhost:4848", config.getRouters().get("dependency-proxy").getBaseUrl());
+        assertEquals("models/platform/hidden-model", config.getRouters().get("dependency-proxy").getResourceDependencies().getFirst().getTarget().getUrl());
+        assertFalse(ProxyUtil.MAPPER.writeValueAsString(config.getRouters().get("dependency-proxy")).contains("\"required\""));
+        String body = "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        verify(send(HttpMethod.POST, "/openai/deployments/hidden-model/chat/completions", null, body,
+                "authorization", "user", "Content-Type", "application/json"), 403);
+        AtomicInteger holderHits = new AtomicInteger();
+        AtomicInteger targetHits = new AtomicInteger();
+        try (TestWebServer origin = new TestWebServer(4848)) {
+            origin.map(HttpMethod.POST, "/openai/deployments/dependency-proxy/chat/completions", request -> {
+                holderHits.incrementAndGet();
+                String key = request.getHeader(Proxy.HEADER_API_KEY);
+                assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+                verify(send(HttpMethod.POST, "/openai/deployments/hidden-model/chat/completions", null, body,
+                        "api-key", key, "Content-Type", "application/json"), 200);
+                return TestWebServer.createResponse(200, COMPLETION, "Content-Type", "application/json");
+            });
+            origin.map(HttpMethod.POST, "/hidden/chat/completions", request -> {
+                targetHits.incrementAndGet();
+                return TestWebServer.createResponse(200, COMPLETION, "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/dependency-proxy/chat/completions", null, body,
+                    "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        assertEquals(1, holderHits.get());
+        assertEquals(1, targetHits.get(), "the proxy holder may invoke only its linked hidden deployment");
+    }
+
+    private void assertInvalidRouterConfig(JsonArray links) throws Exception {
+        String router = new JsonObject().put("baseUrl", "http://router").put("mode", "decision").put("resourceDependencies", links).encode();
+        Exception error = assertThrows(Exception.class, () -> loadRouterConfig(router));
+        assertTrue(error.getMessage().contains("Invalid resource dependencies"), error::getMessage);
+    }
+
+    private Config loadRouterConfig(String router) throws Exception {
+        Path file = dependencyConfigDirectory.resolve("router.json");
+        Files.writeString(file, "{\"routers\":{\"r1\":" + router + "}}");
+        JsonObject settings = new JsonObject().put("files", new JsonArray().add(file.toString())).put("reload", 60000L);
+        return new FileConfigStore(dial.getProxy().getVertx(), settings, null, PluginRegistry.EMPTY, List.of()).get();
+    }
 
     @Test
     @DialConfigLocation(CONFIG)

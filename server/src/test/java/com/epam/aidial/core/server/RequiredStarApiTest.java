@@ -21,8 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A {@code required} star never fails a call: it stays only in a config-file application or a record written before, where it is ignored, and
- * a write of an application whose star is {@code required} is refused. Nothing on a deployment route answers the coded
+ * Legacy {@code required} input is ignored on writes, stored records and calls. Nothing on a deployment route answers the coded
  * refusal of a resource consent.
  */
 public class RequiredStarApiTest extends ResourceBaseTest {
@@ -38,7 +37,6 @@ public class RequiredStarApiTest extends ResourceBaseTest {
             + "\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
     private static final String MESSAGES_BODY = "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\","
             + "\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
-    private static final String NOT_ACCESSIBLE = "Required resource dependencies are not accessible: ";
 
     private String userBucket;
 
@@ -79,12 +77,23 @@ public class RequiredStarApiTest extends ResourceBaseTest {
     @DialConfigLocation(CONFIG)
     void testApiKey() {
         AtomicReference<ApiKeyData> key = new AtomicReference<>();
-
-        try (TestWebServer server = upstream(key)) {
+        AtomicReference<Response> read = new AtomicReference<>();
+        String projectBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "api-key", "proxyKey1").body()).getString("bucket");
+        String file = "/v1/files/" + projectBucket + "/a.txt";
+        verify(upload(HttpMethod.PUT, file, null, "project", "api-key", "proxyKey1"), 200);
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            String issued = request.getHeader("Api-Key");
+            key.set(apiKeyStore.getPerRequestKeyDataOnMaster(issued));
+            read.set(send(HttpMethod.GET, file, null, "", "api-key", issued));
+            return completion();
+        })) {
             verify(chatWith("star-app", "api-key", "proxyKey1"), 200);
         }
 
         assertNotNull(key.get(), "the application is called");
+        assertTrue(key.get().getPerRequestSharedResources().isEmpty(), "the uncovered star grants nothing");
+        verify(read.get(), 403);
+        assertFalse(read.get().body().contains(CODE), read.get()::body);
     }
 
     @Test
@@ -182,29 +191,34 @@ public class RequiredStarApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testRequiredEntryStillFails() {
-        verify(chatWith("reports-app", "authorization", "no-subject"), 403, NOT_ACCESSIBLE + "files/{current-user}/reports/");
+        assertUncoveredEntryRuns("reports-app", "no-subject");
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testRequiredEntryOfUser() {
-        verify(chatWith("reports-app", "authorization", "user"), 403, NOT_ACCESSIBLE + "files/{current-user}/reports/");
+        assertUncoveredEntryRuns("reports-app", "user");
     }
 
     @Test
     @DialConfigLocation(CONFIG)
     void testRequiredEntryNextToTheStar() {
-        verify(chatWith("mixed-app", "authorization", "no-subject"), 403, NOT_ACCESSIBLE + "files/{current-user}/reports/");
+        assertUncoveredEntryRuns("mixed-app", "no-subject");
     }
 
-    // ---- A write of a required star ----
+    // ---- Writes with legacy input ----
 
     @Test
     void testWriteOfRequiredStar() {
         Response response = putApp("a", REQUIRED_STAR);
 
-        verify(response, 400);
-        assertTrue(response.body().contains("resourceDependencies[0]: required is not allowed on the star"), response.body());
+        verify(response, 200);
+        Response stored = send(HttpMethod.GET, "/v1/applications/" + userBucket + "/a", null, "", "authorization", "user");
+        verify(stored, 200);
+        assertFalse(stored.body().contains("\"required\""), stored.body());
+        JsonObject entry = new JsonObject(stored.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals("*", entry.getJsonObject("target").getString("url"));
+        assertEquals(List.of("READ"), entry.getJsonArray("access").getList());
     }
 
     @Test
@@ -226,8 +240,13 @@ public class RequiredStarApiTest extends ResourceBaseTest {
                  [{"kind": "dial.resourceLink", "linkId": "all", "target": {"url": "*"}, "access": ["read"], "required": true}]}""",
                 "authorization", "admin");
 
-        verify(response, 400);
-        assertTrue(response.body().contains("required is not allowed on the star"), response.body());
+        verify(response, 200);
+        Response stored = send(HttpMethod.GET, "/v1/applications/platform/a", null, "", "authorization", "admin");
+        verify(stored, 200);
+        assertFalse(stored.body().contains("\"required\""), stored.body());
+        JsonObject entry = new JsonObject(stored.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+        assertEquals("*", entry.getJsonObject("target").getString("url"));
+        assertEquals(List.of("READ"), entry.getJsonArray("access").getList());
     }
 
     // ---- The status ----
@@ -249,7 +268,15 @@ public class RequiredStarApiTest extends ResourceBaseTest {
         JsonArray entries = statusOf("mixed-app").getJsonArray("entries");
 
         assertEquals(2, entries.size(), entries::encode);
-        assertEquals(true, entries.getJsonObject(0).getBoolean("required"));
+        assertEquals("files/{current-user}/reports/", entries.getJsonObject(0).getString("url"));
+        assertEquals("*", entries.getJsonObject(1).getString("url"));
+        for (Object value : entries) {
+            JsonObject entry = (JsonObject) value;
+            assertEquals(List.of("READ"), entry.getJsonArray("access").getList());
+            assertTrue(entry.getJsonArray("consented").isEmpty(), entries::encode);
+            assertTrue(entry.getJsonArray("covered").isEmpty(), entries::encode);
+        }
+        assertFalse(entries.getJsonObject(0).containsKey("required"), entries::encode);
         assertFalse(entries.getJsonObject(1).containsKey("required"), entries::encode);
     }
 
@@ -292,26 +319,68 @@ public class RequiredStarApiTest extends ResourceBaseTest {
     void testStoredRequiredStar() {
         String url = "applications/" + userBucket + "/stored-app";
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(url, dial.getEncryptionService());
-        dial.getResourceService().putResource(descriptor, """
-                {"endpoint": "http://localhost:4860/chat/completions", "displayName": "Stored",
-                 "resourceDependencies": [%s]}""".formatted(REQUIRED_STAR), EtagHeader.ANY, "user", false);
+        verify(putApp("stored-app", STAR.formatted("")), 200);
+        JsonObject originalRecord = new JsonObject(dial.getResourceService().getResource(descriptor));
+        assertEquals(url, originalRecord.getString("name"));
+        assertNotNull(originalRecord.getString("reference"));
+        originalRecord.put("resource_dependencies", new JsonArray().add(new JsonObject(REQUIRED_STAR)));
+        String original = originalRecord.encode();
+        dial.getResourceService().putResource(descriptor, original, EtagHeader.ANY, "user", false);
 
         Response stored = send(HttpMethod.GET, "/v1/" + url, null, "", "authorization", "user");
         verify(stored, 200);
-        assertTrue(stored.body().contains("\"required\":true"), stored.body());
+        assertFalse(stored.body().contains("\"required\""), stored.body());
+        assertEquals(original, dial.getResourceService().getResource(descriptor), "a read must preserve the original bytes");
+        String path = "/v1/files/" + userBucket + "/stored-read.txt";
+        verify(upload(HttpMethod.PUT, path, null, "stored", "authorization", "user"), 200);
+        AtomicReference<Response> refused = new AtomicReference<>();
+        try (TestWebServer origin = new TestWebServer(4860, request -> {
+            String key = request.getHeader("Api-Key");
+            assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty());
+            refused.set(send(HttpMethod.GET, path, null, "", "api-key", key));
+            return completion();
+        })) {
+            verify(chatWith(url, "authorization", "user"), 200);
+        }
+        assertCoded(refused.get(), url);
+        assertEquals(original, dial.getResourceService().getResource(descriptor), "a call must also preserve original bytes");
 
         Response resubmitted = send(HttpMethod.PUT, "/v1/" + url, null, stored.body(), "authorization", "user");
-        verify(resubmitted, 400);
-        assertTrue(resubmitted.body().contains("required is not allowed on the star"), resubmitted.body());
+        verify(resubmitted, 200);
+        assertFalse(dial.getResourceService().getResource(descriptor).contains("\"required\""), "model rewrite omits the legacy field");
 
         JsonObject withoutList = new JsonObject(stored.body());
         withoutList.remove("resourceDependencies");
         withoutList.remove("resource_dependencies");
         verify(send(HttpMethod.PUT, "/v1/" + url, null, withoutList.encode(), "authorization", "user"), 200);
-        assertTrue(dial.getResourceService().getResource(descriptor).contains("\"required\":true"), "the stored flag is kept");
+        assertFalse(dial.getResourceService().getResource(descriptor).contains("\"required\""), "subsequent writes keep the field absent");
     }
 
     // ---- helpers ----
+
+    private void assertUncoveredEntryRuns(String app, String authorization) {
+        AtomicReference<ApiKeyData> key = new AtomicReference<>();
+        AtomicReference<Response> read = new AtomicReference<>();
+        String path = "/v1/files/" + userBucket + "/reports/first.txt";
+        verify(upload(HttpMethod.PUT, path, null, "report", "authorization", "user"), 200);
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            String issuedKey = request.getHeader("Api-Key");
+            key.set(apiKeyStore.getPerRequestKeyDataOnMaster(issuedKey));
+            read.set(send(HttpMethod.GET, path, null, "", "api-key", issuedKey));
+            return completion();
+        })) {
+            verify(chatWith(app, "authorization", authorization), 200);
+        }
+        assertNotNull(key.get(), "the origin receives a real key");
+        assertTrue(key.get().getPerRequestSharedResources().isEmpty(), "the denied entry gives no grant");
+        verify(read.get(), 403);
+        if (authorization.equals("user")) {
+            assertCoded(read.get(), app);
+        } else {
+            assertFalse(read.get().body().contains(CODE), read.get().body());
+        }
+    }
 
     private JsonObject statusOf(String id) {
         Response response = send(HttpMethod.GET, "/v1/consent/" + id, null, "", "authorization", "user");

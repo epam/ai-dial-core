@@ -13,11 +13,13 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What an application's key does when a resource access needs the user's consent: the refusal tells the application to ask. */
@@ -29,6 +31,8 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
             {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read", "write"]}""";
     private static final String STAR_R = """
             {"kind": "dial.resourceLink", "link_id": "all", "target": {"url": "*"}, "access": ["read"]}""";
+    private static final List<String> LEGACY_VALUES = List.of("", ", \"required\": false", ", \"required\": true", ", \"required\": null",
+            ", \"required\": \"legacy\"", ", \"required\": 1", ", \"required\": {\"legacy\": true}", ", \"required\": [true, \"legacy\"]");
 
     private String userBucket;
     private String file;
@@ -142,6 +146,31 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testAttachmentsAndToolsetCallsKeepPlainRefusal() {
+        String toolset = "toolsets/" + userBucket + "/excluded-tools";
+        verify(send(HttpMethod.PUT, "/v1/" + toolset, null, TOOLSET_CREATE_REQEUST_BODY, "authorization", "user"), 200);
+        String callee = "applications/public/attachment-callee";
+        verify(send(HttpMethod.PUT, "/v1/" + callee, null, body("attachment-callee", 4872, ""), "authorization", "admin"), 200);
+        String app = putApp("exclusion-caller", STAR_RW);
+        AtomicInteger targetHits = new AtomicInteger();
+        List<Response> refused;
+        try (TestWebServer target = new TestWebServer(4872, request -> {
+            targetHits.incrementAndGet();
+            return completion();
+        })) {
+            refused = throughTheApp(app, "user", key -> List.of(
+                    send(HttpMethod.POST, "/openai/deployments/" + callee + "/chat/completions", null, """
+                            {"messages":[{"role":"user","content":"read it","custom_content":{"attachments":[{"url":"files/%s/a.txt"}]}}]}"""
+                            .formatted(userBucket), "api-key", key, "Content-Type", "application/json"),
+                    send(HttpMethod.POST, "/v1/toolset/" + toolset + "/mcp", null,
+                            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"tag\",\"arguments\":{}}}",
+                            "api-key", key, "Content-Type", "application/json")));
+        }
+        refused.forEach(ResourceConsentDuringCallApiTest::assertPlain);
+        assertEquals(0, targetHits.get(), "the attachment cannot be handed to B without access");
+    }
+
+    @Test
     void testReviewCopyTheUserCannotReadKeepsThePlainRefusal() {
         String adminBucket = bucketOf("admin");
         String source = "files/" + adminBucket + "/review.txt";
@@ -199,13 +228,150 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
     void testAfterTheConsent() {
         String app = putApp("star-app", STAR_RW);
 
-        List<Integer> statuses = throughTheApp(app, "user", key -> {
-            int before = read(file, key).status();
+        List<Response> answers = throughTheApp(app, "user", key -> {
+            assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+            assertFalse(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().containsKey("*"));
+            Response before = read(file, key);
             verify(decide(app, "read"), 200);
-            return List.of(before, read(file, key).status());
+            return List.of(before, read(file, key));
         });
 
-        assertEquals(List.of(403, 200), statuses);
+        assertCoded(answers.get(0), app);
+        verify(answers.get(1), 200, "a");
+    }
+
+    @Test
+    void testDeclaredFolderDirectFileConsentDuringCall() {
+        assertReportsConsentTransition("reports/first.txt", false);
+    }
+
+    @Test
+    void testDeclaredFolderNestedFileConsentDuringCall() {
+        assertReportsConsentTransition("reports/current/first.txt", false);
+    }
+
+    @Test
+    void testProjectFileOutsideDeclaredFolderConsentDuringCall() {
+        assertReportsConsentTransition("first-project/files/readme.md", true);
+    }
+
+    @Test
+    void testProjectFileWithoutListConsentDuringCall() {
+        String path = createExampleResource("first-project/files/readme.md", true);
+        assertConsentTransition(putApp("no-list-example", null), path);
+    }
+
+    @Test
+    void testListWithoutStarConsentDuringCall() {
+        assertConsentTransition(putApp("reports-only", reportsEntry("")), file);
+    }
+
+    @Test
+    void testWiderConsentDuringCall() {
+        String app = putApp("wider-star", STAR_RW);
+        verify(decide(app, "read"), 200);
+        List<Response> answers = throughTheApp(app, "user", key -> {
+            Response before = write(file, key);
+            verify(decide(app, "read", "write"), 200);
+            return List.of(before, write(file, key), read(file, key));
+        });
+        assertCoded(answers.get(0), app);
+        verify(answers.get(1), 200);
+        verify(answers.get(2), 200, "w");
+    }
+
+    @Test
+    void testDeclaredDependencyStarConsentDuringCall() {
+        String called = "applications/public/called-star";
+        verify(send(HttpMethod.PUT, "/v1/" + called, null,
+                body("called-star", 4871, ", \"resource_dependencies\": [" + STAR_R + "]"), "authorization", "admin"), 200);
+        String first = putApp("declared-star-caller", null);
+        verify(send(HttpMethod.PUT, "/v1/" + first, null,
+                body("declared-star-caller", 4870, ", \"dependencies\": [\"" + called + "\"]"), "authorization", "user"), 200);
+        Response refused = throughTheApp(first, "user", key -> callWithKey(called, 4871, key, inner -> {
+            assertFalse(key.equals(inner), "B receives its own issued key");
+            assertEquals(called, apiKeyStore.getPerRequestKeyDataOnMaster(inner).getSourceDeployment());
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(inner).isPendingStar());
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(inner).getPerRequestSharedResources().isEmpty());
+            return read(file, inner);
+        }));
+        assertCoded(refused, called);
+    }
+
+    private void assertReportsConsentTransition(String relativePath, boolean project) {
+        String path = createExampleResource(relativePath, project);
+        for (String target : List.of("*", "files/{current-user}/reports/")) {
+            for (int i = 0; i < LEGACY_VALUES.size(); i++) {
+                String entry = reportsEntry(LEGACY_VALUES.get(i)).replace("files/{current-user}/reports/", target);
+                String app = putApp((target.equals("*") ? "star-example-" : "reports-example-") + i, entry);
+                Response stored = send(HttpMethod.GET, "/v1/" + app, null, "", "authorization", "user");
+                verify(stored, 200);
+                JsonObject returned = new JsonObject(stored.body()).getJsonArray("resource_dependencies").getJsonObject(0);
+                assertEquals(target, returned.getJsonObject("target").getString("url"));
+                assertEquals(List.of("READ"), returned.getJsonArray("access").getList());
+                assertFalse(returned.containsKey("required"), stored::body);
+                assertConsentTransition(app, path);
+            }
+        }
+    }
+
+    private String createExampleResource(String relativePath, boolean project) {
+        if (project) {
+            verify(upload(HttpMethod.PUT, "/v2/projects/" + userBucket + "/first-project", null, "seed", "authorization", "user"), 200);
+            verify(upload(HttpMethod.PUT, "/v1/projects/" + userBucket + "/" + relativePath, null, "example", "authorization", "user"), 200);
+        } else {
+            verify(upload(HttpMethod.PUT, "/v1/files/" + userBucket + "/" + relativePath, null, "example", "authorization", "user"), 200);
+        }
+        String path = (project ? "/v2/projects/" : "/v1/files/") + userBucket + "/" + relativePath;
+        verify(send(HttpMethod.GET, path, null, "", "authorization", "user"), 200, "example");
+        return path;
+    }
+
+    private static String reportsEntry(String legacy) {
+        return """
+                {"kind": "dial.resourceLink", "link_id": "reports", "target": {"url": "files/{current-user}/reports/"}, "access": ["read"]%s}"""
+                .formatted(legacy);
+    }
+
+    private void assertConsentTransition(String app, String path) {
+        Response userRead = send(HttpMethod.GET, path, null, "", "authorization", "user");
+        verify(userRead, 200);
+        String foreign = "/v1/files/" + bucketOf("admin") + "/foreign.txt";
+        verify(upload(HttpMethod.PUT, foreign, null, "foreign", "authorization", "admin"), 200);
+        List<Response> answers = throughTheApp(app, "user", key -> {
+            assertNotNull(key, "the origin receives the key");
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).isPendingStar());
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "no denied entry is baked");
+            Response before = read(path, key);
+            Response foreignBefore = read(foreign, key);
+            JsonObject beforeStatus = consentStatus(app);
+            assertFalse(beforeStatus.getBoolean("adminConsented"), beforeStatus::encode);
+            for (Object value : beforeStatus.getJsonArray("entries")) {
+                JsonObject entry = (JsonObject) value;
+                assertFalse(entry.containsKey("required"), beforeStatus::encode);
+                assertTrue(entry.getJsonArray("consented").isEmpty(), beforeStatus::encode);
+                assertTrue(entry.getJsonArray("covered").isEmpty(), beforeStatus::encode);
+            }
+            verify(decide(app, "read"), 200);
+            JsonObject afterStatus = consentStatus(app);
+            JsonObject star = afterStatus.getJsonArray("entries").stream().map(JsonObject.class::cast)
+                    .filter(entry -> "*".equals(entry.getString("url"))).findFirst().orElseThrow();
+            assertEquals(List.of("READ"), star.getJsonArray("consented").getList());
+            assertEquals(List.of("READ"), star.getJsonArray("covered").getList());
+            assertFalse(afterStatus.encode().contains("\"required\""), afterStatus::encode);
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "consent does not bake a new grant");
+            return List.of(before, foreignBefore, read(path, key), read(foreign, key));
+        });
+        assertCoded(answers.get(0), app);
+        assertPlain(answers.get(1));
+        verify(answers.get(2), 200, userRead.body());
+        assertPlain(answers.get(3));
+    }
+
+    private JsonObject consentStatus(String app) {
+        Response response = send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user");
+        verify(response, 200);
+        return new JsonObject(response.body()).getJsonObject("resourceConsentStatus");
     }
 
     // ---- When a refusal asks ----
@@ -306,6 +472,30 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
         assertPlain(answers.get(1));
     }
 
+    @Test
+    void testPendingStarRevocationAndCallRights() {
+        putAlias("a1", "outsider");
+        String alias = "aliases/public/a1";
+        acceptDeploymentConsent(alias);
+        String consent = "{\"resourceConsent\":{\"entries\":[{\"url\":\"*\",\"access\":[\"read\"]}]}}";
+        verify(send(HttpMethod.POST, "/v1/consent/" + alias, null, consent, "authorization", "roles:outsider"), 200);
+        List<Response> answers = throughTheApp(alias, 9876, "roles:outsider", key -> {
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).isPendingStar());
+            assertFalse(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().containsKey("*"));
+            Response granted = read(file, key);
+            verify(send(HttpMethod.DELETE, "/v1/consent/secured-app", null, "", "authorization", "roles:outsider"), 200);
+            Response revoked = read(file, key);
+            verify(send(HttpMethod.POST, "/v1/consent/" + alias, null, consent, "authorization", "roles:outsider"), 200);
+            Response restored = read(file, key);
+            putAlias("a1", "somebody-else");
+            return List.of(granted, revoked, restored, read(file, key));
+        });
+        verify(answers.get(0), 200, "a");
+        assertCoded(answers.get(1), alias);
+        verify(answers.get(2), 200, "a");
+        assertPlain(answers.get(3));
+    }
+
     // ---- Audit ----
 
     @Test
@@ -400,12 +590,16 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
         AtomicReference<R> result = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(port)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
-                result.set(withKey.apply(request.getHeader("Api-Key")));
+                String key = request.getHeader("Api-Key");
+                assertNotNull(key, "the real origin receives a per-request key");
+                assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+                result.set(withKey.apply(key));
                 return completion();
             });
             verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY,
                     "authorization", authorization, "Content-Type", "application/json"), 200);
         }
+        assertNotNull(result.get(), "the origin callback completed");
         return result.get();
     }
 
@@ -414,12 +608,15 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
         AtomicReference<R> result = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(port)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
-                result.set(withKey.apply(request.getHeader("Api-Key")));
+                String inner = request.getHeader("Api-Key");
+                assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(inner));
+                result.set(withKey.apply(inner));
                 return completion();
             });
             verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null, CHAT_BODY,
                     "api-key", key, "Content-Type", "application/json"), 200);
         }
+        assertNotNull(result.get(), "the callee's origin callback completed");
         return result.get();
     }
 

@@ -1,15 +1,23 @@
 package com.epam.aidial.core.config;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,7 +50,7 @@ public class ResourceDependencyTest {
         assertEquals("lnk_1", dependency.getLinkId());
         assertEquals("skills/{current-user}/", dependency.getTarget().getUrl());
         assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE), dependency.getAccess());
-        assertTrue(dependency.isRequired());
+        assertFalse(MAPPER.valueToTree(dependency).has("required"));
     }
 
     @Test
@@ -63,7 +71,6 @@ public class ResourceDependencyTest {
 
         assertNull(dependency.getLinkId());
         assertTrue(dependency.getAccess().isEmpty());
-        assertFalse(dependency.isRequired());
     }
 
     @Test
@@ -145,11 +152,67 @@ public class ResourceDependencyTest {
                         .setKind(ResourceDependency.KIND)
                         .setLinkId("lnk_1")
                         .setTarget(new ResourceDependency.Target().setUrl("skills/{current-user}/"))
-                        .setAccess(Set.of(ResourceAccessType.WRITE))
-                        .setRequired(true)));
+                        .setAccess(Set.of(ResourceAccessType.WRITE))));
 
         Application copy = new Application(source);
 
         assertEquals(source.getResourceDependencies(), copy.getResourceDependencies());
+    }
+
+    private static Stream<Arguments> legacyPropertyCases() {
+        return Stream.of("*", "files/{current-user}/reports/").flatMap(url ->
+                Stream.of("", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]")
+                        .flatMap(value -> Stream.of(true, false).map(snake -> Arguments.of(url, value, snake))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("legacyPropertyCases")
+    void testLegacyPropertyDiscardParity(String url, String value, boolean snake) throws Exception {
+        String section = snake ? "resource_dependencies" : "resourceDependencies";
+        String linkId = snake ? "link_id" : "linkId";
+        String entry = "{\"kind\":\"dial.resourceLink\",\"" + linkId + "\":\"lnk_1\",\"target\":{\"url\":\"" + url
+                + "\"},\"access\":[\"read\",\"write\"]";
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        Application baseline = MAPPER.readValue("{\"name\":\"app\",\"" + section + "\":[" + entry + "}]}", Application.class);
+        Application application = MAPPER.readValue("{\"name\":\"app\",\"" + section + "\":[" + entry + legacy + "}]}", Application.class);
+        ResourceDependency dependency = application.getResourceDependencies().getFirst();
+
+        assertEquals(baseline.getResourceDependencies(), application.getResourceDependencies());
+        assertEquals("app", application.getName());
+        assertEquals(ResourceDependency.KIND, dependency.getKind());
+        assertEquals("lnk_1", dependency.getLinkId());
+        assertEquals(url, dependency.getTarget().getUrl());
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE), dependency.getAccess());
+        assertFalse(dependency.isDelegate());
+        JsonNode serialized = MAPPER.valueToTree(application);
+        assertEquals(MAPPER.valueToTree(baseline), serialized);
+        assertFalse(serialized.get("resource_dependencies").get(0).has("required"));
+        assertEquals(application.getResourceDependencies(), MAPPER.readValue(MAPPER.writeValueAsString(application), Application.class)
+                .getResourceDependencies());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyPropertyDiscardsEveryJsonValueType(String value) throws Exception {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        String entry = "{\"kind\":\"dial.resourceLink\",\"link_id\":\"link\",\"target\":{\"url\":\"models/platform/m\"},"
+                + "\"access\":[\"read\"],\"delegate\":true" + legacy + "}";
+        ResourceDependency dependency = MAPPER.readValue(entry, ResourceDependency.class);
+
+        assertTrue(dependency.isDelegate());
+        assertEquals(ResourceAccessType.READ_ONLY, dependency.getAccess());
+        assertEquals("models/platform/m", dependency.getTarget().getUrl());
+        assertFalse(MAPPER.valueToTree(dependency).has("required"));
+        for (String invalid : List.of("{\"access\":[\"invalid\"]" + legacy + "}", "{\"delegate\":{}" + legacy + "}",
+                "{\"target\":[]" + legacy + "}", "{\"unexpected\":true" + legacy + "}")) {
+            assertThrows(JsonProcessingException.class, () -> MAPPER.readValue(invalid, ResourceDependency.class), invalid);
+        }
+    }
+
+    @Test
+    void testLegacyPropertyDoesNotAcceptMalformedJson() {
+        for (String invalid : List.of("{\"required\":}", "{\"required\":{\"legacy\":true}", "{\"required\":[true,]}")) {
+            assertThrows(JsonProcessingException.class, () -> MAPPER.readValue(invalid, ResourceDependency.class), invalid);
+        }
     }
 }

@@ -184,9 +184,6 @@ public class ResourceDependencyValidator {
                     issues.add(at + ": a section holds at most one star");
                 }
                 starSeen = true;
-                if (dependency.isRequired()) {
-                    issues.add(at + ": required is not allowed on the star");
-                }
             }
             if (dependency.isDelegate()) {
                 issues.addAll(mayHoldLinks ? collectLinkIssues(at, dependency)
@@ -246,9 +243,6 @@ public class ResourceDependencyValidator {
         }
         if (!Set.of(ResourceAccessType.READ).equals(dependency.getAccess())) {
             issues.add(at + ": a delegated link has read access only");
-        }
-        if (dependency.isRequired()) {
-            issues.add(at + ": a delegated link is never required");
         }
         return issues;
     }

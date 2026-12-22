@@ -12,7 +12,9 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.consent.AdminConsentStatus;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.ConsentGrant;
+import com.epam.aidial.core.server.data.consent.ResourceConsentStatus;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
+import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -29,6 +31,9 @@ import lombok.SneakyThrows;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -40,6 +45,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -738,6 +744,57 @@ public class ConsentServiceTest {
                     } ]
                   }
                 }""", response);
+    }
+
+    private static Stream<Arguments> legacyStatusCases() {
+        return Stream.of("*", "files/{current-user}/reports/").flatMap(url ->
+                Stream.of("", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]").flatMap(value ->
+                        Stream.of(true, false).flatMap(snake -> Stream.of("none", "admin", "user", "uncallable")
+                                .map(coverage -> Arguments.of(url, value, snake, coverage)))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("legacyStatusCases")
+    void testLegacyPropertyConsentStatusParity(String url, String value, boolean snake, String coverage) {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        String section = snake ? "resource_dependencies" : "resourceDependencies";
+        String linkId = snake ? "link_id" : "linkId";
+        String declaration = "\"" + section + "\":[{\"kind\":\"dial.resourceLink\",\"" + linkId + "\":\"l1\",\"target\":{\"url\":\""
+                + url + "\"},\"access\":[\"read\",\"write\"]" + legacy + "}]";
+        Config config = buildConfig("{\"applications\":{\"A\":{\"dependencies\":[\"B\"]," + declaration + "},\"B\":{" + declaration + "}}}");
+        when(context.getConfig()).thenReturn(config);
+        when(deploymentService.findDeployment(eq(context), anyString())).thenCallRealMethod();
+        boolean adminCovered = coverage.equals("admin");
+        boolean userConsented = coverage.equals("user") || coverage.equals("uncallable");
+        boolean mayCall = !coverage.equals("uncallable");
+        when(adminConsentMock.isAdminConsented(anyString(), any())).thenReturn(adminCovered);
+        when(resourceConsents.coversCall(eq(context), any(Application.class), eq(null))).thenReturn(mayCall);
+        Consent.ResourceEntry consentedEntry = new Consent.ResourceEntry();
+        consentedEntry.setUrl(url);
+        consentedEntry.setAccess(ResourceAccessType.READ_ONLY);
+        UserResourceConsent consent = userConsented ? new UserResourceConsent().setEntries(List.of(consentedEntry)) : null;
+        when(resourceConsents.findCurrentConsent(eq(context), any(Application.class))).thenReturn(consent);
+
+        ReviewConsentResponse response = service.buildConsent(context, "A");
+
+        assertTrue(response.accepted(), "resource coverage does not require deployment consent");
+        assertEquals(Set.of("A", "B"), response.consent().getDeployments().keySet());
+        assertTrue(response.consent().getDeployments().values().stream().noneMatch(Consent.Deployment::isConsentRequired));
+        assertEquals(Consent.toResourceEntries(config.getApplications().get("A").getResourceDependencies()), response.consent().getResources());
+        Set<ResourceAccessType> expectedConsented = userConsented ? ResourceAccessType.READ_ONLY : Set.of();
+        Set<ResourceAccessType> expectedCovered = adminCovered ? ResourceDependencyValidator.STAR_RIGHTS
+                : mayCall ? expectedConsented : Set.of();
+        ResourceConsentStatus.Entry expectedEntry = new ResourceConsentStatus.Entry().setUrl(url).setAccess(ResourceDependencyValidator.STAR_RIGHTS)
+                .setConsented(expectedConsented).setCovered(expectedCovered);
+        assertEquals(new ResourceConsentStatus().setAdminConsented(adminCovered).setEntries(List.of(expectedEntry)), response.resourceConsentStatus());
+        if (mayCall) {
+            assertEquals(Map.of("B", new ResourceConsentStatus().setApplication("B").setAdminConsented(adminCovered).setEntries(List.of(expectedEntry))),
+                    response.dependencyResourceConsentStatus());
+        } else {
+            assertTrue(response.dependencyResourceConsentStatus().isEmpty());
+        }
+        assertFalse(ProxyUtil.MAPPER.valueToTree(response).toString().contains("\"required\""));
+        assertFalse(ProxyUtil.convertToString(config).contains("\"required\""));
     }
 
     @Test

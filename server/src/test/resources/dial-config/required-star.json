@@ -1,5 +1,29 @@
 {
   "applications": {
+    "camel-dependencies": {
+      "endpoint": "http://localhost:4848/camel/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "lnk_1", "target": {"url": "files/public/folder/"}, "access": ["read"], "required": {"legacy": true}}
+      ]
+    },
+    "snake-dependencies": {
+      "endpoint": "http://localhost:4848/snake/chat/completions",
+      "resource_dependencies": [
+        {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "files/public/folder/"}, "access": ["read"], "required": [true, "legacy"]}
+      ]
+    },
+    "broken-app": {
+      "endpoint": "http://localhost:4848/broken/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "broken", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read", "write"]}
+      ]
+    },
+    "empty-access-app": {
+      "endpoint": "http://localhost:4848/empty/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "empty", "target": {"url": "files/public/folder/"}, "access": []}
+      ]
+    },
     "holder": {
       "endpoint": "http://localhost:4848/openai/deployments/holder/chat/completions",
       "userRoles": [
@@ -144,6 +168,31 @@
           "required": true
         }
       ]
+    }
+  },
+  "routers": {
+    "dependency-proxy": {
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}},
+      "resource_dependencies": [
+        {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true,
+         "access": ["read"], "required": {"legacy": true}}
+      ]
+    },
+    "dependency-unknown": {
+      "baseUrl": "http://localhost:4848/unknown",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/no-such-model"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  },
+  "models": {
+    "hidden-model": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/hidden/chat/completions",
+      "userRoles": []
     }
   },
   "keys": {

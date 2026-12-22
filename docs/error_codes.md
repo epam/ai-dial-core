@@ -28,7 +28,6 @@ User is authenticated by Core but doesn't have insufficient permissions to a res
 - lack of privileges for access to model, application
 - admin can approve publications only
 - access to attached files in chat completion request
-- a required resource dependency of the application is not accessible to the user or not approved by an administrator
 - `resource_consent_required`: an application's per request API key, in a user's call with their token, reads, writes or lists one resource through the Resource API, is refused, and the user's consent to the star would allow it. Core answers with `Content-Type: application/json` and the OpenAI-shape body `{"error": {"message", "type": "permission_error", "code": "resource_consent_required", "applications": [...]}}`; `applications` holds the application's id, or the alias it was called through, which `POST /v1/consent/{id}` accepts. No call of a deployment gets it; see [Asking during the call](./dynamic-settings/applications.md#asking-during-the-call)
 - only administrators can manage an application's admin consent, and only for an application they can read in the config, the public or review bucket, or their own bucket
 - an application, authenticated with its per-request key, calls `POST /v1/ops/resource/list-dependencies`, or a user selects there an Application they may not read or one in `platform/`

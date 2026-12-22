@@ -247,6 +247,46 @@ public class ConsentApiTest extends ResourceBaseTest {
         return new JsonObject(response.body());
     }
 
+    @Test
+    void testDeclaringApplicationConsentDocument() {
+        String app = putApp("declaring-skills", """
+                "resource_dependencies": [{"kind":"dial.resourceLink","link_id":"skills", "target":{"url":"skills/{current-user}/"},"access":["read"]}]""");
+        JsonObject answer = consentOf(app);
+        assertTrue(answer.getBoolean("accepted"), answer::encode);
+        assertEquals(new JsonArray().add(new JsonObject().put("url", "skills/{current-user}/").put("access", new JsonArray().add("READ"))),
+                answer.getJsonObject("consent").getJsonArray("resources"));
+        JsonObject entry = answer.getJsonObject("resourceConsentStatus").getJsonArray("entries").getJsonObject(0);
+        assertTrue(entry.getJsonArray("consented").isEmpty(), answer::encode);
+        assertTrue(entry.getJsonArray("covered").isEmpty(), answer::encode);
+    }
+
+    @Test
+    void testDeclaringAliasConsentDocument() {
+        putPublicApp("declaring-reports", """
+                {"kind":"dial.resourceLink","link_id":"reports","target":{"url":"files/{current-user}/reports/"},"access":["read"]}""");
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/declaring-reports", null,
+                "{\"userRoles\":[\"user\"],\"target\":{\"path\":\"applications/public/declaring-reports\"}}", "authorization", "admin"), 200);
+        JsonObject answer = consentOf("aliases/public/declaring-reports");
+        assertTrue(answer.getBoolean("accepted"), answer::encode);
+        assertEquals("files/{current-user}/reports/", answer.getJsonObject("consent").getJsonArray("resources").getJsonObject(0).getString("url"));
+        assertTrue(answer.getJsonObject("resourceConsentStatus").getJsonArray("entries").getJsonObject(0).getJsonArray("covered").isEmpty());
+    }
+
+    @Test
+    void testDeploymentConsentSurvivesResourceListChange() {
+        String app = putApp("deployment-consent", "\"features\": {\"consentRequired\": true}", "\"resource_dependencies\": [" + STAR + "]");
+        JsonObject before = consentOf(app);
+        assertFalse(before.getBoolean("accepted"));
+        verify(send(HttpMethod.POST, "/v1/consent/" + app, null,
+                new JsonObject().put("consent", before.getJsonObject("consent")).encode(), "authorization", "user"), 200);
+        assertTrue(consentOf(app).getBoolean("accepted"));
+        putApp("deployment-consent", "\"features\": {\"consentRequired\": true}", """
+                "resource_dependencies": [{"kind":"dial.resourceLink","link_id":"reports","target":{"url":"files/{current-user}/reports/"},"access":["read"]}]""");
+        JsonObject after = consentOf(app);
+        assertTrue(after.getBoolean("accepted"), after::encode);
+        assertEquals("files/{current-user}/reports/", after.getJsonObject("consent").getJsonArray("resources").getJsonObject(0).getString("url"));
+    }
+
     private String putApp(String name, String... members) {
         String url = "applications/" + userBucket + "/" + name;
         verify(send(HttpMethod.PUT, "/v1/" + url, null, body(name, members), "authorization", "user"), 200);

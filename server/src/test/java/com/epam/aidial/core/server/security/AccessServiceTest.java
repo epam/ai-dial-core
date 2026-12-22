@@ -182,6 +182,79 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testGetAppResourceAccess_NoUserOrProject() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("key");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn(null);
+        when(context.getSourceDeployment()).thenReturn("app");
+        ResourceDescriptor appData = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Users/user/", false);
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user/", false);
+        Set<ResourceDescriptor> resources = Set.of(appData, file);
+
+        assertEquals(Map.of(), AccessService.getAppResourceAccess(resources, context));
+        assertEquals(Map.of(), AccessService.getAppResourceAccess(resources, context, "app"));
+        verify(context, never()).getApiKeyData();
+    }
+
+    @Test
+    public void testGetAppResourceAccess_AppDataForUserWithExplicitDeployment() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("key");
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.getUserId()).thenReturn("user");
+        ResourceDescriptor appData = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Users/user/", false);
+        ResourceDescriptor otherOwner = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "other-bucket", "Users/other/", false);
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user/", false);
+
+        assertEquals(Map.of(appData, ResourceAccessType.ALL),
+                AccessService.getAppResourceAccess(Set.of(appData, otherOwner, file), context, "app"));
+        verify(context, never()).getSourceDeployment();
+    }
+
+    @Test
+    public void testGetAppResourceAccess_AppDataForProject() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("key");
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn("project");
+        when(context.getSourceDeployment()).thenReturn("app");
+        ResourceDescriptor appData = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Keys/project/", false);
+        ResourceDescriptor appDataFolder = new ResourceDescriptor(ResourceTypes.FILE, "app", List.of("appdata"), "bucket", "Keys/project/", true);
+        ResourceDescriptor otherOwner = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "other-bucket", "Users/user/", false);
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Keys/project/", false);
+        Set<ResourceDescriptor> resources = Set.of(appData, appDataFolder, otherOwner, file);
+        Map<ResourceDescriptor, Set<ResourceAccessType>> expected = Map.of(appData, ResourceAccessType.ALL, appDataFolder, ResourceAccessType.ALL);
+
+        assertEquals(expected, AccessService.getAppResourceAccess(resources, context));
+        assertEquals(expected, AccessService.getAppResourceAccess(resources, context, "app"));
+    }
+
+    @Test
+    public void testGetAppResourceAccess_NoSourceDeployment() {
+        when(context.getSourceDeployment()).thenReturn(null);
+        ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Users/user/", false);
+
+        assertEquals(Map.of(), AccessService.getAppResourceAccess(Set.of(descriptor), context));
+        verify(context, never()).getUserId();
+        verify(context, never()).getProject();
+        verify(context, never()).getApiKeyData();
+    }
+
+    @Test
+    public void testGetAppResourceAccess_WithoutPerRequestKey() {
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        when(context.getUserId()).thenReturn("user");
+        when(context.getSourceDeployment()).thenReturn("app");
+        ResourceDescriptor descriptor = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of("appdata", "app"), "bucket", "Users/user/", false);
+
+        assertEquals(Map.of(), AccessService.getAppResourceAccess(Set.of(descriptor), context));
+        assertEquals(Map.of(), AccessService.getAppResourceAccess(Set.of(descriptor), context, "app"));
+    }
+
+    @Test
     public void testCanCreateCodeApps_WhenCreateCodeAppRolesUndefined() {
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
@@ -876,6 +949,55 @@ public class AccessServiceTest {
     private AccessService emptyAdminRules() {
         return new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
                 mock(ApplicationSchemaService.class), new JsonObject("{\"admin\": {\"rules\": []}}"));
+    }
+
+    @Test
+    public void testLookupPermissions_NoSharedAccessWithoutUserOrProject() {
+        chainedHop();
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn(null);
+        context.getApiKeyData().setPendingStar(true);
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "report.json", List.of(), "bucket", "Users/alice/", false);
+
+        assertEquals(Map.of(resource, Set.of()),
+                accessService(mock(ApplicationSchemaService.class)).lookupPermissions(Set.of(resource), context));
+        verifyNoInteractions(encryptionService, shareService);
+    }
+
+    @Test
+    public void testLookupPermissions_GrantsWhatIsSharedWithTheUser() {
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        when(context.isOriginalRequest()).thenReturn(true);
+        when(context.getUserId()).thenReturn("user-sub");
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "report.json", List.of(), "bucket", "Users/alice/", false);
+        Set<ResourceDescriptor> resources = Set.of(resource);
+        Set<ResourceAccessType> permissions = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
+        when(encryptionService.encrypt("Users/user-sub/")).thenReturn("encrypted-user-bucket");
+        when(shareService.getPermissions("encrypted-user-bucket", "Users/user-sub/", resources))
+                .thenReturn(Map.of(resource, permissions));
+
+        assertEquals(Map.of(resource, permissions),
+                accessService(mock(ApplicationSchemaService.class)).lookupPermissions(resources, context));
+        verify(encryptionService).encrypt("Users/user-sub/");
+        verify(shareService).getPermissions("encrypted-user-bucket", "Users/user-sub/", resources);
+    }
+
+    @Test
+    public void testLookupPermissions_GrantsWhatIsSharedWithTheProject() {
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        when(context.isOriginalRequest()).thenReturn(true);
+        when(context.getUserId()).thenReturn(null);
+        when(context.getProject()).thenReturn("project");
+        ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "report.json", List.of(), "bucket", "Users/alice/", false);
+        Set<ResourceDescriptor> resources = Set.of(resource);
+        when(encryptionService.encrypt("Keys/project/")).thenReturn("encrypted-project-bucket");
+        when(shareService.getPermissions("encrypted-project-bucket", "Keys/project/", resources))
+                .thenReturn(Map.of(resource, ResourceAccessType.READ_ONLY));
+
+        assertEquals(Map.of(resource, ResourceAccessType.READ_ONLY),
+                accessService(mock(ApplicationSchemaService.class)).lookupPermissions(resources, context));
+        verify(encryptionService).encrypt("Keys/project/");
+        verify(shareService).getPermissions("encrypted-project-bucket", "Keys/project/", resources);
     }
 
     // ---- lookupInitiatorPermissions ----
