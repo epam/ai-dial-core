@@ -68,8 +68,8 @@ present — a missing value is omitted, never written as `null` or `""`.
 
 | Attribute                               | Notes                                                                                                                                                    |
 |-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `gen_ai.operation.name`                 | `chat` (Chat Completions, Anthropic Messages), `embeddings`, `generate_content` (Responses create), `fetch_response` (Responses get)                       |
-| `dial.api`                              | `openai_chat_completions`, `anthropic_messages`, `openai_responses`, `openai_embeddings`                                                                   |
+| `gen_ai.operation.name`                 | `chat` (Chat Completions, Anthropic Messages), `embeddings`, `generate_content` (Responses create), `decisions` (the [decision APIs](dynamic-settings/models.md#decision-apis)), `fetch_response` (Responses get)                       |
+| `dial.api`                              | `openai_chat_completions`, `anthropic_messages`, `openai_responses`, `openai_embeddings`, and for a decision API its interface type in snake case: `openai_decisions`, `gemini_decisions`, `typesafe_system_one`                                                                   |
 | `gen_ai.provider.name`                  | Always `dial` — the upstream provider is never published                                                                                                  |
 | `gen_ai.request.*`                      | `model`, `stream`, `max_tokens`, `temperature`, `top_p`, `stop_sequences`, `choice.count`, `frequency_penalty`, `presence_penalty`, `seed`, `reasoning.level`, `previous_response.id`, `encoding_formats` |
 | `gen_ai.response.*`                     | `id` (only when DIAL owns the id the client sees — Responses create and fetch; omitted for Chat Completions, Anthropic Messages and Embeddings), `status` (`completed` or `failed`, derived from the status the client receives). `model` and `finish_reasons` are not published |
@@ -206,6 +206,45 @@ below it, so that sum counts a model call more than once.
   key was minted by a Core version without the field.
 
 DIAL Core carries the value down the chain on the per-request key and in the background job record.
+
+## API key in analytics
+
+Every analytics log entry of a request started with an API key carries `api_key`, after `cost_object`:
+`{"id": "keys/platform/<name>"}`, the key's id. The calls below it, the router's entry and a background Responses job's
+entry carry the same id, whatever `spendingLimits.mode` is. An entry of a request started with a token has none, and
+so has one started with a key from a config file that declares no `id`.
+
+The id is the key's name: a key deleted and created again under the same name has the same id. To tell such keys
+apart, the entry of a key managed through the API (`PUT /v1/keys/platform/<name>`) also carries `uid`, a UUID, after
+`id`: `{"id": "keys/platform/<name>", "uid": "<uuid>"}`. An update of the key (a new `PUT`, a rotated secret, other
+roles or budget, a manifest apply) keeps the uid; deleting the key and creating it again gives a new one. DIAL Core
+derives it from the key's id and the creation time of its blob, so it is not stored in the key, cannot be set and is not
+returned by key reads; keys created before this version have one too. A system import keeps it, because it restores the
+blob's creation time from the archive; a blob copied into storage by other means without its user metadata gets a new
+one. A key from a config file has no uid until `POST /v1/admin/config/file/migrate` moves it to a blob. Budgets still
+name a key by its id, so a key created again under the same name keeps the old key's budget counters.
+
+DIAL Core carries the id and the uid down the chain on the per-request key (a Core before 0.51.0 refuses such a key, so
+do not run it beside a later one) and in the background job record.
+
+## Router pick in analytics
+
+The entry of the deployment that served a request a router in decision mode decided carries `selection`:
+`{"router": "<router>", "attempt": <n>}`. `attempt` counts the candidates tried, across every verdict, up to and
+including the one that served: `1` is the router's first pick, more is a fallback after the earlier candidates were
+skipped or failed. The router's own entry carries `decision` instead, with the candidates and the attempts; the entries
+of calls below the serving one, and the entries under a router in `proxy` mode, carry no `selection`. A candidate behind
+its own interceptors carries it on the entry of the call its last interceptor makes back to Core; the interceptors'
+entries carry none.
+
+## Cache writes per TTL in analytics
+
+A model's entry carries `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl`, an object of cache TTL to
+tokens (`{"1h": 300, "5m": 200}`), when the upstream reports its cache writes split by TTL: Anthropic Messages
+`usage.cache_creation`, or the same in `custom_fields.upstream_usage` of a translated answer. It is the split `pricing`
+applies to `cacheWrite` (see [models](dynamic-settings/models.md)): longest TTL first, each bucket cut to what is left
+of `cache_write_tokens`. Tokens no bucket covers were priced without a TTL. The split is in the analytics log only; a
+client's `statistics.usage_per_model` does not carry it.
 
 ## Storage and rate-limit spans
 

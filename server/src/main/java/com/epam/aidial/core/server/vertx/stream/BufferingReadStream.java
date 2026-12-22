@@ -154,6 +154,9 @@ public class BufferingReadStream implements ReadStream<Buffer> {
     }
 
     private synchronized void handleChunk(Buffer chunk) {
+        if (ended) {
+            return;
+        }
         content.appendBuffer(chunk);
         if (eventStreamParser != null) {
             eventStreamParser.parse(chunk);

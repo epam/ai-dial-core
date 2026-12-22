@@ -10,6 +10,7 @@ import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.server.vertx.FutureUtil;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.google.common.annotations.VisibleForTesting;
+import io.vertx.core.CompositeFuture;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
@@ -54,7 +55,6 @@ public class AccessTokenValidator {
         if (size < 1) {
             throw new IllegalArgumentException("At least one identity provider is required");
         }
-        GetUserRoleFunctionFactory factory = new GetUserRoleFunctionFactory(client);
         ProxyOptions proxyOptions = clientOptions.getProxyOptions();
         ProxySelector jwksProxySelector = (proxyOptions == null) ? null
                 : new HttpProxySelector(proxyOptions, clientOptions.getNonProxyHosts());
@@ -69,7 +69,7 @@ public class AccessTokenValidator {
                 } catch (MalformedURLException e) {
                     throw new IllegalArgumentException(e);
                 }
-            }, factory, claimsLogLevel));
+            }, claimsLogLevel));
         }
         vertx.setPeriodic(0, USER_INFO_EXP_PERIOD_MS, event -> evictExpiredUserInfo());
     }
@@ -222,23 +222,31 @@ public class AccessTokenValidator {
     private Future<UserInfoResult> createUserInfoResultFuture(String accessToken) {
         Promise<UserInfoResult> promise = Promise.promise();
         List<Future<ExtractedClaims>> futures = new ArrayList<>();
+        boolean enriched = false;
         for (IdentityProvider idp : providers) {
             if (idp.hasUserinfoUrl()) {
                 futures.add(idp.extractClaimsFromUserInfo(accessToken));
+                enriched |= idp.hasClaimsEnrichment();
             }
         }
-        Future.any(futures).map(compositeFuture -> {
-            int size = compositeFuture.size();
-            for (int i = 0; i < size; i++) {
-                if (compositeFuture.succeeded(i)) {
-                    ExtractedClaims claims = compositeFuture.resultAt(i);
-                    promise.complete(to(claims));
-                    return null;
+        // with enrichment, wait for every provider: one that owns the token and rejects it must win over another's success
+        CompositeFuture answers = enriched ? Future.join(futures) : Future.any(futures);
+        answers.onComplete(ignore -> {
+            for (int i = 0; i < answers.size(); i++) {
+                if (answers.failed(i) && answers.cause(i) instanceof ClaimsEnrichmentRejectedException rejected) {
+                    promise.fail(rejected);
+                    return;
                 }
             }
-            promise.fail(new IdpNotFoundException("IdP is not found in Core settings to support user info endpoint for extracting user claims from access token."));
-            return null;
-        }).onFailure(promise::fail);
+            for (int i = 0; i < answers.size(); i++) {
+                if (answers.succeeded(i)) {
+                    promise.complete(to(answers.resultAt(i)));
+                    return;
+                }
+            }
+            promise.fail(answers.failed() ? answers.cause()
+                    : new IdpNotFoundException("IdP is not found in Core settings to support user info endpoint for extracting user claims from access token."));
+        });
         return promise.future();
     }
 

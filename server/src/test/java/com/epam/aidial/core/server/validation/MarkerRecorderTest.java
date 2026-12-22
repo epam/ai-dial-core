@@ -53,9 +53,10 @@ class MarkerRecorderTest {
     }
 
     @Test
-    void toPointerWritesControlCharactersWithTheirCodeSoThatItNeverSplitsLogRecord() {
+    void toPointerKeepsControlCharactersAsTheyAreSoThatTheAnswerCarriesAnExactPointer() {
         String lineSeparator = "c" + (char) 0x2028 + "d";
 
-        assertEquals("/x{U+000A}WARN forged/a{U+000D}b/c{U+2028}d", MarkerRecorder.toPointer(path("x\nWARN forged", "a\rb", lineSeparator)));
+        assertEquals("/x\nWARN forged/a\rb/c d", MarkerRecorder.toPointer(path("x\nWARN forged", "a\rb", lineSeparator)));
+        assertEquals("/{U+000A}", MarkerRecorder.toPointer(path("{U+000A}")), "a name that spells the log form is not confused with a line break");
     }
 }

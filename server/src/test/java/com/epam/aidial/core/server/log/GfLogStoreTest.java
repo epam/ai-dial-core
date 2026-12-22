@@ -39,6 +39,7 @@ import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1229,6 +1230,55 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSpendingLimitsPackageIsWrittenAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering"));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsHaveNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsPackageIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g"));
+
+        assertEquals("e\"n\\g", logOf(context).get("spending_limits").get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasThePackageAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, "engineering"));
+
+        JsonNode limits = logOf(context).get("spending_limits");
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "package", "policy", "assignment"), fieldNames(limits));
+        assertEquals("engineering", limits.get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, null));
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "policy", "assignment"), fieldNames(logOf(context).get("spending_limits")));
+    }
+
+    @Test
     public void testSpendingLimitsOffHaveTheModeOnly() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.OFF);
@@ -1377,6 +1427,158 @@ public class GfLogStoreTest {
         JsonNode response = logOf(AnalyticsLogContext.from(record, null, null, false)).get("response");
         assertEquals("http://up-a/v1", response.get("upstream_uri").asText());
         assertFalse(response.has("upstream_id"));
+    }
+
+    @SneakyThrows
+    @Test
+    public void testCacheWriteTokensByTtlIsWrittenAfterCacheWriteTokens() {
+        PromptTokensDetails promptDetails = new PromptTokensDetails();
+        promptDetails.setCacheWriteTokens(500);
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(515);
+        tokenUsage.setCompletionTokens(5);
+        tokenUsage.setTotalTokens(520);
+        tokenUsage.setPromptTokensDetails(promptDetails);
+        Map<String, Long> byTtl = new LinkedHashMap<>();
+        byTtl.put("1h", 300L);
+        byTtl.put("5m", 200L);
+        tokenUsage.setCacheWriteTokensByTtl(byTtl);
+
+        assertEquals("""
+                {"completion_tokens":5,"prompt_tokens":515,"total_tokens":520,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":500,"cache_write_tokens_by_ttl":{"1h":300,"5m":200}}}""",
+                logTokenUsage(tokenUsage));
+    }
+
+    @SneakyThrows
+    @Test
+    public void testNoCacheWriteTokensByTtlWithoutSplit() {
+        PromptTokensDetails promptDetails = new PromptTokensDetails();
+        promptDetails.setCacheWriteTokens(100);
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokensDetails(promptDetails);
+
+        assertEquals("""
+                {"completion_tokens":0,"prompt_tokens":0,"total_tokens":0,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":100}}""",
+                logTokenUsage(tokenUsage));
+    }
+
+    @Test
+    public void testApiKeyIsWrittenAfterCostObject() {
+        JsonNode log = logOf(row("m", "{}").costObject("projA").costObjectSource(CostObject.Source.KEY)
+                .apiKeyId("keys/platform/k1").build());
+
+        assertEquals("keys/platform/k1", log.get("api_key").get("id").asText());
+        List<String> fields = fieldNames(log);
+        assertEquals(fields.indexOf("cost_object") + 1, fields.indexOf("api_key"));
+    }
+
+    @Test
+    public void testApiKeyIsOmittedWhenNull() {
+        assertFalse(logOf(row("m", "{}").build()).has("api_key"));
+    }
+
+    @Test
+    public void testApiKeyIsEscaped() {
+        assertEquals("keys/platform/a\"b\\c", logOf(row("m", "{}").apiKeyId("keys/platform/a\"b\\c").build()).get("api_key").get("id").asText());
+    }
+
+    @Test
+    public void testApiKeyFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/k1")
+                .requestBody("{}")
+                .build();
+
+        assertEquals("keys/platform/k1", logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key").get("id").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyIdLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\"}", BackgroundJobRecord.class);
+
+        assertNull(record.keyId());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).has("api_key"));
+    }
+
+    @Test
+    public void testApiKeyUidIsWrittenAfterId() {
+        JsonNode log = logOf(row("m", "{}").apiKeyId("keys/platform/k1").apiKeyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6").build());
+
+        assertEquals("""
+                {"id":"keys/platform/k1","uid":"0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6"}""", log.get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidIsOmittedWhenNull() {
+        assertEquals("{\"id\":\"keys/platform/k1\"}", logOf(row("m", "{}").apiKeyId("keys/platform/k1").build()).get("api_key").toString());
+    }
+
+    @Test
+    public void testApiKeyUidFromBackgroundJobRecord() {
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m")
+                .keyId("keys/platform/k1")
+                .keyUid("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6")
+                .requestBody("{}")
+                .build();
+
+        JsonNode apiKey = logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key");
+        assertEquals("0b8d6f2e-3a4c-3d5e-9f60-718293a4b5c6", apiKey.get("uid").asText());
+    }
+
+    @Test
+    public void testBackgroundJobRecordStoredWithoutKeyUidLoadsWithNone() {
+        BackgroundJobRecord record = ProxyUtil.convertToObject("{\"requestBody\":\"{}\",\"keyId\":\"keys/platform/k1\"}",
+                BackgroundJobRecord.class);
+
+        assertNull(record.keyUid());
+        assertFalse(logOf(AnalyticsLogContext.from(record, null, null, false)).get("api_key").has("uid"));
+    }
+
+    @Test
+    public void testSelectionIsWrittenAndTheRouterRowHasNone() {
+        RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 3);
+        decision.skip(502, "upstream");
+        RouterDecision.Hop hop = new RouterDecision.Hop("routerspan", null, null, List.of("r1"));
+        AnalyticsLogContext serving = row("m2", "{}").selection(decision.toSelection()).build();
+
+        JsonNode selection = logOf(serving).get("selection");
+        assertEquals("r1", selection.get("router").asText());
+        assertEquals(2, selection.get("attempt").asInt());
+
+        AnalyticsLogContext router = AnalyticsLogContext.routerRow(serving, decision.toAnalyticsDecision(), hop, TokenStatsTracker.UsageStats.EMPTY);
+        assertNull(router.getSelection());
+        assertFalse(logOf(router).has("selection"));
+    }
+
+    @Test
+    public void testSelectionFromBackgroundJobRecord() {
+        RouterDecision decision = new RouterDecision(router("r3"), InterfaceType.OPENAI_RESPONSES, List.of("gpt-4"), 3);
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("gpt-4")
+                .decision(decision.toAnalyticsDecision())
+                .routerHop(new RouterDecision.Hop("routerspan", null, null, List.of("r3")))
+                .requestBody("{}")
+                .build();
+
+        JsonNode selection = logOf(AnalyticsLogContext.from(record, null, null, false)).get("selection");
+        assertEquals("r3", selection.get("router").asText());
+        assertEquals(1, selection.get("attempt").asInt());
+    }
+
+    @Test
+    public void testSelectionKeptInBackgroundJobRecordWithoutDecision() {
+        // a job of a candidate behind its own interceptors: the pass that recorded it had no decision, only the chain's pick
+        BackgroundJobRecord record = BackgroundJobRecord.builder()
+                .deploymentName("m-int")
+                .selection(new RouterDecision.Selection("r1", 2))
+                .requestBody("{}")
+                .build();
+
+        assertEquals(new RouterDecision.Selection("r1", 2), AnalyticsLogContext.from(record, null, null, false).getSelection());
     }
 
     private static List<String> fieldNames(JsonNode node) {
@@ -1530,7 +1732,7 @@ public class GfLogStoreTest {
     /**
      * Goes through the real settings parser, so the claim paths are split exactly as they are in production.
      */
-    private static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
+    static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
         return AnalyticsSettings.from(new JsonObject()
                 .put("collectClaims", collectClaims)
                 .put("claimsAllowlist", new JsonArray(List.of(claimPaths))));
@@ -1563,7 +1765,7 @@ public class GfLogStoreTest {
                 "Truncation left a lone high surrogate at the cut");
     }
 
-    private static LogEntry capturingEntry(StringBuilder buffer) {
+    static LogEntry capturingEntry(StringBuilder buffer) {
         LogEntry entry = mock(LogEntry.class);
         when(entry.append(anyChar())).thenAnswer(cb -> {
             buffer.append((char) cb.getArgument(0));

@@ -37,7 +37,8 @@ final class DependencyTypePolicy {
 
     /**
      * @param name   the name of the type in the answer and in the log; {@code null} for an unsupported type, which falls back to its URL segment
-     * @param isRoot only an Application is accepted as a root for now
+     * @param isRoot whether a request may name the type as a root: an Application, a Model, an Interceptor and a ToolSet, which are chosen one by one
+     *               so that a type the walk reads later is not a root before its access rules are decided
      * @param entity {@code null} unless the content is {@link Content#EXAMINED}
      */
     private record Traits(@Nullable String name, boolean isRoot, Content content, @Nullable EntityTraits entity) {
@@ -52,9 +53,9 @@ final class DependencyTypePolicy {
 
     private static final Map<ResourceTypes, Traits> TRAITS = Map.ofEntries(
             Map.entry(ResourceTypes.APPLICATION, new Traits("application", true, Content.EXAMINED, APPLICATION_ENTITY)),
-            Map.entry(ResourceTypes.MODEL, new Traits("model", false, Content.EXAMINED, MODEL_ENTITY)),
-            Map.entry(ResourceTypes.INTERCEPTOR, new Traits("interceptor", false, Content.EXAMINED, INTERCEPTOR_ENTITY)),
-            Map.entry(ResourceTypes.TOOL_SET, new Traits("toolset", false, Content.EXAMINED, TOOL_SET_ENTITY)),
+            Map.entry(ResourceTypes.MODEL, new Traits("model", true, Content.EXAMINED, MODEL_ENTITY)),
+            Map.entry(ResourceTypes.INTERCEPTOR, new Traits("interceptor", true, Content.EXAMINED, INTERCEPTOR_ENTITY)),
+            Map.entry(ResourceTypes.TOOL_SET, new Traits("toolset", true, Content.EXAMINED, TOOL_SET_ENTITY)),
             Map.entry(ResourceTypes.APP_TYPE_SCHEMA, new Traits("application-type-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.CATALOG_SCHEMA, new Traits("catalog-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.FILE, new Traits("file", false, Content.LEAF, null)),
@@ -77,17 +78,18 @@ final class DependencyTypePolicy {
     }
 
     /**
-     * Whether the walk may follow a resource: it is not a folder, its type has a content rule, and it is an entity of the file configuration or
-     * lies in {@code platform/} or {@code public/}, in a bucket that the configuration API allows for its type. A caller's own stores are not
-     * covered: the policy of a caller who is not an admin adds them.
+     * Whether the walk may follow a resource: its type has a content rule, and it is an entity of the file configuration or lies in
+     * {@code platform/} or {@code public/}, in a bucket that the configuration API allows for its type. A folder is a candidate only when it
+     * is not the root of a bucket and not in {@code platform/}, which has no folder rules. The stores of a user are not covered:
+     * {@link UserAccessPolicy} adds them.
      */
     static boolean isSupported(ResourceDescriptor target) {
-        if (target.isFolder()) {
-            return false;
-        }
         ResourceTypes type = resolveType(target);
         if (FileConfigEntities.isFile(target)) {
             return resolveContent(type) != Content.UNSUPPORTED;
+        }
+        if (target.isRootFolder() || target.isFolder() && ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation())) {
+            return false;
         }
         return isSupportedDependency(type, target.getBucketLocation());
     }

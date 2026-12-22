@@ -58,9 +58,11 @@ public class GfLogStore implements LogStore {
     // the ,"name":" fragments of the optional spending_limits fields
     private static final String COST_OBJECT_KEY = ",\"cost_object\":\"";
     private static final String OUTCOME_KEY = ",\"outcome\":\"";
+    private static final String PACKAGE_KEY = ",\"package\":\"";
     private static final String POLICY_KEY = ",\"policy\":\"";
     private static final String ASSIGNMENT_KEY = ",\"assignment\":\"";
     private static final String SOURCE_KEY = ",\"source\":\"";
+    private static final String UID_KEY = ",\"uid\":\"";
 
     private static final String[] CONTROL_SYMBOLS = new String[0x1F + 1];
 
@@ -246,6 +248,7 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
             appendField(entry, COST_OBJECT_KEY, budgetCheck.costObject());
             appendField(entry, OUTCOME_KEY, budgetCheck.outcome() == null ? null : budgetCheck.outcome().toValue());
+            appendField(entry, PACKAGE_KEY, budgetCheck.packageName());
             BudgetPayer payer = budgetCheck.payer();
             if (payer != null) {
                 appendField(entry, POLICY_KEY, payer.instance().policyPath());
@@ -260,6 +263,14 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
             CostObject.Source source = logContext.getCostObjectSource();
             appendField(entry, SOURCE_KEY, source == null ? null : source.toValue());
+            append(entry, "}", false);
+        }
+
+        if (logContext.getApiKeyId() != null) {
+            append(entry, ",\"api_key\":{\"id\":\"", false);
+            append(entry, logContext.getApiKeyId(), true);
+            append(entry, "\"", false);
+            appendField(entry, UID_KEY, logContext.getApiKeyUid());
             append(entry, "}", false);
         }
 
@@ -293,6 +304,11 @@ public class GfLogStore implements LogStore {
                 append(entry, Long.toString(details.getCachedTokens()), true);
                 append(entry, ",\"cache_write_tokens\":", false);
                 append(entry, Long.toString(details.getCacheWriteTokens()), true);
+                Map<String, Long> byTtl = tokenUsage.getCacheWriteTokensByTtl();
+                if (byTtl != null && !byTtl.isEmpty()) {
+                    append(entry, ",\"cache_write_tokens_by_ttl\":", false);
+                    append(entry, ProxyUtil.MAPPER.writeValueAsString(byTtl), false);
+                }
                 append(entry, "}", false);
             }
             if (tokenUsage.getCompletionTokensDetails() != null) {
@@ -321,6 +337,11 @@ public class GfLogStore implements LogStore {
         if (logContext.getDecision() != null) {
             append(entry, ",\"decision\":", false);
             append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getDecision()), false);
+        }
+
+        if (logContext.getSelection() != null) {
+            append(entry, ",\"selection\":", false);
+            append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getSelection()), false);
         }
 
         if (logContext.getDeploymentName() != null) {

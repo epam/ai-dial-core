@@ -48,6 +48,7 @@ import io.vertx.core.http.HttpServerResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -259,6 +260,12 @@ public class MessagesController extends MessagesBaseController {
                     completeProxyResponse(() -> response.end(body));
                     return Future.<Void>succeededFuture();
                 });
+    }
+
+    @Override
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return () -> context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED,
+                AnthropicLimitResponses.putNoBudget(context.getResponse().headers(), message));
     }
 
     /**
