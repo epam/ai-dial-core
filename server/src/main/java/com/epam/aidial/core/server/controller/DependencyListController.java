@@ -93,7 +93,8 @@ public class DependencyListController implements Controller {
                             body = @ApiSchema(implementation = DependencyGraphResponse.class), contentTypes = {"application/json"}),
                     @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
                             + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications, Models, Interceptors, Routers or ToolSets; "
-                            + "for an administrator, also a selected resource outside public/ and platform/, or in a location that does not hold its type; "
+                            + "for an administrator, also a selected resource outside public/, platform/ and the buckets the administrator may read, "
+                            + "or in a location that does not hold its type; "
                             + "the request reaches more resources than dependencyList.maxResources allows ("
                             + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default) or holds more references than "
                             + "dependencyList.maxReferences allows (" + DependencyListSettings.DEFAULT_MAX_REFERENCES + " by default)"),
@@ -173,7 +174,7 @@ public class DependencyListController implements Controller {
 
     /** Blocks: runs on a task thread. A root that does not exist ends the walk with 404. */
     private DependencyGraphResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
-        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy() : newUserPolicy();
+        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy(newUserPolicy()) : newUserPolicy();
         List<ResourceDescriptor> roots = request.roots();
         Set<ResourceDescriptor> allowed = policy.selectAllowedRoots(new LinkedHashSet<>(roots));
         for (int i = 0; i < roots.size(); i++) {

@@ -30,13 +30,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
 /**
- * The policy of an explicit admin: {@code public/}, {@code platform/} and the file configuration, the right to read in {@code public/}
- * as a guard, no check of the roles of a deployment, and every other location unsupported. Then the policy of any other caller: the right
- * to read in the stores of the user, the roles of a deployment of the configuration, and one lookup per level.
+ * The policy of an explicit admin: {@code public/}, {@code platform/} and the file configuration, no check of the roles of a deployment, the
+ * right to read in the user buckets as for any other caller, and every other location unsupported. Then the policy of any other caller: the
+ * right to read in the stores of the user, the roles of a deployment of the configuration, and one lookup per level. A folder is a candidate
+ * where a resource of its type is, in {@code public/} and in a user bucket, and never a root.
  */
 public class DependencyAccessPolicyTest {
 
-    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy();
+    private static final DependencyAccessPolicy ADMIN = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
     /** The policies never ask where a platform blob is, so a snapshot of this class knows none. */
     private static final PlatformBlobPaths NO_BLOBS = PlatformBlobPaths.createEmpty(mock(ResourceService.class));
     private static final ConfigState NO_CONFIG = new ConfigState(new Config(), null, Map.of(), NO_BLOBS);
@@ -79,27 +80,54 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testUserBucketAndOtherLocationsAreNotSupported() {
+    public void testUserBucketIsSupportedByTypeAndReviewBucketIsNot() {
         ResourceDescriptor userFile = descriptor(ResourceTypes.FILE, "bucketToken", "Users/someone/", "a.txt");
         ResourceDescriptor userApplication = descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "app");
+        ResourceDescriptor userModel = descriptor(ResourceTypes.MODEL, "bucketToken", "Users/someone/", "m");
         ResourceDescriptor review = descriptor(ResourceTypes.FILE, "reviewToken", "public/publications/p1/", "a.txt");
 
-        assertFalse(ADMIN.isSupported(userFile));
-        assertFalse(ADMIN.isSupported(userApplication));
+        assertTrue(ADMIN.isSupported(userFile));
+        assertTrue(ADMIN.isSupported(userApplication));
+        assertFalse(ADMIN.isSupported(userModel), "a Model is not stored in a user bucket");
         assertFalse(ADMIN.isSupported(review));
+        assertFalse(ADMIN.isSupported(descriptor(ResourceTypes.APPLICATION, "reviewToken", "Users/someone/publications/p1/", "app")),
+                "a real review bucket lies under Users/, and is none of a user bucket");
+        assertFalse(ADMIN.isSupported(descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/team-publications-admin/", "app")),
+                "the rule that grants an admin READ on review copies takes this bucket for one, so the admin must not be asked for it");
     }
 
-
     @Test
-    public void testTypeOutsideTheTableAndFolderAreNotSupported() {
+    public void testTypeOutsideTheTableIsNotSupportedAndRouterIsInIt() {
         assertFalse(ADMIN.isSupported(platform(ResourceTypes.ALIAS, "a")));
         assertTrue(ADMIN.isSupported(platform(ResourceTypes.ROUTER, "r")), "a Router is in the table");
-        assertFalse(ADMIN.isSupported(publicResource(ResourceTypes.FILE, "folder/")));
+    }
+
+    @Test
+    public void testFolderIsCandidateInPublicAndInUserBucketForEveryCaller() {
+        UserAccessPolicy user = new UserSetup().policy();
+
+        for (DependencyAccessPolicy policy : List.of(ADMIN, user)) {
+            assertTrue(policy.isSupported(publicResource(ResourceTypes.FILE, "folder/")));
+            assertTrue(policy.isSupported(publicResource(ResourceTypes.PROMPT, "a/b/")));
+            assertTrue(policy.isSupported(descriptor(ResourceTypes.FILE, "tokenOther", OTHER, "folder/")), "another user's bucket: no right is asked");
+            assertTrue(policy.isSupported(descriptor(ResourceTypes.APPLICATION, "tokenMe", OWN, "team/")));
+            assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "tokenMe", OWN, "")), "the root folder of a user bucket has no name");
+            assertFalse(policy.isSupported(publicResource(ResourceTypes.FILE, "")), "the root folder of public/ has no name");
+            assertFalse(policy.isSupported(platform(ResourceTypes.MODEL, "team/")), "platform/ is not a place of folders");
+            assertFalse(policy.isSupported(publicResource(ResourceTypes.CONVERSATION, "folder/")), "a type outside the table");
+            assertFalse(policy.isSupported(publicResource(ResourceTypes.MODEL, "folder/")), "a Model is not bound to public/");
+            assertFalse(policy.isSupported(descriptor(ResourceTypes.CONVERSATION, "tokenMe", OWN, "folder/")));
+            assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "reviewToken", "public/publications/p1/", "folder/")), "a review bucket");
+            assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "reviewToken", "Users/other/publications/p1/", "folder/")),
+                    "a real review bucket lies under Users/");
+        }
+        assertFalse(user.isSupported(descriptor(ResourceTypes.FILE, "tokenTeam", "Users/team-publications-admin/", "folder/")),
+                "PublicationService.isReviewBucket, the rule that grants the admin READ, takes this bucket for a review one");
     }
 
     @Test
     public void testRootOfAdminIsApplicationModelInterceptorRouterOrToolSetWhereItsTypeIsKept() {
-        DependencyAccessPolicy policy = new AdminAccessPolicy();
+        DependencyAccessPolicy policy = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
 
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.APPLICATION, "a")));
         assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "team/a__1.0")));
@@ -113,7 +141,7 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ROUTER, "r")), "a Router does not live in public/");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.APP_TYPE_SCHEMA, "s")), "a schema is a leaf, not a root");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.FILE, "f.txt")), "a File is not a root");
-        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket the caller may not read");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")), "a ToolSet in a user bucket");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.APPLICATION, "folder/")), "a folder");
     }
@@ -123,9 +151,9 @@ public class DependencyAccessPolicyTest {
         assertEquals("resources[2] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(2, publicResource(ResourceTypes.MODEL, "m")));
         assertEquals("resources[0] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(0, publicResource(ResourceTypes.INTERCEPTOR, "i")));
         assertEquals("resources[3] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(3, publicResource(ResourceTypes.ROUTER, "r")));
-        assertEquals("resources[1] must be in public/ or platform/",
+        assertEquals("resources[1] must be in public/, platform/ or a bucket you may read",
                 AdminAccessPolicy.describeRefusedRoot(1, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")));
-        assertEquals("resources[0] must be in public/ or platform/",
+        assertEquals("resources[0] must be in public/, platform/ or a bucket you may read",
                 AdminAccessPolicy.describeRefusedRoot(0, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")));
     }
 
@@ -345,7 +373,7 @@ public class DependencyAccessPolicyTest {
         assertFalse(policy.isSupported(descriptor(ResourceTypes.MODEL, "tokenMe", OWN, "m")), "a Model is not stored in a user bucket");
         assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "reviewToken", "public/publications/p1/", "a.txt")), "a review bucket");
         assertFalse(policy.isSupported(descriptor(ResourceTypes.CONVERSATION, "tokenMe", OWN, "c")), "a type outside the table");
-        assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "tokenMe", OWN, "folder/")), "a folder");
+        assertTrue(policy.isSupported(descriptor(ResourceTypes.FILE, "tokenMe", OWN, "folder/")), "a folder is a candidate, never a root");
         assertFalse(policy.isSupported(platform(ResourceTypes.FILE, "f")), "platform has no files");
     }
 
@@ -407,5 +435,76 @@ public class DependencyAccessPolicyTest {
         ResourceDescriptor interceptor = FileConfigEntities.newDescriptor(ResourceTypes.INTERCEPTOR, "audit");
 
         assertEquals(Set.of(interceptor), listed(setup.policy(), setup.snapshot(), interceptor));
+    }
+
+    @Test
+    public void testAdminAcceptsRootsInUserBucketsOnlyWhenTheCallerMayReadThem() {
+        UserSetup setup = new UserSetup();
+        setup.readable.addAll(Set.of("mine", "shared", "team"));
+        AdminAccessPolicy admin = new AdminAccessPolicy(setup.policy());
+        ResourceDescriptor mine = descriptor(ResourceTypes.APPLICATION, "tokenMe", OWN, "mine");
+        ResourceDescriptor shared = descriptor(ResourceTypes.APPLICATION, "tokenOther", OTHER, "shared");
+        ResourceDescriptor theirs = descriptor(ResourceTypes.APPLICATION, "tokenOther", OTHER, "theirs");
+        ResourceDescriptor folder = descriptor(ResourceTypes.APPLICATION, "tokenMe", OWN, "team/");
+        ResourceDescriptor open = publicResource(ResourceTypes.APPLICATION, "closed-to-users");
+        ResourceDescriptor platformRoot = platform(ResourceTypes.APPLICATION, "p");
+        ResourceDescriptor review = descriptor(ResourceTypes.APPLICATION, "reviewToken", "public/publications/p1/", "a");
+        ResourceDescriptor reviewOfMine = descriptor(ResourceTypes.APPLICATION, "reviewMe", "Users/me/publications/p1/", "review-of-mine");
+        ResourceDescriptor reviewOfOther = descriptor(ResourceTypes.APPLICATION, "reviewOther", "Users/other/publications/p1/", "review-of-other");
+        setup.readable.addAll(Set.of("review-of-mine", "review-of-other")); // the admin READ that every review copy grants
+
+        Set<ResourceDescriptor> allowed = admin.selectAllowedRoots(new LinkedHashSet<>(List.of(mine, shared, theirs, folder, open, platformRoot, review,
+                reviewOfMine, reviewOfOther)));
+
+        assertEquals(Set.of(mine, shared, open, platformRoot), allowed,
+                "public/ and platform/ as before, a user bucket by the right to read, a review bucket never, though READ is granted there");
+        assertEquals(1, setup.lookups.get(), "one lookup for all the roots in user buckets");
+        assertEquals(3, setup.lookedUp.get(), "only the roots of user buckets that are not folders are looked up");
+    }
+
+    @Test
+    public void testAdminListsUserBucketResourceByTheRightToReadAndTheRestWithoutLookup() {
+        UserSetup setup = new UserSetup();
+        setup.readable.add("mine.png");
+        ResourceDescriptor own = descriptor(ResourceTypes.FILE, "tokenMe", OWN, "mine.png");
+        ResourceDescriptor others = descriptor(ResourceTypes.FILE, "tokenOther", OTHER, "theirs.png");
+        ResourceDescriptor model = platform(ResourceTypes.MODEL, "restricted");
+        ResourceDescriptor publicFile = publicResource(ResourceTypes.FILE, "closed/c.png");
+        ResourceDescriptor entity = FileConfigEntities.newDescriptor(ResourceTypes.MODEL, "fm");
+        setup.merged.getModels().put("restricted", modelWithRoles("nobody-has-this"));
+
+        Set<ResourceDescriptor> allowed = listed(new AdminAccessPolicy(setup.policy("user")), setup.snapshot(), own, others, model, publicFile, entity);
+
+        assertEquals(Set.of(own, model, publicFile, entity), allowed, "the roles of a deployment are not checked, the public rules are not asked");
+        assertEquals(1, setup.lookups.get());
+        assertEquals(2, setup.lookedUp.get(), "only the two user-bucket files are looked up");
+    }
+
+    @Test
+    public void testAdminLevelWithoutUserBucketTargetsAsksNothing() {
+        UserSetup setup = new UserSetup();
+
+        Set<ResourceDescriptor> allowed = listed(new AdminAccessPolicy(setup.policy()), setup.snapshot(),
+                platform(ResourceTypes.MODEL, "m"), publicResource(ResourceTypes.FILE, "a.png"));
+
+        assertEquals(2, allowed.size());
+        assertEquals(0, setup.lookups.get());
+    }
+
+    @Test
+    public void testBodyIsReadableExceptConfigurationForUser() {
+        UserAccessPolicy user = new UserSetup().policy();
+        ResourceDescriptor model = platform(ResourceTypes.MODEL, "m");
+        ResourceDescriptor interceptor = FileConfigEntities.newDescriptor(ResourceTypes.INTERCEPTOR, "audit");
+        ResourceDescriptor own = descriptor(ResourceTypes.APPLICATION, "tokenMe", OWN, "mine");
+        ResourceDescriptor open = publicResource(ResourceTypes.APPLICATION, "open");
+
+        assertTrue(ADMIN.isBodyReadable(model));
+        assertTrue(ADMIN.isBodyReadable(interceptor));
+        assertTrue(ADMIN.isBodyReadable(own));
+        assertFalse(user.isBodyReadable(model), "a platform deployment is seen by roles, not read");
+        assertFalse(user.isBodyReadable(interceptor), "nor is an entity of the file configuration");
+        assertTrue(user.isBodyReadable(own));
+        assertTrue(user.isBodyReadable(open));
     }
 }

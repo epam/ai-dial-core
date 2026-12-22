@@ -57,7 +57,7 @@ Core SHALL answer `400` for an empty or whitespace-only body, a body that is not
 - **THEN** the response is `400`, the message says that the item must be an Application, a Model, an Interceptor, a Router or a ToolSet, and it does not contain the URL
 
 ### Requirement: The walk follows Deployments and stops at the other types
-Core SHALL examine the references of an Application, a Model, a Router, a ToolSet and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type, to a folder or to an alias SHALL NOT produce an element.
+Core SHALL examine the references of an Application, a Model, a Router, a ToolSet and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type or to an alias SHALL NOT produce an element. A reference to a folder has its own requirement.
 
 #### Scenario: Model to Interceptor to File
 - **WHEN** a root Application depends on a platform Model whose `interceptors` names an Interceptor and whose `icon_url` is `files/public/a/t.png`
@@ -202,7 +202,7 @@ For a caller who is not an explicit admin, Core SHALL NOT list a `platform/` Mod
 - **THEN** neither blob is listed for the user and neither is followed
 
 ### Requirement: An explicit admin walks public, platform and the file configuration
-For a caller with explicit admin access (`access.admin.rules`), Core SHALL accept roots in `public/` and `platform/` and SHALL list dependencies in `public/`, in `platform/` and in the file configuration. It SHALL NOT check the `user_roles` of a deployment. Any other location, such as a user bucket, a review bucket or an app bucket, SHALL be unsupported. A root there SHALL be refused with `400`, and the message SHALL name its index and say that it must be in `public/` or `platform/`.
+For a caller with explicit admin access (`access.admin.rules`), Core SHALL accept roots in `public/` and `platform/` and SHALL list dependencies in `public/`, in `platform/` and in the file configuration, without a check of the right to read. It SHALL NOT check the `user_roles` of a deployment. A review bucket and an app bucket SHALL be unsupported, and a root there SHALL be refused with `400` that names its index. A user bucket has its own requirement.
 
 #### Scenario: Platform dependency
 - **WHEN** an explicit admin lists an Application that depends on the platform Model `m`
@@ -213,16 +213,28 @@ For a caller with explicit admin access (`access.admin.rules`), Core SHALL accep
 - **THEN** it is listed
 
 #### Scenario: User bucket for an admin
-- **WHEN** an explicit admin names a root, or an Application references a resource, in a user bucket
-- **THEN** a root is refused with `400`, the message names the index of the root and says that it must be in `public/` or `platform/` and holds no submitted value, and a reference produces no element
+- **WHEN** an explicit admin names a root in another user's bucket that is not shared with them, whether the Application exists or not
+- **THEN** the response is `400` in both cases, the message names the index of the root, says `must be in public/, platform/ or a bucket you may read`, and holds no submitted value, and nothing is read
+
+#### Scenario: Review bucket for an admin
+- **WHEN** an explicit admin names a root, or an Application references a resource, in a review bucket
+- **THEN** a root is refused with `400`, the message names the index of the root and holds no submitted value, and a reference produces no element
+
+#### Scenario: Bucket of a user whose id contains publications
+- **WHEN** an explicit admin names a root in the bucket of another user whose id contains `publications`
+- **THEN** the response is `400`, because `PublicationService.isReviewBucket`, the rule that grants an admin the right to read a review copy, takes that bucket for one
+
+#### Scenario: Folder in a user bucket for an admin
+- **WHEN** a body that an explicit admin may list names a folder in another user's bucket
+- **THEN** the folder is a node, as for any caller, whatever the admin's right on it
 
 #### Scenario: Roots of every type for an admin
 - **WHEN** an explicit admin names `applications/platform/a`, `models/platform/m`, `interceptors/platform/i`, `routers/platform/r` and `toolsets/public/t`
 - **THEN** the response is `200`, `roots` holds five ids in the order of the request, and each root node has the `type` of its resource
 
 #### Scenario: ToolSet in a user bucket for an admin
-- **WHEN** an explicit admin names a ToolSet in a user bucket
-- **THEN** the response is `400` and the message says that it must be in `public/` or `platform/`
+- **WHEN** an explicit admin names a ToolSet in another user's bucket that is not shared with them
+- **THEN** the response is `400` and the message says that it must be in `public/`, `platform/` or a bucket you may read
 
 ### Requirement: A root is authorized before it is looked up
 For a caller who is not an explicit admin, Core SHALL answer `403` for a root the caller may not read, whether or not the resource exists, and SHALL answer `404` only for a root the caller may read and that does not exist. A root in `platform/` SHALL be refused with `403`, whatever its type. A root that passed that check and no longer exists when the walk reads it (deleted meanwhile) SHALL be answered with `404` too. An explicit admin SHALL be answered with `404` for a root that does not exist.

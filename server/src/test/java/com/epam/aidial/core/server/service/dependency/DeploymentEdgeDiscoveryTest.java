@@ -180,7 +180,7 @@ public class DeploymentEdgeDiscoveryTest {
     private DeploymentEdgeDiscovery newDiscovery() {
         return new DeploymentEdgeDiscovery(new ConfigState(merged, file, invalid, PlatformBlobPathsTestSupport.createScanning(resourceService)), schemaService,
                 catalogSchemaService, encryptionService,
-                new AdminAccessPolicy()::isSupported);
+                new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()))::isSupported);
     }
 
     /**
@@ -383,6 +383,15 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     @Test
+    public void testFolderIconUrlIsUnsupported() {
+        DiscoveredEdge edge = iconEdge("files/public/a/");
+
+        assertEquals("/icon_url", edge.pointer());
+        assertEquals(EdgeStatus.UNSUPPORTED, edge.status());
+        assertTrue(edge.target().isFolder());
+    }
+
+    @Test
     public void testAnyOtherIconUrlIsMissing() {
         for (String value : new String[] {"icon.png", "folder/icon.png", "applications/public/a", "files/public/a/../b", "files/public/a/%2e%2e/b"}) {
             DiscoveredEdge edge = iconEdge(value);
@@ -429,10 +438,29 @@ public class DeploymentEdgeDiscoveryTest {
 
 
     @Test
-    public void testFolderMarkerIsUnsupported() {
-        DiscoveredEdge edge = onlyEdgeOf(discover(new Application(), resourceMarker("/folder", "files/public/folder/")));
+    public void testFolderMarkerIsCandidateWhereResourceOfItsTypeIsAndNowhereElse() {
+        List<DiscoveredEdge> edges = discover(new Application(), resourceMarker("/public", "files/public/folder/"),
+                resourceMarker("/prompts", "prompts/public/a/b/"), resourceMarker("/platform", "models/platform/team/"),
+                resourceMarker("/conversations", "conversations/public/folder/")).edges();
 
-        assertEquals(EdgeStatus.UNSUPPORTED, edge.status());
+        assertNull(edges.get(0).status());
+        assertTrue(edges.get(0).target().isFolder());
+        assertEquals("files/public/folder/", edges.get(0).target().getUrl());
+        assertNull(edges.get(1).status());
+        assertEquals(EdgeStatus.UNSUPPORTED, edges.get(2).status(), "platform/ is not a place of folders");
+        assertEquals(EdgeStatus.UNSUPPORTED, edges.get(3).status(), "a Conversation is outside the table");
+    }
+
+    @Test
+    public void testFolderInDependenciesIsCandidate() {
+        Application application = new Application();
+        application.setDependencies(List.of("files/public/shared/", "files/public/shared"));
+
+        List<DiscoveredEdge> edges = discover(application).edges();
+
+        assertNull(edges.get(0).status());
+        assertTrue(edges.get(0).target().isFolder());
+        assertFalse(edges.get(1).target().isFolder(), "without the trailing slash it names a file");
     }
 
     @Test
