@@ -46,27 +46,9 @@ public class CacheWriteSplit {
                 .orElseGet(() -> details == null ? 0 : details.getCacheWriteTokens());
     }
 
-    /**
-     * Whether the call wrote to the cache, so that its usage may split the writes by TTL.
-     */
-    public static boolean hasCacheWrites(TokenUsage tokenUsage) {
-        PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
-        return details != null && details.getCacheWriteTokens() > 0;
-    }
-
-    /**
-     * The split of a model call for its analytics row, TTL to tokens in bucket order, or null when the call wrote nothing
-     * to the cache or its usage reports no split.
-     *
-     * @param nativeRoot the usage pricing reads: the usage a streamed answer accumulated, or the parsed response body
-     */
     @Nullable
-    public static Map<String, Long> forCall(KnownInterface interfaceType, TokenUsage tokenUsage, JsonNode nativeRoot) {
-        if (!hasCacheWrites(tokenUsage)) {
-            return null;
-        }
-        UsageEvalContext evalContext = UsageEvalContext.build(interfaceType, nativeRoot);
-        List<CacheWriteBucket> buckets = cut(evalContext, total(evalContext, tokenUsage.getPromptTokensDetails()));
+    private static Map<String, Long> toMap(UsageEvalContext evalContext, long total) {
+        List<CacheWriteBucket> buckets = cut(evalContext, total);
         if (buckets.isEmpty()) {
             return null;
         }
@@ -75,5 +57,14 @@ public class CacheWriteSplit {
             split.put(bucket.ttl(), bucket.tokens());
         }
         return split;
+    }
+
+    /** Adds the pricing split and its effective total to the call's analytics-only fields. */
+    public static void setForCall(KnownInterface interfaceType, TokenUsage tokenUsage, JsonNode nativeRoot) {
+        UsageEvalContext evalContext = UsageEvalContext.build(interfaceType, nativeRoot);
+        PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
+        long effectiveTotal = total(evalContext, details);
+        tokenUsage.setCacheWriteTokensByTtl(toMap(evalContext, effectiveTotal));
+        tokenUsage.setCacheWriteTokensForAnalytics(details != null || effectiveTotal > 0 ? effectiveTotal : null);
     }
 }

@@ -8,8 +8,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.experimental.UtilityClass;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -22,6 +24,7 @@ import javax.annotation.Nullable;
  * one implementation of "what does cachedReadTokens/cachedWriteTokens mean for this shape."
  */
 @UtilityClass
+@Slf4j
 class StandardFieldResolver {
 
     private static final Map<InterfaceType, Map<StandardField, Function<JsonNode, JsonNode>>> TABLE = Map.of(
@@ -42,7 +45,8 @@ class StandardFieldResolver {
                     StandardField.SERVICE_TIER, r -> r.path("usage").path("service_tier")));
 
     private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
-            InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
+            InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets,
+            InterfaceType.OPENAI_RESPONSES, StandardFieldResolver::responsesCacheWriteBuckets);
 
     static JsonNode resolve(@Nullable KnownInterface type, StandardField field, JsonNode root) {
         return switch (type) {
@@ -78,16 +82,48 @@ class StandardFieldResolver {
 
     private static List<CacheWriteBucket> anthropicCacheWriteBuckets(JsonNode root) {
         JsonNode creation = root.path("usage").path("cache_creation");
-        List<CacheWriteBucket> buckets = new ArrayList<>(2);
-        addBucket(buckets, "1h", creation.path("ephemeral_1h_input_tokens"));
-        addBucket(buckets, "5m", creation.path("ephemeral_5m_input_tokens"));
-        return buckets;
+        return extractBuckets(creation, "ephemeral_", "_input_tokens");
     }
 
-    private static void addBucket(List<CacheWriteBucket> buckets, String ttl, JsonNode tokens) {
-        if (tokens.isNumber() && tokens.asLong() > 0) {
-            buckets.add(new CacheWriteBucket(ttl, tokens.asLong()));
+    private static List<CacheWriteBucket> responsesCacheWriteBuckets(JsonNode root) {
+        JsonNode details = root.path("usage").path("input_tokens_details").path("cache_write_tokens_details");
+        return extractBuckets(details, "ttl_", "_tokens");
+    }
+
+    private static List<CacheWriteBucket> extractBuckets(JsonNode fields, String prefix, String suffix) {
+        List<OrderedBucket> buckets = new ArrayList<>();
+        for (Map.Entry<String, JsonNode> entry : fields.properties()) {
+            String name = entry.getKey();
+            if (!name.startsWith(prefix) || !name.endsWith(suffix) || name.length() < prefix.length() + suffix.length()) {
+                continue;
+            }
+            long tokens = positiveTokens(entry.getValue());
+            if (tokens == 0) {
+                continue;
+            }
+            String ttl = name.substring(prefix.length(), name.length() - suffix.length());
+            CacheTtlDuration duration = CacheTtlDuration.parse(ttl);
+            if (duration == null) {
+                log.warn("Unrecognized cache-write TTL: {}", ttl);
+            }
+            buckets.add(new OrderedBucket(new CacheWriteBucket(ttl, tokens), duration));
         }
+        buckets.sort(Comparator.comparing(OrderedBucket::duration, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(bucket -> bucket.bucket().ttl()));
+        return buckets.stream().map(OrderedBucket::bucket).toList();
+    }
+
+    private static long positiveTokens(JsonNode tokens) {
+        if (!tokens.isNumber()) {
+            return 0;
+        }
+        if (tokens.canConvertToLong()) {
+            return Math.max(0, tokens.asLong());
+        }
+        return tokens.asDouble() > 0 ? Long.MAX_VALUE : 0;
+    }
+
+    private record OrderedBucket(CacheWriteBucket bucket, @Nullable CacheTtlDuration duration) {
     }
 
     private static JsonNode anthropicPromptTokens(JsonNode root) {
