@@ -309,7 +309,7 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
                 JsonObject returned = new JsonObject(stored.body()).getJsonArray("resource_dependencies").getJsonObject(0);
                 assertEquals(target, returned.getJsonObject("target").getString("url"));
                 assertEquals(List.of("READ"), returned.getJsonArray("access").getList());
-                assertFalse(returned.containsKey("required"), stored::body);
+                ResourceDependencyTestSupport.assertNoRequired(new JsonObject(stored.body()));
                 assertConsentTransition(app, path);
             }
         }
@@ -346,9 +346,9 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
             Response foreignBefore = read(foreign, key);
             JsonObject beforeStatus = consentStatus(app);
             assertFalse(beforeStatus.getBoolean("adminConsented"), beforeStatus::encode);
+            ResourceDependencyTestSupport.assertNoRequired(beforeStatus);
             for (Object value : beforeStatus.getJsonArray("entries")) {
                 JsonObject entry = (JsonObject) value;
-                assertFalse(entry.containsKey("required"), beforeStatus::encode);
                 assertTrue(entry.getJsonArray("consented").isEmpty(), beforeStatus::encode);
                 assertTrue(entry.getJsonArray("covered").isEmpty(), beforeStatus::encode);
             }
@@ -358,7 +358,7 @@ public class ResourceConsentDuringCallApiTest extends ResourceBaseTest {
                     .filter(entry -> "*".equals(entry.getString("url"))).findFirst().orElseThrow();
             assertEquals(List.of("READ"), star.getJsonArray("consented").getList());
             assertEquals(List.of("READ"), star.getJsonArray("covered").getList());
-            assertFalse(afterStatus.encode().contains("\"required\""), afterStatus::encode);
+            ResourceDependencyTestSupport.assertNoRequired(afterStatus);
             assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "consent does not bake a new grant");
             return List.of(before, foreignBefore, read(path, key), read(foreign, key));
         });

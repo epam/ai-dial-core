@@ -54,15 +54,12 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         // null only for an MCP application with forwardPerRequestKey=false
         boolean hasKeyToBakeInto = context.getProxyApiKeyData() != null;
         try {
-            // an API-key initiator holds no consent, so its call never reads one
-            UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null && !declaration.isEmpty()
-                    ? findCoveringConsent(application) : null;
             if (!declaration.isEmpty()) {
+                // an API-key initiator holds no consent, so its call never reads one
+                UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null ? findCoveringConsent(application) : null;
                 resolve(application, declaration, consent, hasKeyToBakeInto);
             }
             markStarPending(hasKeyToBakeInto);
-        } catch (HttpException e) {
-            throw e;
         } catch (RuntimeException e) {
             // the MCP proxy would answer any other exception with 400
             log.error("Failed to resolve resource dependencies of {}", application.getName(), e);

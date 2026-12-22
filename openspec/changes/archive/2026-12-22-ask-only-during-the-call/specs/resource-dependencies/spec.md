@@ -145,6 +145,28 @@ granted. A request whose Content-Type is not JSON, or whose JSON is not an objec
 - **WHEN** a user sends a non-JSON `POST` to an MCP application with key forwarding whose entry is not approved
 - **THEN** the call succeeds, the upstream receives a key it can use, and the key carries no grant for the target
 
+### Requirement: User consent document of a declaring application
+For any application, or an alias of one, `GET /v1/consent/{id}` SHALL return the document, also when it is accepted,
+with the declaration in `resources` (`url` as declared, `access`; absent without a list) and `resourceConsentStatus`
+("Resource consent status entries"). Acceptance SHALL follow `features.consentRequired` alone, and a stored consent SHALL be
+compared without `resources`.
+
+#### Scenario: Declaration in the consent document
+- **WHEN** a user reads `GET /v1/consent/<id>` of an application that declares `skills/{current-user}/` and sets no
+  `consentRequired`
+- **THEN** the answer is accepted, its document lists `skills/{current-user}/`, and `resourceConsentStatus.entries` shows it
+  with empty `consented` and `covered`
+
+#### Scenario: Alias of a declaring application
+- **WHEN** a user reads `GET /v1/consent/<alias>` of an alias whose target declares `files/{current-user}/reports/`
+  and sets no `consentRequired`
+- **THEN** the answer is accepted and its document lists `files/{current-user}/reports/`
+
+#### Scenario: Stored deployment consent survives a changed list
+- **WHEN** a user accepted the deployment consent of a `consentRequired` application, and the application's list then
+  changes
+- **THEN** `GET /v1/consent/<id>` still answers accepted
+
 ### Requirement: Delegated links of an application
 An application of the config file or of the platform bucket MAY hold delegated links next to its other entries. A
 link SHALL meet what router-deployment "Delegated links of a router" asks of an entry. Core SHALL answer `400`
@@ -197,6 +219,26 @@ as a grant on the folder reaches them all; the initiator's admin rights SHALL ad
   approved application declares `files/public/Acme/` with `write`
 - **THEN** the entry is not granted; the call goes on and the application's write to the folder is refused
 
+### Requirement: The chain's resource consent status
+`GET /v1/consent/{id}` SHALL carry `dependencyResourceConsentStatus`: for each application of the chain other than the
+one `{id}` names and its alias target, that the caller may call with their own rights, keyed by the id the chain
+declares it under (the one to post to), the caller's status as "Resource consent status entries" says, with the
+application's name in `application`.
+
+#### Scenario: Chain with an application and a model
+- **WHEN** a declares b, which declares the star, and the model `chat-gpt-35-turbo` in `dependencies`, and a user who consented to
+  nothing reads `GET /v1/consent/applications/<own bucket>/a`
+- **THEN** `dependencyResourceConsentStatus` holds only `applications/public/b`, whose star entry has empty `consented`
+  and `covered`
+
+#### Scenario: Dependency through an alias
+- **WHEN** a declares `aliases/public/bx`, which admits the user and targets b
+- **THEN** the status is keyed `aliases/public/bx`, with `application` naming b
+
+#### Scenario: Dependency the caller may not call
+- **WHEN** a declares an application the caller may not call with their own rights
+- **THEN** `dependencyResourceConsentStatus` has no key for it
+
 ### Requirement: Consent asked during the call
 When a per-request key is refused a read, write or listing of one resource through the Resource API, and a consent of
 the user would allow it ("When a refusal asks"), Core SHALL answer "Body of the coded refusal" with
@@ -247,48 +289,6 @@ sharing and toolset sign-in, sign-out and calls SHALL keep the plain `403`.
   read, and the user has not consented to the star
 - **THEN** Core answers the coded `403`; after the user's consent to the star with `read`, the same key reads the file
 
-### Requirement: User consent document of a declaring application
-For any application, or an alias of one, `GET /v1/consent/{id}` SHALL return the document, also when it is accepted,
-with the declaration in `resources` (`url` as declared, `access`; absent without a list) and `resourceConsentStatus`
-("Resource consent status entries"). Acceptance SHALL follow `features.consentRequired` alone, and a stored consent SHALL be
-compared without `resources`.
-
-#### Scenario: Declaration in the consent document
-- **WHEN** a user reads `GET /v1/consent/<id>` of an application that declares `skills/{current-user}/` and sets no
-  `consentRequired`
-- **THEN** the answer is accepted, its document lists `skills/{current-user}/`, and `resourceConsentStatus.entries` shows it
-  with empty `consented` and `covered`
-
-#### Scenario: Alias of a declaring application
-- **WHEN** a user reads `GET /v1/consent/<alias>` of an alias whose target declares `files/{current-user}/reports/`
-  and sets no `consentRequired`
-- **THEN** the answer is accepted and its document lists `files/{current-user}/reports/`
-
-#### Scenario: Stored deployment consent survives a changed list
-- **WHEN** a user accepted the deployment consent of a `consentRequired` application, and the application's list then
-  changes
-- **THEN** `GET /v1/consent/<id>` still answers accepted
-
-### Requirement: The chain's resource consent status
-`GET /v1/consent/{id}` SHALL carry `dependencyResourceConsentStatus`: for each application of the chain other than the
-one `{id}` names and its alias target, that the caller may call with their own rights, keyed by the id the chain
-declares it under (the one to post to), the caller's status as "Resource consent status entries" says, with the
-application's name in `application`.
-
-#### Scenario: Chain with an application and a model
-- **WHEN** a declares b, which declares the star, and the model `chat-gpt-35-turbo` in `dependencies`, and a user who consented to
-  nothing reads `GET /v1/consent/applications/<own bucket>/a`
-- **THEN** `dependencyResourceConsentStatus` holds only `applications/public/b`, whose star entry has empty `consented`
-  and `covered`
-
-#### Scenario: Dependency through an alias
-- **WHEN** a declares `aliases/public/bx`, which admits the user and targets b
-- **THEN** the status is keyed `aliases/public/bx`, with `application` naming b
-
-#### Scenario: Dependency the caller may not call
-- **WHEN** a declares an application the caller may not call with their own rights
-- **THEN** `dependencyResourceConsentStatus` has no key for it
-
 ### Requirement: When a refusal asks
 A refusal SHALL ask only when all hold: the initiator is a user's JWT with a user id; the key's star is decided on use
 ("User star decided on use"); the star could give the right (the declared `access`, at most
@@ -328,26 +328,58 @@ path of the call. Otherwise the plain `403`. Whether the application can then as
 ## REMOVED Requirements
 
 ### Requirement: Write-time shape of resource dependencies
-**Reason**: Its scenarios are replaced by "Shape rules for resource dependency writes" to reflect the new call behaviour.
-**Migration**: None for existing records; applications handle resource refusals during the call.
+**Reason**: Covered by "Shape rules for resource dependency writes".
+**Migration**: None; no stored record depends on it.
 
 ### Requirement: Entries that are not granted
-**Reason**: Its scenarios are replaced by "Calls with ungranted entries" to reflect the new call behaviour.
-**Migration**: None for existing records; applications handle resource refusals during the call.
+**Reason**: Covered by "Calls with ungranted entries".
+**Migration**: None; no stored record depends on it.
 
 ### Requirement: Dependencies at every hop
-**Reason**: Its scenarios are replaced by "Resolving the callee's dependencies" to reflect the new call behaviour.
-**Migration**: None for existing records; applications handle resource refusals during the call.
+**Reason**: Covered by "Resolving the callee's dependencies".
+**Migration**: None; no stored record depends on it.
 
 ### Requirement: The resource consent status
-**Reason**: Its scenarios are replaced by "Resource consent status entries" to reflect the new call behaviour.
-**Migration**: None for existing records; applications handle resource refusals during the call.
+**Reason**: Covered by "Resource consent status entries".
+**Migration**: None; no stored record depends on it.
+
+### Requirement: Consent asked before the start
+**Reason**: Core asks nothing before the start; consent is asked during the call ("Consent asked during the call").
+**Migration**: None; no stored record depends on it.
+
+### Requirement: The user's own call
+**Reason**: No call is refused before the start, so no call is classed as the user's own for that purpose.
+**Migration**: None; no stored record depends on it.
+
+### Requirement: When a consent would fix the call
+**Reason**: Covered by "When a refusal asks", which applies to single-resource Resource API refusals.
+**Migration**: None; no stored record depends on it.
+
+### Requirement: The coded refusal
+**Reason**: Covered by "When a refusal asks" and "Body of the coded refusal".
+**Migration**: None; no stored record depends on it.
 
 ### Requirement: A star no administrator covers is decided on use
-**Reason**: Its scenarios are replaced by "User star decided on use" to reflect the new call behaviour.
-**Migration**: None for existing records; applications handle resource refusals during the call.
+**Reason**: Covered by "User star decided on use".
+**Migration**: None; no stored record depends on it.
 
 ## ADDED Requirements
+
+### Requirement: Body of the coded refusal
+The refusal SHALL be `403` with `Content-Type: application/json` and the body `{"error": {"message", "type":
+"permission_error", "code": "resource_consent_required", "applications"}}`, message `The user's resource consent is
+required: <ids>`. Core SHALL answer it only as "Consent asked during the call" says; a call of a deployment, through
+any route, SHALL NOT get it for a resource consent.
+
+#### Scenario: Body of the refusal
+- **WHEN** an application's key is refused a read of the user's file that the user's consent to the star would allow
+- **THEN** the body is `{"error": {"message": "The user's resource consent is required: <id>", "type":
+  "permission_error", "code": "resource_consent_required", "applications": ["<id>"]}}`
+
+#### Scenario: No coded refusal on a deployment route
+- **WHEN** a user calls an application whose star is not covered, through chat completions, Responses,
+  Messages, MCP or `/openai/deployments/.../chat/completions`
+- **THEN** no answer carries the code `resource_consent_required`
 
 ### Requirement: Shape rules for resource dependency writes
 On `PUT /v1/applications/...` (platform bucket included), Core SHALL answer `400` `Invalid resource dependencies: ` with

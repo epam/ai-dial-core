@@ -40,8 +40,7 @@ public class ResourceConsentStatus {
         private Set<ResourceAccessType> consented;
 
         /**
-         * The rights covered by administrator approval or user resource consent, not a guarantee of effective resource access.
-         * Initiator reach and existing authorization still apply.
+         * The rights covered by administrator approval or the user's resource consent; initiator reach still applies.
          */
         private Set<ResourceAccessType> covered;
     }

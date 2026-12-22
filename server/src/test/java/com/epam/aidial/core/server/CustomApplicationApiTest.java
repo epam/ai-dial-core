@@ -2279,7 +2279,7 @@ public class CustomApplicationApiTest extends ResourceBaseTest {
         assertEquals(List.of("WRITE"), entries.getJsonObject(0).getJsonArray("access").getList());
         assertEquals("files/public/policies/", entries.getJsonObject(1).getJsonObject("target").getString("url"));
         assertEquals(List.of("READ"), entries.getJsonObject(1).getJsonArray("access").getList());
-        assertFalse(stored.body().contains("\"required\""), stored::body);
+        ResourceDependencyTestSupport.assertNoRequired(new JsonObject(stored.body()));
 
         // User-authored (own bucket): accepted.
         response = send(HttpMethod.PUT, "/v1/applications/" + bucket + "/resource-dependency-app", null,

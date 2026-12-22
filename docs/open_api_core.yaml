@@ -22851,7 +22851,7 @@ components:
           items:
             $ref: "#/components/schemas/ResourceAccessType"
         covered:
-          description: "The rights covered by administrator approval or user resource consent, not a guarantee of effective resource access. Initiator reach and existing authorization still apply."
+          description: The rights covered by administrator approval or the user's resource consent; initiator reach still applies.
           type: array
           items:
             $ref: "#/components/schemas/ResourceAccessType"
@@ -22860,7 +22860,7 @@ components:
           type: string
     ResourceDependency:
       description: |
-        A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy `required` property is unsupported and ignored regardless of presence or JSON value; Core accepts and discards it from model serialization and application/consent API output. Raw system-export/import payloads remain unchanged.
+        A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy `required` property is ignored on input and never written.
       type: object
       properties:
         access:
@@ -23168,7 +23168,7 @@ components:
       type: object
       properties:
         accepted:
-          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry shows in `resourceConsentStatus` and `dependencyResourceConsentStatus` and never prevents the application from starting."
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"

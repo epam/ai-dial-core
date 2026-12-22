@@ -211,7 +211,7 @@ public class ConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     public void testDependencyTheCallerCannotSee() {
         Response response = send(HttpMethod.GET, "/v1/consent/holder", null, null, "authorization", "roles:default-user");
 

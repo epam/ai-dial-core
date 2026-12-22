@@ -550,7 +550,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
         assertEquals("APPLIED", result.get("status").asText(), response::body);
         Response stored = send(HttpMethod.GET, "/v1/applications/platform/apply-required-star", null, "", "authorization", "admin");
         verify(stored, 200);
-        assertFalse(stored.body().contains("\"required\""), stored::body);
+        ResourceDependencyTestSupport.assertNoRequired(new JsonObject(stored.body()));
         JsonNode application = ProxyUtil.MAPPER.readTree(stored.body());
         assertEquals("http://example.com/v1/completions", application.get("endpoint").asText());
         assertEquals(1, application.get("resource_dependencies").size());

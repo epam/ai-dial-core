@@ -33,7 +33,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
             "{\"id\":\"prompt-by-app\",\"folderId\":\"dep-smoke/\",\"name\":\"prompt-by-app\",\"content\":\"app content\"}";
 
     @Test
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testConfigFileDependencySpellings() {
         String file = "/v1/files/public/folder/first.txt";
         verify(upload(HttpMethod.PUT, file, null, "file", "authorization", "admin"), 200);
@@ -58,7 +58,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testConfigFileInvalidLinkGrantsNothing() {
         AtomicReference<Response> invocation = new AtomicReference<>();
         AtomicInteger targetHits = new AtomicInteger();
@@ -261,7 +261,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredDependencyWithoutConsentFailsMessagesAndResponses() {
+    void testUnconsentedDependencyLeavesTheKeyWithoutGrantOnMessagesAndResponses() {
         verify(putDeclaringApp(REQUIRED_WRITE_PROMPTS), 200);
         for (String caller : List.of("user", "proxyKey1")) {
             String header = caller.equals("user") ? "authorization" : "api-key";
@@ -393,7 +393,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredDependencyWithoutConsentFailsTheCall() {
+    void testUnconsentedWriteDependencyDoesNotFailTheCall() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": true}
                 """), 200);
@@ -421,7 +421,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testConsentedRequiredDependencyGrantsAndFailsAfterWithdrawal() {
+    void testConsentedDependencyGrantsAndLeavesNoGrantAfterWithdrawal() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": true}
                 """), 200);

@@ -341,7 +341,7 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testDryRunRejectsInvalidResourceDependencies() {
         Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null,
                 "{\"types\":[\"applications\"],\"dryRun\":true}", "authorization", "admin");
@@ -354,7 +354,7 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
 
     @Test
     @SneakyThrows
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testDryRunMigratesApplicationWithRequiredStar() {
         Response response = send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"applications\"], \"dryRun\": true}",
                 "authorization", "admin");
@@ -372,7 +372,7 @@ public class ConfigFileMigrateApiTest extends ResourceBaseTest {
                 "applications/platform/star-app").get("status").asText(), migrated::body);
         Response stored = send(HttpMethod.GET, "/v1/applications/platform/star-app", null, "", "authorization", "admin");
         verify(stored, 200);
-        assertFalse(stored.body().contains("\"required\""), stored::body);
+        ResourceDependencyTestSupport.assertNoRequired(new JsonObject(stored.body()));
         JsonNode application = ProxyUtil.MAPPER.readTree(stored.body());
         assertEquals(1, application.get("resource_dependencies").size());
         assertEquals("*", application.get("resource_dependencies").get(0).get("target").get("url").asText());

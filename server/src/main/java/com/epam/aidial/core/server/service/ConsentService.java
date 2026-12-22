@@ -12,7 +12,6 @@ import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.ResourceConsentStatus;
 import com.epam.aidial.core.server.data.consent.ReviewConsentResponse;
-import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;

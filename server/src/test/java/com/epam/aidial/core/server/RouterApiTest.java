@@ -87,7 +87,7 @@ class RouterApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testConfigFileUnknownLinkTargetLoads() throws Exception {
         Config config = dial.getProxy().getConfigStore().get();
         assertEquals("models/platform/no-such-model", config.getRouters().get("dependency-unknown").getResourceDependencies().getFirst().getTarget().getUrl());
@@ -107,7 +107,7 @@ class RouterApiTest extends ResourceBaseTest {
     }
 
     @Test
-    @DialConfigLocation("dial-config/required-star.json")
+    @DialConfigLocation("dial-config/ignored-required.json")
     void testConfigFileProxyRouterLinksLoad() throws Exception {
         Config config = dial.getProxy().getConfigStore().get();
         assertEquals("http://localhost:4848", config.getRouters().get("dependency-proxy").getBaseUrl());

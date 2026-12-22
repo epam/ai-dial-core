@@ -14,8 +14,7 @@ import java.util.Set;
  * A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's
  * reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from
  * starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy
- * {@code required} property is unsupported and ignored regardless of presence or JSON value; Core accepts and discards
- * it from model serialization and application/consent API output. Raw system-export/import payloads remain unchanged.
+ * {@code required} property is ignored on input and never written.
  */
 @Data
 @Accessors(chain = true)

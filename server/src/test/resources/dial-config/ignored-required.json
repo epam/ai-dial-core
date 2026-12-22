@@ -121,6 +121,27 @@
         }
       ]
     },
+    "dangling-holder": {
+      "endpoint": "http://localhost:4848/openai/deployments/dangling-holder/chat/completions",
+      "dependencies": [
+        "deleted-app",
+        "hidden-star-app",
+        "dangling-alias"
+      ],
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
     "star-caller": {
       "endpoint": "http://localhost:4848/openai/deployments/star-caller/chat/completions",
       "dependencies": [
@@ -132,6 +153,7 @@
       "interfaces": {
         "openaiChatCompletions": {},
         "openaiResponses": {},
+        "openaiEmbeddings": {},
         "anthropicMessages": {}
       },
       "resourceDependencies": [
@@ -186,6 +208,13 @@
       "resourceDependencies": [
         {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/no-such-model"}, "delegate": true, "access": ["read"]}
       ]
+    }
+  },
+  "aliases": {
+    "dangling-alias": {
+      "presentAs": "application",
+      "userRoles": ["default-user"],
+      "target": {"path": "applications/deleted-target"}
     }
   },
   "models": {

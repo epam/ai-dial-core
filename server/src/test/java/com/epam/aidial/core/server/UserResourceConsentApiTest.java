@@ -722,7 +722,7 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredEntryInTheStatus() {
+    void testLegacyRequiredFlagIsLeftOutOfTheStatus() {
         String app = putApp("star-app", STAR_R + ", " + REPORTS_R.replace("\"access\"", "\"required\": true, \"access\""));
 
         JsonObject status = new JsonObject(send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user").body())

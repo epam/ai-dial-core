@@ -239,7 +239,7 @@ public class ResourceDependencyResolutionApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testChainedHopFailsWhenRequiredDependencyIsUnreachable() {
+    void testChainedHopLeavesUnreachableEntryOutOfTheKey() {
         // An unreachable entry is omitted, while the callee still runs.
         String adminBucket = new JsonObject(
                 send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
@@ -428,7 +428,7 @@ public class ResourceDependencyResolutionApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testMcpMintSiteFailsTheCallWhenRequiredDependencyIsUnresolvable() {
+    void testMcpMintSiteDoesNotFailTheCallWhenDependencyIsUnresolvable() {
         String appUrl = "applications/public/dep-mcp-fail-app";
         verify(send(HttpMethod.PUT, "/v1/applications/public/dep-mcp-fail-app", null, """
                 {
@@ -502,7 +502,7 @@ public class ResourceDependencyResolutionApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testMcpMintSiteNamesTheCauseWhenRequiredDependencyCannotBeDelivered() {
+    void testMcpMintSiteAuditsDenialWhenDependencyCannotBeDelivered() {
         // A covered legacy entry still cannot be delivered with key forwarding off.
         String appUrl = "applications/public/dep-mcp-noforward-required-app";
         verify(send(HttpMethod.PUT, "/v1/applications/public/dep-mcp-noforward-required-app", null, """
