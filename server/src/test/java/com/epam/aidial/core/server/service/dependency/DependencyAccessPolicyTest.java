@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -101,8 +102,20 @@ public class DependencyAccessPolicyTest {
 
     @Test
     public void testTypeOutsideTheTableIsNotSupportedAndRouterIsInIt() {
-        assertFalse(ADMIN.isSupported(platform(ResourceTypes.ALIAS, "a")));
+        assertFalse(ADMIN.isSupported(platform(ResourceTypes.PLUGIN, "p")));
         assertTrue(ADMIN.isSupported(platform(ResourceTypes.ROUTER, "r")), "a Router is in the table");
+        assertTrue(ADMIN.isSupported(platform(ResourceTypes.ALIAS, "a")), "so is an Alias, in platform/");
+        assertTrue(ADMIN.isSupported(publicResource(ResourceTypes.ALIAS, "a")), "and in public/, as a stored resource");
+    }
+
+    @Test
+    public void testPublicAliasInFolderIsNotSupported() {
+        UserAccessPolicy user = new UserSetup().policy();
+
+        for (DependencyAccessPolicy policy : List.of(ADMIN, user)) {
+            assertTrue(policy.isSupported(publicResource(ResourceTypes.ALIAS, "fast")), "an alias lies directly in aliases/public/");
+            assertFalse(policy.isSupported(publicResource(ResourceTypes.ALIAS, "team/fast")), "a body in a folder below is no alias");
+        }
     }
 
     @Test
@@ -142,6 +155,8 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "m")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor does not live in public/");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ROUTER, "r")), "a Router does not live in public/");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.ALIAS, "a")), "an Alias is not a root");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "a")), "an Alias is not a root in public/ either");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.APP_TYPE_SCHEMA, "s")), "a schema is a leaf, not a root");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.FILE, "f.txt")), "a File is not a root");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket the caller may not read");
@@ -182,6 +197,7 @@ public class DependencyAccessPolicyTest {
                 config.setInterceptors(new HashMap<>());
                 config.setToolsets(new HashMap<>());
                 config.setRouters(new HashMap<>());
+                config.setAliases(new HashMap<>());
             }
         }
 
@@ -207,6 +223,7 @@ public class DependencyAccessPolicyTest {
             case MODEL -> new Model();
             case APPLICATION -> new Application();
             case ROUTER -> new Router();
+            case ALIAS -> new Alias();
             case TOOL_SET -> new ToolSet();
             default -> throw new IllegalArgumentException(type.toString());
         };
@@ -219,6 +236,7 @@ public class DependencyAccessPolicyTest {
             case MODEL -> config.getModels().put(name, (Model) entity);
             case APPLICATION -> config.getApplications().put(name, (Application) entity);
             case ROUTER -> config.getRouters().put(name, (Router) entity);
+            case ALIAS -> config.getAliases().put(name, (Alias) entity);
             case TOOL_SET -> config.getToolsets().put(name, (ToolSet) entity);
             default -> throw new IllegalArgumentException(type.toString());
         }
@@ -283,7 +301,7 @@ public class DependencyAccessPolicyTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "ROUTER", "TOOL_SET"})
+    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "ROUTER", "ALIAS", "TOOL_SET"})
     public void testEntityOfTheConfigurationNeedsRoleThatAdmitsTheCaller(ResourceTypes type) {
         UserSetup setup = new UserSetup();
         putEntity(setup.merged, type, "open", entityWithRoles(type));
@@ -305,7 +323,7 @@ public class DependencyAccessPolicyTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "APPLICATION", "ROUTER", "TOOL_SET"})
+    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "APPLICATION", "ROUTER", "ALIAS", "TOOL_SET"})
     public void testPlatformBlobWhoseShortNameMoreThanOneBlobHoldsIsNotAdmittedByTheRolesOfTheEntityOfTheConfiguration(ResourceTypes type) {
         UserSetup setup = new UserSetup();
         putEntity(setup.merged, type, "shared", entityWithRoles(type));
@@ -365,6 +383,17 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
+    public void testPublicAliasIsListedByTheRightToReadWhateverItsRoles() {
+        UserSetup setup = new UserSetup();
+        setup.readable.add("fast");
+        ResourceDescriptor readable = publicResource(ResourceTypes.ALIAS, "fast");
+        ResourceDescriptor closed = publicResource(ResourceTypes.ALIAS, "closed");
+
+        assertEquals(Set.of(readable), listed(setup.policy("user"), readable, closed), "the roles of a stored alias are not asked, the right to read is");
+        assertEquals(1, setup.lookups.get(), "one lookup of the right to read for the level");
+    }
+
+    @Test
     public void testUserRootIsOwnSharedOrPublicAndReadable() {
         UserSetup setup = new UserSetup();
         setup.readable.addAll(Set.of("mine", "shared", "open"));
@@ -382,6 +411,7 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.MODEL, "mine")), "a platform Model is for an admin only");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "mine")), "a platform Interceptor is for an admin only");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.ROUTER, "mine")), "a platform Router is for an admin only");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "open")), "an Alias is not a root, though the caller may read it");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "open")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.MODEL, "tokenMe", OWN, "mine")), "a Model does not live in a user bucket");
     }

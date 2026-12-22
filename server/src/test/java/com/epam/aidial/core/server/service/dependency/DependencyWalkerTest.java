@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
@@ -220,6 +221,11 @@ public class DependencyWalkerTest {
     /** A Router whose {@code resource_dependencies} are delegated links to these URLs, as the configuration allows them. */
     private void router(String name, String... linkUrls) {
         stored.put("routers/platform/" + name, RouterTestBodies.routerBody(linkUrls));
+    }
+
+    /** A platform alias whose target is this path. */
+    private void alias(String name, String targetPath) {
+        stored.put("aliases/platform/" + name, "{\"target\":{\"path\":\"" + targetPath + "\"}}");
     }
 
     private void file(String path) {
@@ -812,17 +818,75 @@ public class DependencyWalkerTest {
     }
 
     @Test
-    void testLinkToAnAliasProducesNoNodeAndIsLoggedAsUnsupported() {
-        router("r", "aliases/platform/a", "aliases/public/a");
+    void testAliasNamedByDeploymentIsListedWithItsTarget() {
+        app("a", "~fast");
+        alias("fast", "models/m");
+        model("m");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("fast", new Alias())));
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
 
-        DependencyGraphResponse response = walker().walk(List.of(platformRouter("r")), ADMIN);
+        DependencyGraphResponse response = walk(walker(() -> config, () -> null), ADMIN, "a");
 
-        assertEquals(List.of("router:r"), nodesOf(response));
-        assertEquals(List.of(), response.edges());
-        String all = String.join(" | ", warnings());
-        assertEquals(2, warnings().size(), all);
-        assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/0/target/url reason=unsupported"), all);
-        assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/1/target/url reason=unsupported"), all);
+        assertEquals(List.of("application:a", "alias:fast", "model:m"), nodesOf(response));
+        assertEquals(new DependencyNode(1, "alias", "aliases/platform/fast", "fast", "platform"), response.nodes().get(1));
+        assertEquals(List.of("application:a -> alias:fast [/dependencies/0]", "alias:fast -> model:m [/target/path]"), edgesOf(response));
+    }
+
+    @Test
+    void testRouterLinkedToAliasesListsThemWithTheirTargets() {
+        router("r", "aliases/platform/a", "aliases/public/b");
+        alias("a", "models/m");
+        stored.put("aliases/public/b", "{\"target\":{\"path\":\"models/m\"}}");
+        model("m");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("a", new Alias())));
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(platformRouter("r")), ADMIN);
+
+        assertEquals(List.of("router:r", "alias:a", "alias:b", "model:m"), nodesOf(response));
+        assertEquals(List.of("router:r -> alias:a [/resource_dependencies/0/target/url]", "router:r -> alias:b [/resource_dependencies/1/target/url]",
+                "alias:a -> model:m [/target/path]", "alias:b -> model:m [/target/path]"), edgesOf(response));
+        assertEquals("public", response.nodes().get(2).origin());
+        assertEquals(List.of(), warnings(), "a link to an alias is no longer a finding");
+    }
+
+    @Test
+    void testAliasWithTargetThatDoesNotExistIsListedAndTheTargetIsLoggedAsMissing() {
+        app("a", "~fast");
+        alias("fast", "models/gone");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("fast", new Alias())));
+
+        DependencyGraphResponse response = walk(walker(() -> config, () -> null), ADMIN, "a");
+
+        assertEquals(List.of("application:a", "alias:fast"), nodesOf(response));
+        assertEquals(1, warnings().size(), warnings().toString());
+        assertTrue(warnings().get(0).contains("resource=alias:platform:fast pointer=/target/path reason=missing"), warnings().toString());
+    }
+
+    @Test
+    void testPublicAliasThatTheRuntimeIgnoresIsNotListed() {
+        app("a", "aliases/public/x");
+        stored.put("aliases/public/x", "{\"target\":{\"path\":\"routers/r\"}}");
+
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("application:a"), nodesOf(response), "a public alias cannot point to a router, so Core ignores it");
+        assertEquals(1, warnings().size(), warnings().toString());
+        assertTrue(warnings().get(0).contains("reason=missing"), warnings().toString());
+    }
+
+    @Test
+    void testOtherTypesProduceNoElement() {
+        app("a", "plugins/platform/p", "conversations/public/c");
+
+        DependencyGraphResponse response = walk("a");
+
+        assertEquals(List.of("application:a"), nodesOf(response));
+        assertEquals(2, warnings().size(), warnings().toString());
+        assertTrue(warnings().stream().allMatch(warning -> warning.contains("reason=unsupported")), warnings().toString());
     }
 
     @Test
@@ -838,16 +902,6 @@ public class DependencyWalkerTest {
         assertEquals(List.of("router:r"), nodesOf(response));
         assertEquals(List.of(), response.edges());
         assertEquals(List.of(), warnings(), "an entry that is not a link is not a finding");
-    }
-
-    @Test
-    void testAnApplicationThatNamesAnAliasStillGetsNoElement() {
-        app("a", "aliases/platform/x");
-
-        DependencyGraphResponse response = walk("a");
-
-        assertEquals(List.of("application:a"), nodesOf(response));
-        assertTrue(warnings().get(0).contains("reason=unsupported"), warnings().toString());
     }
 
     @Test

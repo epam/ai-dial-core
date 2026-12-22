@@ -10,6 +10,8 @@ import com.epam.aidial.core.storage.service.ResourceService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -172,32 +174,34 @@ public class PlatformBlobPathsTest {
         assertEquals(0, reads.get(), "only a schema is read, for its id");
     }
 
-    @Test
-    public void testRouterIsIndexedByShortNameWhateverFolderItLiesIn() {
+    @ParameterizedTest
+    @EnumSource(value = ResourceTypes.class, names = {"ROUTER", "ALIAS"})
+    public void testRouterAndAliasAreIndexedByShortNameWhateverFolderTheyLieIn(ResourceTypes type) {
         PlatformBlobPaths paths = PlatformBlobPathsTestSupport.createScanning(resourceService);
-        listBlobsOf(ResourceTypes.ROUTER, "top", "team/r");
+        listBlobsOf(type, "top", "team/r");
 
-        Map<String, List<String>> blobPaths = paths.listBlobPaths(ResourceTypes.ROUTER);
+        Map<String, List<String>> blobPaths = paths.listBlobPaths(type);
 
         assertEquals(List.of("top"), blobPaths.get("top"));
         assertEquals(List.of("team/r"), blobPaths.get("r"));
         assertEquals(0, reads.get(), "only a schema is read, for its id");
     }
 
-    @Test
-    public void testPublicationThatChangesRoutersScansThemOnceAndPassesOnTheOtherTypes() {
+    @ParameterizedTest
+    @EnumSource(value = ResourceTypes.class, names = {"ROUTER", "ALIAS"})
+    public void testPublicationThatChangesRoutersOrAliasesScansThemOnceAndPassesOnTheOtherTypes(ResourceTypes type) {
         PlatformBlobPaths before = PlatformBlobPaths.createSeeded(resourceService, Map.of(
                 ResourceTypes.MODEL, Map.of("m", List.of("m")),
-                ResourceTypes.ROUTER, Map.of("r", List.of("r"))));
-        listBlobsOf(ResourceTypes.ROUTER, "r", "s");
+                type, Map.of("r", List.of("r"))));
+        listBlobsOf(type, "r", "s");
 
-        PlatformBlobPaths after = before.deriveForPublication(Set.of(ResourceTypes.ROUTER));
+        PlatformBlobPaths after = before.deriveForPublication(Set.of(type));
 
         assertSame(before.listBlobPaths(ResourceTypes.MODEL), after.listBlobPaths(ResourceTypes.MODEL), "the paths of the Models are passed on");
         assertEquals(0, listings.get());
-        assertEquals(Set.of("r", "s"), after.listBlobPaths(ResourceTypes.ROUTER).keySet(), "the changed type is scanned for the new state");
+        assertEquals(Set.of("r", "s"), after.listBlobPaths(type).keySet(), "the changed type is scanned for the new state");
         assertEquals(1, listings.get());
-        assertEquals(Map.of("r", List.of("r")), before.listBlobPaths(ResourceTypes.ROUTER), "the older state keeps what it saw");
+        assertEquals(Map.of("r", List.of("r")), before.listBlobPaths(type), "the older state keeps what it saw");
     }
 
     @Test

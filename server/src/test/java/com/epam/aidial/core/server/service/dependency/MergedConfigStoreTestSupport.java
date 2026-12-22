@@ -1,5 +1,7 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Model;
@@ -102,6 +104,12 @@ abstract class MergedConfigStoreTestSupport {
         return config;
     }
 
+    protected static Config fileConfig(Alias alias, String name) {
+        Config config = new Config();
+        config.setAliases(new LinkedHashMap<>(Map.of(name, alias)));
+        return config;
+    }
+
     protected static Model model(String endpoint) {
         Model model = new Model();
         model.setEndpoint(endpoint);
@@ -126,6 +134,25 @@ abstract class MergedConfigStoreTestSupport {
 
     protected static String routerBody() {
         return "{\"baseUrl\":\"http://router.example\"}";
+    }
+
+    protected static Alias alias() {
+        Alias alias = new Alias();
+        alias.setTarget(new AliasTarget().setPath("models/m"));
+        return alias;
+    }
+
+    protected static String aliasBody() {
+        return "{\"target\":{\"path\":\"models/m\"}}";
+    }
+
+    /** The body of a Router or of an Alias, the two Deployment types that the tests of the blob paths write. */
+    protected static String bodyOf(ResourceTypes type) {
+        return type == ResourceTypes.ALIAS ? aliasBody() : routerBody();
+    }
+
+    protected static Object entityOf(ResourceTypes type) {
+        return type == ResourceTypes.ALIAS ? alias() : router();
     }
 
     protected static String applicationBody(String endpoint) {

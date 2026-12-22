@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.server.alias.StoredAliases;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -256,7 +257,14 @@ public final class DependencyWalker {
                 return FileConfigEntities.findDeployment(configuration.fileConfig(), descriptor);
             }
             String text = resourceService.getResource(descriptor);
-            return text == null ? null : bindStored(descriptor, text);
+            if (text == null) {
+                return null;
+            }
+            if (DependencyTypePolicy.resolveType(descriptor) == ResourceTypes.ALIAS) {
+                // an alias that breaks the rules of a stored alias is ignored at run time, so it does not exist for the walk
+                return StoredAliases.parse(text, ResourceDescriptor.PUBLIC_LOCATION.equals(descriptor.getBucketLocation())).alias();
+            }
+            return bindStored(descriptor, text);
         }
 
         /** The targets that the references name, in the order they were found, each with the pointers of the references that name it. */

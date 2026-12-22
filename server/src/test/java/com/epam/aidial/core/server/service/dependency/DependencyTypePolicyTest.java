@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -53,6 +54,8 @@ public class DependencyTypePolicyTest {
         expect(ResourceTypes.MODEL, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.INTERCEPTOR, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.ROUTER, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
+        // an Alias lives in both buckets and is a dependency only: a root would need an access rule for each home
+        expect(ResourceTypes.ALIAS, Disposition.DEPENDENCY, Disposition.DEPENDENCY);
         // the others cannot live in public/ and are not roots
         expect(ResourceTypes.APP_TYPE_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.CATALOG_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
@@ -99,7 +102,9 @@ public class DependencyTypePolicyTest {
             ResourceDescriptor publicFolder = ResourceDescriptorFactory.fromDecoded(type, "public", "public/", "folder/");
             ResourceDescriptor platformFolder = ResourceDescriptorFactory.fromDecoded(type, "platform", "platform/", "folder/");
 
-            assertEquals(DependencyTypePolicy.isSupportedDependency(type, "public/"), DependencyTypePolicy.isSupported(publicFolder), type + " in public/");
+            // an alias lies directly in aliases/public/, so a folder of aliases is no candidate
+            boolean isFolderOfTypeCandidate = type != ResourceTypes.ALIAS && DependencyTypePolicy.isSupportedDependency(type, "public/");
+            assertEquals(isFolderOfTypeCandidate, DependencyTypePolicy.isSupported(publicFolder), type + " in public/");
             assertFalse(DependencyTypePolicy.isSupported(platformFolder), type + " in platform/");
         }
     }
@@ -115,7 +120,8 @@ public class DependencyTypePolicyTest {
         assertEquals(DependencyTypePolicy.Content.EXAMINED, DependencyTypePolicy.resolveContent(ResourceTypes.TOOL_SET), "a ToolSet is a Deployment");
         assertEquals(DependencyTypePolicy.Content.LEAF, DependencyTypePolicy.resolveContent(ResourceTypes.FILE));
         assertEquals(DependencyTypePolicy.Content.EXAMINED, DependencyTypePolicy.resolveContent(ResourceTypes.ROUTER), "a Router is a Deployment");
-        assertEquals(DependencyTypePolicy.Content.UNSUPPORTED, DependencyTypePolicy.resolveContent(ResourceTypes.ALIAS), "an Alias is not listed");
+        assertEquals(DependencyTypePolicy.Content.EXAMINED, DependencyTypePolicy.resolveContent(ResourceTypes.ALIAS), "an Alias is a Deployment");
+        assertEquals(DependencyTypePolicy.Content.UNSUPPORTED, DependencyTypePolicy.resolveContent(ResourceTypes.PLUGIN), "a Plugin is not listed");
     }
 
     @Test
@@ -124,7 +130,8 @@ public class DependencyTypePolicyTest {
         assertEquals("toolset", DependencyTypePolicy.resolveTypeName(ResourceTypes.TOOL_SET));
         assertEquals("application-type-schema", DependencyTypePolicy.resolveTypeName(ResourceTypes.APP_TYPE_SCHEMA));
         assertEquals("router", DependencyTypePolicy.resolveTypeName(ResourceTypes.ROUTER));
-        assertEquals(ResourceTypes.ALIAS.urlSegment(), DependencyTypePolicy.resolveTypeName(ResourceTypes.ALIAS));
+        assertEquals("alias", DependencyTypePolicy.resolveTypeName(ResourceTypes.ALIAS));
+        assertEquals(ResourceTypes.PLUGIN.urlSegment(), DependencyTypePolicy.resolveTypeName(ResourceTypes.PLUGIN));
     }
 
     @Test
@@ -158,21 +165,25 @@ public class DependencyTypePolicyTest {
         Interceptor interceptor = new Interceptor();
         ToolSet toolSet = new ToolSet();
         Router router = new Router();
+        Alias alias = new Alias();
         config.setApplications(Map.of("n", application));
         config.setModels(Map.of("n", model));
         config.setInterceptors(Map.of("n", interceptor));
         config.setToolsets(Map.of("n", toolSet));
         config.setRouters(Map.of("n", router));
+        config.setAliases(Map.of("n", alias));
 
         assertSame(application, DependencyTypePolicy.findDeployment(config, ResourceTypes.APPLICATION, "n"));
         assertSame(model, DependencyTypePolicy.findDeployment(config, ResourceTypes.MODEL, "n"));
         assertSame(interceptor, DependencyTypePolicy.findDeployment(config, ResourceTypes.INTERCEPTOR, "n"));
         assertSame(toolSet, DependencyTypePolicy.findDeployment(config, ResourceTypes.TOOL_SET, "n"));
         assertSame(router, DependencyTypePolicy.findDeployment(config, ResourceTypes.ROUTER, "n"));
+        assertSame(alias, DependencyTypePolicy.findDeployment(config, ResourceTypes.ALIAS, "n"));
         assertEquals(Application.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.APPLICATION));
         assertEquals(Model.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.MODEL));
         assertEquals(Interceptor.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.INTERCEPTOR));
         assertEquals(ToolSet.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.TOOL_SET));
         assertEquals(Router.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.ROUTER));
+        assertEquals(Alias.class, DependencyTypePolicy.resolveEntityClass(ResourceTypes.ALIAS));
     }
 }

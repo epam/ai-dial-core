@@ -71,7 +71,7 @@ Core SHALL answer `400` for an empty or whitespace-only body, a body that is not
 - **THEN** the response is `400` and the message does not contain the submitted value
 
 #### Scenario: Root that is not an Application
-- **WHEN** an item's URL names a Prompt, a File, a Skill, a schema or a folder, which are not among the types that can be a root
+- **WHEN** an item's URL names a Prompt, a File, a Skill, a schema, an Alias or a folder, which are not among the types that can be a root
 - **THEN** the response is `400`, the message says that the item must be an Application, a Model, an Interceptor, a Router or a ToolSet, and it does not contain the URL
 
 ### Requirement: A body larger than the limit is refused with 413
@@ -124,7 +124,7 @@ Core SHALL answer `403` to a caller that authenticates with a per-request key (a
 - **THEN** no field of the answer holds the decrypted bucket location or the user id
 
 ### Requirement: The walk follows Deployments and stops at the other types
-Core SHALL examine the references of an Application, a Model, a Router, a ToolSet and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type or to an alias SHALL NOT produce an element. A reference to a folder has its own requirement.
+Core SHALL examine the references of an Application, a Model, a Router, a ToolSet, an Alias and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type SHALL NOT produce an element. A reference to a folder has its own requirement.
 
 #### Scenario: Model to Interceptor to File
 - **WHEN** a root Application depends on a platform Model whose `interceptors` names an Interceptor and whose `icon_url` is `files/public/a/t.png`
@@ -139,12 +139,16 @@ Core SHALL examine the references of an Application, a Model, a Router, a ToolSe
 - **THEN** that Application is not listed
 
 #### Scenario: Other types
-- **WHEN** an Application names a Project, a Conversation or an Alias
+- **WHEN** an Application names a Project, a Conversation or a Plugin
 - **THEN** no element is produced for it
 
 #### Scenario: Router named by a Deployment
 - **WHEN** a root Application names the platform Router `r` in `dependencies` by its short name, and the `icon_url` of `r` is `files/public/a/t.png`
 - **THEN** the Router, with `type` `router`, and the File are listed, and the Router is not a root
+
+#### Scenario: Alias named by a Deployment
+- **WHEN** a root Application names the platform Alias `fast` in `dependencies` by its short name, and `fast` targets `models/m`, a Model that exists
+- **THEN** the Alias, with `type` `alias`, and the Model are listed, the Alias is not a root, and `edges` holds the edge from the Alias to the Model with the pointer `/target/path`
 
 ### Requirement: A leaf is checked for existence only
 For an application type schema, a catalog schema, a File, a Skill and a Prompt, Core SHALL check that the resource exists and SHALL NOT read its body. A resource that does not exist SHALL NOT be listed.
@@ -180,7 +184,7 @@ A failure of the request that is not an HTTP error SHALL be answered with `500` 
 - **THEN** the response is `500` and the log holds one ERROR record with the class of the error, no message and no stack trace
 
 ### Requirement: References come from fixed fields and schema markers
-For every Deployment it examines, Core SHALL find references in `interceptors`, `dependencies`, `catalog_schema_id`, `icon_url` and the values under `dial:resource` and `dial:file` markers of `catalog_properties`. For an Application or a Router it SHALL also examine `application_type_schema_id` and the markers of `application_properties`. It SHALL NOT examine `function.source_folder`, `user_roles`, `interfaces.*.translator` or inline `routes`.
+For every Deployment it examines but an Alias, Core SHALL find references in `interceptors`, `dependencies`, `catalog_schema_id`, `icon_url` and the values under `dial:resource` and `dial:file` markers of `catalog_properties`. For an Application or a Router it SHALL also examine `application_type_schema_id` and the markers of `application_properties`. It SHALL NOT examine `function.source_folder`, `user_roles`, `interfaces.*.translator` or inline `routes`.
 
 #### Scenario: Fixed fields of an Application
 - **WHEN** an Application has `application_type_schema_id`, `interceptors: ["i1"]` and `dependencies` with a platform Model URL
@@ -258,6 +262,10 @@ Core SHALL resolve a short name of `dependencies`, `interceptors` or a marker ag
 #### Scenario: Platform Router
 - **WHEN** a short name is held only by a platform Router blob that the merged configuration holds
 - **THEN** the Router is listed with its `routers/platform/` URL
+
+#### Scenario: Platform Alias
+- **WHEN** a short name is held only by a platform Alias blob that the merged configuration holds
+- **THEN** the Alias is listed with its `aliases/platform/` URL
 
 ### Requirement: A name that cannot be placed is not followed
 Core SHALL NOT follow a short name that no entity holds, that more than one Deployment type holds, or whose origin the file configuration, the platform blob and the skipped-entity records do not establish. It SHALL NOT choose a candidate by map order or type priority. A skipped entity SHALL NOT make a name ambiguous and SHALL NOT be listed.
@@ -427,7 +435,7 @@ For a caller who is not an explicit admin, Core SHALL accept a root in the calle
 - **THEN** the response is `200` and node `0` is the ToolSet, whatever its `user_roles`
 
 ### Requirement: A caller sees the deployments their roles allow and the interceptors
-For a caller who is not an explicit admin, Core SHALL list a Model, an Application, a Router or a ToolSet of the configuration that a short name or a platform URL resolves to only when the deployment's `user_roles` admit the caller, and SHALL follow the references of a listed deployment. It SHALL list an Interceptor and follow it. A deployment in `platform/` SHALL have its URL, as it has for an admin; an entity that only the file configuration defines SHALL be a node with `url` null.
+For a caller who is not an explicit admin, Core SHALL list a Model, an Application, a Router, an Alias or a ToolSet of the configuration that a short name or a platform URL resolves to only when the deployment's `user_roles` admit the caller, and SHALL follow the references of a listed deployment. It SHALL list an Interceptor and follow it. A deployment in `platform/` SHALL have its URL, as it has for an admin; an entity that only the file configuration defines SHALL be a node with `url` null.
 
 #### Scenario: Role allows
 - **WHEN** a user's Application names a Model whose `user_roles` the user holds
@@ -458,7 +466,7 @@ For a caller who is not an explicit admin, Core SHALL list a Model, an Applicati
 - **THEN** the first Router is listed with its `routers/platform/` URL and its references are followed, and the second is neither listed nor followed
 
 ### Requirement: A short name that several platform blobs hold admits no caller by roles
-For a caller who is not an explicit admin, Core SHALL NOT list a `platform/` Model, Application, Router or ToolSet whose short name more than one platform blob holds, and SHALL NOT follow it, because the roles that decide are those of the entity that the configuration holds under the short name, and which of those blobs that entity is, is not established.
+For a caller who is not an explicit admin, Core SHALL NOT list a `platform/` Model, Application, Router, Alias or ToolSet whose short name more than one platform blob holds, and SHALL NOT follow it, because the roles that decide are those of the entity that the configuration holds under the short name, and which of those blobs that entity is, is not established.
 
 #### Scenario: Short name held by two blobs
 - **WHEN** a user's Application names, by URL, the Model `restricted/m` whose `user_roles` the user does not hold, and the blob `open/m` of the same short name is the one that the configuration holds
@@ -637,7 +645,7 @@ Every resource the walk lists SHALL be exactly one node, however many paths, ref
 - **THEN** `nodes` lists the root, `x`, `d`, `y` in that order
 
 ### Requirement: A node holds its id, type, url, name and origin
-A node SHALL hold `id`, `type`, `url`, `name` and `origin`, and no other field. `type` SHALL be one of `application`, `model`, `router`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt`. `name` SHALL be the name of the resource: the last segment of its path, the name of a deployment of the file configuration, and the digest of its `$id` for a schema of the file configuration, which has no path.
+A node SHALL hold `id`, `type`, `url`, `name` and `origin`, and no other field. `type` SHALL be one of `application`, `model`, `router`, `alias`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt`. `name` SHALL be the name of the resource: the last segment of its path, the name of a deployment of the file configuration, and the digest of its `$id` for a schema of the file configuration, which has no path.
 
 #### Scenario: Versioned Application
 - **WHEN** `applications/public/team/bot__1.0.0` is listed
@@ -658,6 +666,10 @@ A node SHALL hold `id`, `type`, `url`, `name` and `origin`, and no other field. 
 #### Scenario: Router
 - **WHEN** `routers/platform/r` is listed
 - **THEN** its node is `{"id": <n>, "type": "router", "url": "routers/platform/r", "name": "r", "origin": "platform"}`
+
+#### Scenario: Alias
+- **WHEN** `aliases/platform/fast` is listed
+- **THEN** its node is `{"id": <n>, "type": "alias", "url": "aliases/platform/fast", "name": "fast", "origin": "platform"}`
 
 ### Requirement: origin tells where a resource is kept and never whose it is
 `origin` SHALL be `public` for a resource in `public/`, `platform` for one in `platform/`, `file` for an entity of the file configuration, and `private` for a resource in a user bucket. The answer SHALL NOT hold the location of a user, the decrypted bucket or the user id.
@@ -709,7 +721,7 @@ A pointer SHALL be an RFC 6901 JSON Pointer into the `from` resource. It SHALL w
 - **THEN** the pointer in the answer holds the line break as the character, JSON-escaped like any string, and the log record about the same value still writes it as `{U+000A}`
 
 ### Requirement: A pointer addresses the entity in its normalized form
-A pointer SHALL use the names `application_type_schema_id`, `icon_url`, `catalog_schema_id`, `application_properties`, `catalog_properties`, `interceptors`, `dependencies` and `resource_dependencies` (with `target` and `url` below it), whichever spelling the stored body uses. For an entity of the file configuration it SHALL address the entity itself, not the file that holds it.
+A pointer SHALL use the names `application_type_schema_id`, `icon_url`, `catalog_schema_id`, `application_properties`, `catalog_properties`, `interceptors`, `dependencies`, `resource_dependencies` (with `target` and `url` below it) and, for an Alias, `target` (with `path` below it), whichever spelling the stored body uses. For an entity of the file configuration it SHALL address the entity itself, not the file that holds it.
 
 #### Scenario: Body that spells a field in camel case
 - **WHEN** a stored Application has `iconUrl` and names an existing file in it
@@ -722,6 +734,10 @@ A pointer SHALL use the names `application_type_schema_id`, `icon_url`, `catalog
 #### Scenario: Delegated link of a Router
 - **WHEN** a Router names a Model in the `target.url` of its first `resource_dependencies` entry
 - **THEN** the pointer of the edge is `/resource_dependencies/0/target/url`
+
+#### Scenario: Target of an Alias
+- **WHEN** an Alias names a Model in its `target.path`
+- **THEN** the pointer of the edge is `/target/path`
 
 ### Requirement: Edges and pointers are in a fixed order
 `edges` SHALL be ordered by `from`, then by `to`, both ascending. `pointers` of an edge SHALL be ordered ascending as text, character by character, so `/dependencies/10` comes before `/dependencies/2`. The order SHALL NOT depend on the order in which Core finds references.
@@ -874,7 +890,7 @@ Core SHALL refuse a root whose type is not kept in the location of its URL, such
 - **THEN** the response is `400` and the message is `resources[0] is in a location that does not hold its type`
 
 ### Requirement: A delegated link of a Router names a deployment by its type and name
-Core SHALL follow each delegated link of `resource_dependencies` of a Router by its `target.url`, of the form `<models|applications|routers>/platform/<name>`. The target is the deployment of that type and name, found as a short name of that type is, so one that only `aidial.config.json` defines is a node with `url` null. A target that no entity holds, one skipped as invalid and one of unknown origin SHALL NOT be followed. A link to an alias, or a URL of another form, SHALL NOT be followed.
+Core SHALL follow each delegated link of `resource_dependencies` of a Router by its `target.url`: `<models|applications|routers|aliases>/platform/<name>`, found by its type and name as a short name of that type is, so a target that only `aidial.config.json` defines is a node with `url` null; or `aliases/public/<name>`, a stored resource as a URL names one. A target that no entity holds, one skipped as invalid or of unknown origin, and a URL of another form SHALL NOT be followed.
 
 #### Scenario: Link to a platform Model
 - **WHEN** an explicit admin lists the platform Router `r`, whose `resource_dependencies[0].target.url` is `models/platform/m`, and the platform blob of `m` exists
@@ -889,8 +905,8 @@ Core SHALL follow each delegated link of `resource_dependencies` of a Router by 
 - **THEN** no node and no edge is produced, and the answer is `200`
 
 #### Scenario: Link to an alias
-- **WHEN** a link names `aliases/platform/a` or `aliases/public/a`
-- **THEN** no node and no edge is produced, the answer is `200`, and the log holds one record with the reason `unsupported`
+- **WHEN** a Router links `aliases/platform/a` and `aliases/public/b`, and both aliases exist
+- **THEN** both are listed, `a` found by name and `b` by its URL, with the pointers `/resource_dependencies/0/target/url` and `/resource_dependencies/1/target/url`, and no record `unsupported` is logged
 
 #### Scenario: Link of another form or below a folder
 - **WHEN** a link names `models/platform/team/gpt`, a path below a folder, or `toolsets/platform/t`, or `models/public/m`
@@ -925,3 +941,57 @@ Core SHALL treat an entry of `resource_dependencies` of a Router as a reference 
 #### Scenario: Entry that is not a delegated link
 - **WHEN** a stored Router holds an entry that names `models/platform/m` and has no `delegate`, and an entry for `*` with `delegate` false
 - **THEN** no node and no edge is produced for them, the answer is `200`, and the log holds no record about them
+
+### Requirement: An Alias is followed to its target
+Core SHALL follow the `target.path` of an Alias and its `icon_url`, and no other reference of it. A path `<models|applications|toolsets|routers>/<name>` names a deployment of the configuration and is found by its type and name, so one that only `aidial.config.json` defines is a node with `url` null; a path `<applications|toolsets>/<bucket>/<path>` names a stored resource, as a URL does. A path of another form, or that names nothing, SHALL NOT be followed.
+
+#### Scenario: Target found by name
+- **WHEN** a platform Alias `fast` has the target path `models/m` and the platform blob of `m` exists
+- **THEN** the Model is listed with the URL `models/platform/m`, and the edge from the Alias has the pointer `/target/path`
+
+#### Scenario: Target that only the file defines
+- **WHEN** an Alias has the target path `models/fm` and only `aidial.config.json` defines the Model `fm`
+- **THEN** the Model is a node with `url` null and `origin` `file`
+
+#### Scenario: Target that is a stored resource
+- **WHEN** an Alias has the target path `applications/public/team/a` and that Application exists
+- **THEN** the Application is listed with that URL, and the edge has the pointer `/target/path`
+
+#### Scenario: Target that does not exist
+- **WHEN** an Alias has the target path `models/gone` and no entity of that name exists
+- **THEN** no node and no edge is produced, the answer is `200`, and the log holds one record with the reason `missing`
+
+#### Scenario: Target that is a Router
+- **WHEN** an Alias has the target path `routers/r` and the platform Router `r` exists
+- **THEN** the Router is listed, and the edge from the Alias has the pointer `/target/path`
+
+#### Scenario: Fields of a Deployment that do not apply to an Alias
+- **WHEN** the body of an Alias also holds `interceptors` and `dependencies` that name resources
+- **THEN** no element is produced from them, and only `/target/path` and `/icon_url` give edges
+
+### Requirement: A platform Alias and a public Alias are reached and seen differently
+A platform Alias SHALL be found by its short name or its URL `aliases/platform/<name>`, and a caller who is not an admin SHALL see it when its own `user_roles` admit them, the roles of its target being decided on the target. A public Alias lies directly in `aliases/public/` and SHALL be reached by its URL only, as the merged configuration does not hold it; a caller who is not an admin SHALL see it when they may read it, whatever its `userRoles`.
+
+#### Scenario: Alias without roles
+- **WHEN** a user's Application names a platform Alias that has no `user_roles` and targets a Model whose `user_roles` the user does not hold
+- **THEN** the Alias is listed and the Model is neither listed nor followed
+
+#### Scenario: Platform Alias the roles do not admit
+- **WHEN** a user's Application names a platform Alias whose `user_roles` the user does not hold
+- **THEN** the Alias is neither listed nor followed
+
+#### Scenario: Public Alias by URL
+- **WHEN** a user's Application names `aliases/public/fast` and the rules of its public folder allow the user to read it
+- **THEN** the Alias is listed whatever its `userRoles`, with `origin` `public`, and its target is followed
+
+#### Scenario: Public Alias in a folder
+- **WHEN** an Application names `aliases/public/team/x` by URL, a body stored in a folder of `aliases/public/`
+- **THEN** no element is produced, because an alias lies directly in `aliases/public/`
+
+#### Scenario: Public Alias that Core ignores
+- **WHEN** an Application names `aliases/public/x` by URL, and its body breaks the rules of a stored alias, for example a target that is a router
+- **THEN** no element is produced and the log holds one record with the reason `missing`, because Core ignores such an alias at run time
+
+#### Scenario: Public Alias by short name
+- **WHEN** an Application names `fast` and only `aliases/public/fast` exists
+- **THEN** no element is produced, because the name is held by no entity of the configuration

@@ -425,7 +425,8 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRouterLinkedToFileModelAndToAliasAnswersTheModelAndNothingForTheAlias() throws Exception {
+    void testRouterLinkedToFileModelAndToAliasListsBoth() throws Exception {
+        store("public/aliases/a", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
         store("platform/routers/r", RouterTestBodies.routerBody("models/platform/chat-gpt-35-turbo", "aliases/public/a"));
         rebuildConfig();
 
@@ -433,8 +434,52 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
         verify(response, 200);
         JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
-        assertEquals(List.of("model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph), "the Model has no blob and no URL");
-        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]"), DependencyListApiSupport.edgeLines(graph), "no edge for the alias");
+        assertEquals(List.of("model:chat-gpt-35-turbo:file", "aliases/public/a"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]", "0->2 [/resource_dependencies/1/target/url]", "2->1 [/target/path]"),
+                DependencyListApiSupport.edgeLines(graph), "the alias reaches the Model that the Router links, so the Model is one node");
+    }
+
+    @Test
+    void testAliasOfThePlatformIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/aliases/fast", "{\"target\":{\"path\":\"models/m\"}}");
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"fast\"]}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":1,\"type\":\"alias\",\"url\":\"aliases/platform/fast\",\"name\":\"fast\",\"origin\":\"platform\"}", graph.get("nodes").get(1).toString());
+        assertEquals(List.of("aliases/platform/fast", "models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasIsListedByUrlWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("public/aliases/b", "{\"target\":{\"path\":\"models/m\"}}");
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"aliases/public/b\"]}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("public", graph.get("nodes").get(1).get("origin").asText());
+        assertEquals(List.of("aliases/public/b", "models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testAliasAsRootIsBadRequest() {
+        Response platformAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/fast"));
+        Response publicAlias = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "aliases/public/b"));
+
+        assertEquals(400, platformAlias.status());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router or a ToolSet", platformAlias.body());
+        assertEquals(400, publicAlias.status());
+        assertEquals("resources[1] must be an Application, a Model, an Interceptor, a Router or a ToolSet", publicAlias.body());
     }
 
     @Test

@@ -1,7 +1,7 @@
 # Dependency list
 
 `POST /v1/ops/resource/list-dependencies` answers one question: what do these resources need. For the Applications, Models, Interceptors, Routers and ToolSets
-you name, it returns a graph of the resources they reach through their references: other Applications, Models, Routers, ToolSets, Interceptors, application
+you name, it returns a graph of the resources they reach through their references: other Applications, Models, Routers, Aliases, ToolSets, Interceptors, application
 type and catalog schemas, Files, Skills and Prompts, and, for every reference, the places where it is written. The call only reads. It copies,
 moves and changes nothing.
 
@@ -66,7 +66,7 @@ one of them names another:
 |---|---|---|
 | `roots` | answer | The `id` of each selected resource, in the order of the request, each once |
 | `id` | node | The position of the node in `nodes`, from 0. It means something in this answer only |
-| `type` | node | `application`, `model`, `router`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
+| `type` | node | `application`, `model`, `router`, `alias`, `toolset`, `interceptor`, `application-type-schema`, `catalog-schema`, `file`, `skill` or `prompt` |
 | `url` | node | The URL of the resource, which is also valid as a `url` of a later request; for a resource in a user bucket the bucket is in its encrypted form; a folder URL ends with `/` and is not valid as a root. `null` for an entity that only `aidial.config.json` defines |
 | `name` | node | The last segment of the path (the last folder, for a folder); for an entity of the file configuration its name, and for a schema of it the digest of its `$id`, because it has no path |
 | `origin` | node | `public`, `platform`, `file`, or `private` for a resource in a user bucket, whose location is never disclosed |
@@ -125,12 +125,14 @@ Each dependency is checked on its own, so naming a root never opens its dependen
 - A resource in `public/`, in the caller's own bucket or in a shared bucket is listed when the caller may read it. The right to read comes
   from the caller's own bucket, what is shared with them and the rules of the public folders. A global-reader or administrator standing and the
   grants of a calling key do not widen the list.
-- A Model, an Application, a Router or a ToolSet of the configuration (a short name or a `platform/` URL) is listed only when its `user_roles` admit one of the
+- A Model, an Application, a Router, an Alias or a ToolSet of the configuration (a short name or a `platform/` URL) is listed only when its `user_roles` admit one of the
   roles of the caller, and its references are then followed, so the list shows what the Application uses at run time. One in `platform/` has its
   `url`, as it has for an administrator; one that only `aidial.config.json` defines has none. The roles are those of the entity that the
   configuration holds under the short name, so a `platform/` deployment whose short name more than one platform blob holds is not listed for
   the caller: which of those blobs the entity is, is not established.
 - An Interceptor and a schema of the configuration are listed.
+- A public Alias is a stored resource at `aliases/public/<name>`, so it is listed when the caller may read it, whatever its `userRoles`, and only when Core serves it: a body that breaks the rules of a stored alias
+  (a target that is a router, for example) is ignored at run time and is not listed. An alias without `user_roles` is listed whatever the roles of its target, which are decided on the target.
 - An edge joins two nodes, so it never starts or ends at a resource that the caller may not see. It does show which listed resource names which
   other one, for example which Model carries which Interceptor.
 - A resource that the caller may not read, or a deployment that their roles do not admit, is left out without a trace: it is not read, not
@@ -151,17 +153,23 @@ For an Application, a Model, a Router, a ToolSet and an Interceptor Core reads t
 
 For an Application or a Router Core also reads `application_type_schema_id` and the marked values of `application_properties`.
 
-For a Router Core also reads `resource_dependencies`, whose entries are all delegated links in a valid configuration, and Core reads an entry only when its `delegate` is true: the `target.url` of a link names a Model, an Application or a Router
+An Alias has two references and no other: its `target.path` (pointer `/target/path`) and its `icon_url`; the other fields of a Deployment do not apply to an alias and
+are not read. A path of a deployment of the configuration (`models/<name>`, `applications/<name>`, `toolsets/<name>` or `routers/<name>`) is found by its type and name,
+as the target of a link is, so a Model that only `aidial.config.json` defines is a node with `url` null; a path of a stored Application or ToolSet
+(`applications/<bucket>/<path>`) is a URL. A path of another form is not followed. An alias never targets an alias, so aliases do not chain (a cycle through an alias, such as an Application that names an alias that targets it, is cut like any
+other), and it is never a root. A platform alias is found by its short name or by `aliases/platform/<name>`; a public alias lies directly in `aliases/public/` and is reached by its URL
+only, because the merged configuration does not hold it.
+
+For a Router Core also reads `resource_dependencies`, whose entries are all delegated links in a valid configuration, and Core reads an entry only when its `delegate` is true: the `target.url` of a link names a Model, an Application, a Router or an Alias
 of the configuration as `<type>/platform/<name>`, and the pointer is `/resource_dependencies/<i>/target/url`. The target is found by its type and name, as a
 short name of that type is, so a Model that only `aidial.config.json` defines is a node with `url` null although no blob lies at the URL. Each target is
-checked on its own, like any dependency, so a caller sees the Router and only the targets that their roles admit. A link to an alias, or a URL of another
-form, is not followed. An edge shows a link that the Router declares, whatever its `mode`: in `decision` mode the links grant the candidates that the Router
+checked on its own, like any dependency, so a caller sees the Router and only the targets that their roles admit. A link to an alias is found by its home, `aliases/platform/<name>` by name and `aliases/public/<name>` as a URL; a URL of another
+form is not followed. An edge shows a link that the Router declares, whatever its `mode`: in `decision` mode the links grant the candidates that the Router
 answers with, and they are listed all the same.
 
 A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type, and it is listed at the URL of that blob. A name that two blobs of one type hold in different folders is not followed, because the configuration does not say which of them it holds. A name that nothing holds, that more than one type holds, or whose origin
 Core cannot establish is not followed. Schemas, Files, Skills and Prompts are listed when they exist and are never read for references.
-`function.source_folder`, `user_roles`, `interfaces.*.translator`, `Model.tokenizerModel`, the `editor_url` of a Router, inline `routes`, Aliases (a link to one is left out and logged as
-`unsupported`), the `resource_dependencies` of an Application, Projects and Conversations are not examined.
+`function.source_folder`, `user_roles`, `interfaces.*.translator`, `Model.tokenizerModel`, the `editor_url` of a Router, inline `routes`, the `resource_dependencies` of an Application, Projects and Conversations are not examined.
 
 A reference that is not followed is one record in the server log with the key of the referring resource, the JSON pointer of the reference
 and a reason (`missing`, `unsupported`, `external`, `unresolved-short-name` or `origin-unknown`). A resource that does not exist and that several
@@ -175,7 +183,7 @@ record is at DEBUG instead, as is the record about a body that cannot be read, b
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not an Application, a Model, an Interceptor, a Router or a ToolSet (a Prompt, a File, a Skill, a schema or a folder, for example). A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, a root outside `public/`, `platform/` and the buckets they may read is also a `400`, and the message says that the item must be in `public/`, `platform/` or a bucket you may read; a root in them whose type is not kept there (a Model, an Interceptor or a Router in `public/`) is a `400` whose message says that the location does not hold its type. The message names `resources` or the index of the item, never the submitted value |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not an Application, a Model, an Interceptor, a Router or a ToolSet (a Prompt, a File, a Skill, a schema, an Alias or a folder, for example). A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, a root outside `public/`, `platform/` and the buckets they may read is also a `400`, and the message says that the item must be in `public/`, `platform/` or a bucket you may read; a root in them whose type is not kept there (a Model, an Interceptor or a Router in `public/`) is a `400` whose message says that the location does not hold its type. The message names `resources` or the index of the item, never the submitted value |
 | `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and names a root that they may not read, a root in `platform/`, or a Model, an Interceptor or a Router (which lie only in `platform/`) |
 | `404` | A selected resource does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it. The message is `A selected resource does not exist` |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |

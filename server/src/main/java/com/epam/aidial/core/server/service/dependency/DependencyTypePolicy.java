@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -7,6 +8,7 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.server.alias.AliasService;
 import com.epam.aidial.core.server.security.EntityBucketBinding;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -52,6 +54,7 @@ final class DependencyTypePolicy {
     private static final EntityTraits INTERCEPTOR_ENTITY = new EntityTraits(Interceptor.class, Config::getInterceptors);
     private static final EntityTraits TOOL_SET_ENTITY = new EntityTraits(ToolSet.class, Config::getToolsets);
     private static final EntityTraits ROUTER_ENTITY = new EntityTraits(Router.class, Config::getRouters);
+    private static final EntityTraits ALIAS_ENTITY = new EntityTraits(Alias.class, Config::getAliases);
 
     private static final Map<ResourceTypes, Traits> TRAITS = Map.ofEntries(
             Map.entry(ResourceTypes.APPLICATION, new Traits("application", true, Content.EXAMINED, APPLICATION_ENTITY)),
@@ -59,6 +62,7 @@ final class DependencyTypePolicy {
             Map.entry(ResourceTypes.INTERCEPTOR, new Traits("interceptor", true, Content.EXAMINED, INTERCEPTOR_ENTITY)),
             Map.entry(ResourceTypes.TOOL_SET, new Traits("toolset", true, Content.EXAMINED, TOOL_SET_ENTITY)),
             Map.entry(ResourceTypes.ROUTER, new Traits("router", true, Content.EXAMINED, ROUTER_ENTITY)),
+            Map.entry(ResourceTypes.ALIAS, new Traits("alias", false, Content.EXAMINED, ALIAS_ENTITY)),
             Map.entry(ResourceTypes.APP_TYPE_SCHEMA, new Traits("application-type-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.CATALOG_SCHEMA, new Traits("catalog-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.FILE, new Traits("file", false, Content.LEAF, null)),
@@ -93,6 +97,9 @@ final class DependencyTypePolicy {
         }
         if (target.isRootFolder() || target.isFolder() && ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation())) {
             return false;
+        }
+        if (type == ResourceTypes.ALIAS && ResourceDescriptor.PUBLIC_LOCATION.equals(target.getBucketLocation()) && !AliasService.isStoredAliasLocation(target)) {
+            return false; // a public alias lies directly in aliases/public/: a body in a folder below is no alias
         }
         return isSupportedDependency(type, target.getBucketLocation());
     }

@@ -1,5 +1,7 @@
 package com.epam.aidial.core.server.service.dependency;
 
+import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.AliasTarget;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
@@ -100,6 +102,8 @@ public class DeploymentEdgeDiscoveryTest {
         merged.setInterceptors(new LinkedHashMap<>());
         merged.setRouters(new LinkedHashMap<>());
         file.setRouters(new LinkedHashMap<>());
+        merged.setAliases(new LinkedHashMap<>());
+        file.setAliases(new LinkedHashMap<>());
         file.setModels(new LinkedHashMap<>());
         file.setApplications(new LinkedHashMap<>());
         file.setToolsets(new LinkedHashMap<>());
@@ -154,6 +158,17 @@ public class DeploymentEdgeDiscoveryTest {
     private void givenPlatformRouter(String name) {
         merged.getRouters().put(name, new Router());
         listPlatformBlob(ResourceTypes.ROUTER, name);
+    }
+
+    private void givenPlatformAlias(String name) {
+        merged.getAliases().put(name, new Alias());
+        listPlatformBlob(ResourceTypes.ALIAS, name);
+    }
+
+    private static Alias aliasTargeting(String path) {
+        Alias alias = new Alias();
+        alias.setTarget(new AliasTarget().setPath(path));
+        return alias;
     }
 
     private static Router routerLinking(String... urls) {
@@ -899,12 +914,92 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     @Test
-    public void testLinkToAnAliasIsUnsupported() {
-        List<DiscoveredEdge> edges = newDiscovery().discover(routerLinking("aliases/platform/a", "aliases/public/a")).edges();
+    public void testLinkToAliasIsFoundByItsHome() {
+        givenPlatformAlias("a");
 
-        assertEquals(List.of(EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED), edges.stream().map(DiscoveredEdge::status).toList());
-        assertEquals(List.of("/resource_dependencies/0/target/url", "/resource_dependencies/1/target/url"),
-                edges.stream().map(DiscoveredEdge::pointer).toList());
+        List<DiscoveredEdge> edges = newDiscovery().discover(routerLinking("aliases/platform/a", "aliases/public/b")).edges();
+
+        assertEquals(2, edges.size());
+        assertNull(edges.get(0).status(), "a platform alias is found by name");
+        assertEquals(ResourceTypes.ALIAS, typeOf(edges.get(0)));
+        assertEquals("aliases/platform/a", edges.get(0).target().getUrl());
+        assertNull(edges.get(1).status(), "a public alias is a stored resource, taken as a URL");
+        assertEquals("aliases/public/b", edges.get(1).target().getUrl());
+    }
+
+    @Test
+    public void testAliasTargetIsFoundByTypeAndName() {
+        givenPlatformModel("m");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(aliasTargeting("models/m")));
+
+        assertEquals("/target/path", edge.pointer());
+        assertNull(edge.status());
+        assertEquals(ResourceTypes.MODEL, typeOf(edge));
+        assertEquals("models/platform/m", edge.target().getUrl());
+    }
+
+    @Test
+    public void testAliasTargetThatOnlyTheFileDefinesIsEdgeToTheEntity() {
+        givenFileOnlyModel("fm");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(aliasTargeting("models/fm")));
+
+        assertNull(edge.status());
+        assertTrue(FileConfigEntities.isFile(edge.target()));
+        assertEquals("fm", edge.target().getName());
+    }
+
+    @Test
+    public void testAliasTargetThatIsStoredResourceIsClassifiedAsUrl() {
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(aliasTargeting("applications/public/team/a")));
+
+        assertNull(edge.status(), "a candidate: the walk still has to authorize and read it");
+        assertEquals(ResourceTypes.APPLICATION, typeOf(edge));
+        assertEquals("applications/public/team/a", edge.target().getUrl());
+    }
+
+    @Test
+    public void testAliasTargetThatNamesNothingIsMissing() {
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(aliasTargeting("models/gone")));
+
+        assertEquals(EdgeStatus.MISSING, edge.status());
+    }
+
+    @Test
+    public void testAliasTargetOfRouterIsEdgeToIt() {
+        givenPlatformRouter("r");
+
+        DiscoveredEdge edge = onlyEdgeOf(newDiscovery().discover(aliasTargeting("routers/r")));
+
+        assertNull(edge.status());
+        assertEquals(ResourceTypes.ROUTER, typeOf(edge));
+    }
+
+    @Test
+    public void testAliasTargetOfAnotherFormIsNotFollowed() {
+        givenPlatformAlias("x");
+
+        for (String path : List.of("aliases/platform/x", "aliases/x", "models/public/m", "applications/public/team/", "garbage")) {
+            assertEquals(EdgeStatus.UNSUPPORTED, onlyEdgeOf(newDiscovery().discover(aliasTargeting(path))).status(), path);
+        }
+        assertEquals(EdgeStatus.MISSING, onlyEdgeOf(newDiscovery().discover(new Alias())).status(), "an alias without a target");
+    }
+
+    @Test
+    public void testAliasReadsOnlyItsTargetAndItsIcon() {
+        givenPlatformInterceptor("i");
+        givenPlatformApplication("d");
+        givenPlatformModel("m");
+        Alias alias = aliasTargeting("models/m");
+        alias.setInterceptors(List.of("i"));
+        alias.setDependencies(List.of("applications/platform/d"));
+        alias.setIconUrl("files/public/a/icon.png");
+
+        List<DiscoveredEdge> edges = newDiscovery().discover(alias).edges();
+
+        assertEquals(List.of("/target/path", "/icon_url"), edges.stream().map(DiscoveredEdge::pointer).toList(),
+                "the other fields of a Deployment do not apply to an alias");
     }
 
     @Test

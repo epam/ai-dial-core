@@ -294,6 +294,71 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testPlatformAliasIsListedWhenItsRolesAdmitTheUser() throws Exception {
+        store("platform/aliases/open", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        store("platform/aliases/hidden", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"},\"user_roles\":[\"power-user\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"aliases/platform/open\",\"aliases/platform/hidden\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("aliases/platform/open", "model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph),
+                "the alias that the roles do not admit is left out");
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testAliasWithoutRolesIsListedAndTargetOfOtherRolesIsNot() throws Exception {
+        store("platform/models/restricted", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"user_roles\":[\"power-user\"]}");
+        store("platform/aliases/open", "{\"target\":{\"path\":\"models/restricted\"}}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"aliases/platform/open\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("aliases/platform/open"), DependencyListApiSupport.describeDependencies(graph), "the target is decided on its own, by its own roles");
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasIsListedWhenTheCallerMayReadItWhateverItsRoles() throws Exception {
+        store("public/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"},\"userRoles\":[\"power-user\"]}");
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"aliases/public/fast\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("aliases/public/fast", "model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasInFolderIsNotAnAlias() throws Exception {
+        store("public/aliases/team/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"aliases/public/team/fast\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph), "an alias lies directly in aliases/public/");
+        assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasIsNotFoundByShortName() throws Exception {
+        openPublicFolder("public/");
+        store("public/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"fast\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph), "the merged configuration does not hold a public alias");
+    }
+
+    @Test
     void testLinksOfRouterAreDecidedTargetByTargetForUser() throws Exception {
         store("platform/models/m1", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/models/m2", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"user_roles\":[\"power-user\"]}");
