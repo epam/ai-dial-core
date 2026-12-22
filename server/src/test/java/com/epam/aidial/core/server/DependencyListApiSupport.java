@@ -37,16 +37,6 @@ final class DependencyListApiSupport {
         return request.append("]}").toString();
     }
 
-    /** The body of a Router whose {@code resource_dependencies} are delegated links to these URLs, as the configuration allows them. */
-    static String routerBody(String... linkUrls) {
-        List<String> links = new ArrayList<>();
-        for (int i = 0; i < linkUrls.length; i++) {
-            links.add("{\"kind\":\"dial.resourceLink\",\"link_id\":\"l" + i + "\",\"target\":{\"url\":\"" + linkUrls[i]
-                    + "\"},\"access\":[\"read\"],\"delegate\":true}");
-        }
-        return "{\"baseUrl\":\"http://router.invalid\",\"resource_dependencies\":[" + String.join(",", links) + "]}";
-    }
-
     /** Stores a JSON blob as it is at a path of the blob storage, without going through the API. */
     static void storeJson(AiDial dial, String blobPath, String json) {
         dial.getStorage().store(blobPath, "application/json", null, Map.of(), json.getBytes(StandardCharsets.UTF_8));

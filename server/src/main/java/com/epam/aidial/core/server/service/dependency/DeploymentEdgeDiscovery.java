@@ -109,7 +109,10 @@ final class DeploymentEdgeDiscovery {
         }
         List<ResourceDependency> links = deployment instanceof Router router ? router.getResourceDependencies() : null;
         for (int i = 0; links != null && i < links.size(); i++) {
-            edges.add(classifyLink("/resource_dependencies/" + i + "/target/url", links.get(i)));
+            // only a delegated link is a reference of the Router; a stored body is not validated, so another entry may be there
+            if (links.get(i) != null && links.get(i).isDelegate()) {
+                edges.add(classifyLink("/resource_dependencies/" + i + "/target/url", links.get(i)));
+            }
         }
         if (deployment.getCatalogSchemaId() != null) {
             addSchemaEdge(edges, issues, "/catalog_schema_id", ResourceTypes.CATALOG_SCHEMA, deployment.getCatalogSchemaId(), catalogMarkers);
@@ -208,8 +211,8 @@ final class DeploymentEdgeDiscovery {
      * would name. Any other URL, an alias and a path below a folder included, is not followed: the configuration allows no other link, and a stored
      * Router is not checked as the configuration is, so the name must not be taken from the last segment of a longer path.
      */
-    private DiscoveredEdge classifyLink(String pointer, @Nullable ResourceDependency link) {
-        String url = link == null || link.getTarget() == null ? null : link.getTarget().getUrl();
+    private DiscoveredEdge classifyLink(String pointer, ResourceDependency link) {
+        String url = link.getTarget() == null ? null : link.getTarget().getUrl();
         ClassifiedReference reference = ReferenceClassifier.classify(url, encryptionService);
         return switch (reference.form()) {
             case EXTERNAL_URL -> new DiscoveredEdge(pointer, EdgeStatus.EXTERNAL, null);

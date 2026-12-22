@@ -335,7 +335,7 @@ A pointer SHALL use the names `application_type_schema_id`, `icon_url`, `catalog
 ## ADDED Requirements
 
 ### Requirement: A delegated link of a Router names a deployment by its type and name
-Core SHALL follow each entry of `resource_dependencies` of a Router by its `target.url`, of the form `<models|applications|routers>/platform/<name>`. The target is the deployment of that type and name, found as a short name of that type is, so one that only `aidial.config.json` defines is a node with `url` null. A target that no entity holds, one skipped as invalid and one of unknown origin SHALL NOT be followed. A link to an alias, or a URL of another form, SHALL NOT be followed.
+Core SHALL follow each delegated link of `resource_dependencies` of a Router by its `target.url`, of the form `<models|applications|routers>/platform/<name>`. The target is the deployment of that type and name, found as a short name of that type is, so one that only `aidial.config.json` defines is a node with `url` null. A target that no entity holds, one skipped as invalid and one of unknown origin SHALL NOT be followed. A link to an alias, or a URL of another form, SHALL NOT be followed.
 
 #### Scenario: Link to a platform Model
 - **WHEN** an explicit admin lists the platform Router `r`, whose `resource_dependencies[0].target.url` is `models/platform/m`, and the platform blob of `m` exists
@@ -379,3 +379,10 @@ Core SHALL count the entries of `resource_dependencies` of a Router with the ref
 #### Scenario: Declared links are counted first
 - **WHEN** the limit of references is 2 and a Router declares 4 links, of which 3 name a Model that does not exist
 - **THEN** the response is `400`, nothing that the links name is checked, and the log holds no record about those links
+
+### Requirement: An entry of a Router that is not a delegated link is not a reference
+Core SHALL treat an entry of `resource_dependencies` of a Router as a reference only when its `delegate` is true. Any other entry, a star entry included, SHALL produce no node, no edge and no log record.
+
+#### Scenario: Entry that is not a delegated link
+- **WHEN** a stored Router holds an entry that names `models/platform/m` and has no `delegate`, and an entry for `*` with `delegate` false
+- **THEN** no node and no edge is produced for them, the answer is `200`, and the log holds no record about them

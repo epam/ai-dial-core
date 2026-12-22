@@ -22,7 +22,7 @@ A Router has `user_roles`, so it joins the types whose roles decide for such a c
 **Rejected: list a Router as an Interceptor is listed** - the roles of a Router would not be asked, and the walk would disclose a Router that the caller may not call.
 
 ### D4. The links are followed for a Router only
-`resource_dependencies` of a Router holds nothing but delegated links, and the configuration checks the shape of each entry, so every entry names a deployment that the Router may reach, with the same meaning for every caller. The pointer is `/resource_dependencies/<i>/target/url`, and the entries are counted with the other declared references before any is classified.
+`resource_dependencies` of a Router holds nothing but delegated links, and the configuration checks the shape of each entry, so a link names a deployment that the Router may reach, with the same meaning for every caller. A stored Router is not checked like that, so the walk follows an entry only when it is a delegated link, and any other entry gives no edge and no record. The pointer is `/resource_dependencies/<i>/target/url`, and the entries are counted with the other declared references before any is classified.
 
 **Rejected: follow `resource_dependencies` of every Deployment** - an Application holds requests for access, with `{current-user}` placeholders, consent and `required`, beside its delegated links; whether those are dependencies, and what a caller who is not the owner may see of them, is another decision and another change.
 
@@ -69,6 +69,7 @@ The message of the parser says that the item must be an Application, a Model, an
 | `application_type_schema_id` and the markers of `application_properties` of a Router | not read | read, with the pointers of an Application | References come from fixed fields and schema markers |
 | `resource_dependencies` of a Router | not read | an edge to each Model, Application or Router that a link names, pointer `/resource_dependencies/<i>/target/url`; an alias is not followed | A delegated link of a Router names a deployment by its type and name |
 | A link to a Model that only the file configuration defines | not applicable | a node with `url` null and `origin` `file` | A delegated link of a Router names a deployment by its type and name |
+| An entry of `resource_dependencies` of a stored Router whose `delegate` is not true | not applicable | no edge and no record | An entry of a Router that is not a delegated link is not a reference |
 | The entries of `resource_dependencies` of a Router | not counted | counted with the other declared references before any is classified | The links of a Router are counted before they are classified |
 | A Router for a caller who is not an admin | not listed | listed when its `user_roles` admit the caller | A caller sees the deployments their roles allow and the interceptors |
 | The values of `type` of a node | nine | ten, with `router` | A node holds its id, type, url, name and origin |
@@ -108,7 +109,7 @@ Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 **Relied on unchanged**
 - `security/EntityBucketBinding.java:ALLOWED_BUCKETS`: `routers` lie in `platform` only, so `DependencyTypePolicy.isBound` refuses a Router elsewhere.
 - `service/dependency/AdminAccessPolicy.java:selectAllowedRoots`, `describeRefusedRoot`, and `service/dependency/UserAccessPolicy.java:selectAllowedRoots`, `isRootCandidate`: the rules of #2532 for a root that lies in `platform/`.
-- `service/ResourceDependencyValidator.java:findRouterError`, `checkLinkTarget`: a Router in the configuration holds delegated links only, with a target of the form `<models|applications|routers|aliases>/platform/<name>` or `aliases/public/<name>`, so the walk does not check the flags of an entry again.
+- `service/ResourceDependencyValidator.java:findRouterError`, `checkLinkTarget`: a Router in the configuration holds delegated links only, with a target of the form `<models|applications|routers|aliases>/platform/<name>` or `aliases/public/<name>`; a stored Router is not checked so, which is why the walk follows only an entry whose `delegate` is true.
 - `config/ConfigPostProcessor.java:processRouters`: a Router that is invalid or a duplicate is skipped, which `ShortNameResolver` already reads as skipped.
 - `config/MergedConfigStore.java:indexPlatformBlob`, `deriveForPublication`: the rebuild and a publication handle every indexed type alike.
 - `service/dependency/DependencyWalker.java:Exploration.loadDeployment`, `bindStored`, and `service/dependency/FileConfigEntities.java:findDeployment`: a Router is read and bound as any Deployment of its type.

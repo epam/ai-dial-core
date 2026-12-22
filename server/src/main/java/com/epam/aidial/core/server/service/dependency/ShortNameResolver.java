@@ -47,10 +47,7 @@ final class ShortNameResolver {
         return resolveAmong(DEPLOYMENT_TYPES, name);
     }
 
-    /**
-     * Looks the name up among the entities of one type: the type that a URL names, as in the link of a Router, decides, and another type that
-     * holds the same name is not looked at.
-     */
+    /** Looks the name up among the entities of one type, whatever another type holds under it. */
     ShortNameResolution resolve(ResourceTypes type, String name) {
         return resolveAmong(List.of(type), name);
     }

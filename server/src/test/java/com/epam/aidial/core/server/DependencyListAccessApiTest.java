@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.DependencyListApiSupport.Logs;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.service.dependency.RouterTestBodies;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -268,7 +269,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
 
     @Test
     void testPlatformRouterRootIsForbiddenWhetherOrNotItExists() {
-        store("platform/routers/r", DependencyListApiSupport.routerBody());
+        store("platform/routers/r", RouterTestBodies.routerBody());
 
         Response existing = list("user", "routers/platform/r");
         Response missing = list("user", "routers/platform/gone");
@@ -296,7 +297,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     void testLinksOfRouterAreDecidedTargetByTargetForUser() throws Exception {
         store("platform/models/m1", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/models/m2", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"user_roles\":[\"power-user\"]}");
-        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/m1", "models/platform/m2"));
+        store("platform/routers/r", RouterTestBodies.routerBody("models/platform/m1", "models/platform/m2"));
         rebuildConfig();
         String own = bucketOf("user");
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"routers/platform/r\"]}");

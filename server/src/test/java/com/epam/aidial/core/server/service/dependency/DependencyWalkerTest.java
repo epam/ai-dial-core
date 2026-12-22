@@ -219,12 +219,7 @@ public class DependencyWalkerTest {
 
     /** A Router whose {@code resource_dependencies} are delegated links to these URLs, as the configuration allows them. */
     private void router(String name, String... linkUrls) {
-        List<String> links = new ArrayList<>();
-        for (int i = 0; i < linkUrls.length; i++) {
-            links.add("{\"kind\":\"dial.resourceLink\",\"link_id\":\"l" + i + "\",\"target\":{\"url\":\"" + linkUrls[i]
-                    + "\"},\"access\":[\"read\"],\"delegate\":true}");
-        }
-        stored.put("routers/platform/" + name, "{\"baseUrl\":\"http://" + name + ".invalid\",\"resource_dependencies\":[" + String.join(",", links) + "]}");
+        stored.put("routers/platform/" + name, RouterTestBodies.routerBody(linkUrls));
     }
 
     private void file(String path) {
@@ -828,6 +823,21 @@ public class DependencyWalkerTest {
         assertEquals(2, warnings().size(), all);
         assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/0/target/url reason=unsupported"), all);
         assertTrue(all.contains("resource=router:platform:r pointer=/resource_dependencies/1/target/url reason=unsupported"), all);
+    }
+
+    @Test
+    void testEntriesThatAreNotDelegatedLinksProduceNoEdgeAndNoRecord() {
+        model("m");
+        stored.put("routers/platform/r", RouterTestBodies.routerBodyOf(RouterTestBodies.entry(0, "models/platform/m", null),
+                RouterTestBodies.entry(1, "*", false)));
+        Config config = new Config();
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(platformRouter("r")), ADMIN);
+
+        assertEquals(List.of("router:r"), nodesOf(response));
+        assertEquals(List.of(), response.edges());
+        assertEquals(List.of(), warnings(), "an entry that is not a link is not a finding");
     }
 
     @Test

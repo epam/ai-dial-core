@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ResourceAccessType;
@@ -15,6 +16,8 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -199,10 +202,26 @@ public class DependencyAccessPolicyTest {
     }
 
     /** No argument: no roles at all, which admits every caller. */
-    private static Router routerWithRoles(String... roles) {
-        Router router = new Router();
-        router.setUserRoles(roles.length == 0 ? null : Set.of(roles));
-        return router;
+    private static Deployment entityWithRoles(ResourceTypes type, String... roles) {
+        Deployment entity = switch (type) {
+            case MODEL -> new Model();
+            case APPLICATION -> new Application();
+            case ROUTER -> new Router();
+            case TOOL_SET -> new ToolSet();
+            default -> throw new IllegalArgumentException(type.toString());
+        };
+        entity.setUserRoles(roles.length == 0 ? null : Set.of(roles));
+        return entity;
+    }
+
+    private static void putEntity(Config config, ResourceTypes type, String name, Deployment entity) {
+        switch (type) {
+            case MODEL -> config.getModels().put(name, (Model) entity);
+            case APPLICATION -> config.getApplications().put(name, (Application) entity);
+            case ROUTER -> config.getRouters().put(name, (Router) entity);
+            case TOOL_SET -> config.getToolsets().put(name, (ToolSet) entity);
+            default -> throw new IllegalArgumentException(type.toString());
+        }
     }
 
     /** No argument: no roles at all, which admits every caller. */
@@ -263,56 +282,42 @@ public class DependencyAccessPolicyTest {
         assertEquals(Set.of(open, power, fileOnly, application), setup.policy("user", "power-user").selectListable(all, setup.snapshot()));
     }
 
-    @Test
-    public void testRouterOfTheConfigurationNeedsRoleThatAdmitsTheCaller() {
+    @ParameterizedTest
+    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "ROUTER", "TOOL_SET"})
+    public void testEntityOfTheConfigurationNeedsRoleThatAdmitsTheCaller(ResourceTypes type) {
         UserSetup setup = new UserSetup();
-        setup.merged.getRouters().put("open", routerWithRoles());
-        setup.merged.getRouters().put("power", routerWithRoles("power-user"));
-        Router nobody = new Router();
+        putEntity(setup.merged, type, "open", entityWithRoles(type));
+        putEntity(setup.merged, type, "power", entityWithRoles(type, "power-user"));
+        Deployment nobody = entityWithRoles(type);
         nobody.setUserRoles(Set.of());
-        setup.merged.getRouters().put("nobody", nobody);
-        setup.file.getRouters().put("fileOnly", routerWithRoles("user"));
-        ResourceDescriptor open = platform(ResourceTypes.ROUTER, "open");
-        ResourceDescriptor power = platform(ResourceTypes.ROUTER, "power");
-        ResourceDescriptor empty = platform(ResourceTypes.ROUTER, "nobody");
-        ResourceDescriptor fileOnly = FileConfigEntities.newDescriptor(ResourceTypes.ROUTER, "fileOnly");
-        ResourceDescriptor unknown = platform(ResourceTypes.ROUTER, "unknown");
+        putEntity(setup.merged, type, "nobody", nobody);
+        putEntity(setup.file, type, "fileOnly", entityWithRoles(type, "user"));
+        ResourceDescriptor open = platform(type, "open");
+        ResourceDescriptor power = platform(type, "power");
+        ResourceDescriptor empty = platform(type, "nobody");
+        ResourceDescriptor fileOnly = FileConfigEntities.newDescriptor(type, "fileOnly");
+        ResourceDescriptor unknown = platform(type, "unknown");
         Set<ResourceDescriptor> all = new LinkedHashSet<>(List.of(open, power, empty, fileOnly, unknown));
 
-        assertEquals(Set.of(open, fileOnly), setup.policy("user").selectListable(all, setup.snapshot()),
-                "no role of the caller, empty roles, or no entity");
-        assertEquals(Set.of(open, power, fileOnly), setup.policy("user", "power-user").selectListable(all, setup.snapshot()));
+        assertEquals(Set.of(open, fileOnly), setup.policy("user").selectListable(all, setup.snapshot()), type + ": no role of the caller, empty roles, or no entity");
+        assertEquals(Set.of(open, power, fileOnly), setup.policy("user", "power-user").selectListable(all, setup.snapshot()), type.toString());
         assertEquals(0, setup.lookups.get(), "the roles decide, no lookup of the right to read");
     }
 
-    @Test
-    public void testRouterWhoseShortNameSeveralPlatformBlobsHoldAdmitsNoCaller() {
+    @ParameterizedTest
+    @EnumSource(value = ResourceTypes.class, names = {"MODEL", "APPLICATION", "ROUTER", "TOOL_SET"})
+    public void testPlatformBlobWhoseShortNameMoreThanOneBlobHoldsIsNotAdmittedByTheRolesOfTheEntityOfTheConfiguration(ResourceTypes type) {
         UserSetup setup = new UserSetup();
-        setup.merged.getRouters().put("shared", routerWithRoles());
-        setup.merged.getRouters().put("solo", routerWithRoles());
-        PlatformBlobPaths blobs = PlatformBlobPathsTestSupport.createSeeded(mock(ResourceService.class), Map.of(ResourceTypes.ROUTER,
+        putEntity(setup.merged, type, "shared", entityWithRoles(type));
+        putEntity(setup.merged, type, "solo", entityWithRoles(type));
+        PlatformBlobPaths blobs = PlatformBlobPathsTestSupport.createSeeded(mock(ResourceService.class), Map.of(type,
                 Map.of("shared", List.of("open/shared", "restricted/shared"), "solo", List.of("solo"))));
         ConfigState snapshot = new ConfigState(setup.merged, setup.file, Map.of(), blobs);
-        ResourceDescriptor oneOfTwo = platform(ResourceTypes.ROUTER, "restricted/shared");
-        ResourceDescriptor alone = platform(ResourceTypes.ROUTER, "solo");
+        ResourceDescriptor oneOfTwo = platform(type, "restricted/shared");
+        ResourceDescriptor alone = platform(type, "solo");
 
         assertEquals(Set.of(alone), setup.policy("user").selectListable(new LinkedHashSet<>(List.of(oneOfTwo, alone)), snapshot),
-                "the roles of the entity under the short name may be those of the other blob");
-    }
-
-    @Test
-    public void testPlatformBlobWhoseShortNameMoreThanOneBlobHoldsIsNotAdmittedByTheRolesOfTheEntityOfTheConfiguration() {
-        UserSetup setup = new UserSetup();
-        setup.merged.getModels().put("shared", modelWithRoles());
-        setup.merged.getModels().put("solo", modelWithRoles());
-        PlatformBlobPaths blobs = PlatformBlobPathsTestSupport.createSeeded(mock(ResourceService.class), Map.of(ResourceTypes.MODEL,
-                Map.of("shared", List.of("open/shared", "restricted/shared"), "solo", List.of("solo"))));
-        ConfigState snapshot = new ConfigState(setup.merged, setup.file, Map.of(), blobs);
-        ResourceDescriptor oneOfTwo = platform(ResourceTypes.MODEL, "restricted/shared");
-        ResourceDescriptor alone = platform(ResourceTypes.MODEL, "solo");
-
-        assertEquals(Set.of(alone), setup.policy("user").selectListable(new LinkedHashSet<>(List.of(oneOfTwo, alone)), snapshot),
-                "the roles of the entity under the short name may be those of the other blob");
+                type + ": the roles of the entity under the short name may be those of the other blob");
     }
 
     @Test
@@ -328,24 +333,6 @@ public class DependencyAccessPolicyTest {
 
         assertEquals(Set.of(model), listed(policy, admitting, model));
         assertEquals(Set.of(), listed(policy, refusing, model), "the same policy, another publication: the roles of that one decide");
-    }
-
-    @Test
-    public void testToolSetOfTheConfigurationNeedsRoleThatAdmitsTheCaller() {
-        UserSetup setup = new UserSetup();
-        ToolSet open = new ToolSet();
-        ToolSet restricted = new ToolSet();
-        restricted.setUserRoles(Set.of("power-user"));
-        setup.merged.getToolsets().put("open", open);
-        setup.merged.getToolsets().put("restricted", restricted);
-        ResourceDescriptor openDescriptor = platform(ResourceTypes.TOOL_SET, "open");
-        ResourceDescriptor restrictedDescriptor = platform(ResourceTypes.TOOL_SET, "restricted");
-        ResourceDescriptor unknown = platform(ResourceTypes.TOOL_SET, "unknown");
-
-        assertEquals(Set.of(openDescriptor), listed(setup.policy("user"), setup.snapshot(), openDescriptor, restrictedDescriptor, unknown));
-        assertEquals(Set.of(openDescriptor, restrictedDescriptor),
-                listed(setup.policy("user", "power-user"), setup.snapshot(), openDescriptor, restrictedDescriptor, unknown));
-        assertEquals(0, setup.lookups.get(), "the roles decide, no lookup of the right to read");
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.service.dependency.RouterTestBodies;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -35,8 +36,8 @@ public class DependencyListLimitApiTest extends ResourceBaseTest {
     @Test
     void testLinksOfRouterCountTowardsTheLimitOfReferences() {
         String link = "models/platform/g";
-        DependencyListApiSupport.storeJson(dial, "platform/routers/atLimit", DependencyListApiSupport.routerBody(link, link, link, link));
-        DependencyListApiSupport.storeJson(dial, "platform/routers/overLimit", DependencyListApiSupport.routerBody(link, link, link, link, link));
+        DependencyListApiSupport.storeJson(dial, "platform/routers/atLimit", RouterTestBodies.routerBody(link, link, link, link));
+        DependencyListApiSupport.storeJson(dial, "platform/routers/overLimit", RouterTestBodies.routerBody(link, link, link, link, link));
 
         Response atLimit = send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("routers/platform/atLimit"),
                 "authorization", "admin");

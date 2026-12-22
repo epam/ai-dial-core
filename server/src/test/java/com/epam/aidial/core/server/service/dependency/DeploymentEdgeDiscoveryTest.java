@@ -939,12 +939,25 @@ public class DeploymentEdgeDiscoveryTest {
     public void testLinkWithoutTargetOrWithExternalUrlOrShortNameIsNotFollowed() {
         Router router = routerLinking("https://example.com/x", "models/platform/m", "m");
         router.getResourceDependencies().get(1).setTarget(null);
+
+        List<DiscoveredEdge> edges = newDiscovery().discover(router).edges();
+
+        assertEquals(List.of(EdgeStatus.EXTERNAL, EdgeStatus.MISSING, EdgeStatus.MISSING), edges.stream().map(DiscoveredEdge::status).toList());
+    }
+
+    @Test
+    public void testEntryThatIsNotDelegatedLinkIsNotAnEdge() {
+        givenPlatformModel("m");
+        Router router = routerLinking("models/platform/m", "models/platform/m", "*");
+        router.getResourceDependencies().get(0).setDelegate(false);
+        router.getResourceDependencies().get(2).setDelegate(false);
         router.getResourceDependencies().add(null);
 
         List<DiscoveredEdge> edges = newDiscovery().discover(router).edges();
 
-        assertEquals(List.of(EdgeStatus.EXTERNAL, EdgeStatus.MISSING, EdgeStatus.MISSING, EdgeStatus.MISSING),
-                edges.stream().map(DiscoveredEdge::status).toList());
+        assertEquals(List.of("/resource_dependencies/1/target/url"), edges.stream().map(DiscoveredEdge::pointer).toList(),
+                "only the entry that is a delegated link is a reference");
+        assertNull(edges.get(0).status());
     }
 
     private static final List<ResourceTypes> OTHER_DEPLOYMENTS = List.of(ResourceTypes.MODEL, ResourceTypes.INTERCEPTOR);

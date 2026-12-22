@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
+import com.epam.aidial.core.server.service.dependency.RouterTestBodies;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -410,7 +411,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
     @Test
     void testRouterOfThePlatformIsRootForAnAdmin() throws Exception {
         store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
-        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/m"));
+        store("platform/routers/r", RouterTestBodies.routerBody("models/platform/m"));
         rebuildConfig();
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
@@ -425,7 +426,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
     @Test
     void testRouterLinkedToFileModelAndToAliasAnswersTheModelAndNothingForTheAlias() throws Exception {
-        store("platform/routers/r", DependencyListApiSupport.routerBody("models/platform/chat-gpt-35-turbo", "aliases/public/a"));
+        store("platform/routers/r", RouterTestBodies.routerBody("models/platform/chat-gpt-35-turbo", "aliases/public/a"));
         rebuildConfig();
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
@@ -485,7 +486,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\"}");
         store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
-        store("platform/routers/r", DependencyListApiSupport.routerBody());
+        store("platform/routers/r", RouterTestBodies.routerBody());
         store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\"}");
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "models/platform/m",

@@ -139,7 +139,7 @@ Each dependency is checked on its own, so naming a root never opens its dependen
 
 ## What the list follows
 
-For an Application, a Model, a Router, a ToolSet and an Interceptor Core reads these references (a Router declares no `interceptors`):
+For an Application, a Model, a Router, a ToolSet and an Interceptor Core reads these references (the configuration allows a Router no `interceptors`, but one in a stored Router is read):
 
 | Field | Reference |
 |---|---|
@@ -151,7 +151,7 @@ For an Application, a Model, a Router, a ToolSet and an Interceptor Core reads t
 
 For an Application or a Router Core also reads `application_type_schema_id` and the marked values of `application_properties`.
 
-For a Router Core also reads `resource_dependencies`, whose entries are all delegated links: the `target.url` of an entry names a Model, an Application or a Router
+For a Router Core also reads `resource_dependencies`, whose entries are all delegated links in a valid configuration, and Core reads an entry only when its `delegate` is true: the `target.url` of a link names a Model, an Application or a Router
 of the configuration as `<type>/platform/<name>`, and the pointer is `/resource_dependencies/<i>/target/url`. The target is found by its type and name, as a
 short name of that type is, so a Model that only `aidial.config.json` defines is a node with `url` null although no blob lies at the URL. Each target is
 checked on its own, like any dependency, so a caller sees the Router and only the targets that their roles admit. A link to an alias, or a URL of another
@@ -160,7 +160,7 @@ answers with, and they are listed all the same.
 
 A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type, and it is listed at the URL of that blob. A name that two blobs of one type hold in different folders is not followed, because the configuration does not say which of them it holds. A name that nothing holds, that more than one type holds, or whose origin
 Core cannot establish is not followed. Schemas, Files, Skills and Prompts are listed when they exist and are never read for references.
-`function.source_folder`, `user_roles`, `interfaces.*.translator`, the `editor_url` of a Router, inline `routes`, Aliases (a link to one is left out and logged as
+`function.source_folder`, `user_roles`, `interfaces.*.translator`, `Model.tokenizerModel`, the `editor_url` of a Router, inline `routes`, Aliases (a link to one is left out and logged as
 `unsupported`), the `resource_dependencies` of an Application, Projects and Conversations are not examined.
 
 A reference that is not followed is one record in the server log with the key of the referring resource, the JSON pointer of the reference
