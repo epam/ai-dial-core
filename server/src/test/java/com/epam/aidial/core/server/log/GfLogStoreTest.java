@@ -1230,6 +1230,55 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testSpendingLimitsPackageIsWrittenAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("engineering"));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\",\"package\":\"engineering\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsHaveNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted(null));
+
+        assertEquals("{\"mode\":\"enforce\",\"cost_object\":\"projA\",\"outcome\":\"exhausted\"}",
+                logOf(context).get("spending_limits").toString());
+    }
+
+    @Test
+    public void testSpendingLimitsPackageIsEscaped() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").exhausted("e\"n\\g"));
+
+        assertEquals("e\"n\\g", logOf(context).get("spending_limits").get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasThePackageAfterOutcome() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, "engineering"));
+
+        JsonNode limits = logOf(context).get("spending_limits");
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "package", "policy", "assignment"), fieldNames(limits));
+        assertEquals("engineering", limits.get("package").asText());
+    }
+
+    @Test
+    public void testPaidRowHasNoPackageWhenNull() {
+        AnalyticsLogContext context = mock(AnalyticsLogContext.class);
+        BudgetPayer payer = new BudgetPayer("projA", new BudgetInstance("projA/a1", "projA-a1", new Policy(), new PolicyAssignment(), List.of()),
+                "user", "m");
+        when(context.getBudgetCheck()).thenReturn(BudgetCheck.started(SpendingLimitMode.ENFORCE, "projA").paidBy(payer, null));
+
+        assertEquals(List.of("mode", "cost_object", "outcome", "policy", "assignment"), fieldNames(logOf(context).get("spending_limits")));
+    }
+
+    @Test
     public void testSpendingLimitsOffHaveTheModeOnly() {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getBudgetCheck()).thenReturn(BudgetCheck.OFF);
@@ -1683,7 +1732,7 @@ public class GfLogStoreTest {
     /**
      * Goes through the real settings parser, so the claim paths are split exactly as they are in production.
      */
-    private static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
+    static AnalyticsSettings settings(boolean collectClaims, String... claimPaths) {
         return AnalyticsSettings.from(new JsonObject()
                 .put("collectClaims", collectClaims)
                 .put("claimsAllowlist", new JsonArray(List.of(claimPaths))));
@@ -1716,7 +1765,7 @@ public class GfLogStoreTest {
                 "Truncation left a lone high surrogate at the cut");
     }
 
-    private static LogEntry capturingEntry(StringBuilder buffer) {
+    static LogEntry capturingEntry(StringBuilder buffer) {
         LogEntry entry = mock(LogEntry.class);
         when(entry.append(anyChar())).thenAnswer(cb -> {
             buffer.append((char) cb.getArgument(0));

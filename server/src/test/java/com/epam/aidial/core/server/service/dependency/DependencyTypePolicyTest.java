@@ -46,11 +46,12 @@ public class DependencyTypePolicyTest {
 
     static {
         expect(ResourceTypes.APPLICATION, Disposition.ROOT_AND_DEPENDENCY, Disposition.ROOT_AND_DEPENDENCY);
-        // a ToolSet is bound to both buckets by the configuration API, like an Application, but it is not a root
-        expect(ResourceTypes.TOOL_SET, Disposition.DEPENDENCY, Disposition.DEPENDENCY);
-        // the others cannot live in public/
-        expect(ResourceTypes.MODEL, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
-        expect(ResourceTypes.INTERCEPTOR, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
+        // a ToolSet is bound to both buckets by the configuration API, like an Application, and is a root in both
+        expect(ResourceTypes.TOOL_SET, Disposition.ROOT_AND_DEPENDENCY, Disposition.ROOT_AND_DEPENDENCY);
+        // a Model and an Interceptor are roots where they live, and cannot live in public/
+        expect(ResourceTypes.MODEL, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
+        expect(ResourceTypes.INTERCEPTOR, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
+        // the others cannot live in public/ and are not roots
         expect(ResourceTypes.APP_TYPE_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.CATALOG_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.FILE, Disposition.UNSUPPORTED, Disposition.DEPENDENCY);

@@ -375,6 +375,104 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testModelOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"interceptors\":[\"interceptor1\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("models/platform/m"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"model\",\"url\":\"models/platform/m\",\"name\":\"m\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("interceptor:interceptor1:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/interceptors/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testInterceptorOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\",\"dependencies\":[\"models/platform/m\"]}");
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("interceptors/platform/i"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("interceptor", graph.get("nodes").get(0).get("type").asText());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testToolSetIsRootForAnAdmin() throws Exception {
+        store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\",\"icon_url\":\"files/public/a/t.png\"}");
+        verify(upload(HttpMethod.PUT, "/v1/files/public/a/t.png", null, "x", "authorization", "admin"), 200);
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("toolsets/public/t"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":0,\"type\":\"toolset\",\"url\":\"toolsets/public/t\",\"name\":\"t\",\"origin\":\"public\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("files/public/a/t.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/icon_url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testRootsOfEveryTypeForAnAdmin() throws Exception {
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\"}");
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+        store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\"}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "models/platform/m",
+                "interceptors/platform/i", "toolsets/public/t"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0,1,2,3]", graph.get("roots").toString());
+        List<String> types = new ArrayList<>();
+        graph.get("nodes").forEach(node -> types.add(node.get("type").asText()));
+        assertEquals(List.of("application", "model", "interceptor", "toolset"), types);
+    }
+
+    @Test
+    void testModelThatOnlyTheFileDefinesCannotBeRoot() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("models/platform/chat-gpt-35-turbo"));
+
+        assertEquals(404, response.status(), "the Model is defined by aidial.config.json only, so no stored resource lies at the URL");
+        assertEquals("A selected resource does not exist", response.body());
+    }
+
+    @Test
+    void testToolSetInUserBucketIsRefusedForExplicitAdmin() throws Exception {
+        String userToolSet = userApplicationUrl("user", "t").replaceFirst("^applications/", "toolsets/");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(userToolSet));
+
+        assertEquals(400, response.status());
+        assertTrue(response.body().contains("resources[0] must be in public/, platform/ or a bucket you may read"), response.body());
+        assertFalse(response.body().contains(userToolSet), "the answer does not repeat the URL");
+    }
+
+    @Test
+    void testModelAndInterceptorInPublicAreRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response model = list("admin", DependencyListApiSupport.rootsRequest("models/public/m"));
+        Response interceptor = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "interceptors/public/i"));
+
+        assertEquals(400, model.status());
+        assertEquals("resources[0] is in a location that does not hold its type", model.body());
+        assertEquals(400, interceptor.status());
+        assertEquals("resources[1] is in a location that does not hold its type", interceptor.body());
+    }
+
+    @Test
+    void testPromptAsRootIsBadRequest() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("prompts/public/p"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor or a ToolSet", response.body());
+    }
+
+    @Test
     void testRefusedRootIsReportedWithItsIndexInTheRequestWhateverTheDuplicatesBeforeIt() throws Exception {
         store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\"}");
         String root = "applications/platform/root";
@@ -502,7 +600,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/gone"));
 
         assertEquals(404, response.status());
-        assertEquals("A selected Application does not exist", response.body());
+        assertEquals("A selected resource does not exist", response.body());
     }
 
     @Test
