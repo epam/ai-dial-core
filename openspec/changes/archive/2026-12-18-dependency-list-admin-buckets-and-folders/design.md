@@ -50,6 +50,14 @@ follows the edges keeps working. A second list would also need its own order, de
 
 **Rejected: a `folder` flag on the node** - the URL holds it (a trailing `/`), and a flag would repeat it. The `type` is the type of the group, as for a file or a prompt.
 
+### D2a. A folder is named only by a body the caller may read
+The body of a resource of `platform/` or of the file configuration is listed by roles (or always), but it is not the caller's to read. A folder
+that such a body names would give the caller a value of a body they may not read, so the walker leaves that folder out, with no node, no edge and
+no log record, for a caller who is not an explicit admin; the admin gets it, as the admin gate opens those bodies. The question is
+`DependencyAccessPolicy.isBodyReadable(listed)`: `true` for the admin policy, and for the user policy `false` for a resource of the configuration.
+The other references of that body are decided as before. A folder of a review bucket is no candidate either, and is told by the rule that grants an
+admin READ there (`PublicationService.isReviewBucket`), so the two policies agree; the same rule keeps a review root out of the admin's reach (D1).
+
 ### D3. `icon_url` keeps listing a file only
 `icon_url` is a fixed field for an image. A folder there is not a reference that a consumer needs, and listing it would give a folder
 for a value that the platform does not read as one. `classifyIcon` refuses a folder descriptor; `dependencies` and the markers, where
@@ -70,6 +78,8 @@ they may not read, so nothing depends on whether it exists.
 | Admin, root or reference in a review or app bucket | `400` / no node | no change | An explicit admin walks public, platform and the file configuration |
 | Folder in `dependencies` or under a marker | logged unsupported, no node | node with the `url` `.../dir/`, and an edge with the pointers | A folder reference is a node that holds nothing |
 | Folder the caller may not read | no node | node | same |
+| Folder named by a platform Model or an entity of the file configuration, caller not an explicit admin | no node | no node | A folder is named only by a body the caller may read |
+| Folder in a review bucket | no node | no node | same as the unsupported places |
 | Folder in `icon_url` | no node | no node | same |
 | Folder as a root | `400` | `400` | An invalid request is refused with 400 |
 | Reference to a folder of an unsupported type or place (a Conversation, `platform/`, a review bucket) | logged, no node | logged, no node | same |
@@ -85,9 +95,12 @@ they may not read, so nothing depends on whether it exists.
 
 ## Risks / Trade-offs
 
-- A caller learns the folder URLs that an Application they may read names, including the folders a platform Model they are admitted to
-  names under a marker. Only the URL string is shown, nothing about the folder is read, and the same exposure of platform references
-  was accepted for Interceptors in D5 of the archived change. A folder in `platform/` is not a supported location.
+- A caller learns the folder URLs that an Application they may read names. The folders that a platform Model or an entity of the file
+  configuration names are not shown to them (D2a). Only the URL string is shown, nothing about the folder is read. A folder in `platform/` is not a
+  supported location.
+- A bucket whose location contains `publications` is a review bucket for the rule that grants an admin READ, so a folder in the bucket of a user whose
+  id contains it is no node, and an admin's root there is `400`. A narrower rule would leave that bucket open to the admin; the fix is in
+  `AccessService`, outside this change.
 - Consumers that treat every `url` as a resource they can send back as a root now meet folder URLs, which are `400` as a root. The
   trailing `/` tells them apart. This is stated in the spec and in `docs/dependency-list.md`.
 - The admin policy now depends on the user policy for one location, so a change to the user-bucket rule moves both. This is the point

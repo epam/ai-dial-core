@@ -168,6 +168,11 @@ public class DependencyWalkerTest {
             snapshots.add(configuration);
             return filter.apply(delegate.selectListable(targets, configuration));
         }
+
+        @Override
+        public boolean isBodyReadable(ResourceDescriptor listed) {
+            return delegate.isBodyReadable(listed);
+        }
     }
 
     private static ResourceDescriptor descriptor(ResourceTypes type, String bucket, String location, String path) {
@@ -524,6 +529,17 @@ public class DependencyWalkerTest {
         app("y");
 
         assertEquals(List.of("application:root", "application:x", "file:d", "application:y"), nodesOf(walk("root")));
+    }
+
+    @Test
+    void testFolderOfFirstRootStandsBetweenTheRootsAndRootsNamesThem() {
+        app("a", "files/public/d/");
+        app("b");
+
+        DependencyGraphResponse response = walk("a", "b");
+
+        assertEquals(List.of("application:a", "file:d", "application:b"), nodesOf(response));
+        assertEquals(List.of(0, 2), response.roots(), "the roots are found by roots, not as the first nodes");
     }
 
     @Test
@@ -1164,5 +1180,34 @@ public class DependencyWalkerTest {
         assertEquals(List.of("application:mine", "file:dir"), nodesOf(response));
         assertEquals("private", response.nodes().get(1).origin());
         assertEquals(List.of(), lookups);
+    }
+
+    /**
+     * A public root and the platform Model that it names both name {@code docs}, and the Model also names {@code model-only}. The user may read the
+     * root but not the body of the Model, which they see by its roles; the admin reads both.
+     */
+    @Test
+    void testFolderOfBodyThatTheCallerMayNotReadIsHeldBackForUserAndReportedForAdmin() {
+        stored.put("applications/public/root", "{\"endpoint\":\"http://root.invalid\"," + dependencies("models/platform/m", "files/public/docs/") + "}");
+        model("m", "files/public/docs/", "files/public/model-only/");
+        Config merged = new Config();
+        merged.setModels(new HashMap<>(Map.of("m", new Model())));
+        ResourceDescriptor root = descriptor(ResourceTypes.APPLICATION, "public", "public/", "root");
+        UserAccessPolicy user = new UserAccessPolicy(targets -> {
+            Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = new HashMap<>();
+            targets.forEach(target -> permissions.put(target, ResourceAccessType.READ_ONLY));
+            return permissions;
+        }, List.of("user"));
+
+        DependencyGraphResponse forUser = walker(() -> merged, () -> null).walk(List.of(root), user);
+        DependencyGraphResponse forAdmin = walker(() -> merged, () -> null).walk(List.of(root), new AdminAccessPolicy(user));
+
+        assertEquals(List.of("application:root", "file:docs", "model:m"), nodesOf(forUser), "a folder comes right after the root that names it");
+        assertEquals(List.of("application:root -> file:docs [/dependencies/1]", "application:root -> model:m [/dependencies/0]"), edgesOf(forUser),
+                "no edge from the Model to a folder");
+        assertEquals(List.of(), warnings(), "a folder held back is no finding");
+        assertEquals(List.of("application:root", "file:docs", "model:m", "file:model-only"), nodesOf(forAdmin));
+        assertEquals(List.of("application:root -> file:docs [/dependencies/1]", "application:root -> model:m [/dependencies/0]",
+                "model:m -> file:docs [/dependencies/0]", "model:m -> file:model-only [/dependencies/1]"), edgesOf(forAdmin));
     }
 }

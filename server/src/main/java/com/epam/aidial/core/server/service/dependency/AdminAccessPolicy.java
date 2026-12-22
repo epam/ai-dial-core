@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.server.config.ConfigState;
+import com.epam.aidial.core.server.service.PublicationService;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 
 import java.util.LinkedHashSet;
@@ -11,7 +12,8 @@ import java.util.stream.Collectors;
  * The policy of an explicit admin: {@code public/}, {@code platform/} and the file configuration, all open to the admin gate that the
  * caller has passed, as they are for every other admin endpoint. The roles of a deployment are not checked. A user bucket is decided as for
  * any other caller, by the right to read from the caller's own bucket and what is shared with them, so admin standing does not widen it;
- * every other location (a review bucket, an app bucket) is unsupported.
+ * every other location (a review bucket, an app bucket) is unsupported. A folder in a user bucket is the exception: it is not asked for the right
+ * to read, for the admin as for any caller.
  */
 public final class AdminAccessPolicy implements DependencyAccessPolicy {
 
@@ -26,7 +28,7 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
 
     @Override
     public Set<ResourceDescriptor> selectAllowedRoots(Set<ResourceDescriptor> roots) {
-        Set<ResourceDescriptor> allowed = roots.stream().filter(root -> !UserAccessPolicy.isInUserBucket(root) && isAdminRoot(root))
+        Set<ResourceDescriptor> allowed = roots.stream().filter(root -> !isInUserBucket(root) && isAdminRoot(root))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         Set<ResourceDescriptor> inUserBuckets = selectInUserBuckets(roots);
         if (!inUserBuckets.isEmpty()) {
@@ -42,7 +44,7 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
 
     @Override
     public boolean isSupported(ResourceDescriptor target) {
-        return userBuckets.isSupported(target);
+        return !PublicationService.isReviewBucket(target) && userBuckets.isSupported(target);
     }
 
     @Override
@@ -56,7 +58,17 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
         return listable;
     }
 
+    @Override
+    public boolean isBodyReadable(ResourceDescriptor listed) {
+        return true;
+    }
+
+    /** A user bucket, where the right to read decides; a review bucket is none, by the rule that grants the admin READ on it. */
+    private static boolean isInUserBucket(ResourceDescriptor resource) {
+        return UserAccessPolicy.isInUserBucket(resource) && !PublicationService.isReviewBucket(resource);
+    }
+
     private static Set<ResourceDescriptor> selectInUserBuckets(Set<ResourceDescriptor> resources) {
-        return resources.stream().filter(UserAccessPolicy::isInUserBucket).collect(Collectors.toCollection(LinkedHashSet::new));
+        return resources.stream().filter(AdminAccessPolicy::isInUserBucket).collect(Collectors.toCollection(LinkedHashSet::new));
     }
 }

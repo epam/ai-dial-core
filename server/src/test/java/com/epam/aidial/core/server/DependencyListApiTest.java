@@ -324,6 +324,33 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRootInReviewBucketIsRefusedForExplicitAdminWhoseverItIsAndWhetherOrNotItExists() throws Exception {
+        for (String owner : List.of("admin", "user")) {
+            String bucket = encryptionService.encrypt("Users/" + owner + "/publications/p1/");
+            store("Users/" + owner + "/publications/p1/applications/reviewed", "{\"endpoint\":\"http://reviewed.invalid\"}");
+            String existing = "applications/" + bucket + "/reviewed";
+            String missing = "applications/" + bucket + "/nothing";
+
+            Response present = list("admin", DependencyListApiSupport.rootsRequest(existing));
+            Response absent = list("admin", DependencyListApiSupport.rootsRequest(missing));
+
+            assertEquals(400, present.status(), owner + ": a review copy is not a user bucket, whoever owns it");
+            assertEquals(400, absent.status(), owner);
+            assertEquals(present.body(), absent.body(), owner + ": the answer does not depend on whether the Application exists");
+        }
+    }
+
+    @Test
+    void testRootInBucketOfUserWhoseIdContainsPublicationsIsRefusedForExplicitAdmin() throws Exception {
+        store("Users/team-publications-admin/applications/own", "{\"endpoint\":\"http://own.invalid\"}");
+        String url = "applications/" + encryptionService.encrypt("Users/team-publications-admin/") + "/own";
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(url));
+
+        assertEquals(400, response.status(), "the rule that grants an admin READ on review copies takes this bucket for one, so admin standing must not reach it");
+    }
+
+    @Test
     void testMissingRootInTheAdminsOwnBucketIsNotFound() throws Exception {
         verify(list("admin", DependencyListApiSupport.rootsRequest(userApplicationUrl("admin", "gone"))), 404);
     }

@@ -41,7 +41,13 @@
   `DependencyListApiTest` covers it.
 - The change was first written against the list answer and was ported to the graph answer of `2026-12-14-dependency-graph-response`: a folder is a
   node with an edge and pointers, where it was an item with a `url` only. The order of the nodes follows the order reached; a folder is not read, so
-  its node comes right after the first resource that names it, even ahead of that resource's later siblings (review of PR 2538).
+  its node comes right after the first resource that names it, even ahead of that resource's later siblings.
+- A folder that a platform Model or an entity of the file configuration names is no node for a caller who is not an explicit admin: its body is
+  not theirs to read (D2a, `DependencyAccessPolicy.isBodyReadable`). The first draft listed it for every caller.
+- A review bucket also lies under `Users/<id>/publications/<publicationId>/`, so the user-bucket rule of D1 reached it: an admin could name, and
+  probe the existence of, the Application of any user there, as the admin READ on a review copy applies. The admin policy now refuses it by the rule
+  that grants that READ (`PublicationService.isReviewBucket`), and a folder in it is no node. A bucket of a user whose id contains `publications` is
+  refused with it.
 
 ## Not done
 

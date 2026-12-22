@@ -125,6 +125,19 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testFolderInReviewBucketIsLeftOutWhoeverOwnsIt() throws Exception {
+        String own = bucketOf("user");
+        String review = encryptionService.encrypt("Users/admin/publications/p1/");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/" + review + "/dir/\",\"files/" + own
+                + "/mine/\"]}");
+        Response response = list("user", "applications/" + own + "/app");
+
+        assertEquals(List.of("files/" + own + "/mine/"), DependencyListApiSupport.describeDependencies(graphOf(response)),
+                "a folder is not asked for the right to read, so a review copy is never named by one");
+        assertFalse(response.body().contains(review));
+    }
+
+    @Test
     void testPublicFolderThatDoesNotAllowTheCallerIsLeftOut() throws Exception {
         openPublicFolder("public/open/");
         Rule adminsOnly = new Rule();
@@ -269,5 +282,25 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
             assertEquals(2, nodes.size(), response.body());
             assertEquals("chat-gpt-35-turbo", nodes.get(1).get("name").asText());
         }
+    }
+
+    @Test
+    void testFolderNamedByPlatformModelIsHeldBackForTheCaller() throws Exception {
+        store("platform/models/withfolder", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"dependencies\":[\"files/public/docs/\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/withfolder\"]}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("user", "applications/" + own + "/app");
+            log = logs.text();
+        }
+
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("models/platform/withfolder"), DependencyListApiSupport.describeDependencies(graph),
+                "the user sees the Model by its roles but may not read its body");
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(log.contains("model:platform:withfolder"), "a folder held back leaves no record: " + log);
     }
 }

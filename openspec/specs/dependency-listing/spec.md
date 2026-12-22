@@ -341,11 +341,19 @@ For a caller with explicit admin access (`access.admin.rules`), Core SHALL accep
 
 #### Scenario: User bucket for an admin
 - **WHEN** an explicit admin names a root in another user's bucket that is not shared with them, whether the Application exists or not
-- **THEN** the response is `400` in both cases, the message names the index of the root, says that it must be in `public/`, `platform/` or a bucket the caller may read, and holds no submitted value, and nothing is read
+- **THEN** the response is `400` in both cases, the message names the index of the root, says `must be in public/, platform/ or a bucket you may read`, and holds no submitted value, and nothing is read
 
 #### Scenario: Review bucket for an admin
 - **WHEN** an explicit admin names a root, or an Application references a resource, in a review bucket
 - **THEN** a root is refused with `400`, the message names the index of the root and holds no submitted value, and a reference produces no element
+
+#### Scenario: Bucket of a user whose id contains publications
+- **WHEN** an explicit admin names a root in the bucket of another user whose id contains `publications`
+- **THEN** the response is `400`, because `PublicationService.isReviewBucket`, the rule that grants an admin the right to read a review copy, takes that bucket for one
+
+#### Scenario: Folder in a user bucket for an admin
+- **WHEN** a body that an explicit admin may list names a folder in another user's bucket
+- **THEN** the folder is a node, as for any caller, whatever the admin's right on it
 
 ### Requirement: Any other caller walks what they may read
 For a caller who is not an explicit admin, Core SHALL accept a root in the caller's own bucket, in a bucket shared with the caller, or in `public/`, when the caller may read it, and SHALL list a resource by URL only when the caller may read it. A resource that the caller may not read SHALL be left out without a trace: not read, not checked for existence, with no node, no edge and no change to the status. A folder is the exception, which has its own requirement.
@@ -522,7 +530,7 @@ A successful answer SHALL be `{"roots": [...], "nodes": [...], "edges": [...]}` 
 - **THEN** `roots` is `[0, 1]`, node `0` is `b`, node `1` is `a`, and `b` is not listed a second time
 
 ### Requirement: A resource is one node, in the order reached
-Every resource the walk lists SHALL be exactly one node, however many paths, reference forms, cycles or roots reach it. `id` SHALL be the position of the node in `nodes`, counted from 0, and is meaningful in one answer only. The roots come first, in the order of the request, then the other resources breadth first in the order reached. A folder is the exception: it comes right after the first resource that names it. A resource SHALL be read once.
+Every resource the walk lists SHALL be exactly one node, however many paths, reference forms, cycles or roots reach it. `id` SHALL be the position of the node in `nodes`, counted from 0, and is meaningful in one answer only. The roots come first, in the order of the request, then the other resources breadth first in the order reached. A folder is the exception: it comes right after the first resource that names it, even between two roots. A resource SHALL be read once.
 
 #### Scenario: Cycle between two Applications
 - **WHEN** Application `a` depends on `b`, `b` on `a`, and `a` is the root
@@ -547,6 +555,10 @@ Every resource the walk lists SHALL be exactly one node, however many paths, ref
 #### Scenario: Order with a folder
 - **WHEN** a root depends on Application `x`, folder `d` and Application `y`, and `x` depends on `z`
 - **THEN** `nodes` lists the root, `d`, `x`, `y`, `z` in that order
+
+#### Scenario: Folder between roots
+- **WHEN** a request names Applications `a` and `b`, and `a` depends on folder `d`
+- **THEN** `nodes` lists `a`, `d`, `b` in that order and `roots` is `[0, 2]`, so the roots are found by `roots`, not as the first nodes
 
 #### Scenario: Folder ahead of a sibling
 - **WHEN** a root depends on Applications `x` and `y`, and `x` depends on folder `d`
@@ -735,6 +747,10 @@ Core SHALL make a node of a folder (a URL that ends with `/`) named in `dependen
 - **WHEN** an Application names a folder of Conversations, a folder of Models in `platform/`, a folder of Files in a review bucket, or the root folder of a bucket
 - **THEN** no node and no edge is produced for it
 
+#### Scenario: Folder in the bucket of a user whose id contains publications
+- **WHEN** an Application names a folder in `Users/team-publications-admin/`
+- **THEN** no node and no edge is produced for it, as `PublicationService.isReviewBucket` takes that bucket for a review one, as it does for the admin refusal above
+
 #### Scenario: Folder in icon_url
 - **WHEN** `icon_url` is `files/public/a/`
 - **THEN** no node and no edge is produced for it
@@ -742,3 +758,18 @@ Core SHALL make a node of a folder (a URL that ends with `/`) named in `dependen
 #### Scenario: Folders count toward the limit
 - **WHEN** the limit is 3 and a root names 3 folders
 - **THEN** the response is `400`, as the root and the folders are 4 resources
+
+### Requirement: A folder is named only by a body the caller may read
+Core SHALL make a node of a folder only when the body that names it is one the caller may read. The body of a resource of `platform/` or of the file configuration is not the caller's to read, whatever roles list it, so a folder that it names SHALL give no node, no edge and no log record for a caller who is not an explicit admin. The other references of that body are decided as before.
+
+#### Scenario: Folder of a platform Model for a user
+- **WHEN** a user's Application names a platform Model that the user's roles admit, and the Model names `files/public/docs/`
+- **THEN** the Model is a node, and the folder is not: no node, no edge from the Model, and no record in the log
+
+#### Scenario: Folder of a platform Model for an explicit admin
+- **WHEN** an explicit admin lists the same Application
+- **THEN** the folder is a node with an edge from the Model
+
+#### Scenario: Folder named by the caller's own Application
+- **WHEN** a user's Application names the same folder
+- **THEN** the folder is a node, as the body is one that the user may read

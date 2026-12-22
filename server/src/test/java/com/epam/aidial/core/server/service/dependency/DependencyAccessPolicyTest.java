@@ -89,6 +89,10 @@ public class DependencyAccessPolicyTest {
         assertTrue(ADMIN.isSupported(userApplication));
         assertFalse(ADMIN.isSupported(userModel), "a Model is not stored in a user bucket");
         assertFalse(ADMIN.isSupported(review));
+        assertFalse(ADMIN.isSupported(descriptor(ResourceTypes.APPLICATION, "reviewToken", "Users/someone/publications/p1/", "app")),
+                "a real review bucket lies under Users/, and is none of a user bucket");
+        assertFalse(ADMIN.isSupported(descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/team-publications-admin/", "app")),
+                "the rule that grants an admin READ on review copies takes this bucket for one, so the admin must not be asked for it");
     }
 
     @Test
@@ -112,7 +116,11 @@ public class DependencyAccessPolicyTest {
             assertFalse(policy.isSupported(publicResource(ResourceTypes.MODEL, "folder/")), "a Model is not bound to public/");
             assertFalse(policy.isSupported(descriptor(ResourceTypes.CONVERSATION, "tokenMe", OWN, "folder/")));
             assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "reviewToken", "public/publications/p1/", "folder/")), "a review bucket");
+            assertFalse(policy.isSupported(descriptor(ResourceTypes.FILE, "reviewToken", "Users/other/publications/p1/", "folder/")),
+                    "a real review bucket lies under Users/");
         }
+        assertFalse(user.isSupported(descriptor(ResourceTypes.FILE, "tokenTeam", "Users/team-publications-admin/", "folder/")),
+                "PublicationService.isReviewBucket, the rule that grants the admin READ, takes this bucket for a review one");
     }
 
     @Test
@@ -365,10 +373,15 @@ public class DependencyAccessPolicyTest {
         ResourceDescriptor open = publicResource(ResourceTypes.APPLICATION, "closed-to-users");
         ResourceDescriptor platformRoot = platform(ResourceTypes.APPLICATION, "p");
         ResourceDescriptor review = descriptor(ResourceTypes.APPLICATION, "reviewToken", "public/publications/p1/", "a");
+        ResourceDescriptor reviewOfMine = descriptor(ResourceTypes.APPLICATION, "reviewMe", "Users/me/publications/p1/", "review-of-mine");
+        ResourceDescriptor reviewOfOther = descriptor(ResourceTypes.APPLICATION, "reviewOther", "Users/other/publications/p1/", "review-of-other");
+        setup.readable.addAll(Set.of("review-of-mine", "review-of-other")); // the admin READ that every review copy grants
 
-        Set<ResourceDescriptor> allowed = admin.selectAllowedRoots(new LinkedHashSet<>(List.of(mine, shared, theirs, folder, open, platformRoot, review)));
+        Set<ResourceDescriptor> allowed = admin.selectAllowedRoots(new LinkedHashSet<>(List.of(mine, shared, theirs, folder, open, platformRoot, review,
+                reviewOfMine, reviewOfOther)));
 
-        assertEquals(Set.of(mine, shared, open, platformRoot), allowed, "public/ and platform/ as before, a user bucket by the right to read");
+        assertEquals(Set.of(mine, shared, open, platformRoot), allowed,
+                "public/ and platform/ as before, a user bucket by the right to read, a review bucket never, though READ is granted there");
         assertEquals(1, setup.lookups.get(), "one lookup for all the roots in user buckets");
         assertEquals(3, setup.lookedUp.get(), "only the roots of user buckets that are not folders are looked up");
     }
@@ -400,5 +413,22 @@ public class DependencyAccessPolicyTest {
 
         assertEquals(2, allowed.size());
         assertEquals(0, setup.lookups.get());
+    }
+
+    @Test
+    public void testBodyIsReadableExceptConfigurationForUser() {
+        UserAccessPolicy user = new UserSetup().policy();
+        ResourceDescriptor model = platform(ResourceTypes.MODEL, "m");
+        ResourceDescriptor interceptor = FileConfigEntities.newDescriptor(ResourceTypes.INTERCEPTOR, "audit");
+        ResourceDescriptor own = descriptor(ResourceTypes.APPLICATION, "tokenMe", OWN, "mine");
+        ResourceDescriptor open = publicResource(ResourceTypes.APPLICATION, "open");
+
+        assertTrue(ADMIN.isBodyReadable(model));
+        assertTrue(ADMIN.isBodyReadable(interceptor));
+        assertTrue(ADMIN.isBodyReadable(own));
+        assertFalse(user.isBodyReadable(model), "a platform deployment is seen by roles, not read");
+        assertFalse(user.isBodyReadable(interceptor), "nor is an entity of the file configuration");
+        assertTrue(user.isBodyReadable(own));
+        assertTrue(user.isBodyReadable(open));
     }
 }
