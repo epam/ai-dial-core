@@ -115,7 +115,7 @@ dependencies in `public/`, in `platform/` and in the file configuration. The `us
 administrator is a caller like any other: they may name an Application or a ToolSet in their own bucket or in a bucket shared with them, and a resource
 there is listed when they may read it. Administrator standing does not widen that, so another user's bucket that is not shared with them is not read.
 A root anywhere else (another user's bucket that is not shared with the administrator, a review bucket) is a `400`, whether or not it exists. So is a
-Model, an Interceptor or a Router named in `public/`, where none can be kept: the message says that the location does not hold its type. An Alias lies in `public/` only directly in `aliases/public/` and in no user bucket, so one in a folder below it or in a user bucket is a `400` too.
+Model, an Interceptor or a Router named in `public/`, where none can be kept: the message says that the location does not hold its type. An Alias lies in `public/` only directly in `aliases/public/` and in no user bucket, so one in a folder below it or in a user bucket is a `400` with the same message, as is a Model, an Interceptor or a Router in a user bucket.
 
 **Any other caller** may name an Application or a ToolSet in their own bucket, in a bucket shared with them or in `public/`, and only when they may
 read it; a public ToolSet is decided by the right to read, not by its `user_roles`. A public Alias, directly in `aliases/public/`, is named the same way, whatever its `userRoles`. A Model, an Interceptor and a Router lie only in `platform/`, so for this
@@ -164,7 +164,7 @@ For a Router Core also reads `resource_dependencies`, whose entries are all dele
 of the configuration as `<type>/platform/<name>`, and the pointer is `/resource_dependencies/<i>/target/url`. The target is found by its type and name, as a
 short name of that type is, so a Model that only `aidial.config.json` defines is a node with `url` null although no blob lies at the URL. Each target is
 checked on its own, like any dependency, so a caller sees the Router and only the targets that their roles admit. A link to an alias is found by its home, `aliases/platform/<name>` by name and `aliases/public/<name>` as a URL; a URL of another
-form is not followed. An edge shows a link that the Router declares, whatever its `mode`: in `decision` mode the links grant the candidates that the Router
+form is not followed (the log says `unsupported` for a resource URL of another form and `missing` for a short name or a text that is no URL). An edge shows a link that the Router declares, whatever its `mode`: in `decision` mode the links grant the candidates that the Router
 answers with, and they are listed all the same.
 
 A short name is looked up among the deployments of the configuration, wherever the blob lies in the platform folder of its type, and it is listed at the URL of that blob. A name that two blobs of one type hold in different folders is not followed, because the configuration does not say which of them it holds. A name that nothing holds, that more than one type holds, or whose origin

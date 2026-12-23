@@ -89,4 +89,4 @@ Core SHALL accept a URL of an Alias as a root. A platform Alias (`aliases/platfo
 
 #### Scenario: Alias in a user bucket
 - **WHEN** a caller names an Alias in a user bucket, which no Alias can be in
-- **THEN** the request is refused: `400` for an explicit admin and `403` for any other caller
+- **THEN** the request is refused: `400` for an explicit admin, whose message says that the location does not hold its type, and `403` for any other caller

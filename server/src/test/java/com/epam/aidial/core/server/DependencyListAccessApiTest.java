@@ -420,7 +420,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         Response response = list("admin", "aliases/" + bucket + "/mine");
 
         assertEquals(400, response.status());
-        assertEquals("resources[0] must be in public/, platform/ or a bucket you may read", response.body());
+        assertEquals("resources[0] is in a location that does not hold its type", response.body(), "no user bucket holds an Alias");
     }
 
     @Test

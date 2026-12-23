@@ -42,11 +42,15 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
                 && isSupported(root);
     }
 
-    /** Says to an admin why {@link #selectAllowedRoots} refused a root: its place is the only reason left. */
+    /**
+     * Says to an admin why {@link #selectAllowedRoots} refused a root: its place is the only reason left, and the place does not hold the type when it is
+     * {@code public/} or {@code platform/} and the type is not kept there, or a user bucket and no user bucket holds the type (an Alias, a Model).
+     */
     public static String describeRefusedRoot(int index, ResourceDescriptor root) {
         String location = root.getBucketLocation();
         boolean isEligibleLocation = ResourceDescriptor.PUBLIC_LOCATION.equals(location) || ResourceDescriptor.PLATFORM_LOCATION.equals(location);
-        return "resources[" + index + (isEligibleLocation ? "] is in a location that does not hold its type"
+        boolean isTypeKeptInNoUserBucket = UserAccessPolicy.isInUserBucket(root) && !UserAccessPolicy.isUserBucketType(DependencyTypePolicy.resolveType(root));
+        return "resources[" + index + (isEligibleLocation || isTypeKeptInNoUserBucket ? "] is in a location that does not hold its type"
                 : "] must be in public/, platform/ or a bucket you may read");
     }
 

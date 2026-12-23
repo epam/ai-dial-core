@@ -171,6 +171,10 @@ public class DependencyAccessPolicyTest {
         assertEquals("resources[2] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(2, publicResource(ResourceTypes.MODEL, "m")));
         assertEquals("resources[0] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(0, publicResource(ResourceTypes.INTERCEPTOR, "i")));
         assertEquals("resources[3] is in a location that does not hold its type", AdminAccessPolicy.describeRefusedRoot(3, publicResource(ResourceTypes.ROUTER, "r")));
+        assertEquals("resources[4] is in a location that does not hold its type",
+                AdminAccessPolicy.describeRefusedRoot(4, descriptor(ResourceTypes.ALIAS, "bucketToken", "Users/someone/", "a")), "no user bucket holds an Alias");
+        assertEquals("resources[5] is in a location that does not hold its type",
+                AdminAccessPolicy.describeRefusedRoot(5, descriptor(ResourceTypes.MODEL, "bucketToken", "Users/someone/", "m")), "nor a Model");
         assertEquals("resources[1] must be in public/, platform/ or a bucket you may read",
                 AdminAccessPolicy.describeRefusedRoot(1, descriptor(ResourceTypes.TOOL_SET, "bucketToken", "Users/someone/", "t")));
         assertEquals("resources[0] must be in public/, platform/ or a bucket you may read",

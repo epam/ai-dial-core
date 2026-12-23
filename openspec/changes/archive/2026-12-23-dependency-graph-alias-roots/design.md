@@ -14,7 +14,7 @@ The root flag of the Alias is turned on and no rule is added. The rules already 
 **Rejected: only an explicit admin may name an Alias** - a public alias is a stored resource that the right to read already decides for the nodes, and a caller who may read it may see the Alias as a node, so a root gives them nothing more.
 
 ### D2. A refused Alias is told as any other root is
-The messages for a refused root are not changed: an explicit admin is told that the location does not hold the type of the item (an Alias in a folder of `aliases/public/`) or that the item must be in `public/`, `platform/` or a bucket they may read (an Alias in a user bucket), and any other caller gets `403`. The `400` for a URL of a type that cannot be a root names six types, with the Alias added.
+The messages for a refused root stay, with one correction for a type that no user bucket holds: an explicit admin is told that the location does not hold the type of the item (an Alias in a folder of `aliases/public/`, and an Alias, a Model, an Interceptor or a Router in a user bucket, where moving it to another readable bucket would not help), or that the item must be in `public/`, `platform/` or a bucket they may read (an Application or a ToolSet in a bucket they may not read), and any other caller gets `403`. The `400` for a URL of a type that cannot be a root names six types, with the Alias added.
 
 **Rejected: a message of its own for an Alias** - the existing messages are true for the Alias, and a second wording for one type would be one more text to keep in step with the docs.
 
@@ -47,6 +47,7 @@ None: no stored data, setting or stored shape changes. A request that was a `400
 Class names are in `server/src/main/java/com/epam/aidial/core/server`.
 
 **Changed**
+- `service/dependency/AdminAccessPolicy.java:describeRefusedRoot` and `UserAccessPolicy.java:isUserBucketType`: a root in a user bucket of a type that no user bucket holds is told as a location that does not hold its type.
 - `service/dependency/DependencyTypePolicy.java:TRAITS` and the Javadoc of `Traits.isRoot`: the Alias entry is a root.
 - `service/dependency/DependencyRequestParser.java:toRoot`: the message names six types.
 - `controller/DependencyListController.java`: the class Javadoc and the descriptions of the `400` and `403` responses name the Alias; `docs/open_api_core.yaml` is merged from them by `:openapi-generator:mergeOpenApiSpec`.

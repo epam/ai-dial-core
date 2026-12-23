@@ -11,7 +11,7 @@
 - `:openapi-generator:mergeOpenApiSpec`: no difference from `docs/open_api_core.yaml`. `openspec validate --all --strict`: passes.
 
 ## Drift from design.md
-None.
+The message of an Alias, a Model, an Interceptor or a Router named as a root in a user bucket is now `is in a location that does not hold its type`, not `must be in public/, platform/ or a bucket you may read`: a review of the change found that the second text sends an admin to another readable bucket that holds no Alias either. D2 and the Code map say so.
 
 ## Not done
 None. Not run: a manual run of a local Core with an Alias as a root (the API tests cover it).

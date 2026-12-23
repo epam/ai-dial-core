@@ -104,12 +104,17 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return location.startsWith(USER_BUCKET_PREFIX) || location.startsWith(API_KEY_BUCKET_PREFIX);
     }
 
+    /** Whether a user bucket holds resources of this type: a Model, an Interceptor, a Router and an Alias are configuration entities and are in none. */
+    static boolean isUserBucketType(ResourceTypes type) {
+        return USER_BUCKET_TYPES.contains(type);
+    }
+
     /**
      * A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key, or a folder of them; the root folder of a
      * bucket is none of these, as it has no name, and neither is a folder in a review bucket, as no right to read is asked for a folder.
      */
     private static boolean isUserBucketResource(ResourceDescriptor target) {
-        return isInUserBucket(target) && !target.isRootFolder() && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target))
+        return isInUserBucket(target) && !target.isRootFolder() && isUserBucketType(DependencyTypePolicy.resolveType(target))
                 && !(target.isFolder() && PublicationService.isReviewBucket(target));
     }
 
