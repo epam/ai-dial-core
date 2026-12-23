@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.pricing;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -185,8 +186,10 @@ class StandardFieldResolverTest {
     }
 
     @Test
-    void warningKeepsTheReportedLabel() {
+    void debugLogKeepsTheReportedLabel() {
         Logger logger = (Logger) LoggerFactory.getLogger(StandardFieldResolver.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -199,9 +202,11 @@ class StandardFieldResolverTest {
             assertEquals(List.of(new CacheWriteBucket(ttl, 1)),
                     StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, root));
             assertEquals("Unrecognized cache-write TTL: " + ttl, appender.list.get(0).getFormattedMessage());
+            assertEquals(Level.DEBUG, appender.list.get(0).getLevel());
         } finally {
             logger.detachAppender(appender);
             appender.stop();
+            logger.setLevel(previousLevel);
         }
     }
 

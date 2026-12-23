@@ -542,7 +542,7 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   `usage.input_tokens_details.cache_write_tokens_details.ttl_<ttl>_tokens`, including translated upstream usage.
   A call that writes both 30-minute and 12-hour prefixes is billed at each bucket's own rate. Core preserves
   raw TTL labels, so `60m` and `1h` are distinct condition values. Buckets are ordered by duration, longest first;
-  unparseable labels are kept last and logged as warnings. A mistyped or numeric `ttl` condition is not rejected,
+  unparseable labels are kept last and logged at DEBUG. A mistyped or numeric `ttl` condition is not rejected,
   and may select the wrong rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
   billed as if `ttl` were unresolved. The analytics log entry carries this split as
   `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl` (see [tracing](../tracing.md)). In `prompt`, `completion` and `cacheRead`, `ttl` is never

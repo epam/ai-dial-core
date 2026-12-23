@@ -104,7 +104,7 @@ class StandardFieldResolver {
             String ttl = name.substring(prefix.length(), name.length() - suffix.length());
             CacheTtlDuration duration = CacheTtlDuration.parse(ttl);
             if (duration == null) {
-                log.warn("Unrecognized cache-write TTL: {}", ttl);
+                log.debug("Unrecognized cache-write TTL: {}", ttl);
             }
             buckets.add(new OrderedBucket(new CacheWriteBucket(ttl, tokens), duration));
         }

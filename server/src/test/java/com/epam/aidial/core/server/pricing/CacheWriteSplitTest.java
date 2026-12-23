@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.pricing;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -108,8 +109,10 @@ class CacheWriteSplitTest {
     }
 
     @Test
-    void malformedTtlIsWarnedEvenWhenTotalIsZero() {
+    void malformedTtlIsLoggedEvenWhenTotalIsZero() {
         Logger logger = (Logger) LoggerFactory.getLogger(StandardFieldResolver.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
         logger.addAppender(appender);
@@ -119,10 +122,12 @@ class CacheWriteSplitTest {
                       "cache_write_tokens_details":{"ttl_bad_tokens":1}}}}
                     """);
             assertNull(splitForCall(InterfaceType.OPENAI_RESPONSES, new TokenUsage(), root));
-            assertTrue(appender.list.stream().anyMatch(event -> event.getFormattedMessage().contains("Unrecognized cache-write TTL: bad")));
+            assertTrue(appender.list.stream().anyMatch(event -> event.getLevel() == Level.DEBUG
+                    && event.getFormattedMessage().contains("Unrecognized cache-write TTL: bad")));
         } finally {
             logger.detachAppender(appender);
             appender.stop();
+            logger.setLevel(previousLevel);
         }
     }
 
