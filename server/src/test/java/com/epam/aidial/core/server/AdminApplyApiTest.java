@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.service.AdminConsentService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -556,6 +557,34 @@ public class AdminApplyApiTest extends ResourceBaseTest {
         assertEquals(1, application.get("resource_dependencies").size());
         assertEquals("*", application.get("resource_dependencies").get(0).get("target").get("url").asText());
         assertEquals("READ", application.get("resource_dependencies").get(0).get("access").get(0).asText());
+    }
+
+    @Test
+    @SneakyThrows
+    void applyingRequiredToAnApprovedEntryKeepsTheApproval() {
+        String name = "apply-required-approved";
+        String url = "applications/platform/" + name;
+        String entry = "{\"kind\": \"dial.resourceLink\", \"link_id\": \"l1\", \"target\": {\"url\": \"files/public/f/\"}, \"access\": [\"read\"]%s}";
+        String manifest = """
+                {"precheck": false, "manifests": [{"kind": "Application", "name": "%s",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [%s]}}]}
+                """;
+        verify(send(HttpMethod.POST, "/v1/admin/apply", null, manifest.formatted(url, entry.formatted("")), "authorization", "admin"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + name, null, reviewedResources(url), "authorization", "admin"), 200);
+        ResourceDescriptor record = AdminConsentService.adminConsentDescriptor(name);
+        String approval = dial.getProxy().getResourceService().getResource(record);
+        assertNotNull(approval);
+
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, manifest.formatted(url, entry.formatted(", \"required\": true")),
+                "authorization", "admin");
+        verify(response, 200);
+        assertEquals("APPLIED", ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0).get("status").asText(), response::body);
+
+        Response status = send(HttpMethod.GET, "/v1/admin-consent/" + name, null, "", "authorization", "admin");
+        verify(status, 200);
+        assertTrue(new JsonObject(status.body()).getBoolean("consented"), status::body);
+        assertEquals(approval, dial.getProxy().getResourceService().getResource(record), "the approval record is not rewritten");
+        ResourceDependencyTestSupport.assertNoRequired(send(HttpMethod.GET, "/v1/" + url, null, "", "authorization", "admin").body());
     }
 
     @Test

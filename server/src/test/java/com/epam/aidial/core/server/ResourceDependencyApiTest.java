@@ -407,7 +407,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testOptionalDependencyWithoutConsentDegradesSilently() {
+    void testUnconsentedDependencyDegradesSilently() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": false}
                 """), 200);
@@ -602,7 +602,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
                     {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": false}
                     """), 200);
 
-            // optional, unconsented: the call succeeds and the denial is audited
+            // unconsented: the call succeeds and the denial is audited
             AtomicReference<Integer> targetStatus = new AtomicReference<>();
             assertEquals(200, chat(targetStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket)).status());
 

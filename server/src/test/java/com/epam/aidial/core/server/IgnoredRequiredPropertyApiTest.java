@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.util.EtagHeader;
+import com.fasterxml.jackson.core.JsonParseException;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
@@ -211,6 +212,7 @@ class IgnoredRequiredPropertyApiTest extends ResourceDependencyTestSupport {
                 } else {
                     consent(app, REPORTS, "[\"read\",\"write\"]", "user");
                 }
+                invoke(app, "user", key -> verify(readWithKey(file, key), 200));
                 verify(sendAs(HttpMethod.PUT, "/v1/" + app, read.encode(), author), 200);
                 assertNoRequired(readStoredBlob(app));
 
@@ -246,26 +248,35 @@ class IgnoredRequiredPropertyApiTest extends ResourceDependencyTestSupport {
 
     @Test
     void testMalformedJsonStaysRejected() throws Exception {
-        assertThrows(Exception.class, () -> loadConfigFile("{\"applications\":{\"a\":{\"resourceDependencies\":[{\"required\":tru}]}}}"));
+        assertThrows(JsonParseException.class, () -> loadConfigFile("{\"applications\":{\"a\":{\"resourceDependencies\":[{\"required\":tru}]}}}"));
 
         String app = "applications/" + bucketOf("user") + "/malformed-stored";
         String malformed = "{\"resourceDependencies\":[{\"required\":tru}]}";
         dial.getResourceService().putResource(ResourceDescriptorFactory.fromAnyUrl(app, encryptionService), malformed, EtagHeader.ANY, "user", false);
-        assertTrue(sendAs(HttpMethod.GET, "/v1/" + app, "", "user").status() >= 400, "a malformed stored record cannot become an application");
+        Response read = sendAs(HttpMethod.GET, "/v1/" + app, "", "user");
+        assertEquals(400, read.status(), read::body);
+        assertEquals("Provided payload do not match required schema", read.body(), "a malformed stored record cannot become an application");
         AtomicInteger invoked = new AtomicInteger();
         try (TestWebServer server = new TestWebServer(PORT, request -> {
             invoked.incrementAndGet();
             return completion();
         })) {
-            assertTrue(sendAs(HttpMethod.POST, "/openai/deployments/" + app + "/chat/completions", CHAT, "user").status() >= 400);
+            Response call = sendAs(HttpMethod.POST, "/openai/deployments/" + app + "/chat/completions", CHAT, "user");
+            assertEquals(500, call.status(), call::body);
+            assertTrue(call.body().startsWith("Failed to process deployment: " + app), call::body);
         }
         assertEquals(0, invoked.get());
         assertEquals(malformed, readStoredBlob(app), "a failed read must not rewrite the stored bytes");
 
         String broken = "{\"resource_dependencies\":[{\"required\":tru}]}";
-        verify(sendAs(HttpMethod.PUT, "/v1/applications/" + bucketOf("user") + "/broken", broken, "user"), 400);
-        verify(sendAs(HttpMethod.PUT, "/v1/applications/platform/broken", broken, "admin"), 400);
-        verify(sendAs(HttpMethod.POST, "/v1/admin/apply", broken, "admin"), 400);
+        Response userWrite = sendAs(HttpMethod.PUT, "/v1/applications/" + bucketOf("user") + "/broken", broken, "user");
+        assertEquals(400, userWrite.status(), userWrite::body);
+        assertEquals("Provided payload do not match required schema", userWrite.body());
+        for (Response response : List.of(sendAs(HttpMethod.PUT, "/v1/applications/platform/broken", broken, "admin"),
+                sendAs(HttpMethod.POST, "/v1/admin/apply", broken, "admin"))) {
+            assertEquals(400, response.status(), response::body);
+            assertEquals("Invalid JSON at line 1, column 39", response.body());
+        }
     }
 
     private Path loadConfigFile(String json) throws Exception {

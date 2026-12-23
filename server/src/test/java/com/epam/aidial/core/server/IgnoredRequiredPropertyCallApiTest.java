@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -185,7 +186,7 @@ public class IgnoredRequiredPropertyCallApiTest extends ResourceBaseTest {
         });
 
         assertTrue(events.stream().noneMatch(event -> event.startsWith("event=resource_dependency_consent_required")), () -> "Events: " + events);
-        assertTrue(events.stream().noneMatch(event -> event.startsWith("event=resource_dependency_runtime_fail")), () -> "Events: " + events);
+        assertTrue(events.stream().anyMatch(event -> event.startsWith("event=resource_dependency_denial")), () -> "Events: " + events);
     }
 
     @ParameterizedTest
@@ -250,22 +251,40 @@ public class IgnoredRequiredPropertyCallApiTest extends ResourceBaseTest {
     @Test
     @DialConfigLocation(CONFIG)
     void testMcpNonJsonBodySkipsResolutionAndMalformedJsonFails() {
+        String app = "mcp-reports-app";
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null,
+                "{\"resources\":[{\"url\":\"files/{current-user}/reports/\",\"access\":[\"read\"]}]}", "authorization", "admin"), 200);
         AtomicReference<String> received = new AtomicReference<>();
-        AtomicReference<String> key = new AtomicReference<>();
+        AtomicReference<ApiKeyData> key = new AtomicReference<>();
+        AtomicReference<ApiKeyData> jsonKey = new AtomicReference<>();
 
-        try (TestWebServer server = new TestWebServer(4848, request -> {
-            key.set(request.getHeader("Api-Key"));
-            received.set(request.getBody().readUtf8());
-            return TestWebServer.createResponse(200, "{\"result\":{}}", "Content-Type", "application/json");
-        })) {
-            verify(send(HttpMethod.POST, "/v1/deployments/mcp-star-app/mcp", null, "plain body",
-                    "authorization", "user", "Content-Type", "text/plain"), 200);
-            verify(send(HttpMethod.POST, "/v1/deployments/mcp-star-app/mcp", null, "{",
-                    "authorization", "user", "Content-Type", "application/json"), 400);
-        }
+        List<String> events = captureAuditEvents(app, () -> {
+            try (TestWebServer server = new TestWebServer(4848, request -> {
+                key.set(apiKeyStore.getPerRequestKeyDataOnMaster(request.getHeader("Api-Key")));
+                received.set(request.getBody().readUtf8());
+                return TestWebServer.createResponse(200, "{\"result\":{}}", "Content-Type", "application/json");
+            })) {
+                verify(send(HttpMethod.POST, "/v1/deployments/" + app + "/mcp", null, "plain body",
+                        "authorization", "user", "Content-Type", "text/plain"), 200);
+            }
+        });
 
         assertNotNull(key.get(), "the origin receives a key");
-        assertEquals("plain body", received.get(), "malformed JSON must not invoke the origin; non-JSON must");
+        assertEquals("plain body", received.get(), "non-JSON must invoke the origin");
+        assertNull(key.get().getInitiatorAccess());
+        assertTrue(key.get().getPerRequestSharedResources().isEmpty(), "a skipped resolution grants nothing, though the entry is approved");
+        assertEquals(List.of(), events, "a skipped resolution writes neither a grant nor a denial");
+
+        try (TestWebServer server = new TestWebServer(4848, request -> {
+            jsonKey.set(apiKeyStore.getPerRequestKeyDataOnMaster(request.getHeader("Api-Key")));
+            return TestWebServer.createResponse(200, "{\"result\":{}}", "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/v1/deployments/" + app + "/mcp", null, "{\"payload\":\"foo\"}",
+                    "authorization", "user", "Content-Type", "application/json"), 200);
+            verify(send(HttpMethod.POST, "/v1/deployments/" + app + "/mcp", null, "{",
+                    "authorization", "user", "Content-Type", "application/json"), 400);
+        }
+        assertFalse(jsonKey.get().getPerRequestSharedResources().isEmpty(), "the same entry grants for a JSON body");
     }
 
     private String uploadUsersFile() {

@@ -160,12 +160,12 @@ public class ResolveResourceDependenciesFnTest {
         verify(consentService, never()).isAdminConsented(anyString(), any());
 
         // next to a request, the approval is checked against the request alone
-        ResourceDependency optional = dependency("skills/{current-user}/");
-        application.setResourceDependencies(List.of(optional, link));
+        ResourceDependency requestEntry = dependency("skills/{current-user}/");
+        application.setResourceDependencies(List.of(requestEntry, link));
         when(consentService.isAdminConsented(anyString(), any())).thenReturn(false);
 
         assertFalse(fn.apply(request));
-        verify(consentService).isAdminConsented("app", List.of(optional));
+        verify(consentService).isAdminConsented("app", List.of(requestEntry));
         assertTrue(proxyApiKeyData.getPerRequestSharedResources().isEmpty());
     }
 

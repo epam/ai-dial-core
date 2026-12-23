@@ -170,6 +170,26 @@
         }
       ]
     },
+    "mcp-reports-app": {
+      "endpoint": "http://localhost:4848/mcp",
+      "mcp": {
+        "endpoint": "http://localhost:4848/mcp",
+        "transport": "HTTP",
+        "forwardPerRequestKey": true
+      },
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "reports",
+          "target": {
+            "url": "files/{current-user}/reports/"
+          },
+          "access": [
+            "read"
+          ]
+        }
+      ]
+    },
     "mcp-star-app": {
       "endpoint": "http://localhost:4848/mcp",
       "mcp": {

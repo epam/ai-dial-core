@@ -12,9 +12,9 @@ from its result XML; a nested class is listed separately.
 - Authored classes: `IgnoredRequiredPropertyApiTest` 7, `IgnoredRequiredPropertyCallApiTest` 12,
   `DelegatedLinkWithRequiredApiTest` 12, `DuringCallConsentSecurityApiTest` 7, `SubjectLessReadApiTest` 1.
 - Classes that read the renamed fixtures or share the helpers: `ConfigFileMigrateApiTest` 27, `CustomApplicationApiTest`
-  25, `AdminApplyApiTest` 55, `ConsentApiTest` 17, `ResourceDependencyApiTest` 28, `RouterApiTest` 29.
+  25, `AdminApplyApiTest` 56, `ConsentApiTest` 17, `ResourceDependencyApiTest` 28, `RouterApiTest` 30.
 - Classes the reduced tests rely on: `ResourceDependencyResolutionApiTest` 15, `ResourceConsentDuringCallApiTest` 31,
-  `AdminValidateApiTest` 48, `UserResourceConsentApiTest` 54, `ResolveResourceDependenciesFnTest` 273.
+  `AdminValidateApiTest` 49, `UserResourceConsentApiTest` 54, `ResolveResourceDependenciesFnTest` 273.
 - Remaining targeted classes: `CustomApplicationApiTest` (+1 nested), `ResourceDependencyOrgUnitApiTest` 27,
   `ResourceDependencyConsentApiTest` 26 (+3 nested), `RouterDecisionApiTest` 144, `AliasServiceTest` 17,
   `ConfigPostProcessorTest` 114, `ApiKeyDataTest` 24, `ResourceDependencyValidatorTest` 61, `AccessServiceTest` 115,
@@ -23,10 +23,13 @@ from its result XML; a nested class is listed separately.
   All of the above: 0 failures, errors or skips; the classes changed last (`ResolveResourceDependenciesFn` cleanup,
   per-entry `required` checks, handler failures rethrown) were rerun after the change, the others on the same
   production code. No full-suite run.
-- Negative controls: a chain walk added to the call makes `testCallGoesOnWhenDependenciesAreMissingHiddenOrDangling`
-  fail (`500`, expected `200`); a false assertion inside an origin handler fails its test; removing the two no-subject guards in `AccessService` makes `SubjectLessReadApiTest` fail
-  (403 expected, 500 received); a wrong expectation in the first-migration comparison of
-  `IgnoredRequiredPropertyApiTest` fails on the intended assertion. Each file was restored and the class passed again.
+- Negative controls (each file restored byte for byte afterwards): a chain walk added to the call makes
+  `testCallGoesOnWhenDependenciesAreMissingHiddenOrDangling` fail (`500`, expected `200`); an approval match that is
+  always false fails the apply, validate and stored-record approval tests; dropping the duplicate-link-id check makes
+  `platformRouterWithDuplicateLinkIdRejected` fail (`200`, expected `422`); removing the two no-subject guards in
+  `AccessService` makes `SubjectLessReadApiTest` fail (`500`, expected `403`); a failing origin-handler assertion
+  surfaces, as a suppressed exception, even when the call's own `verify` fails first; a wrong expectation in the
+  first-migration comparison of `IgnoredRequiredPropertyApiTest` fails on the intended assertion.
 - A direct call with a token that has neither subject nor project and no per-request key still fails in the first
   ownership rule; the guards cover only the per-request-key path. This is a limit, not a fix.
 - Independent source reviews (AI) of the earlier head found no requirement without evidence; the pre-review of the

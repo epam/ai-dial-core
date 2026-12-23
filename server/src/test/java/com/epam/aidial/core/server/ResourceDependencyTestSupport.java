@@ -99,8 +99,7 @@ abstract class ResourceDependencyTestSupport extends ResourceBaseTest {
     /** Calls the application and runs the probe with the key its origin receives. */
     void invoke(String app, String caller, Consumer<String> withKey) {
         AtomicInteger invocations = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
             invocations.incrementAndGet();
             String key = request.getHeader("Api-Key");
             assertNotNull(key, "the real origin must receive a key");
@@ -110,7 +109,6 @@ abstract class ResourceDependencyTestSupport extends ResourceBaseTest {
         }))) {
             verify(sendAs(HttpMethod.POST, "/openai/deployments/" + deploymentId(app) + "/chat/completions", CHAT, caller), 200);
         }
-        failures.rethrow();
         assertEquals(1, invocations.get(), "the origin must be invoked exactly once");
     }
 
@@ -169,8 +167,11 @@ abstract class ResourceDependencyTestSupport extends ResourceBaseTest {
         assertFalse(response.body().contains("resource_consent_required"), response::body);
     }
 
-    /** Handlers run on the server thread, where a failed assertion would not fail the test: the first one is kept to be rethrown. */
-    static final class HandlerFailures {
+    /**
+     * Handlers run on the server thread, where a failed assertion would not fail the test: the first one is kept and thrown on close,
+     * so it surfaces, as a suppressed exception when the call's own assertions failed first.
+     */
+    static final class HandlerFailures implements AutoCloseable {
         private final AtomicReference<Throwable> first = new AtomicReference<>();
 
         TestWebServer.Handler guard(TestWebServer.Handler handler) {
@@ -184,7 +185,8 @@ abstract class ResourceDependencyTestSupport extends ResourceBaseTest {
             };
         }
 
-        void rethrow() {
+        @Override
+        public void close() {
             Throwable failure = first.get();
             if (failure != null) {
                 throw new AssertionError("The origin handler failed: " + failure, failure);

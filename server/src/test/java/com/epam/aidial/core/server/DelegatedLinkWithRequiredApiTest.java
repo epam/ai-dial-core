@@ -75,15 +75,13 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         assertHolder(app, false);
         assertEquals(original, readStoredBlob(app), "read and call of the stored holder must preserve bytes");
         AtomicInteger routeInvoked = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
             routeInvoked.incrementAndGet();
             assertPlain(callTarget("hidden-model", request.getHeader("Api-Key")));
             return completion();
         }))) {
             verify(sendAs(HttpMethod.POST, "/v1/collision-" + variant, CHAT, "user"), 200);
         }
-        failures.rethrow();
         assertEquals(1, routeInvoked.get(), "a config route with the name of an application cannot impersonate its holder");
     }
 
@@ -96,8 +94,7 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
                 buildRouter(new JsonArray().add(new JsonObject(buildLink(VALUES.get(variant)))), true), "admin"), 200);
         AtomicInteger decisions = new AtomicInteger();
         AtomicInteger targets = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
             if (request.getPath().endsWith("/decide")) {
                 decisions.incrementAndGet();
                 assertPlain(callTarget("hidden-model", request.getHeader("Api-Key")));
@@ -109,7 +106,6 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         }))) {
             verify(sendAs(HttpMethod.POST, "/openai/deployments/" + deploymentId(router) + "/chat/completions", CHAT, "user"), 200);
         }
-        failures.rethrow();
         assertEquals(1, decisions.get());
         assertEquals(1, targets.get(), "a decision candidate is reached through its own path");
     }
@@ -129,8 +125,7 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
             String called = target.substring(target.lastIndexOf('/') + 1);
             AtomicInteger holderInvoked = new AtomicInteger();
             AtomicInteger targetInvoked = new AtomicInteger();
-            HandlerFailures failures = new HandlerFailures();
-            try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+            try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
                 if (request.getPath().equals("/chat/completions")) {
                     holderInvoked.incrementAndGet();
                     verify(callTarget(called, request.getHeader("Api-Key")), 200);
@@ -143,7 +138,6 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
                 verify(sendAs(HttpMethod.POST, "/openai/deployments/" + deploymentId(app) + "/chat/completions", CHAT, "user"), 200);
                 assertPlain(sendAs(HttpMethod.POST, "/openai/deployments/" + called + "/chat/completions", CHAT, "user"));
             }
-            failures.rethrow();
             assertEquals(1, holderInvoked.get());
             assertEquals(1, targetInvoked.get());
         }
@@ -158,8 +152,7 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         String link = new JsonObject(buildLink(VALUES.get(1))).put("target", new JsonObject().put("url", alias)).encode();
         String app = putApplication("alias-holder", buildApplication(link, false), "admin", "platform");
         AtomicInteger holderInvoked = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
             if (request.getPath().equals("/chat/completions")) {
                 holderInvoked.incrementAndGet();
                 verify(callTarget(alias, request.getHeader("Api-Key")), 200);
@@ -169,7 +162,6 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         }))) {
             verify(sendAs(HttpMethod.POST, "/openai/deployments/" + deploymentId(app) + "/chat/completions", CHAT, "user"), 200);
         }
-        failures.rethrow();
         assertEquals(1, holderInvoked.get());
         verify(sendAs(HttpMethod.PUT, "/v1/" + alias,
                 "{\"presentAs\":\"toolset\",\"userRoles\":[],\"target\":{\"path\":\"applications/hidden-app\"}}", "admin"), 200);
@@ -193,8 +185,7 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         assertReportsApproved(statusOf(id, "user").getJsonObject("resourceConsentStatus"));
         AtomicInteger holders = new AtomicInteger();
         AtomicInteger targets = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(origin -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(origin -> {
             if (origin.getPath().equals("/hidden/chat/completions")) {
                 targets.incrementAndGet();
             } else {
@@ -209,7 +200,6 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         }))) {
             verify(sendAs(HttpMethod.POST, "/openai/deployments/" + id + "/chat/completions", CHAT, "user"), 200);
         }
-        failures.rethrow();
         assertEquals(1, holders.get());
         assertEquals(1, targets.get());
         JsonObject changed = new JsonObject(request).put("target", new JsonObject().put("url", "files/{current-user}/changed/"));
@@ -236,8 +226,7 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
         }
         AtomicInteger holders = new AtomicInteger();
         AtomicInteger targets = new AtomicInteger();
-        HandlerFailures failures = new HandlerFailures();
-        try (TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
+        try (HandlerFailures failures = new HandlerFailures(); TestWebServer server = new TestWebServer(PORT, failures.guard(request -> {
             if (request.getPath().equals("/hidden/chat/completions")) {
                 targets.incrementAndGet();
             } else {
@@ -266,7 +255,6 @@ class DelegatedLinkWithRequiredApiTest extends ResourceDependencyTestSupport {
             verify(sendAs(HttpMethod.POST, "/openai/deployments/" + deploymentId(app) + "/chat/completions", CHAT, "user"), 200);
             assertPlain(sendAs(HttpMethod.POST, "/openai/deployments/hidden-model/chat/completions", CHAT, "user"));
         }
-        failures.rethrow();
         assertEquals(1, holders.get(), app);
         assertEquals(granted ? 1 : 0, targets.get(), app + ": exact READ only");
     }

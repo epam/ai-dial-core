@@ -60,6 +60,8 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
                 resolve(application, declaration, consent, hasKeyToBakeInto);
             }
             markStarPending(hasKeyToBakeInto);
+        } catch (HttpException e) {
+            throw e;
         } catch (RuntimeException e) {
             // the MCP proxy would answer any other exception with 400
             log.error("Failed to resolve resource dependencies of {}", application.getName(), e);

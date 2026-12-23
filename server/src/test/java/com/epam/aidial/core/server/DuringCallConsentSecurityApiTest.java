@@ -123,7 +123,7 @@ class DuringCallConsentSecurityApiTest extends ResourceDependencyTestSupport {
     }
 
     @Test
-    void testNoSubjectOrProjectTokenCannotAsk() {
+    void testApiKeyAndProjectOnlyTokenCannotAsk() {
         Mockito.when(validator.extractClaims("project-only")).thenReturn(io.vertx.core.Future.succeededFuture(
                 new ExtractedClaims(null, List.of("user"), "project-only", ProxyUtil.MAPPER.createObjectNode(), "project-only", null, null, true)));
         for (String caller : List.of("proxyKey1", "project-only")) {

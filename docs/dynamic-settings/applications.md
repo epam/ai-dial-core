@@ -262,7 +262,7 @@ Supported configuration parameters:
 * `transport`: Transport used by MCP server for transmitting MCP messages between client and server. `http` by default.
 * `allowedTools`: A list of available tools in the MCP server.
 * `configDelivery`: Determines how application properties are sent to the MCP server. Choose `Header` to deliver application properties in Http header. Choose `Meta` to include application properties in `_meta` field within the MCP message payload.
-* `forwardPerRequestKey`: Set this flag to `true` if you want a per request API key to be forwarded to the MCP Server endpoint allowing it to access files in the DIAL storage. Without it the application's resource dependencies reach the MCP Server in no form, even when approved or consented.
+* `forwardPerRequestKey`: Set this flag to `true` if you want a per request API key to be forwarded to the MCP Server endpoint allowing it to access files in the DIAL storage. With `forwardPerRequestKey: false` (default `true`) the MCP Server receives no per request key, so the application's resource dependencies reach it in no form, even when approved or consented.
 
 **Example**:
 
@@ -385,7 +385,7 @@ An entry whose `target.url` is `*` stands for everything the calling user can re
 
 A user consents to an application's entries with `POST /v1/consent/{id}` and `{"resourceConsent": {"entries": [{"url": "*", "access": ["read", "write"]}]}}`, with their own token; a per request API key and a project API key cannot. `*` is accepted for any application; any other `url` must be one the application declares, and the rights stay within the declared ones. A decision sets the rights of each URL it names. The body may carry the deployment `consent` too; both are checked before either is written. `{id}` may be an alias: the consent goes to its target, while the user may call through that alias.
 
-An entry is covered by the administrator's approval of the list with the declared rights; for what that does not cover, by the user's consent with the rights both declared and consented. A consent covers only while the user may call the application along the path of the call — directly, or through the alias they called; a delegated link never counts — and only for the application at the same creation time: a deleted and re-created application, a moved or a copied one, is asked again. Covered is about approval, not delivery: an MCP application without `forwardPerRequestKey` gets no grant whatever is covered.
+An entry is covered by the administrator's approval of the list with the declared rights; for what that does not cover, by the user's consent with the rights both declared and consented. A consent covers only while the user may call the application along the path of the call — directly, or through the alias they called; a delegated link never counts — and only for the application at the same creation time: a deleted and re-created application, a moved or a copied one, is asked again. Covered is about approval, not delivery: an MCP application with `forwardPerRequestKey: false` gets no grant whatever is covered.
 
 `GET /v1/consent` lists the user's consents, with `stale` for one whose application is gone or re-created; `DELETE /v1/consent/{id}` revokes one, by the name the list shows, or only one entry with `?url=<target>`; the id is that name URL-encoded as a path segment, and an id with no record answers 200 and removes nothing. Neither touches the deployment consent.
 

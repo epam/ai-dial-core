@@ -1,11 +1,13 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.data.ApiKeyData;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
@@ -21,9 +23,12 @@ public class SubjectLessReadApiTest extends ResourceBaseTest {
         String file = "/v1/files/" + bucket + "/a.txt";
         verify(upload(HttpMethod.PUT, file, null, "a", "authorization", "user"), 200);
         AtomicReference<Response> read = new AtomicReference<>();
+        AtomicReference<ApiKeyData> key = new AtomicReference<>();
 
         try (TestWebServer server = new TestWebServer(4848, request -> {
-            read.set(send(HttpMethod.GET, file, null, "", "api-key", request.getHeader("Api-Key")));
+            String issued = request.getHeader("Api-Key");
+            key.set(apiKeyStore.getPerRequestKeyDataOnMaster(issued));
+            read.set(send(HttpMethod.GET, file, null, "", "api-key", issued));
             return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
                     "Content-Type", "application/json");
         })) {
@@ -33,6 +38,7 @@ public class SubjectLessReadApiTest extends ResourceBaseTest {
         }
 
         assertNotNull(read.get(), "the application is called");
-        verify(read.get(), 403);
+        ResourceDependencyTestSupport.assertPlain(read.get());
+        assertFalse(key.get().isPendingStar(), "a token without a subject cannot decide a star on use");
     }
 }

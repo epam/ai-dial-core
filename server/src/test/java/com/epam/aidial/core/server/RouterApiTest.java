@@ -442,6 +442,20 @@ class RouterApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void platformRouterWithDuplicateLinkIdRejected() {
+        String link = "{\"kind\": \"dial.resourceLink\", \"link_id\": \"l1\", \"target\": {\"url\": \"models/platform/hidden-model\"},"
+                + " \"delegate\": true, \"access\": [\"read\"]}";
+        Response response = send(HttpMethod.PUT, "/v1/routers/platform/r-duplicate", null, "{\"baseUrl\": \"http://localhost:4848\","
+                + " \"mode\": \"decision\", \"interfaces\": {\"openaiChatCompletions\": {}}, \"resource_dependencies\": [" + link + ", " + link + "]}",
+                "authorization", "admin");
+
+        verify(response, 422);
+        assertTrue(response.body().contains("duplicate linkId 'l1'"), response.body());
+        verify(send(HttpMethod.GET, "/v1/routers/platform/r-duplicate", null, "", "authorization", "admin"), 404);
+    }
+
+    @Test
     @DialConfigLocation(CONFIG)
     void listingFilteredByRole() throws Exception {
         Response response = send(HttpMethod.GET, "/v1/routers", null, null, "api-key", "proxyKey2");
