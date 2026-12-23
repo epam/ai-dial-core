@@ -875,7 +875,7 @@ Core SHALL make a node of a folder only when the body that names it is one the c
 - **THEN** the folder is a node, as the body is one that the user may read
 
 ### Requirement: A root in a location that does not hold its type is refused
-Core SHALL refuse a root whose type is not kept in the location of its URL, such as a Model, an Interceptor or a Router in `public/`. An explicit admin SHALL be answered with `400` and a message that names the index of the root and says that the location does not hold its type, with no submitted value. Any other caller SHALL be answered with `403`, the same whether or not the resource exists.
+Core SHALL refuse a root whose type is not kept in the location of its URL, such as a Model, an Interceptor or a Router in `public/` or in a user bucket. An explicit admin SHALL be answered with `400` and a message that names the index of the root and says that the location does not hold its type, with no submitted value. Any other caller SHALL be answered with `403`, the same whether or not the resource exists.
 
 #### Scenario: Model in public for an admin
 - **WHEN** an explicit admin names `models/public/m`
@@ -892,6 +892,10 @@ Core SHALL refuse a root whose type is not kept in the location of its URL, such
 #### Scenario: Router in public for an admin
 - **WHEN** an explicit admin names `routers/public/r`
 - **THEN** the response is `400` and the message is `resources[0] is in a location that does not hold its type`
+
+#### Scenario: Model, Interceptor or Router in a user bucket for an admin
+- **WHEN** an explicit admin names a Model, an Interceptor or a Router in a user bucket, which none of them can be in
+- **THEN** the response is `400` and the message is `resources[0] is in a location that does not hold its type`, not the message about `public/`, `platform/` or a bucket the admin may read
 
 ### Requirement: A delegated link of a Router names a deployment by its type and name
 Core SHALL follow each delegated link of `resource_dependencies` of a Router by its `target.url`: `<models|applications|routers|aliases>/platform/<name>`, found by its type and name as a short name of that type is, so a target that only `aidial.config.json` defines is a node with `url` null; or `aliases/public/<name>`, a stored resource as a URL names one. A target that no entity holds, one skipped as invalid or of unknown origin, and a URL of another form SHALL NOT be followed.

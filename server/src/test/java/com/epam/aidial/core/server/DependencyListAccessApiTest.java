@@ -424,6 +424,18 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testTypeThatNoUserBucketHoldsIsBadRequestForAnAdminWithTheMessageOfTheLocation() throws Exception {
+        String bucket = bucketOf("user");
+
+        for (String type : List.of("models", "interceptors", "routers")) {
+            Response response = list("admin", type + "/" + bucket + "/x");
+
+            assertEquals(400, response.status(), type);
+            assertEquals("resources[0] is in a location that does not hold its type", response.body(), type);
+        }
+    }
+
+    @Test
     void testModelInUserBucketIsForbidden() throws Exception {
         String bucket = bucketOf("user");
 
