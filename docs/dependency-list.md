@@ -1,6 +1,6 @@
 # Dependency list
 
-`POST /v1/ops/resource/list-dependencies` answers one question: what do these resources need. For the Applications, Models, Interceptors, Routers and ToolSets
+`POST /v1/ops/resource/list-dependencies` answers one question: what do these resources need. For the Applications, Models, Interceptors, Routers, Aliases and ToolSets
 you name, it returns a graph of the resources they reach through their references: other Applications, Models, Routers, Aliases, ToolSets, Interceptors, application
 type and catalog schemas, Files, Skills and Prompts, and, for every reference, the places where it is written. The call only reads. It copies,
 moves and changes nothing.
@@ -21,8 +21,8 @@ use it, and what the answer holds depends on who asks (see [Who sees what](#who-
 ```
 
 `resources` is the only field and must hold from 1 to 100 items. Each item is `{"url": "<resource URL>"}`, and the URL names an Application, a Model, an
-Interceptor, a Router or a ToolSet, not a folder. An entity that only `aidial.config.json` defines has no URL and cannot be named: the URL `models/platform/<name>`
-names a stored resource and is a `404` when only the file defines the Model or the Router.
+Interceptor, a Router, an Alias or a ToolSet, not a folder. An entity that only `aidial.config.json` defines has no URL and cannot be named: the URL `models/platform/<name>`
+names a stored resource and is a `404` when only the file defines the Model, the Router or the Alias.
 The same resource named twice is listed once. Any other field, including a `type` (the URL already holds it), a URL that does not parse or
 a URL of a type that cannot be a root is a `400`. A body larger than 409600 bytes is a `413`, whatever it holds: it is refused before it is parsed, and
 before it is read when the request declares its length. A body without a declared length is counted as it arrives: Core keeps no more than the limit of it, answers `413` as soon as it is passed and closes the connection. The limit of the body is not configurable. A request whose roots reach more distinct resources than `dependencyList.maxResources` allows (1000 by default), the roots included and whether or not a resource
@@ -110,16 +110,16 @@ chooses freely (a schema with `additionalProperties`) is written as it is, and i
 An administrator (a caller that matches `access.admin.rules`) and any other caller get the same walk and the same answer, but not the same
 resources.
 
-**An administrator** may name an Application, a Model, an Interceptor, a Router or a ToolSet in `public/` and `platform/`, where the type is kept, and gets the
+**An administrator** may name an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet in `public/` and `platform/`, where the type is kept, and gets the
 dependencies in `public/`, in `platform/` and in the file configuration. The `user_roles` of a deployment are not checked. In a user bucket an
 administrator is a caller like any other: they may name an Application or a ToolSet in their own bucket or in a bucket shared with them, and a resource
 there is listed when they may read it. Administrator standing does not widen that, so another user's bucket that is not shared with them is not read.
 A root anywhere else (another user's bucket that is not shared with the administrator, a review bucket) is a `400`, whether or not it exists. So is a
-Model, an Interceptor or a Router named in `public/`, where none can be kept: the message says that the location does not hold its type.
+Model, an Interceptor or a Router named in `public/`, where none can be kept: the message says that the location does not hold its type. An Alias lies in `public/` only directly in `aliases/public/` and in no user bucket, so one in a folder below it or in a user bucket is a `400` too.
 
 **Any other caller** may name an Application or a ToolSet in their own bucket, in a bucket shared with them or in `public/`, and only when they may
-read it; a public ToolSet is decided by the right to read, not by its `user_roles`. A Model, an Interceptor and a Router lie only in `platform/`, so for this
-caller they are a `403`, as a platform Application is, whether or not they exist.
+read it; a public ToolSet is decided by the right to read, not by its `user_roles`. A public Alias, directly in `aliases/public/`, is named the same way, whatever its `userRoles`. A Model, an Interceptor and a Router lie only in `platform/`, so for this
+caller they are a `403`, as a platform Application and a platform Alias are, whether or not they exist.
 Each dependency is checked on its own, so naming a root never opens its dependencies (a folder is the exception, see above):
 
 - A resource in `public/`, in the caller's own bucket or in a shared bucket is listed when the caller may read it. The right to read comes
@@ -157,7 +157,7 @@ An Alias has two references and no other: its `target.path` (pointer `/target/pa
 are not read. A path of a deployment of the configuration (`models/<name>`, `applications/<name>`, `toolsets/<name>` or `routers/<name>`) is found by its type and name,
 as the target of a link is, so a Model that only `aidial.config.json` defines is a node with `url` null; a path of a stored Application or ToolSet
 (`applications/<bucket>/<path>`) is a URL. A path of another form is not followed. An alias never targets an alias, so aliases do not chain (a cycle through an alias, such as an Application that names an alias that targets it, is cut like any
-other), and it is never a root. A platform alias is found by its short name or by `aliases/platform/<name>`; a public alias lies directly in `aliases/public/` and is reached by its URL
+other), and it is a root by the rule of its home (see Who sees what). A platform alias is found by its short name or by `aliases/platform/<name>`; a public alias lies directly in `aliases/public/` and is reached by its URL
 only, because the merged configuration does not hold it.
 
 For a Router Core also reads `resource_dependencies`, whose entries are all delegated links in a valid configuration, and Core reads an entry only when its `delegate` is true: the `target.url` of a link names a Model, an Application, a Router or an Alias
@@ -183,9 +183,9 @@ record is at DEBUG instead, as is the record about a body that cannot be read, b
 | Status | When |
 |---|---|
 | `200` | The answer above. Findings about references do not change it |
-| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not an Application, a Model, an Interceptor, a Router or a ToolSet (a Prompt, a File, a Skill, a schema, an Alias or a folder, for example). A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, a root outside `public/`, `platform/` and the buckets they may read is also a `400`, and the message says that the item must be in `public/`, `platform/` or a bucket you may read; a root in them whose type is not kept there (a Model, an Interceptor or a Router in `public/`) is a `400` whose message says that the location does not hold its type. The message names `resources` or the index of the item, never the submitted value |
-| `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and names a root that they may not read, a root in `platform/`, or a Model, an Interceptor or a Router (which lie only in `platform/`) |
-| `404` | A selected resource does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it. The message is `A selected resource does not exist` |
+| `400` | The body is missing, empty or not JSON (text after the JSON counts), holds a field other than `resources`, holds more than 100 items, or an item is not an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet (a Prompt, a File, a Skill, a schema or a folder, for example). A walk that reaches more resources than the limit (1000 by default), or whose resources hold more references than `dependencyList.maxReferences` allows (50000 by default), is also a `400`. For an administrator, a root outside `public/`, `platform/` and the buckets they may read is also a `400`, and the message says that the item must be in `public/`, `platform/` or a bucket you may read; a root in them whose type is not kept there (a Model, an Interceptor or a Router in `public/`, an Alias in a folder of `aliases/public/`) is a `400` whose message says that the location does not hold its type. The message names `resources` or the index of the item, never the submitted value |
+| `403` | The caller authenticates with a per-request key (an application, not a person), or is not an administrator and names a root that they may not read, a root in `platform/` (a platform Alias, for example), a Model, an Interceptor or a Router (which lie only in `platform/`), or an Alias in a folder of `aliases/public/` or in a user bucket |
+| `404` | A selected resource does not exist (for a caller who is not an administrator, only one that they may read), also when it is deleted after the access check and before the walk reads it. A public Alias that Core ignores at run time is a `404` too. The message is `A selected resource does not exist` |
 | `413` | The body is larger than 409600 bytes. The message names the limit, never the body |
 | `500` | The walk failed, for example because the stored body of a selected resource cannot be read as its type. The log holds a record that names the resource (at DEBUG for a resource in a user bucket) or, for any other failure, one ERROR record with the class of the error and nothing of its message |
 

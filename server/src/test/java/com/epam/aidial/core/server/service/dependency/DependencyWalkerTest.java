@@ -218,6 +218,14 @@ public class DependencyWalkerTest {
         return descriptor(ResourceTypes.ROUTER, "platform", "platform/", name);
     }
 
+    private static ResourceDescriptor platformAlias(String name) {
+        return descriptor(ResourceTypes.ALIAS, "platform", "platform/", name);
+    }
+
+    private static ResourceDescriptor publicAlias(String name) {
+        return descriptor(ResourceTypes.ALIAS, "public", "public/", name);
+    }
+
     /** A Router whose {@code resource_dependencies} are delegated links to these URLs, as the configuration allows them. */
     private void router(String name, String... linkUrls) {
         stored.put("routers/platform/" + name, RouterTestBodies.routerBody(linkUrls));
@@ -876,6 +884,63 @@ public class DependencyWalkerTest {
         assertEquals(List.of("application:a"), nodesOf(response), "a public alias cannot point to a router, so Core ignores it");
         assertEquals(1, warnings().size(), warnings().toString());
         assertTrue(warnings().get(0).contains("reason=missing"), warnings().toString());
+    }
+
+    @Test
+    void testPlatformAliasAsRootListsItsTarget() {
+        alias("fast", "models/m");
+        model("m");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("fast", new Alias())));
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(platformAlias("fast")), ADMIN);
+
+        assertEquals(List.of(0), response.roots());
+        assertEquals(new DependencyNode(0, "alias", "aliases/platform/fast", "fast", "platform"), response.nodes().get(0));
+        assertEquals(List.of("alias:fast -> model:m [/target/path]"), edgesOf(response));
+    }
+
+    @Test
+    void testPublicAliasAsRootListsItsTarget() {
+        stored.put("aliases/public/b", "{\"target\":{\"path\":\"models/m\"}}");
+        model("m");
+        Config config = new Config();
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+
+        DependencyGraphResponse response = walker(() -> config, () -> null).walk(List.of(publicAlias("b")), ADMIN);
+
+        assertEquals("public", response.nodes().get(0).origin());
+        assertEquals(List.of("alias:b", "model:m"), nodesOf(response));
+        assertEquals(List.of("alias:b -> model:m [/target/path]"), edgesOf(response));
+    }
+
+    @Test
+    void testAliasAsRootThatDoesNotExistIsNotFound() {
+        HttpException platform = assertThrows(HttpException.class, () -> walker().walk(List.of(platformAlias("gone")), ADMIN));
+        HttpException published = assertThrows(HttpException.class, () -> walker().walk(List.of(publicAlias("gone")), ADMIN));
+
+        assertEquals(HttpStatus.NOT_FOUND, platform.getStatus());
+        assertEquals(HttpStatus.NOT_FOUND, published.getStatus());
+    }
+
+    @Test
+    void testPublicAliasThatTheRuntimeIgnoresAsRootIsNotFound() {
+        stored.put("aliases/public/x", "{\"target\":{\"path\":\"routers/r\"}}");
+
+        HttpException refused = assertThrows(HttpException.class, () -> walker().walk(List.of(publicAlias("x")), ADMIN));
+
+        assertEquals(HttpStatus.NOT_FOUND, refused.getStatus(), "a public alias cannot point to a router, so Core ignores it");
+    }
+
+    @Test
+    void testAliasThatOnlyTheFileDefinesAsRootIsNotFound() {
+        Config file = new Config();
+        file.setAliases(new HashMap<>(Map.of("fa", new Alias())));
+
+        HttpException refused = assertThrows(HttpException.class, () -> walker(() -> file, () -> file).walk(List.of(platformAlias("fa")), ADMIN));
+
+        assertEquals(HttpStatus.NOT_FOUND, refused.getStatus(), "the entity has no stored resource at the URL");
     }
 
     @Test

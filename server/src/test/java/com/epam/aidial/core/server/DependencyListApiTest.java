@@ -472,14 +472,64 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testAliasAsRootIsBadRequest() {
-        Response platformAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/fast"));
-        Response publicAlias = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "aliases/public/b"));
+    void testPlatformAliasAsRootIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/aliases/fast", "{\"target\":{\"path\":\"models/m\"}}");
+        rebuildConfig();
 
-        assertEquals(400, platformAlias.status());
-        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router or a ToolSet", platformAlias.body());
-        assertEquals(400, publicAlias.status());
-        assertEquals("resources[1] must be an Application, a Model, an Interceptor, a Router or a ToolSet", publicAlias.body());
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/fast"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"alias\",\"url\":\"aliases/platform/fast\",\"name\":\"fast\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasAsRootIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("public/aliases/b", "{\"target\":{\"path\":\"models/m\"}}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/b"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("public", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testAliasThatDoesNotExistAsRootIsNotFound() throws Exception {
+        rebuildConfig();
+
+        Response platformAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/gone"));
+        Response publicAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/gone"));
+
+        assertEquals(404, platformAlias.status());
+        assertEquals(404, publicAlias.status());
+    }
+
+    @Test
+    void testPublicAliasThatTheRuntimeIgnoresAsRootIsNotFound() throws Exception {
+        store("platform/routers/r", RouterTestBodies.routerBody());
+        store("public/aliases/bad", "{\"target\":{\"path\":\"routers/r\"}}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/bad"));
+
+        assertEquals(404, response.status());
+    }
+
+    @Test
+    void testAliasInFolderAsRootIsRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "aliases/public/team/x"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[1] is in a location that does not hold its type", response.body());
     }
 
     @Test
@@ -580,7 +630,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("prompts/public/p"));
 
         assertEquals(400, response.status());
-        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router or a ToolSet", response.body());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet", response.body());
     }
 
     @Test

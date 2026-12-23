@@ -142,7 +142,7 @@ public class DependencyAccessPolicyTest {
     }
 
     @Test
-    public void testRootOfAdminIsApplicationModelInterceptorRouterOrToolSetWhereItsTypeIsKept() {
+    public void testRootOfAdminIsApplicationModelInterceptorRouterAliasOrToolSetWhereItsTypeIsKept() {
         DependencyAccessPolicy policy = new AdminAccessPolicy(new UserAccessPolicy(targets -> Map.of(), List.of()));
 
         assertTrue(isRootAllowed(policy, platform(ResourceTypes.APPLICATION, "a")));
@@ -155,8 +155,10 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "m")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.INTERCEPTOR, "i")), "an Interceptor does not live in public/");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ROUTER, "r")), "a Router does not live in public/");
-        assertFalse(isRootAllowed(policy, platform(ResourceTypes.ALIAS, "a")), "an Alias is not a root");
-        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "a")), "an Alias is not a root in public/ either");
+        assertTrue(isRootAllowed(policy, platform(ResourceTypes.ALIAS, "a")), "an Alias lives in platform/");
+        assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "a")), "and directly in aliases/public/");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "team/a")), "an alias lies directly in aliases/public/, not in a folder");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.ALIAS, "bucketToken", "Users/someone/", "a")), "no Alias lives in a user bucket");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.APP_TYPE_SCHEMA, "s")), "a schema is a leaf, not a root");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.FILE, "f.txt")), "a File is not a root");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.APPLICATION, "bucketToken", "Users/someone/", "a")), "a user bucket the caller may not read");
@@ -411,7 +413,11 @@ public class DependencyAccessPolicyTest {
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.MODEL, "mine")), "a platform Model is for an admin only");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.INTERCEPTOR, "mine")), "a platform Interceptor is for an admin only");
         assertFalse(isRootAllowed(policy, platform(ResourceTypes.ROUTER, "mine")), "a platform Router is for an admin only");
-        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "open")), "an Alias is not a root, though the caller may read it");
+        assertTrue(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "open")), "a public Alias is a root by the right to read");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "closed")), "a public Alias the caller may not read");
+        assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.ALIAS, "team/open")), "a body in a folder of aliases/public/ is no alias");
+        assertFalse(isRootAllowed(policy, platform(ResourceTypes.ALIAS, "open")), "a platform Alias is for an admin only");
+        assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.ALIAS, "tokenMe", OWN, "mine")), "no Alias lives in a user bucket");
         assertFalse(isRootAllowed(policy, publicResource(ResourceTypes.MODEL, "open")), "a Model does not live in public/");
         assertFalse(isRootAllowed(policy, descriptor(ResourceTypes.MODEL, "tokenMe", OWN, "mine")), "a Model does not live in a user bucket");
     }

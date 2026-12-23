@@ -375,6 +375,55 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testPlatformAliasRootIsForbiddenWhetherOrNotItExists() {
+        store("platform/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        rebuildConfig();
+
+        Response existing = list("user", "aliases/platform/fast");
+        Response missing = list("user", "aliases/platform/gone");
+
+        assertEquals(403, existing.status());
+        assertEquals(403, missing.status());
+        assertEquals(existing.body(), missing.body(), "the answer does not depend on whether the Alias exists");
+    }
+
+    @Test
+    void testPublicAliasRootIsListedWhenTheCallerMayReadItWhateverItsRoles() throws Exception {
+        store("public/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"},\"userRoles\":[\"power-user\"]}");
+
+        JsonNode graph = graphOf(list("user", "aliases/public/fast"));
+
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("public", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals(List.of("model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasRootThatDoesNotExistIsNotFound() {
+        verify(list("user", "aliases/public/gone"), 404);
+    }
+
+    @Test
+    void testAliasRootInFolderAndInUserBucketIsForbidden() throws Exception {
+        store("public/aliases/team/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        String bucket = bucketOf("user");
+
+        verify(list("user", "aliases/public/team/fast"), 403);
+        verify(list("user", "aliases/" + bucket + "/mine"), 403);
+    }
+
+    @Test
+    void testAliasRootInUserBucketIsBadRequestForAnAdmin() throws Exception {
+        String bucket = bucketOf("user");
+
+        Response response = list("admin", "aliases/" + bucket + "/mine");
+
+        assertEquals(400, response.status());
+        assertEquals("resources[0] must be in public/, platform/ or a bucket you may read", response.body());
+    }
+
+    @Test
     void testModelInUserBucketIsForbidden() throws Exception {
         String bucket = bucketOf("user");
 

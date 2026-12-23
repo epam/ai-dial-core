@@ -40,7 +40,7 @@ final class DependencyTypePolicy {
 
     /**
      * @param name   the name of the type in the answer and in the log; {@code null} for an unsupported type, which falls back to its URL segment
-     * @param isRoot whether a request may name the type as a root: an Application, a Model, an Interceptor, a Router and a ToolSet, which are chosen one by one
+     * @param isRoot whether a request may name the type as a root: an Application, a Model, an Interceptor, a Router, an Alias and a ToolSet, which are chosen one by one
      *               so that a type the walk reads later is not a root before its access rules are decided
      * @param entity {@code null} unless the content is {@link Content#EXAMINED}
      */
@@ -62,7 +62,7 @@ final class DependencyTypePolicy {
             Map.entry(ResourceTypes.INTERCEPTOR, new Traits("interceptor", true, Content.EXAMINED, INTERCEPTOR_ENTITY)),
             Map.entry(ResourceTypes.TOOL_SET, new Traits("toolset", true, Content.EXAMINED, TOOL_SET_ENTITY)),
             Map.entry(ResourceTypes.ROUTER, new Traits("router", true, Content.EXAMINED, ROUTER_ENTITY)),
-            Map.entry(ResourceTypes.ALIAS, new Traits("alias", false, Content.EXAMINED, ALIAS_ENTITY)),
+            Map.entry(ResourceTypes.ALIAS, new Traits("alias", true, Content.EXAMINED, ALIAS_ENTITY)),
             Map.entry(ResourceTypes.APP_TYPE_SCHEMA, new Traits("application-type-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.CATALOG_SCHEMA, new Traits("catalog-schema", false, Content.LEAF, null)),
             Map.entry(ResourceTypes.FILE, new Traits("file", false, Content.LEAF, null)),

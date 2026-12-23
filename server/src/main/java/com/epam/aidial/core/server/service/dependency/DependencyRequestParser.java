@@ -63,7 +63,7 @@ public final class DependencyRequestParser {
     }
 
     private static ResourceDescriptor toRoot(int index, @Nullable ResourceLink root, EncryptionService encryptionService) {
-        String message = "resources[" + index + "] must be an Application, a Model, an Interceptor, a Router or a ToolSet";
+        String message = "resources[" + index + "] must be an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet";
         if (root == null || root.url() == null) {
             throw newBadRequestException(message);
         }

@@ -54,8 +54,8 @@ public class DependencyTypePolicyTest {
         expect(ResourceTypes.MODEL, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.INTERCEPTOR, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.ROUTER, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
-        // an Alias lives in both buckets and is a dependency only: a root would need an access rule for each home
-        expect(ResourceTypes.ALIAS, Disposition.DEPENDENCY, Disposition.DEPENDENCY);
+        // an Alias lives in both buckets and is a root in both: the access policies decide each home
+        expect(ResourceTypes.ALIAS, Disposition.ROOT_AND_DEPENDENCY, Disposition.ROOT_AND_DEPENDENCY);
         // the others cannot live in public/ and are not roots
         expect(ResourceTypes.APP_TYPE_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.CATALOG_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
