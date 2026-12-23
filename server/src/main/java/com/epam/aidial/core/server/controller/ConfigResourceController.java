@@ -1226,15 +1226,16 @@ public class ConfigResourceController implements Controller {
                     extensions = {
                             @ApiExtension(name = "x-preview", value = "true")
                     }),
-            // Aliases in public storage (admin only, every method; the bucket must be public)
+            // Aliases in public or platform storage (admin only, every method)
             @ApiOperation(
                     method = "GET",
                     path = "/v1/aliases/{bucket}/{path}",
                     operationId = "getPublicAlias",
                     tags = {"Aliases"},
                     parameters = {
-                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public"),
-                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Alias name, which is also its invocation name"),
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public or platform"),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true,
+                                    description = "Alias name; platform aliases use it, public aliases use their full resource URL"),
                             @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
                     },
                     responses = {
@@ -1259,8 +1260,9 @@ public class ConfigResourceController implements Controller {
                     requestBody = @ApiSchema(implementation = Alias.class),
                     tags = {"Aliases"},
                     parameters = {
-                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public"),
-                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Alias name, which is also its invocation name"),
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public or platform"),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true,
+                                    description = "Alias name; platform aliases use it, public aliases use their full resource URL"),
                             @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH),
                             @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH)
                     },
@@ -1286,7 +1288,7 @@ public class ConfigResourceController implements Controller {
                     operationId = "deletePublicAlias",
                     tags = {"Aliases"},
                     parameters = {
-                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public"),
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = "Must be public or platform"),
                             @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = "Alias name"),
                             @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH)
                     },
@@ -1886,6 +1888,9 @@ public class ConfigResourceController implements Controller {
             return taskExecutor.submit(() -> lockService.underBucketLocks(MergedConfigStore.ADMIN_BUCKET_LOCATIONS, () -> {
                 ResourceItemMetadata existing = resourceService.getResourceMetadata(descriptor);
                 etag.validate(existing == null ? null : existing.getEtag());
+                if (isPlatform) {
+                    rejectDuplicateDeploymentId(ResourceTypes.ALIAS, path);
+                }
                 checkAliasTarget(alias, isPlatform);
                 ResourceItemMetadata meta = resourceService.putResource(descriptor,
                         StoredAliases.toJson(alias).toString(), EtagHeader.ANY, author, false);
@@ -2295,7 +2300,7 @@ public class ConfigResourceController implements Controller {
     }
 
     /**
-     * Rejects a MODEL/INTERCEPTOR/ROUTER/APPLICATION/TOOL_SET write whose short name is already claimed
+     * Rejects a MODEL/INTERCEPTOR/ROUTER/APPLICATION/TOOL_SET/ALIAS write whose short name is already claimed
      * by a different deployment (of any of those types) in the live merged Config — the
      * partial-update-path counterpart of {@code ConfigPostProcessor.skipOnDuplicate}, which only
      * runs during a full rebuild. See {@link ConfigPostProcessor#isDeploymentIdTakenByAnotherDeploymentType}.

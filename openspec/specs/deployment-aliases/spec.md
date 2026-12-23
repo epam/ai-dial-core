@@ -27,11 +27,12 @@ the display fields of a deployment.
 - **THEN** the config loads and `strong` can be called
 
 ### Requirement: Alias names share the deployment namespace
-An alias name SHALL NOT be the name of a model, application, toolset, interceptor or other alias.
+The short name of a config-file or platform alias SHALL NOT be the name of a model, application, toolset,
+interceptor or router. Public aliases use their full resource path and do not join this short-name namespace.
 
 #### Scenario: Name clash
 - **WHEN** the config file has a model and an alias both named `assistant`
-- **THEN** the config file load fails with `Deployment uniqueness is violated: duplicate is found assistant`
+- **THEN** the config file load fails
 
 ### Requirement: Alias type
 The type an alias is listed and called as SHALL be its `presentAs`, or the type the first segment of its target path

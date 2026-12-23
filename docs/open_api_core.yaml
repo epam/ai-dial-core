@@ -3926,13 +3926,13 @@ paths:
       parameters:
       - name: bucket
         in: path
-        description: Must be public
+        description: Must be public or platform
         required: true
         schema:
           type: string
       - name: path
         in: path
-        description: "Alias name, which is also its invocation name"
+        description: "Alias name; platform aliases use it, public aliases use their full resource URL"
         required: true
         schema:
           type: string
@@ -3986,13 +3986,13 @@ paths:
       parameters:
       - name: bucket
         in: path
-        description: Must be public
+        description: Must be public or platform
         required: true
         schema:
           type: string
       - name: path
         in: path
-        description: "Alias name, which is also its invocation name"
+        description: "Alias name; platform aliases use it, public aliases use their full resource URL"
         required: true
         schema:
           type: string
@@ -4058,7 +4058,7 @@ paths:
       parameters:
       - name: bucket
         in: path
-        description: Must be public
+        description: Must be public or platform
         required: true
         schema:
           type: string
