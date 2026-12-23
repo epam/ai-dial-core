@@ -625,6 +625,78 @@ public class AccessServiceTest {
         assertTrue(result.isEmpty());
     }
 
+    private AccessService adminRulesAccessService() {
+        return new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class),
+                new JsonObject("""
+                {
+                 "admin": {
+                    "rules": [{"source": "roles", "function": "EQUAL", "targets": ["admin"]}]
+                 },
+                 "createCodeAppRoles": ["admin"]
+                }
+                """));
+    }
+
+    @Test
+    public void testServiceAccountAdminAccess_ReadAndWriteOnServiceAccountBuckets() {
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "sa-3f2c9e1a-0000-4000-8000-000000000001",
+                "ServiceAccounts/sa-3f2c9e1a-0000-4000-8000-000000000001/", false);
+        ResourceDescriptor user = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/sub/", false);
+        ResourceDescriptor application = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Keys/app/", false);
+        ResourceDescriptor pub = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "public", "public/", false);
+        when(context.getUserRoles()).thenReturn(List.of("admin"));
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> result =
+                adminRulesAccessService().getServiceAccountAdminAccess(Set.of(file, user, application, pub), context);
+
+        assertEquals(Map.of(file, Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE)), result);
+        assertFalse(result.get(file).contains(ResourceAccessType.SHARE));
+    }
+
+    @Test
+    public void testServiceAccountAdminAccess_NothingForNonAdmin() {
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "sa-3f2c9e1a-0000-4000-8000-000000000001",
+                "ServiceAccounts/sa-3f2c9e1a-0000-4000-8000-000000000001/", false);
+        when(context.getUserRoles()).thenReturn(List.of("user"));
+        when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
+
+        assertTrue(adminRulesAccessService().getServiceAccountAdminAccess(Set.of(file), context).isEmpty());
+    }
+
+    @Test
+    public void testServiceAccountAdminAccess_NothingForPerRequestKey() {
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "sa-3f2c9e1a-0000-4000-8000-000000000001",
+                "ServiceAccounts/sa-3f2c9e1a-0000-4000-8000-000000000001/", false);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("per-request");
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        when(context.getApiKeyData()).thenReturn(apiKeyData);
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
+
+        assertTrue(adminRulesAccessService().getServiceAccountAdminAccess(Set.of(file), context).isEmpty());
+    }
+
+    @Test
+    public void testServiceAccountAdminAccess_IsPartOfTheLookup() {
+        ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "sa-3f2c9e1a-0000-4000-8000-000000000001",
+                "ServiceAccounts/sa-3f2c9e1a-0000-4000-8000-000000000001/", false);
+        when(context.getUserRoles()).thenReturn(List.of("admin"));
+        lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
+        lenient().when(context.getUserId()).thenReturn("admin");
+
+        AccessService accessService = adminRulesAccessService();
+
+        assertTrue(accessService.hasReadAccess(file, context));
+        assertTrue(accessService.hasWriteAccess(file, context));
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                accessService.lookupPermissions(file, context, ResourceAccessType.ALL));
+    }
+
     @Test
     public void testGetAdminAccess_WhenSourceFolderOfCodeApp() {
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "app.py", List.of(), "bucket", "public/deployments/123/", false);

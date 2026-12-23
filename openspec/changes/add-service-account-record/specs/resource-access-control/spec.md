@@ -18,7 +18,11 @@ check.
 #### Scenario: Segment that only resembles an account id
 - **WHEN** a client sends `PUT /v1/files/sa-3F2C9E1A-0000-4000-8000-000000000001/a.txt` (uppercase) or
   `PUT /v1/files/sa-1234/a.txt`
-- **THEN** Core answers `400` with body `Url has invalid bucket: <url>`
+- **THEN** Core answers `404` with body `Route is not found`, as for any bucket segment that is not a bucket name
+
+#### Scenario: Resembling segment in a resource reference
+- **WHEN** a request body names the resource `files/sa-1234/a.txt` where a resource URL is expected
+- **THEN** Core answers `400` with body `Url has invalid bucket: files/sa-1234/a.txt`
 
 ### Requirement: Admin access
 Core SHALL treat a caller as admin when it does not use a per-request key and its roles or claims match

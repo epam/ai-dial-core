@@ -55,7 +55,7 @@ no entries either, so it is not cleared.
 
 With `replace`, `credentials/` is wiped along with everything else in a replaced bucket, because export never carries
 it: global and application-level OAuth sign-ins for toolsets and external services have to be redone after such a
-system import. With `merge` they stay. `Users/*` and `Keys/*` are never touched.
+system import. With `merge` they stay. `Users/*`, `Keys/*` and `ServiceAccounts/*` are never touched.
 
 ## Response
 

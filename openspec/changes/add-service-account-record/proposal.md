@@ -23,7 +23,8 @@ context, the binding pointer, VU slices in counters) reads this record and write
 - DIAL admins get `READ` and `WRITE` on every resource under `ServiceAccounts/**` and the admin role on the key API of
   a VU bucket. Nobody else has access. The `Keys/<deployment>/` application buckets and every other bucket class
   behave as before.
-- `PUT /v1/keys/<sa-id>/<name>` stores a key record in the VU's `keys/` folder. The key id stops being fixed to
+- `PUT /v1/keys/<sa-id>/<name>` stores a key record in the key folder of the VU bucket (`project_keys/`, the folder
+  the `platform` bucket uses). The key id stops being fixed to
   `keys/platform/<name>`: it is `keys/<bucket>/<name>`. Such a key is stored but is not yet a credential.
 
 Out of scope, each its own issue under #2543: enforcement of `disabled` and `roles` at call time and a key being

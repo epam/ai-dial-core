@@ -75,4 +75,23 @@ public class RouteTemplateTest {
         assertTrue(RouteTemplate.USER_CONSENT.matches("/v1/consent/applications/bucket/app"));
         assertFalse(RouteTemplate.USER_CONSENTS.matches("/v1/consent/applications/bucket/app"));
     }
+
+    @Test
+    void serviceAccountRecordRoutesAreConfigEntityRoutes() {
+        String id = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+
+        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/" + id));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/"));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE_METADATA.matches("/v1/metadata/service_accounts/platform/"));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/keys/" + id + "/imf-ci"));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE_METADATA.matches("/v1/metadata/keys/" + id + "/"));
+    }
+
+    @Test
+    void serviceAccountCreationRouteIsTheBareCollection() {
+        assertTrue(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform"));
+        assertFalse(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform/"));
+        assertFalse(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform/sa-1"));
+        assertFalse(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform"));
+    }
 }

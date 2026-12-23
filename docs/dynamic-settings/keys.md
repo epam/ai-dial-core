@@ -24,6 +24,12 @@ An object containing properties an each [API key](#keys).
 * `id`: The key's canonical id, `keys/platform/<name>`, with a name of letters, digits and `._:@[]()-`. Optional. Budgets name a key by its id, so a key without one cannot be bound to a budget. No two file keys may share an id, and a key managed through the API (`PUT /v1/keys/platform/<name>`) cannot take an id a file key declares (409). The id is never returned by key reads; the analytics log carries it as `api_key.id`, and for a key managed through the API also `api_key.uid`, which changes when the key is deleted and created again (see [tracing](../tracing.md#api-key-in-analytics)).
 * `budget`: The one budget that pays the key's calls: `{"policy": "<policy path>", "costObject": "<cost object>"}`. Requires `id`. See [Budget of a key](#budget-of-a-key).
 
+## Keys of a service account
+
+An admin can store a key record in the space of a [service account](service-accounts.md#the-space-of-a-service-account)
+with `PUT /v1/keys/<sa-id>/<name>`. Its canonical id is `keys/<sa-id>/<name>`, where a platform key's is
+`keys/platform/<name>`. Such a key is only stored for now: it does not authenticate a request.
+
 ## Budget of a key
 
 An API key is bound to exactly one budget by its `budget` field. Core derives the key's assignment from it: the

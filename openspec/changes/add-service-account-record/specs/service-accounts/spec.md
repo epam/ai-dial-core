@@ -150,13 +150,17 @@ mode.
 
 ### Requirement: Service account bucket class
 A service account SHALL have its own physical bucket `ServiceAccounts/<sa-id>/`, holding the resource trees of the
-other bucket classes (`files`, `prompts`, `applications`, ...), its `keys/` and its `limits/`. Its bucket segment in a
-resource URL SHALL be the plain `<sa-id>`, not encrypted (resource-access-control, Encrypted bucket names in resource
-URLs). The bucket SHALL survive `disabled: true`; Core SHALL NOT delete it or its content when the record is closed.
+other bucket classes (`files`, `prompts`, `applications`, ...), the records of its keys (folder `project_keys/`, as in
+the `platform` bucket) and its `limits/`. Its bucket segment in a resource URL SHALL be the plain `<sa-id>`, not
+encrypted.
 
 #### Scenario: Write and read a file
 - **WHEN** an admin sends `PUT /v1/files/<sa-id>/report.txt` with a file, then `GET /v1/files/<sa-id>/report.txt`
 - **THEN** both answer `200`, and the file is stored at `ServiceAccounts/<sa-id>/files/report.txt`
+
+### Requirement: Closing keeps the space
+The bucket of a service account SHALL survive `disabled: true`: Core SHALL NOT delete the bucket or its content when
+the record is closed, and an admin SHALL keep full access to it.
 
 #### Scenario: Disabled account keeps its space
 - **WHEN** a file is stored under `<sa-id>` and an admin disables the account
@@ -187,7 +191,7 @@ with a per-request key SHALL get no admin grant. Another class of bucket SHALL g
 
 ### Requirement: Keys in a service account bucket
 `PUT /v1/keys/<sa-id>/<name>` by an admin SHALL store a key body (unknown fields refused, as for a platform key) at
-`ServiceAccounts/<sa-id>/keys/<name>`; `GET` and `DELETE` on that URL SHALL read and remove it, and the metadata
+`ServiceAccounts/<sa-id>/project_keys/<name>`; `GET` and `DELETE` on that URL SHALL read and remove it, and the metadata
 listing of `/v1/metadata/keys/<sa-id>/` SHALL list the keys of that account. A key stored there is not yet a
 credential: its secret SHALL NOT authenticate a request, and a rebuild SHALL NOT load it. A caller that is not admin
 SHALL get `403`.

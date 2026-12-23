@@ -73,7 +73,8 @@ later, and the invalid-record report would not exist.
 ### D6. Keys of a service account bucket are stored by a controller that registers nothing
 `ServiceAccountKeyController` serves `GET`, `PUT` and `DELETE` on `/v1/keys/<sa-id>/<name>`, for admins. It binds the
 body to `Key` (unknown fields refused), checks the body `id` against the canonical id `keys/<sa-id>/<name>`, encrypts
-the secret field like a platform key, and stores the blob at `ServiceAccounts/<sa-id>/keys/<name>`. It does not touch
+the secret field like a platform key, and stores the blob at `ServiceAccounts/<sa-id>/project_keys/<name>`, the folder a key has in the
+`platform` bucket too. It does not touch
 the key store, the merged config or any rebuild: the key is a stored record, not a credential. A `PUT` replaces the
 record. The key record of a service account changes shape in #2545, #2546, #2547 and #2549 (expiry, hashed secret,
 scopes, pointer), and #2548 makes it a credential, so the less this controller shares with the platform key path the
@@ -88,6 +89,7 @@ context.
 |---|---|---|---|
 | Bucket segment `sa-<UUID>` in a resource URL | `400 Url has invalid bucket` (does not decrypt) | names `ServiceAccounts/<id>/` | resource-access-control, Encrypted bucket names in resource URLs |
 | Admin rights | `public`, review buckets, `public/deployments/` | and `READ`, `WRITE` on `ServiceAccounts/**` | resource-access-control, Admin access |
+| Resource route (`files`, `prompts`, ...) with a `sa-<UUID>` bucket | `404 Route is not found` (the bucket segment has no dash) | routed to the resource API | resource-access-control, Encrypted bucket names in resource URLs |
 | `keys` bucket binding | `platform` | `platform` and `sa-<UUID>` | config-store, Config resource URLs |
 | Key id | `keys/platform/<name>` | also `keys/<sa-id>/<name>` for stored keys of a service account | config-store, Canonical key id |
 | Config file with `serviceAccounts` | ignored (unknown field) | load fails | service-accounts, Not declarable in a config file |
@@ -131,7 +133,9 @@ ignored (a rebuild scans only the types it knows), the routes answer `404` again
 - Type: `storage/.../resource/ResourceTypes.java` (`SERVICE_ACCOUNT("service_accounts", ...)`, `of`, `EVENT_TYPES`),
   like `POLICY_ASSIGNMENT`.
 - Routes: `data/RouteTemplate.java:CONFIG_RESOURCE` and `CONFIG_RESOURCE_METADATA` (type list), a new template for the
-  bare collection; `controller/ControllerSelector.java:configResourceController` and its `post(...)` wiring, where
+  bare collection, and the bucket group of every resource route (resources, files, the skill and project routes, the
+  toolset repair route), which takes the shared fragment `data/RouteSegments.java` so that it accepts the plain account
+  id next to an encrypted name; `controller/ControllerSelector.java:configResourceController` and its `post(...)` wiring, where
   `PolicyController.serves` is the pattern to follow; `configResourceMetadataController`.
 - Record API: new `controller/ServiceAccountController.java` (model: `PolicyController.java:handle`, `handlePut`,
   `applyStoredWrite`) and `service/ServiceAccountService.java` (model: `PolicyService.java` on `ResourceService`); the
