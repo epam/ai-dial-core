@@ -194,7 +194,7 @@ public class FileConfigStoreTest {
                 """);
 
         Exception error = assertThrows(Exception.class, () -> new FileConfigStore(vertx, fileSettings(file), apiKeyStore, PluginRegistry.EMPTY, List.of()));
-        assertTrue(rootMessage(error).contains("duplicate is found x"), rootMessage(error));
+        assertEquals("Deployment uniqueness is violated: ROUTER 'x' conflicts with MODEL 'x'", rootMessage(error));
     }
 
     @Test
