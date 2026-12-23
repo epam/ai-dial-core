@@ -33,18 +33,13 @@ resource-access-control defines it (matches `access.admin.rules`, not a per-requ
 - **THEN** Core answers `403` and writes nothing
 
 ### Requirement: Canonical key id
-Every project key SHALL have at most one id: `keys/platform/<name>` for a key in the `platform` bucket, and
-`keys/<sa-id>/<name>` for a key in the bucket of a service account, with `<name>` following the entity name rules. A
-blob key's id SHALL be its path, and a key `PUT` whose body sets another `id` SHALL answer `400`. A file-config
-key's id SHALL be its optional `id` field, always of the form `keys/platform/<name>`. A file load SHALL fail when an
-`id` has another shape or two file keys share one. Key reads SHALL NOT return `id`.
+Every project key in the `platform` bucket SHALL have at most one id, `keys/platform/<name>`, with `<name>` following
+the entity name rules. A blob key's id SHALL be its path, and a key `PUT` whose body sets another `id` SHALL answer
+`400`. A file-config key's id SHALL be its optional `id` field. A file load SHALL fail when an `id` has another shape
+or two file keys share one. Key reads SHALL NOT return `id`.
 
 #### Scenario: Blob key body with another id
 - **WHEN** an admin sends `PUT /v1/keys/platform/imf-app` with a valid key and `"id": "keys/platform/other"`
-- **THEN** Core answers `400` and writes nothing
-
-#### Scenario: Service account key body with another id
-- **WHEN** an admin sends `PUT /v1/keys/<sa-id>/imf-ci` with a valid key and `"id": "keys/platform/imf-ci"`
 - **THEN** Core answers `400` and writes nothing
 
 #### Scenario: File key with an id
@@ -67,3 +62,13 @@ key's id SHALL be its optional `id` field, always of the form `keys/platform/<na
 #### Scenario: File key without an id
 - **WHEN** a config file declares a key without `id`
 - **THEN** the load succeeds and the key authenticates as before
+
+## ADDED Requirements
+
+### Requirement: Service account key id
+A key in the bucket of a service account SHALL have the id `keys/<sa-id>/<name>`, its path, and a key `PUT` whose body
+sets another `id` SHALL answer `400`.
+
+#### Scenario: Service account key body with another id
+- **WHEN** an admin sends `PUT /v1/keys/<sa-id>/imf-ci` with a valid key and `"id": "keys/platform/imf-ci"`
+- **THEN** Core answers `400` and writes nothing

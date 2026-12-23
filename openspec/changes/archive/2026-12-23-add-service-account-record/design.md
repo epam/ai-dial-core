@@ -88,10 +88,10 @@ context.
 | What | Today | After | Requirement |
 |---|---|---|---|
 | Bucket segment `sa-<UUID>` in a resource URL | `400 Url has invalid bucket` (does not decrypt) | names `ServiceAccounts/<id>/` | resource-access-control, Encrypted bucket names in resource URLs |
-| Admin rights | `public`, review buckets, `public/deployments/` | and `READ`, `WRITE` on `ServiceAccounts/**` | resource-access-control, Admin access |
+| Admin rights | `public`, review buckets, `public/deployments/` | and `READ`, `WRITE` on `ServiceAccounts/**` | resource-access-control, Admin access to service account buckets |
 | Resource route (`files`, `prompts`, ...) with a `sa-<UUID>` bucket | `404 Route is not found` (the bucket segment has no dash) | routed to the resource API | resource-access-control, Encrypted bucket names in resource URLs |
 | `keys` bucket binding | `platform` | `platform` and `sa-<UUID>` | config-store, Config resource URLs |
-| Key id | `keys/platform/<name>` | also `keys/<sa-id>/<name>` for stored keys of a service account | config-store, Canonical key id |
+| Key id | `keys/platform/<name>` | also `keys/<sa-id>/<name>` for stored keys of a service account | config-store, Service account key id |
 | Config file with `serviceAccounts` | ignored (unknown field) | load fails | service-accounts, Not declarable in a config file |
 | `POST /v1/service_accounts/platform` | `404` | creates a record | service-accounts, Creation generates the id |
 
@@ -151,8 +151,9 @@ ignored (a rebuild scans only the types it knows), the routes answer `404` again
   `permissionRulesBesidesUnitRoles` (the new rule), `config/ResourceAccessType.java` (a `READ_WRITE` set).
 - Merged config: `config/MergedConfigStore.java` (`MANAGED_TYPES`, `deserializeReplicaEntity`, `decryptManagedEntity`,
   the `applyEntityWrite` / `applyEntityDelete` switches, the replica path's bucket check, `isShortNameKeyed`),
-  `config/PlatformEntityLocationStrategy.java:resolveBucket`, `config/ConfigPostProcessor.java` (the id check beside
-  `validateSingleAssignment`), `config/FileConfigStore.java` (the refusal, beside `rejectCanonicalShapedKeys`).
+  `config/PlatformEntityLocationStrategy.java:resolveBucket`, `config/MergedConfigStore.java:addBlobEntity` (the id
+  check, so that a mismatch is a skipped entity in every mode), `config/FileConfigStore.java` (the refusal, beside
+  `rejectCanonicalShapedKeys`); `openapi-generator/.../AnnotationEndpointCollector.java` lists the record controller.
 - Left alone and checked by tests: `service/config/ConfigValidationService.java` and the manifest kinds (no manifest
   kind for this type), `ConfigResourceController.java` (platform keys), `util/BucketBuilder.java:buildInitiatorBucket`
   and every `Keys/` pattern site.

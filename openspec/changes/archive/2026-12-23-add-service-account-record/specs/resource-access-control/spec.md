@@ -24,21 +24,11 @@ check.
 - **WHEN** a request body names the resource `files/sa-1234/a.txt` where a resource URL is expected
 - **THEN** Core answers `400` with body `Url has invalid bucket: files/sa-1234/a.txt`
 
-### Requirement: Admin access
-Core SHALL treat a caller as admin when it does not use a per-request key and its roles or claims match
-`access.admin.rules` (default `[{"function":"CONTAIN","source":"roles","targets":["admin"]}]`; an empty list matches
-everyone; the Configuration API fails closed instead, see config-store). An admin SHALL get `READ`, `WRITE` and
-`SHARE` on the `public` bucket, on publication review buckets and under `public/deployments/`, `READ` and `WRITE`
-(not `SHARE`) on every service account bucket `ServiceAccounts/<sa-id>/` (service-accounts), and SHALL get no admin
-grant on user buckets.
+## ADDED Requirements
 
-#### Scenario: Admin writes public
-- **WHEN** a JWT with role `admin` sends `PUT /v1/applications/public/admin-write-app` with a valid application body
-- **THEN** Core answers `200`
-
-#### Scenario: Admin denied on a user bucket
-- **WHEN** a JWT with role `admin` sends `GET /v1/applications/<b1>/owner-app` that `proxyKey1` owns and has not shared
-- **THEN** Core answers `403`
+### Requirement: Admin access to service account buckets
+An admin (as in Admin access) SHALL get `READ` and `WRITE`, not `SHARE`, on every resource in a service account bucket
+`ServiceAccounts/<sa-id>/` (service-accounts).
 
 #### Scenario: Admin writes a service account bucket
 - **WHEN** a JWT with role `admin` sends `PUT /v1/files/<sa-id>/a.txt` with a file
@@ -47,7 +37,3 @@ grant on user buckets.
 #### Scenario: Admin permissions in a service account bucket
 - **WHEN** a JWT with role `admin` sends `GET /v1/metadata/files/<sa-id>/a.txt?permissions=true` for a stored file
 - **THEN** Core answers `200` with `"permissions":["READ","WRITE"]`
-
-#### Scenario: Application is never admin
-- **WHEN** an application calls with a per-request key whose initiator has role `admin`
-- **THEN** approving a publication is answered `403`
