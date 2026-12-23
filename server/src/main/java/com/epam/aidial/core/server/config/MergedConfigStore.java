@@ -126,6 +126,10 @@ public final class MergedConfigStore implements ConfigStore {
             ResourceTypes.POLICY_ASSIGNMENT,
             ResourceTypes.ALIAS);
 
+    /** The types whose edit times are kept in {@link ConfigState#editTimes}: the records a budget is made of. */
+    private static final Set<ResourceTypes> EDIT_TIME_TYPES = EnumSet.of(ResourceTypes.POLICY, ResourceTypes.POLICY_ASSIGNMENT,
+            ResourceTypes.PACKAGE, ResourceTypes.PROJECT_KEY);
+
     private static final Set<String> MANAGED_URL_SEGMENTS = managedUrlSegments();
 
     private static Set<String> managedUrlSegments() {
@@ -459,7 +463,7 @@ public final class MergedConfigStore implements ConfigStore {
                                 descriptor.getUrl());
                     }
                 }
-                applyEntityWrite(type, mapKey, entity);
+                applyEntityWrite(type, mapKey, entity, stored.getLeft().getUpdatedAt());
             } finally {
                 rebuildLock.unlock();
             }
@@ -745,9 +749,17 @@ public final class MergedConfigStore implements ConfigStore {
      * effect runs.
      */
     public Config applyEntityWrite(ResourceTypes type, String mapKey, Object decryptedEntity) {
+        return applyEntityWrite(type, mapKey, decryptedEntity, null);
+    }
+
+    /**
+     * {@link #applyEntityWrite(ResourceTypes, String, Object)} for a policy, an assignment, a package or a key, with the edit time
+     * that its write returned.
+     */
+    public Config applyEntityWrite(ResourceTypes type, String mapKey, Object decryptedEntity, @Nullable Long updatedAt) {
         rebuildLock.lock();
         try {
-            return applyEntityWriteLocked(type, mapKey, decryptedEntity);
+            return applyEntityWriteLocked(type, mapKey, decryptedEntity, updatedAt);
         } finally {
             rebuildLock.unlock();
         }
@@ -801,9 +813,11 @@ public final class MergedConfigStore implements ConfigStore {
             }
 
             BiConsumer<ResourceTypes, InvalidEntityException> onSkip = skipRouter(nextInvalid);
+            List<EntityChange> applied = new ArrayList<>();
             for (EntityChange change : changes) {
                 try {
                     applyChangeInPlace(next, nextInvalid, change, onSkip);
+                    applied.add(change);
                 } catch (Exception error) {
                     failures.put(change.mapKey(), error.getMessage());
                 }
@@ -812,7 +826,8 @@ public final class MergedConfigStore implements ConfigStore {
             requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, touched);
 
             Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
-            this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(touched));
+            this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(touched),
+                    deriveEditTimes(current.editTimes(), applied), current.builtAt());
         } finally {
             rebuildLock.unlock();
         }
@@ -906,7 +921,8 @@ public final class MergedConfigStore implements ConfigStore {
             next.setSpendingLimits(settings.getSpendingLimits() == null
                     ? new SpendingLimits() : settings.getSpendingLimits());
             next.setAnalytics(settings.getAnalytics());
-            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths());
+            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths(),
+                    current.editTimes(), current.builtAt());
             this.settingsFromApi = true;
             return next;
         } finally {
@@ -930,7 +946,8 @@ public final class MergedConfigStore implements ConfigStore {
             next.setRateLimitSchedule(base.getRateLimitSchedule());
             next.setSpendingLimits(base.getSpendingLimits());
             next.setAnalytics(base.getAnalytics());
-            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths());
+            this.state = new ConfigState(next, current.fileConfig(), current.invalidEntities(), current.platformBlobPaths(),
+                    current.editTimes(), current.builtAt());
             this.settingsFromApi = false;
             return next;
         } finally {
@@ -938,7 +955,7 @@ public final class MergedConfigStore implements ConfigStore {
         }
     }
 
-    private Config applyEntityWriteLocked(ResourceTypes type, String mapKey, Object decryptedEntity) {
+    private Config applyEntityWriteLocked(ResourceTypes type, String mapKey, Object decryptedEntity, @Nullable Long updatedAt) {
         ConfigState current = this.state;
         Config next = shallowClone(current.config());
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> nextInvalid = cloneInvalidDeep(current.invalidEntities());
@@ -952,13 +969,14 @@ public final class MergedConfigStore implements ConfigStore {
         }
 
         BiConsumer<ResourceTypes, InvalidEntityException> onSkip = skipRouter(nextInvalid);
-        EntityChange change = new EntityChange(type, mapKey, decryptedEntity);
+        EntityChange change = new EntityChange(type, mapKey, decryptedEntity, updatedAt);
         applyChangeInPlace(next, nextInvalid, change, onSkip);
         refreshCostObjectIndex(next, EnumSet.of(type));
         requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
-        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)));
+        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)),
+                deriveEditTimes(current.editTimes(), List.of(change)), current.builtAt());
         return next;
     }
 
@@ -980,8 +998,34 @@ public final class MergedConfigStore implements ConfigStore {
         requestRebuildIfPoliciesDependOnPackages(next, nextInvalid, EnumSet.of(type));
 
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> frozenInvalid = freeze(nextInvalid);
-        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)));
+        this.state = new ConfigState(next, current.fileConfig(), frozenInvalid, current.platformBlobPaths().deriveForPublication(EnumSet.of(type)),
+                deriveEditTimes(current.editTimes(), List.of(change)), current.builtAt());
         return next;
+    }
+
+    /**
+     * The edit times after the changes: a write puts its time, a delete removes it. The given maps are published, so they are copied.
+     */
+    private static Map<ResourceTypes, Map<String, Long>> deriveEditTimes(Map<ResourceTypes, Map<String, Long>> editTimes, List<EntityChange> applied) {
+        Map<ResourceTypes, Map<String, Long>> changedByType = new EnumMap<>(ResourceTypes.class);
+        for (EntityChange change : applied) {
+            if (!EDIT_TIME_TYPES.contains(change.type())) {
+                continue;
+            }
+            Map<String, Long> times = changedByType.computeIfAbsent(change.type(), type -> new HashMap<>(editTimes.getOrDefault(type, Map.of())));
+            if (change.updatedAt() == null) {
+                times.remove(change.mapKey());
+            } else {
+                times.put(change.mapKey(), change.updatedAt());
+            }
+        }
+        if (changedByType.isEmpty()) {
+            return editTimes;
+        }
+        Map<ResourceTypes, Map<String, Long>> next = new EnumMap<>(ResourceTypes.class);
+        next.putAll(editTimes);
+        next.putAll(changedByType);
+        return Collections.unmodifiableMap(next);
     }
 
     /**
@@ -1393,6 +1437,8 @@ public final class MergedConfigStore implements ConfigStore {
     }
 
     private Config rebuildMergedConfig() {
+        // the start, not the end: an edit made during the scan below can be missed
+        Instant builtAt = Instant.now();
         Config base = fileConfigStore.get();
         // Shallow-clone of the file-derived Config: maps that the post-processor or this rebuild
         // mutates (routes via sortRoutes; toolsets via per-entity removal; maps that we add API
@@ -1460,6 +1506,7 @@ public final class MergedConfigStore implements ConfigStore {
         // The platform blob paths by key (a schema's $id, any other entity's short name), kept for PlatformBlobPaths: this scan has read every
         // blob already, so the paths cost nothing here and the first reader of the published Config scans nothing.
         Map<ResourceTypes, Map<String, List<String>>> platformBlobPathsByType = new EnumMap<>(ResourceTypes.class);
+        Map<ResourceTypes, Map<String, Long>> editTimes = new EnumMap<>(ResourceTypes.class);
 
         for (ResourceTypes type : MANAGED_TYPES) {
             for (String scope : locationStrategy.listScopes(type)) {
@@ -1537,6 +1584,10 @@ public final class MergedConfigStore implements ConfigStore {
                             key.setUid(KeyUid.resolve(canonicalId, item.getKey().getCreatedAt()));
                             apiKeysByCanonicalId.put(canonicalId, key);
                         }
+                        Long updatedAt = item.getKey().getUpdatedAt();
+                        if (EDIT_TIME_TYPES.contains(type) && updatedAt != null) {
+                            editTimes.computeIfAbsent(type, t -> new HashMap<>()).put(mapKey, updatedAt);
+                        }
                         if (isShortNameKeyed(type) || isPathKeyed(type)) {
                             apiSourcedKeys.computeIfAbsent(type, t -> new HashSet<>()).add(mapKey);
                         }
@@ -1589,7 +1640,8 @@ public final class MergedConfigStore implements ConfigStore {
         Map<ResourceTypes, Map<String, InvalidEntityRecord>> finalInvalid =
                 pendingInvalid.isEmpty() ? Map.of() : Collections.unmodifiableMap(pendingInvalid);
         warnIfPersonalBudgetMissing(merged);
-        this.state = new ConfigState(merged, base, finalInvalid, PlatformBlobPaths.createSeeded(resourceService, platformBlobPathsByType));
+        this.state = new ConfigState(merged, base, finalInvalid, PlatformBlobPaths.createSeeded(resourceService, platformBlobPathsByType),
+                Collections.unmodifiableMap(editTimes), builtAt);
         this.settingsFromApi = overlayFromApi;
         return merged;
     }

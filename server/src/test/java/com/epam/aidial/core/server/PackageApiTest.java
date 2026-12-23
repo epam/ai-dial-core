@@ -97,6 +97,7 @@ public class PackageApiTest extends ResourceBaseTest {
     @Test
     void testUnknownFieldIsRejected() {
         verifyRejected(put(PACKAGES + "p", "{ \"deployments\": [\"weak\"], \"owner\": \"x\" }"), 400, "unrecognized field");
+        verifyRejected(put(PACKAGES + "p", "{ \"deployments\": [\"weak\"], \"updatedAt\": 1 }"), 400, "unrecognized field");
         verify(get(PACKAGES + "p"), 404);
     }
 

@@ -793,6 +793,38 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testBudgetReaderAccess() {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> apiKeyData.getPerRequestKey() == null);
+        when(context.getUserRoles()).thenReturn(List.of("budget-reader"));
+        AccessService accessService = budgetReaderAccessService("""
+                { "budgetReader": { "rules": [{"source": "roles", "function": "EQUAL", "targets": ["budget-reader"]}] } }""");
+
+        assertTrue(accessService.hasBudgetReaderAccess(context));
+        assertFalse(accessService.hasExplicitAdminAccess(context));
+        assertFalse(accessService.hasGlobalReaderAccess(context));
+
+        apiKeyData.setPerRequestKey("per-request-key");
+        assertFalse(accessService.hasBudgetReaderAccess(context), "an application of a reader");
+
+        apiKeyData.setPerRequestKey(null);
+        when(context.getUserRoles()).thenReturn(List.of("user"));
+        assertFalse(accessService.hasBudgetReaderAccess(context));
+    }
+
+    @Test
+    public void testBudgetReaderAccessIsClosedWithoutRules() {
+        for (String settings : List.of("{}", "{ \"budgetReader\": {} }", "{ \"budgetReader\": { \"rules\": [] } }")) {
+            assertFalse(budgetReaderAccessService(settings).hasBudgetReaderAccess(context), settings);
+        }
+    }
+
+    private AccessService budgetReaderAccessService(String settings) {
+        return new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class), new JsonObject(settings));
+    }
+
+    @Test
     public void testGetGlobalReaderAccess_MissingConfigReturnsEmpty() {
         ResourceDescriptor resource = new ResourceDescriptor(ResourceTypes.FILE, "file.json", List.of(), "bucket", "Users/user/", false);
         ApplicationSchemaService applicationSchemaService = mock(ApplicationSchemaService.class);

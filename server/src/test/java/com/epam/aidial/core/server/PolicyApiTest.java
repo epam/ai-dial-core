@@ -478,6 +478,10 @@ public class PolicyApiTest extends ResourceBaseTest {
                 { "priority": 1, "colour": "red" }"""), 400, "\"colour\": unrecognized field");
         verifyRejected(put(ASSIGNMENTS + "v9-a/unknown", """
                 { "policy": "v9-open", "colour": "red" }"""), 400, "unrecognized field");
+        verifyRejected(put(POLICIES + "v9-updated", """
+                { "priority": 1, "updatedAt": 1 }"""), 400, "\"updatedAt\": unrecognized field");
+        verifyRejected(put(ASSIGNMENTS + "v9-a/updated", """
+                { "policy": "v9-open", "updatedAt": 1 }"""), 400, "unrecognized field");
         verifyRejected(put(ASSIGNMENTS + "v9-a/priority", """
                 { "policy": "v9-open", "costObject": "v9-a", "subject": %s, "priority": 5 }""".formatted(ALICE)), 400,
                 "'priority' belongs to the policy");

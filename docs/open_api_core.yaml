@@ -3782,6 +3782,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
       x-preview: true
+  /v1/admin/spending-limits:
+    get:
+      tags:
+      - Admin
+      summary: /v1/admin/spending-limits
+      operationId: getSpendingLimitsSnapshot
+      responses:
+        "200":
+          description: "The budgets, caps and packages of the config this instance holds in memory"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BudgetSnapshot"
+        "403":
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+        "500":
+          description: The server had an error while processing your request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
+      x-preview: true
   /v1/admin/system-export:
     post:
       tags:
@@ -19500,6 +19526,153 @@ components:
           type: string
         bucket:
           type: string
+    BudgetSnapshot:
+      type: object
+      properties:
+        budgets:
+          type: array
+          description: "The budgets and caps of every cost object, by `id`."
+          items:
+            $ref: "#/components/schemas/BudgetSnapshotBudget"
+        configBuiltAt:
+          type: string
+          description: "When this instance started its last successful full rebuild of the config, ISO-8601 in UTC. It stops moving while rebuilds fail; a single edit does not move it."
+        counts:
+          $ref: "#/components/schemas/BudgetSnapshotCounts"
+        formatVersion:
+          type: integer
+          description: The version of this format; it changes when a reader has to.
+        packages:
+          type: array
+          description: "The packages, by `name`."
+          items:
+            $ref: "#/components/schemas/BudgetSnapshotPackage"
+        resetSchedule:
+          $ref: "#/components/schemas/RateLimitSchedule"
+        spendingLimits:
+          $ref: "#/components/schemas/BudgetSnapshotSettings"
+        windows:
+          type: array
+          description: "The day and month windows from 12 months before the current month to the end of the next one, by the current `resetSchedule`."
+          items:
+            $ref: "#/components/schemas/BudgetSnapshotWindow"
+    BudgetSnapshotBudget:
+      type: object
+      properties:
+        attachedTo:
+          type: string
+          description: The `id` of the budget a cap hangs on.
+        costObject:
+          type: string
+          description: '`null` for a cap that counts every cost object.'
+        displayName:
+          type: string
+        expiresAt:
+          type: string
+        id:
+          type: string
+          description: "The assignment path as the analytics log has it, or the policy path when there is no assignment."
+        keyId:
+          type: string
+          description: "The id of the bound API key, `null` unless `origin` is `key`."
+        kind:
+          type: string
+          description: '`budget` or `cap`.'
+        limits:
+          $ref: "#/components/schemas/BudgetSnapshotLimits"
+        objects:
+          type: array
+          description: "What the budget covers: `@<package>`, a deployment name, or `*`. A package is not expanded."
+          items:
+            type: string
+        origin:
+          type: string
+          description: "`assignment`, `policy` for a policy that applies by itself, or `key` for the budget of an API key."
+        per:
+          type: array
+          items:
+            type: string
+        policy:
+          type: string
+        priority:
+          type: integer
+          description: '`null` for a cap.'
+        quantity:
+          type: string
+        subject:
+          type: array
+          items:
+            $ref: "#/components/schemas/BudgetSnapshotSubjectRule"
+        updatedAt:
+          type: string
+          description: "The last edit among the policy and the assignment or key, ISO-8601 in UTC; `null` for a key of a config file."
+    BudgetSnapshotCounts:
+      type: object
+      properties:
+        budgets:
+          type: integer
+        caps:
+          type: integer
+        fileKeysWithoutId:
+          type: integer
+          description: "Keys of the config files without an `id`: they are not named anywhere in the answer."
+        packages:
+          type: integer
+        skippedRecords:
+          type: integer
+          description: "Policies, assignments, packages and keys that the config left out as invalid."
+    BudgetSnapshotLimits:
+      type: object
+      properties:
+        day:
+          type: number
+        month:
+          type: number
+    BudgetSnapshotPackage:
+      type: object
+      properties:
+        deployments:
+          type: array
+          items:
+            type: string
+        name:
+          type: string
+        updatedAt:
+          type: string
+    BudgetSnapshotSettings:
+      type: object
+      properties:
+        defaultCostObject:
+          type: string
+        mode:
+          type: string
+          description: "`off`, `shadow` or `enforce`; the budgets are listed in every mode."
+    BudgetSnapshotSubjectRule:
+      type: object
+      properties:
+        function:
+          type: string
+        source:
+          type: string
+        targets:
+          type: array
+          items:
+            type: string
+    BudgetSnapshotWindow:
+      type: object
+      properties:
+        end:
+          type: string
+          description: "ISO-8601 in UTC, exclusive: the start of the next window."
+        name:
+          type: string
+          description: The local date (`2026-12-23`) or month (`2026-12`) in which the window starts.
+        period:
+          type: string
+          description: '`day` or `month`.'
+        start:
+          type: string
+          description: "ISO-8601 in UTC, inclusive."
     BudgetStats:
       type: object
       properties:

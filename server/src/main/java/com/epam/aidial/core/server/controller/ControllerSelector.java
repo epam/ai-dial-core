@@ -217,6 +217,8 @@ public class ControllerSelector {
         });
         get(RouteTemplate.ADMIN_PLUGIN_PROVIDERS, (proxy, context, pathMatcher) -> new AdminPluginProvidersController(
                 context, new AdminRoleAuthorizationService(proxy.getAccessService()), (MergedConfigStore) proxy.getConfigStore()));
+        get(RouteTemplate.ADMIN_SPENDING_LIMITS, (proxy, context, pathMatcher) -> new BudgetSnapshotController(
+                context, proxy.getAccessService(), (MergedConfigStore) proxy.getConfigStore(), proxy.getTaskExecutor()));
         ControllerRoute.Initializer fileConfigInitializer = (proxy, context, pathMatcher) -> {
             ConfigAuthorizationService authService = new AdminRoleAuthorizationService(proxy.getAccessService());
             MergedConfigStore mergedConfigStore = (MergedConfigStore) proxy.getConfigStore();

@@ -1,11 +1,15 @@
 package com.epam.aidial.core.server.config;
 
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.GlobalSettings;
 import com.epam.aidial.core.config.policy.BudgetInstance;
+import com.epam.aidial.core.config.policy.Policy;
+import com.epam.aidial.core.config.policy.PolicyAssignment;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ExternalServiceService;
+import com.epam.aidial.core.server.service.policy.PolicyRecordCodec;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -30,18 +34,21 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -118,6 +125,84 @@ class MergedConfigStorePolicyTest {
 
         assertTrue(store.get().getPolicyAssignments().isEmpty());
         assertTrue(instanceIds(store.get(), "IMF").isEmpty());
+    }
+
+    @Test
+    void testEditTimesAreReadByTheRebuildAndFollowEachChange() {
+        stubStored(ResourceTypes.POLICY, "grant", GRANT);
+        stubStored(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1", ASSIGNMENT.formatted("grant", "IMF"));
+        storedByType.get(ResourceTypes.POLICY).get(0).getLeft().setUpdatedAt(1000L);
+        storedByType.get(ResourceTypes.POLICY_ASSIGNMENT).get(0).getLeft().setUpdatedAt(2000L);
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_ABORT);
+        ConfigState rebuilt = store.getState();
+        assertEquals(1000L, rebuilt.findEditTime(ResourceTypes.POLICY, "grant"));
+        assertEquals(2000L, rebuilt.findEditTime(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1"));
+
+        store.applyEntityWrite(ResourceTypes.POLICY, "grant", policy(20), 3000L);
+        store.applySettingsWrite(new GlobalSettings());
+
+        assertEquals(3000L, store.getState().findEditTime(ResourceTypes.POLICY, "grant"));
+        assertEquals(2000L, store.getState().findEditTime(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1"));
+        assertEquals(1000L, rebuilt.findEditTime(ResourceTypes.POLICY, "grant"), "a published state never changes");
+        assertEquals(rebuilt.builtAt(), store.getState().builtAt(), "only a full rebuild moves it");
+
+        store.applyEntityDelete(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1");
+
+        assertNull(store.getState().findEditTime(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1"));
+    }
+
+    @Test
+    void testRejectedChangeKeepsTheEditTime() {
+        stubStored(ResourceTypes.POLICY, "grant", GRANT);
+        storedByType.get(ResourceTypes.POLICY).get(0).getLeft().setUpdatedAt(1000L);
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_ABORT);
+
+        Map<String, String> failures = store.applyBatch(List.of(
+                new EntityChange(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1", assignment("missing"), 5000L),
+                new EntityChange(ResourceTypes.POLICY, "grant", policy(20), 6000L)));
+
+        assertEquals(Set.of("IMF/a-1"), failures.keySet());
+        assertNull(store.getState().findEditTime(ResourceTypes.POLICY_ASSIGNMENT, "IMF/a-1"));
+        assertEquals(6000L, store.getState().findEditTime(ResourceTypes.POLICY, "grant"));
+    }
+
+    @Test
+    void testOnlySuccessfulRebuildMovesTheBuildTime() {
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_ABORT);
+        Instant first = store.getState().builtAt();
+
+        store.rebuildNow();
+        Instant second = store.getState().builtAt();
+        assertTrue(second.isAfter(first));
+
+        stubStored(ResourceTypes.POLICY, "broken", "{ \"kind\": \"budget\" }");
+        assertThrows(InvalidEntityException.class, store::rebuildNow);
+        assertEquals(second, store.getState().builtAt());
+    }
+
+    @Test
+    void testReplicaTakesTheEditTimeOfTheStoredRecord() {
+        MergedConfigStore store = initStore(MergedConfigStore.MODE_ABORT);
+        ResourceDescriptor descriptor = descriptor(ResourceTypes.POLICY, "grant");
+        Pair<ResourceItemMetadata, String> stored = stored(descriptor, GRANT);
+        stored.getLeft().setUpdatedAt(4000L);
+        lenient().when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored);
+
+        store.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
+
+        assertEquals(4000L, store.getState().findEditTime(ResourceTypes.POLICY, "grant"));
+
+        store.applyReplicaEvent(descriptor, ResourceEvent.Action.DELETE, null);
+
+        assertNull(store.getState().findEditTime(ResourceTypes.POLICY, "grant"));
+    }
+
+    private static Policy policy(int priority) {
+        return PolicyRecordCodec.readPolicy(GRANT.replace("\"priority\": 10", "\"priority\": " + priority));
+    }
+
+    private static PolicyAssignment assignment(String policy) {
+        return PolicyRecordCodec.readAssignment(ASSIGNMENT.formatted(policy, "IMF"));
     }
 
     @Test
