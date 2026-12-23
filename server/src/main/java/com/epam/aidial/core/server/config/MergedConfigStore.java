@@ -126,10 +126,6 @@ public final class MergedConfigStore implements ConfigStore {
             ResourceTypes.POLICY_ASSIGNMENT,
             ResourceTypes.ALIAS);
 
-    /** The types whose edit times are kept in {@link ConfigState#editTimes}: the records a budget is made of. */
-    private static final Set<ResourceTypes> EDIT_TIME_TYPES = EnumSet.of(ResourceTypes.POLICY, ResourceTypes.POLICY_ASSIGNMENT,
-            ResourceTypes.PACKAGE, ResourceTypes.PROJECT_KEY);
-
     private static final Set<String> MANAGED_URL_SEGMENTS = managedUrlSegments();
 
     private static Set<String> managedUrlSegments() {
@@ -875,7 +871,14 @@ public final class MergedConfigStore implements ConfigStore {
                 case ROLE -> ConfigPostProcessor.setRoleNameAsMapKey(next.getRoles(), mapKey);
                 case APPLICATION -> ConfigPostProcessor.validateSingleApplication(next, mapKey, onSkip);
                 case TOOL_SET -> ConfigPostProcessor.setNameAsMapKey(next.getToolsets(), mapKey);
-                case PROJECT_KEY, APP_TYPE_SCHEMA, CATALOG_SCHEMA -> { /* no post-processing */ }
+                // a file key moved to the API: as in a rebuild, only the blob key keeps the id, or the index would hold its budget twice
+                case PROJECT_KEY -> {
+                    Config fileConfig = this.state.fileConfig();
+                    if (fileConfig != null) {
+                        releaseFileKeyIdsHeldByBlobKeys(next.getKeys(), fileConfig.getKeys(), Set.of(mapKey));
+                    }
+                }
+                case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> { /* no post-processing */ }
                 case ROUTE -> {
                     ConfigPostProcessor.sortRoutesInPlace(next);
                     ConfigPostProcessor.validateSingleRoute(next, mapKey, onSkip);
@@ -1009,7 +1012,7 @@ public final class MergedConfigStore implements ConfigStore {
     private static Map<ResourceTypes, Map<String, Long>> deriveEditTimes(Map<ResourceTypes, Map<String, Long>> editTimes, List<EntityChange> applied) {
         Map<ResourceTypes, Map<String, Long>> changedByType = new EnumMap<>(ResourceTypes.class);
         for (EntityChange change : applied) {
-            if (!EDIT_TIME_TYPES.contains(change.type())) {
+            if (!ConfigState.BUDGET_RECORD_TYPES.contains(change.type())) {
                 continue;
             }
             Map<String, Long> times = changedByType.computeIfAbsent(change.type(), type -> new HashMap<>(editTimes.getOrDefault(type, Map.of())));
@@ -1585,7 +1588,7 @@ public final class MergedConfigStore implements ConfigStore {
                             apiKeysByCanonicalId.put(canonicalId, key);
                         }
                         Long updatedAt = item.getKey().getUpdatedAt();
-                        if (EDIT_TIME_TYPES.contains(type) && updatedAt != null) {
+                        if (ConfigState.BUDGET_RECORD_TYPES.contains(type) && updatedAt != null) {
                             editTimes.computeIfAbsent(type, t -> new HashMap<>()).put(mapKey, updatedAt);
                         }
                         if (isShortNameKeyed(type) || isPathKeyed(type)) {

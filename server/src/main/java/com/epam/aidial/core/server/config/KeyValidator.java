@@ -117,12 +117,7 @@ public final class KeyValidator {
      * @return the key ids, or "a file key of project ..." for a key without one; never a secret
      */
     public static List<String> findUnboundKeys(Map<String, Key> keysByMapKey) {
-        Set<String> apiSecrets = new HashSet<>();
-        keysByMapKey.forEach((mapKey, key) -> {
-            if (key != null && mapKey.startsWith(Key.ID_PREFIX) && key.getKey() != null) {
-                apiSecrets.add(key.getKey());
-            }
-        });
+        Set<String> apiSecrets = collectApiSecrets(keysByMapKey);
         List<String> unbound = new ArrayList<>();
         keysByMapKey.forEach((mapKey, key) -> {
             if (key == null || (!mapKey.startsWith(Key.ID_PREFIX) && apiSecrets.contains(mapKey))) {
@@ -134,6 +129,26 @@ public final class KeyValidator {
         });
         unbound.sort(null);
         return unbound;
+    }
+
+    /**
+     * How many file keys have no id; a migrated one is left out, as in {@link #findUnboundKeys}.
+     */
+    public static int countFileKeysWithoutId(Map<String, Key> keysByMapKey) {
+        Set<String> apiSecrets = collectApiSecrets(keysByMapKey);
+        return (int) keysByMapKey.entrySet().stream()
+                .filter(entry -> !entry.getKey().startsWith(Key.ID_PREFIX) && entry.getValue().getId() == null && !apiSecrets.contains(entry.getKey()))
+                .count();
+    }
+
+    private static Set<String> collectApiSecrets(Map<String, Key> keysByMapKey) {
+        Set<String> apiSecrets = new HashSet<>();
+        keysByMapKey.forEach((mapKey, key) -> {
+            if (key != null && mapKey.startsWith(Key.ID_PREFIX) && key.getKey() != null) {
+                apiSecrets.add(key.getKey());
+            }
+        });
+        return apiSecrets;
     }
 
     /**

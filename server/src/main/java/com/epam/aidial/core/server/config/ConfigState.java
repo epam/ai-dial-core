@@ -5,6 +5,7 @@ import com.epam.aidial.core.storage.resource.ResourceTypes;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.Nullable;
 
 /**
@@ -26,6 +27,10 @@ public record ConfigState(@Nullable Config config,
                           PlatformBlobPaths platformBlobPaths,
                           Map<ResourceTypes, Map<String, Long>> editTimes,
                           @Nullable Instant builtAt) {
+
+    /** The types of the records a budget is made of, whose edit times are kept. */
+    public static final Set<ResourceTypes> BUDGET_RECORD_TYPES = Set.of(ResourceTypes.POLICY, ResourceTypes.POLICY_ASSIGNMENT,
+            ResourceTypes.PACKAGE, ResourceTypes.PROJECT_KEY);
 
     /** A state that no rebuild has published, so without edit times. */
     public ConfigState(@Nullable Config config, @Nullable Config fileConfig, Map<ResourceTypes, Map<String, InvalidEntityRecord>> invalidEntities,

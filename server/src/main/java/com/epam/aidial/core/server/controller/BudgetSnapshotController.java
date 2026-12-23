@@ -14,6 +14,7 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import io.vertx.core.Future;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpHeaders;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -52,10 +53,10 @@ public class BudgetSnapshotController implements Controller {
             context.respond(HttpStatus.FORBIDDEN, "Forbidden");
             return Future.succeededFuture();
         }
-        taskExecutor.submit(() -> ProxyUtil.MAPPER.writeValueAsString(
-                        BudgetSnapshotBuilder.build(mergedConfigStore.getState(), System.currentTimeMillis())))
+        taskExecutor.submit(() -> Buffer.buffer(ProxyUtil.MAPPER.writeValueAsBytes(
+                        BudgetSnapshotBuilder.build(mergedConfigStore.getState(), System.currentTimeMillis()))))
                 .onSuccess(body -> context.putHeader(HttpHeaders.CONTENT_TYPE, Proxy.HEADER_CONTENT_TYPE_APPLICATION_JSON)
-                        .respond(HttpStatus.OK, body))
+                        .respond(HttpStatus.OK.getCode(), body))
                 .onFailure(error -> {
                     log.error("Failed to build the budget snapshot", error);
                     context.respond(HttpStatus.INTERNAL_SERVER_ERROR);

@@ -1,7 +1,6 @@
 package com.epam.aidial.core.server.limiter.budget;
 
 import com.epam.aidial.core.config.Config;
-import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.SpendingLimits;
 import com.epam.aidial.core.config.policy.BudgetInstance;
@@ -9,6 +8,7 @@ import com.epam.aidial.core.config.policy.PolicyAmounts;
 import com.epam.aidial.core.config.policy.PolicyAssignmentValidator;
 import com.epam.aidial.core.config.policy.PolicySubjectRule;
 import com.epam.aidial.core.server.config.ConfigState;
+import com.epam.aidial.core.server.config.KeyValidator;
 import com.epam.aidial.core.server.data.BudgetSnapshot;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
@@ -23,10 +23,8 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import javax.annotation.Nullable;
 
 /**
@@ -37,13 +35,14 @@ public class BudgetSnapshotBuilder {
 
     /** The usage log that the snapshot is joined with is kept for a year, so the windows reach back over all of it. */
     private static final int PAST_MONTHS = 12;
-    private static final List<ResourceTypes> RECORD_TYPES = List.of(ResourceTypes.POLICY, ResourceTypes.POLICY_ASSIGNMENT,
-            ResourceTypes.PACKAGE, ResourceTypes.PROJECT_KEY);
+    /** The most zeros an amount is written with; a larger one keeps its exponent, which could ask for a billion of them. */
+    private static final int MAX_TRAILING_ZEROS = 18;
 
     public BudgetSnapshot build(ConfigState state, long timestamp) {
         Config config = state.config();
+        List<BudgetInstance> instances = config.getCostObjectIndex().listInstances();
         // a self-applying policy may be named like the budget of a key, so the id alone does not order them
-        List<BudgetSnapshot.Budget> budgets = config.getCostObjectIndex().listInstances().stream()
+        List<BudgetSnapshot.Budget> budgets = instances.stream()
                 .map(instance -> toBudget(state, instance))
                 .sorted(Comparator.comparing(BudgetSnapshot.Budget::id).thenComparing(BudgetSnapshot.Budget::origin))
                 .toList();
@@ -54,12 +53,12 @@ public class BudgetSnapshotBuilder {
                         formatTime(state.findEditTime(ResourceTypes.PACKAGE, entry.getKey()))))
                 .toList();
 
-        int caps = (int) budgets.stream().filter(budget -> budget.kind().equals("cap")).count();
-        int skipped = RECORD_TYPES.stream().mapToInt(type -> state.invalidEntities().getOrDefault(type, Map.of()).size()).sum();
+        int caps = (int) instances.stream().filter(BudgetInstance::isCap).count();
+        int skipped = ConfigState.BUDGET_RECORD_TYPES.stream().mapToInt(type -> state.invalidEntities().getOrDefault(type, Map.of()).size()).sum();
         SpendingLimits limits = config.getSpendingLimits();
         return new BudgetSnapshot(BudgetSnapshot.FORMAT_VERSION, state.builtAt().toString(),
                 new BudgetSnapshot.Settings(limits.getMode().toValue(), limits.getDefaultCostObject()), config.getRateLimitSchedule(),
-                new BudgetSnapshot.Counts(budgets.size() - caps, caps, packages.size(), countFileKeysWithoutId(config.getKeys()), skipped),
+                new BudgetSnapshot.Counts(budgets.size() - caps, caps, packages.size(), KeyValidator.countFileKeysWithoutId(config.getKeys()), skipped),
                 budgets, packages, listWindows(timestamp, config.getRateLimitSchedule()));
     }
 
@@ -144,7 +143,7 @@ public class BudgetSnapshotBuilder {
             return null;
         }
         BigDecimal stripped = amount.stripTrailingZeros();
-        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
+        return stripped.scale() < 0 && stripped.scale() >= -MAX_TRAILING_ZEROS ? stripped.setScale(0) : stripped;
     }
 
     @Nullable
@@ -157,20 +156,5 @@ public class BudgetSnapshotBuilder {
     @Nullable
     private static String formatTime(@Nullable Long millis) {
         return millis == null ? null : Instant.ofEpochMilli(millis).toString();
-    }
-
-    /**
-     * A file key's map key is its secret. A key whose secret a key of the API also holds has been migrated, and that one stands for it.
-     */
-    private static int countFileKeysWithoutId(Map<String, Key> keysByMapKey) {
-        Set<String> apiSecrets = new HashSet<>();
-        keysByMapKey.forEach((mapKey, key) -> {
-            if (mapKey.startsWith(Key.ID_PREFIX)) {
-                apiSecrets.add(key.getKey());
-            }
-        });
-        return (int) keysByMapKey.entrySet().stream()
-                .filter(entry -> !entry.getKey().startsWith(Key.ID_PREFIX) && entry.getValue().getId() == null && !apiSecrets.contains(entry.getKey()))
-                .count();
     }
 }

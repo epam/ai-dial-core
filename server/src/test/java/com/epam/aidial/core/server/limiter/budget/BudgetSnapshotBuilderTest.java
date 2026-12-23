@@ -57,6 +57,14 @@ class BudgetSnapshotBuilderTest {
     }
 
     @Test
+    void testHugeAmountKeepsItsExponent() {
+        Policy huge = PolicyRecordCodec.readPolicy(PolicyRecordCodec.write(POLICY));
+        huge.getCost().setMonth(new BigDecimal("10E+999999998"));
+
+        assertEquals("1E+999999999", build(huge, ASSIGNMENT, Map.of(), Map.of()).budgets().get(0).limits().month().toString());
+    }
+
+    @Test
     void testFileKeysWithoutIdAreCountedUnlessMigrated() {
         Key withId = new Key();
         withId.setId("keys/platform/named");

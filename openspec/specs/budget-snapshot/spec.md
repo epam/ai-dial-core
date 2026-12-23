@@ -57,6 +57,10 @@ SHALL be an ISO-8601 string in UTC ending in `Z`. `budgets` and `packages` SHALL
 - **WHEN** key `keys/platform/imf-app` is bound to policy `IMF/apps` in cost object `IMF`
 - **THEN** an entry has `id` `IMF/key:imf-app`, `origin` `key` and `keyId` `keys/platform/imf-app`
 
+#### Scenario: File key moved to the API
+- **WHEN** `POST /v1/admin/config/file/migrate` moves a bound file key with an `id` to the API
+- **THEN** the next snapshot lists its budget once, with the edit time of the API's key
+
 #### Scenario: Caps
 - **WHEN** one cap is attached to budget `projA/eng-alice` and another pins no cost object
 - **THEN** both are listed with `kind` `cap`, the first with `attachedTo` `projA/eng-alice`, the second with `costObject`

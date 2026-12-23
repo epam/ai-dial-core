@@ -100,7 +100,8 @@ version; an older one answers 404. Rollback: none needed, nothing new is stored.
 - Route: `RouteTemplate.java` (beside `ADMIN_PLUGIN_PROVIDERS`), `ControllerSelector.java`; new
   `BudgetSnapshotController`, following `AdminPluginProvidersController.java:handle` for `@ApiOperation` and the 403.
 - Build: new `BudgetSnapshotBuilder` and `data/BudgetSnapshot` records with no `NON_NULL` rule. Respond with
-  `ProxyContext.java:respond(HttpStatus, String)` after setting the content type, so JSON is not made on the event loop.
+  `ProxyContext.java:respond(int, Buffer)` after setting the content type, so neither the JSON nor its bytes are made on the
+  event loop.
 - Index: `CostObjectIndex.java:getCostObjects`, `getInstances` (caps included), `getUnscopedCaps`; new
   `CostObjectIndex.listInstances` joining them. `BudgetInstance.java:displayName`, `packages` (the `objects` list),
   `attachedTo`. A key's instance has an assignment whose subject source is `PolicyAssignmentValidator.KEY_SOURCE`, its
@@ -121,5 +122,7 @@ version; an older one answers 404. Rollback: none needed, nothing new is stored.
 - Windows: `CalendarWindowCalculator.java:currentPeriodStart`; an end is the start of the next window, not
   `nextPeriodStart`.
 - Counts: `ConfigState.invalidEntities`; `KeyValidator.java:findUnboundKeys` has the rule for a migrated file key.
+- Migrated file key: `MergedConfigStore.java:applyChangeInPlace` takes the id from the file key with
+  `releaseFileKeyIdsHeldByBlobKeys`, as a rebuild does; otherwise the index holds the key's budget twice until the next one.
 - Tests to extend: `MergedConfigStorePartialUpdateTest`, `MergedConfigStoreReplicaUpdateTest`,
   `MergedConfigStorePolicyTest`, `AccessServiceTest`; `BudgetDiscoveryApiTest` for the set-up of an API test.

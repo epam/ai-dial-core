@@ -33,7 +33,8 @@ The body is 23 MB, about 460 bytes a budget, uncompressed.
 
 - The build is a static `BudgetSnapshotBuilder` in `limiter/budget`, where the design named a `BudgetSnapshotService`: it holds no state. The
   design and the tasks now use that name.
-- Amounts are written without trailing zeros or an exponent, so that the instance that wrote a policy and one that read it back give the same text.
+- Amounts are written without trailing zeros, and without an exponent up to 18 zeros (a larger one keeps it, or `1e999999999` would fail the answer), so that the instance that wrote a policy and one that read it back give the same text.
+- A file key moved to the API gives up its `id` at once, not at the next rebuild: until then its budget was in the index, and so in the snapshot, twice.
 - A new controller must be listed in `AnnotationEndpointCollector` of `openapi-generator`; the code map did not say so.
 - The test of a rejected change (task 1.3) is in `MergedConfigStorePolicyTest`, which has the policies for it, not in
   `MergedConfigStorePartialUpdateTest`.

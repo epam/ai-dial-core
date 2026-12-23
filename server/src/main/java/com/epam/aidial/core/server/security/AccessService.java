@@ -118,8 +118,8 @@ public class AccessService {
         this.orgUnitApprovals = orgUnitApprovals;
         this.orgUnitGrants = orgUnitGrants;
         this.applicationSchemaService = applicationSchemaService;
-        this.adminRules = adminRules(settings);
-        this.globalReaderRules = globalReaderRules(settings);
+        this.adminRules = readRules(settings, "admin");
+        this.globalReaderRules = readRules(settings, "globalReader");
         this.budgetReaderRules = readRules(settings, "budgetReader");
         this.adminRulesConfigured = !this.adminRules.isEmpty();
         this.globalReaderRulesConfigured = !this.globalReaderRules.isEmpty();
@@ -1049,23 +1049,6 @@ public class AccessService {
             failed++;
         }
         return failed;
-    }
-
-    private static List<Rule> adminRules(JsonObject settings) {
-        JsonObject admin = settings.getJsonObject("admin");
-        if (admin == null) {
-            return List.of();
-        }
-        JsonArray rules = admin.getJsonArray("rules");
-        if (rules == null) {
-            return List.of();
-        }
-        List<Rule> list = ProxyUtil.convertToObject(rules.toString(), Rule.LIST_TYPE);
-        return (list == null) ? List.of() : list;
-    }
-
-    private static List<Rule> globalReaderRules(JsonObject settings) {
-        return readRules(settings, "globalReader");
     }
 
     private static List<Rule> readRules(JsonObject settings, String section) {

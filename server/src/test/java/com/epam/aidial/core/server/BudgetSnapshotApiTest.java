@@ -204,6 +204,22 @@ class BudgetSnapshotApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testFileKeyMovedToTheApiIsListedOnce() {
+        policy("IMF/apps", BUDGET.formatted("\"*\"", "{ \"day\": 10 }"));
+        assertTrue(budget(snapshot(), "IMF/key:imf-file").get("updatedAt").isNull());
+
+        verify(send(HttpMethod.POST, "/v1/admin/config/file/migrate", null, "{\"types\": [\"keys\"]}", "authorization", "admin"), 200);
+
+        JsonNode moved = snapshot();
+        assertEquals(List.of("IMF/key:imf-file"), texts(moved.get("budgets"), "id"));
+        assertFalse(budget(moved, "IMF/key:imf-file").get("updatedAt").isNull());
+        assertEquals(0, moved.get("counts").get("fileKeysWithoutId").asInt());
+        verify(reload(), 200);
+        assertEquals(moved.get("budgets"), snapshot().get("budgets"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testPackagesAreListedApart() {
         putPackage("engineering", "\"weak\", \"strong\"");
         policy("packaged", BUDGET.formatted("[\"gpt-6-luna\", \"@engineering\"]", "{ \"day\": 10 }"));
