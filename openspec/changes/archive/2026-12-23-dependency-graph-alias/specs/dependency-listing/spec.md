@@ -1,5 +1,3 @@
-# Spec Delta
-
 ## MODIFIED Requirements
 
 ### Requirement: An invalid request is refused with 400
@@ -22,8 +20,8 @@ Core SHALL answer `400` for an empty or whitespace-only body, a body that is not
 - **THEN** the response is `400` and the message does not contain the submitted value
 
 #### Scenario: Root that is not an Application
-- **WHEN** an item's URL names a Prompt, a File, a Skill, a schema, an Alias or a folder, which are not among the types that can be a root
-- **THEN** the response is `400`, the message says that the item must be an Application, a Model, an Interceptor, a Router or a ToolSet, and it does not contain the URL
+- **WHEN** an item's URL names a Prompt, a File, a Skill, a schema or a folder, which are not among the types that can be a root
+- **THEN** the response is `400`, the message says that the item must be an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet, and it does not contain the URL
 
 ### Requirement: The walk follows Deployments and stops at the other types
 Core SHALL examine the references of an Application, a Model, a Router, a ToolSet, an Alias and an Interceptor it lists. It SHALL list an application type schema, a catalog schema, a File, a Skill and a Prompt and SHALL NOT examine their content. A reference to any other type SHALL NOT produce an element. A reference to a folder has its own requirement.
@@ -229,6 +227,41 @@ Core SHALL follow each delegated link of `resource_dependencies` of a Router by 
 - **WHEN** a user's Application names a Router that the user's roles admit, and the Router links two platform Models, of which the user's roles admit one
 - **THEN** the Router and the admitted Model are listed with the edge between them, and the other Model is neither listed nor followed
 
+### Requirement: The request names the roots
+The body SHALL be a JSON object that holds `resources` only: a non-empty list of at most 100 items `{"url": "<resource URL>"}`, and nothing else in an item, because the URL holds the type. Each URL SHALL name an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet, not a folder. An entity that only `aidial.config.json` defines has no URL and cannot be named. The same resource named twice SHALL be listed once.
+
+#### Scenario: Root named twice
+- **WHEN** the same Application is named twice in `resources`
+- **THEN** `roots` holds one id for it and `nodes` holds it once
+
+#### Scenario: Several roots
+- **WHEN** `resources` names two Applications
+- **THEN** `roots` holds two ids, in the order of the request
+
+#### Scenario: Model as a root
+- **WHEN** an explicit admin names `models/platform/m`, whose `interceptors` names the Interceptor `i`
+- **THEN** `roots` is `[0]`, node `0` has `type` `model`, and `edges` holds the edge from the Model to the Interceptor with the pointer `/interceptors/0`
+
+#### Scenario: Interceptor as a root
+- **WHEN** an explicit admin names `interceptors/platform/i`, whose `dependencies` names the platform Model `m`
+- **THEN** node `0` has `type` `interceptor` and `edges` holds the edge from it to the Model with the pointer `/dependencies/0`
+
+#### Scenario: ToolSet as a root
+- **WHEN** a caller names `toolsets/public/t`, whose `icon_url` names an existing public file, and the caller may read the ToolSet
+- **THEN** node `0` has `type` `toolset` and `edges` holds the edge from it to the file with the pointer `/icon_url`
+
+#### Scenario: Entity of the file configuration
+- **WHEN** an explicit admin names `models/platform/fm` and the Model `fm` is defined only by `aidial.config.json`
+- **THEN** the response is `404`, because there is no stored resource at that URL
+
+#### Scenario: Router as a root
+- **WHEN** an explicit admin names `routers/platform/r`, whose `resource_dependencies` holds a delegated link to `models/platform/m`, a Model that exists
+- **THEN** `roots` is `[0]`, node `0` has `type` `router`, and `edges` holds the edge from the Router to the Model with the pointer `/resource_dependencies/0/target/url`
+
+#### Scenario: Alias as a root
+- **WHEN** an explicit admin names `aliases/platform/fast`, whose `target.path` is `models/m`, a Model that exists
+- **THEN** `roots` is `[0]`, node `0` has `type` `alias`, and `edges` holds the edge from the Alias to the Model with the pointer `/target/path`
+
 ## ADDED Requirements
 
 ### Requirement: An Alias is followed to its target
@@ -288,3 +321,34 @@ A platform Alias SHALL be found by its short name or its URL `aliases/platform/<
 #### Scenario: Public Alias by short name
 - **WHEN** an Application names `fast` and only `aliases/public/fast` exists
 - **THEN** no element is produced, because the name is held by no entity of the configuration
+
+### Requirement: An Alias is a root by its home
+Core SHALL accept a URL of an Alias as a root. A platform Alias (`aliases/platform/<name>`) is a root for an explicit admin only, as every root in `platform/`; any other caller is refused with `403`, whether or not it exists. A public Alias (directly in `aliases/public/`) is a root for a caller who may read it, whatever its `userRoles`. An Alias in a folder of `aliases/public/` or in a user bucket is not a root.
+
+#### Scenario: Public Alias as a root
+- **WHEN** a user names `aliases/public/fast`, whose `target.path` is `models/m`, and the user may read it
+- **THEN** node `0` has `type` `alias` and `origin` `public`, whatever the `userRoles` of the Alias, and its target is followed
+
+#### Scenario: Platform Alias for a user
+- **WHEN** a user names `aliases/platform/fast`
+- **THEN** the response is `403`, the same whether or not the resource exists
+
+#### Scenario: Public Alias that does not exist
+- **WHEN** a user names `aliases/public/gone`, which does not exist
+- **THEN** the response is `404`
+
+#### Scenario: Public Alias that Core ignores
+- **WHEN** a caller names `aliases/public/x`, whose body breaks the rules of a stored alias, for example a target that is a router
+- **THEN** the response is `404`, because Core ignores such an alias at run time
+
+#### Scenario: Alias that only the file defines
+- **WHEN** an explicit admin names `aliases/platform/fa` and only `aidial.config.json` defines the Alias `fa`
+- **THEN** the response is `404`, because there is no stored resource at that URL
+
+#### Scenario: Alias in a folder
+- **WHEN** a caller names `aliases/public/team/x`
+- **THEN** the request is refused: `400` for an explicit admin and `403` for any other caller
+
+#### Scenario: Alias in a user bucket
+- **WHEN** a caller names an Alias in a user bucket, which no Alias can be in
+- **THEN** the request is refused: `400` for an explicit admin, whose message says that the location does not hold its type, and `403` for any other caller
