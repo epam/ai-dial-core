@@ -55,6 +55,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -206,6 +207,17 @@ public class ResolveResourceDependenciesFnTest {
 
         HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, error.getStatus());
+    }
+
+    @Test
+    void apply_passesHttpExceptionThroughUnchanged() {
+        when(context.getDeployment()).thenReturn(application);
+        application.setResourceDependencies(List.of(dependency("skills/{current-user}/")));
+        HttpException forbidden = new HttpException(HttpStatus.FORBIDDEN, "denied by a collaborator");
+        when(consentService.isAdminConsented(eq("app"), any())).thenThrow(forbidden);
+
+        HttpException error = assertThrows(HttpException.class, () -> fn.apply(request));
+        assertSame(forbidden, error, "an HttpException must reach the client as thrown, not as a 500");
     }
 
     @Test

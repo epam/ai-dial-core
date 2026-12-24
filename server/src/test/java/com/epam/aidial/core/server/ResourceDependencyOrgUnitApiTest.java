@@ -260,6 +260,26 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testUnitEditorAddingRequiredKeepsApproval() {
+        String app = "applications/public/Acme/required-edit-app";
+        String body = """
+                {
+                  "endpoint": "http://localhost:4850/chat/completions",
+                  "display_name": "Required Edit App",
+                  "resource_dependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/public/"}, "access": ["read"]%s}
+                  ]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted(""), "authorization", "admin", "If-None-Match", "*"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted(", \"required\": true"), "authorization", "azp:ed"), 200);
+
+        assertConsented(app, true);
+    }
+
+    @Test
     void testUnitEditorDescriptionEditKeepsApprovalOfAppWithExternalServiceSecret() {
         String declaring = """
                 {
