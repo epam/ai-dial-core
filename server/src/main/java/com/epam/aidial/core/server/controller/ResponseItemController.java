@@ -20,8 +20,10 @@ import com.epam.aidial.core.server.alias.AliasTargets;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.encryption.EncryptedContentAffinityUtil;
+import com.epam.aidial.core.server.encryption.EncryptedContentWrapFn;
+import com.epam.aidial.core.server.encryption.EncryptedToolParameters;
 import com.epam.aidial.core.server.function.CollectResponsesApiOutputAttachmentsFn;
-import com.epam.aidial.core.server.function.EncryptedContentWrapFn;
 import com.epam.aidial.core.server.function.ReplaceResponseIdFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
@@ -33,7 +35,6 @@ import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
@@ -349,7 +350,8 @@ public class ResponseItemController implements Controller {
             return body;
         }
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
-            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), mapping.getUpstreamKey(), mapping.getDeploymentName());
+            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), mapping.getUpstreamKey(), mapping.getDeploymentName(),
+                    encryptedToolParameters(mapping).merge(EncryptedToolParameters.from(object.get("tools"))));
         }
         JsonNode idNode = object.path("id");
         if (idNode.isTextual() && mapping.getUpstreamResponseId().equals(idNode.asText())) {
@@ -373,7 +375,7 @@ public class ResponseItemController implements Controller {
     private Future<Void> collectAndForwardStreaming(ProxyResponse proxyResponse, ResponseMapping mapping) {
         CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
         ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, dialResponseId, mapping.getUpstreamResponseId());
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, mapping.getUpstreamKey());
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, mapping.getUpstreamKey(), encryptedToolParameters(mapping));
         BufferingReadStream responseStream = new BufferingReadStream(
                 proxyResponse,
                 ProxyUtil.contentLength(proxyResponse, 1024),
@@ -398,6 +400,14 @@ public class ResponseItemController implements Controller {
                     log.warn("Can't send streaming response to client. Error:", error);
                 })
                 .mapEmpty();
+    }
+
+    /**
+     * The request's encrypted tool parameters kept in the mapping; a mapping written before they were kept has none,
+     * and then only the tools the response echoes are read.
+     */
+    private static EncryptedToolParameters encryptedToolParameters(ResponseMapping mapping) {
+        return mapping.getEncryptedToolParameters() == null ? EncryptedToolParameters.EMPTY : mapping.getEncryptedToolParameters();
     }
 
     @SneakyThrows
