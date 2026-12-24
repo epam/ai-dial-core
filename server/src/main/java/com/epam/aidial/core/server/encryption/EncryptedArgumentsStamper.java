@@ -54,10 +54,11 @@ public final class EncryptedArgumentsStamper {
         if (key == null) {
             return false;
         }
-        if (parameters.contains(key)) {
-            return true;
+        if (key.indexOf('\\') < 0) {
+            return parameters.contains(key);
         }
-        // decoded only here, where a name with escapes could match a parameter
-        return key.indexOf('\\') >= 0 && parameters.contains(JsonTopLevelStringScanner.decodeKey(key));
+        // a name with escapes is compared decoded; one that is not a valid JSON string matches nothing
+        String decoded = JsonTopLevelStringScanner.decodeKey(key);
+        return decoded != null && parameters.contains(decoded);
     }
 }

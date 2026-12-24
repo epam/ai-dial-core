@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.encryption;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -72,5 +73,23 @@ public class EncryptedArgumentsStamperTest {
         String arguments = "{\"mess\\u0061ge\":\"CIPHER\"}";
 
         assertEquals("{\"mess\\u0061ge\":\"" + STAMP + "CIPHER\"}", stamper("message").stamp(arguments));
+    }
+
+    @Test
+    void keyWithInvalidEscapeIsPassedThrough() {
+        // EncryptedToolParameters gives the stamper a TreeSet, which rejects null
+        EncryptedArgumentsStamper stamper = new EncryptedArgumentsStamper(new TreeSet<>(Set.of("message")), "upstream-a", "deploy-x");
+        String arguments = "{\"a\\q\":\"x\",\"message\":\"C\"}";
+
+        assertEquals("{\"a\\q\":\"x\",\"message\":\"" + STAMP + "C\"}", stamper.stamp(arguments));
+    }
+
+    @Test
+    void writtenKeyEqualToMarkedNameButDecodingToAnotherIsNotStamped() {
+        // the marked name has two backslashes; the member written with them decodes to a name with one
+        EncryptedArgumentsStamper stamper = new EncryptedArgumentsStamper(new TreeSet<>(Set.of("a\\\\b")), "upstream-a", "deploy-x");
+        String arguments = "{\"a\\\\b\":\"x\"}";
+
+        assertSame(arguments, stamper.stamp(arguments));
     }
 }

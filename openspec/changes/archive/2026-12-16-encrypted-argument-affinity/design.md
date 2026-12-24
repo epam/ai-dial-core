@@ -24,7 +24,7 @@ match.
 
 ### D3. Deltas are stamped as they pass by a small scanner per call
 `JsonTopLevelStringScanner` tracks depth, string and escape state and the current top-level key between chunks (a
-key with escapes is decoded only when it is not a marked name as written); when the opening quote of an encrypted parameter's value passes, the prefix goes right after
+key with escapes is decoded before it is compared; one that is not a valid JSON string matches nothing); when the opening quote of an encrypted parameter's value passes, the prefix goes right after
 it, in that delta. A call is known by its `output_index`, or else its item id, so an origin without item ids is
 covered. No event
 is held back, so the serial event chain cannot stall, and the state per call is a few fields and a key of at most 256
@@ -63,7 +63,7 @@ Only for models with `upstreams`. Requests: one read of `tools`; for each `funct
 contain `dialenc:`, one scan of the arguments text. Answers: one scan of the arguments of each call to a marked tool,
 and of each of its deltas; the answer's own `tools` are read once per stream, and `EncryptedToolParameters.from`
 allocates a set only for a tool that marks a parameter. No extra Redis or blob call and no extra parse, except of an
-answer's member name with escapes that is not a marked name as written; the mapping blob grows by the marked parameter names. Not measured.
+answer's member name with escapes; the mapping blob grows by the marked parameter names. Not measured.
 
 ## Risks / Trade-offs
 
