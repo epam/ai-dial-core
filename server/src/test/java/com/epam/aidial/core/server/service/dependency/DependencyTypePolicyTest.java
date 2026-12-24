@@ -6,6 +6,8 @@ import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import org.junit.jupiter.api.Test;
 
@@ -44,11 +46,12 @@ public class DependencyTypePolicyTest {
 
     static {
         expect(ResourceTypes.APPLICATION, Disposition.ROOT_AND_DEPENDENCY, Disposition.ROOT_AND_DEPENDENCY);
-        // a ToolSet is bound to both buckets by the configuration API, like an Application, but it is not a root
-        expect(ResourceTypes.TOOL_SET, Disposition.DEPENDENCY, Disposition.DEPENDENCY);
-        // the others cannot live in public/
-        expect(ResourceTypes.MODEL, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
-        expect(ResourceTypes.INTERCEPTOR, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
+        // a ToolSet is bound to both buckets by the configuration API, like an Application, and is a root in both
+        expect(ResourceTypes.TOOL_SET, Disposition.ROOT_AND_DEPENDENCY, Disposition.ROOT_AND_DEPENDENCY);
+        // a Model and an Interceptor are roots where they live, and cannot live in public/
+        expect(ResourceTypes.MODEL, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
+        expect(ResourceTypes.INTERCEPTOR, Disposition.ROOT_AND_DEPENDENCY, Disposition.UNSUPPORTED);
+        // the others cannot live in public/ and are not roots
         expect(ResourceTypes.APP_TYPE_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.CATALOG_SCHEMA, Disposition.DEPENDENCY, Disposition.UNSUPPORTED);
         expect(ResourceTypes.FILE, Disposition.UNSUPPORTED, Disposition.DEPENDENCY);
@@ -82,6 +85,20 @@ public class DependencyTypePolicyTest {
             for (ResourceTypes type : ResourceTypes.values()) {
                 assertEquals(Disposition.UNSUPPORTED, actual(type, location), type + " in " + location);
             }
+        }
+    }
+
+    @Test
+    public void testFolderIsCandidateInPublicWhereResourceOfItsTypeIsAndNeverInPlatformOrAsRootOfBucket() {
+        for (ResourceTypes type : ResourceTypes.values()) {
+            ResourceDescriptor bucketRoot = ResourceDescriptorFactory.fromDecoded(type, "public", "public/", "");
+            assertTrue(bucketRoot.isRootFolder());
+            assertFalse(DependencyTypePolicy.isSupported(bucketRoot), type + " as the root of a bucket");
+            ResourceDescriptor publicFolder = ResourceDescriptorFactory.fromDecoded(type, "public", "public/", "folder/");
+            ResourceDescriptor platformFolder = ResourceDescriptorFactory.fromDecoded(type, "platform", "platform/", "folder/");
+
+            assertEquals(DependencyTypePolicy.isSupportedDependency(type, "public/"), DependencyTypePolicy.isSupported(publicFolder), type + " in public/");
+            assertFalse(DependencyTypePolicy.isSupported(platformFolder), type + " in platform/");
         }
     }
 

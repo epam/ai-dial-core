@@ -12,7 +12,7 @@ jobs:
     if: |
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'development')
-    uses: epam/ai-dial-ci/.github/workflows/trigger-gitlab-pipeline.yml@6.0.1
+    uses: epam/ai-dial-ci/.github/workflows/trigger-gitlab-pipeline.yml@6.1.0
     with:
       gitlab-project-id: "2966"
     secrets:

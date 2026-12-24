@@ -918,6 +918,22 @@ public class ConfigEntityWriteApiTest extends ResourceBaseTest {
         verify(del, 404);
     }
 
+    @Test
+    void testExistingTtlConditionValuesRemainAccepted() {
+        String body = """
+                {"type":"chat","endpoint":"http://localhost:4848/chat",
+                 "pricing":{"unit":"token","cacheWrite":{"test":{"field":"ttl","operator":"==","value":"1hr"},
+                 "ifTrue":{"test":{"field":"ttl","operator":"==","value":5},"ifTrue":"1","ifFalse":"2"},
+                 "ifFalse":"3"}}}
+                """;
+        String path = "/v1/models/platform/ttl-condition-compat";
+        verify(send(HttpMethod.PUT, path, null, body, "authorization", "admin"), 200);
+        Response stored = send(HttpMethod.GET, path, null, "", "authorization", "admin");
+        verify(stored, 200);
+        assertTrue(stored.body().contains("1hr"), stored.body());
+        assertTrue(stored.body().contains("\"value\":5"), stored.body());
+    }
+
     // ---- cross-cutting -----------------------------------------------------
 
     @Test

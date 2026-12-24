@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level;
 import com.epam.aidial.core.server.DependencyListApiSupport.Logs;
 import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -255,16 +256,220 @@ public class DependencyListApiTest extends ResourceBaseTest {
         assertFalse(log.contains("secret@") || log.contains("token=abc") || log.contains("sk-abc123"), "the log holds no value of a reference");
     }
 
-    @Test
-    void testRootInUserBucketIsRefusedForExplicitAdmin() throws Exception {
-        String userRoot = userApplicationUrl("user", "own");
+    private String bucketOf(String role) throws Exception {
+        Response response = send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", role);
+        verify(response, 200);
+        return ProxyUtil.MAPPER.readTree(response.body()).get("bucket").asText();
+    }
 
-        Response response = list("admin", DependencyListApiSupport.rootsRequest(userRoot));
+    /** Shares {@code url}, which "user" owns, with "admin" through an accepted invitation link. */
+    private void shareWithAdmin(String url) {
+        Response response = send(HttpMethod.POST, "/v1/ops/resource/share/create", null, """
+                {"invitationType": "link", "resources": [{"url": "%s", "permissions": ["READ"]}]}
+                """.formatted(url), "authorization", "user");
+        verify(response, 200);
+        InvitationLink link = ProxyUtil.convertToObject(response.body(), InvitationLink.class);
+        verify(send(HttpMethod.GET, link.invitationLink(), "accept=true", null, "authorization", "admin"), 200);
+    }
+
+    @Test
+    void testRootInAnotherUsersBucketIsRefusedForExplicitAdminWhetherOrNotItExists() throws Exception {
+        store("Users/user/applications/own", "{\"endpoint\":\"http://own.invalid\"}");
+        String existing = userApplicationUrl("user", "own");
+        String missing = userApplicationUrl("user", "nothing");
+
+        Response present = list("admin", DependencyListApiSupport.rootsRequest(existing));
+        Response absent = list("admin", DependencyListApiSupport.rootsRequest(missing));
+
+        assertEquals(400, present.status());
+        assertEquals(400, absent.status());
+        assertEquals(present.body(), absent.body(), "the answer does not depend on whether the Application exists");
+        assertFalse(present.body().contains(existing), "the answer does not repeat the URL");
+        assertTrue(present.body().contains("resources[0] must be in public/, platform/ or a bucket you may read"), present.body());
+    }
+
+    @Test
+    void testExplicitAdminListsApplicationInTheirOwnBucketWithItsFileAndPlatformModelTheirRolesDoNotAdmit() throws Exception {
+        String bucket = bucketOf("admin");
+        verify(upload(HttpMethod.PUT, "/v1/files/" + bucket + "/icon.png", null, "content", "authorization", "admin"), 200);
+        store("platform/models/restricted", "{\"type\":\"chat\",\"endpoint\":\"http://m.invalid/v1\",\"user_roles\":[\"nobody-has-this\"]}");
+        store("Users/admin/applications/mine", "{\"endpoint\":\"http://mine.invalid\",\"dependencies\":[\"files/" + bucket
+                + "/icon.png\",\"models/platform/restricted\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/" + bucket + "/mine"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("applications/" + bucket + "/mine", graph.get("nodes").get(0).get("url").asText());
+        assertEquals(List.of("files/" + bucket + "/icon.png", "models/platform/restricted"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/dependencies/1]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(response.body().contains("Users/"), "the answer holds no decrypted bucket");
+    }
+
+    @Test
+    void testExplicitAdminListsSharedApplicationAndLeavesOutWhatTheyMayNotRead() throws Exception {
+        String owner = bucketOf("user");
+        verify(upload(HttpMethod.PUT, "/v1/files/" + owner + "/private.png", null, "content", "authorization", "user"), 200);
+        store("public/applications/open", "{\"endpoint\":\"http://open.invalid\"}");
+        store("Users/user/applications/shared", "{\"endpoint\":\"http://shared.invalid\",\"dependencies\":[\"files/" + owner
+                + "/private.png\",\"applications/public/open\"]}");
+        String shared = "applications/" + owner + "/shared";
+        shareWithAdmin(shared);
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(shared));
+
+        verify(response, 200);
+        assertEquals(List.of("applications/public/open"), DependencyListApiSupport.describeDependencies(ProxyUtil.MAPPER.readTree(response.body())),
+                "the file is in a bucket that is not shared with the admin: admin standing does not widen the list");
+    }
+
+    @Test
+    void testRootInReviewBucketIsRefusedForExplicitAdminWhoseverItIsAndWhetherOrNotItExists() throws Exception {
+        for (String owner : List.of("admin", "user")) {
+            String bucket = encryptionService.encrypt("Users/" + owner + "/publications/p1/");
+            store("Users/" + owner + "/publications/p1/applications/reviewed", "{\"endpoint\":\"http://reviewed.invalid\"}");
+            String existing = "applications/" + bucket + "/reviewed";
+            String missing = "applications/" + bucket + "/nothing";
+
+            Response present = list("admin", DependencyListApiSupport.rootsRequest(existing));
+            Response absent = list("admin", DependencyListApiSupport.rootsRequest(missing));
+
+            assertEquals(400, present.status(), owner + ": a review copy is not a user bucket, whoever owns it");
+            assertEquals(400, absent.status(), owner);
+            assertEquals(present.body(), absent.body(), owner + ": the answer does not depend on whether the Application exists");
+        }
+    }
+
+    @Test
+    void testRootInBucketOfUserWhoseIdContainsPublicationsIsRefusedForExplicitAdmin() throws Exception {
+        store("Users/team-publications-admin/applications/own", "{\"endpoint\":\"http://own.invalid\"}");
+        String url = "applications/" + encryptionService.encrypt("Users/team-publications-admin/") + "/own";
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(url));
+
+        assertEquals(400, response.status(), "the rule that grants an admin READ on review copies takes this bucket for one, so admin standing must not reach it");
+    }
+
+    @Test
+    void testMissingRootInTheAdminsOwnBucketIsNotFound() throws Exception {
+        verify(list("admin", DependencyListApiSupport.rootsRequest(userApplicationUrl("admin", "gone"))), 404);
+    }
+
+    @Test
+    void testFolderBecomesNodeAndIsNotRoot() throws Exception {
+        String bucket = bucketOf("admin");
+        store("platform/applications/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"files/public/dir/\",\"files/" + bucket
+                + "/mine/\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/root"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("files/public/dir/", "files/" + bucket + "/mine/"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/dependencies/1]"), DependencyListApiSupport.edgeLines(graph));
+        assertEquals("{\"id\":1,\"type\":\"file\",\"url\":\"files/public/dir/\",\"name\":\"dir\",\"origin\":\"public\"}",
+                graph.get("nodes").get(1).toString());
+        assertFalse(response.body().contains("Users/"), "the bucket of a folder is encrypted");
+
+        verify(list("admin", DependencyListApiSupport.rootsRequest("files/public/dir/")), 400);
+    }
+
+    @Test
+    void testModelOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\",\"interceptors\":[\"interceptor1\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("models/platform/m"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"model\",\"url\":\"models/platform/m\",\"name\":\"m\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("interceptor:interceptor1:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/interceptors/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testInterceptorOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\",\"dependencies\":[\"models/platform/m\"]}");
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("interceptors/platform/i"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("interceptor", graph.get("nodes").get(0).get("type").asText());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testToolSetIsRootForAnAdmin() throws Exception {
+        store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\",\"icon_url\":\"files/public/a/t.png\"}");
+        verify(upload(HttpMethod.PUT, "/v1/files/public/a/t.png", null, "x", "authorization", "admin"), 200);
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("toolsets/public/t"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":0,\"type\":\"toolset\",\"url\":\"toolsets/public/t\",\"name\":\"t\",\"origin\":\"public\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("files/public/a/t.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/icon_url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testRootsOfEveryTypeForAnAdmin() throws Exception {
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\"}");
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+        store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\"}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "models/platform/m",
+                "interceptors/platform/i", "toolsets/public/t"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0,1,2,3]", graph.get("roots").toString());
+        List<String> types = new ArrayList<>();
+        graph.get("nodes").forEach(node -> types.add(node.get("type").asText()));
+        assertEquals(List.of("application", "model", "interceptor", "toolset"), types);
+    }
+
+    @Test
+    void testModelThatOnlyTheFileDefinesCannotBeRoot() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("models/platform/chat-gpt-35-turbo"));
+
+        assertEquals(404, response.status(), "the Model is defined by aidial.config.json only, so no stored resource lies at the URL");
+        assertEquals("A selected resource does not exist", response.body());
+    }
+
+    @Test
+    void testToolSetInUserBucketIsRefusedForExplicitAdmin() throws Exception {
+        String userToolSet = userApplicationUrl("user", "t").replaceFirst("^applications/", "toolsets/");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest(userToolSet));
 
         assertEquals(400, response.status());
-        assertFalse(response.body().contains(userRoot), "the answer does not repeat the URL");
-        assertTrue(response.body().contains("resources[0] must be in public/ or platform/"),
-                "the Application is a valid one, so the message says what is wrong with its location: " + response.body());
+        assertTrue(response.body().contains("resources[0] must be in public/, platform/ or a bucket you may read"), response.body());
+        assertFalse(response.body().contains(userToolSet), "the answer does not repeat the URL");
+    }
+
+    @Test
+    void testModelAndInterceptorInPublicAreRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response model = list("admin", DependencyListApiSupport.rootsRequest("models/public/m"));
+        Response interceptor = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "interceptors/public/i"));
+
+        assertEquals(400, model.status());
+        assertEquals("resources[0] is in a location that does not hold its type", model.body());
+        assertEquals(400, interceptor.status());
+        assertEquals("resources[1] is in a location that does not hold its type", interceptor.body());
+    }
+
+    @Test
+    void testPromptAsRootIsBadRequest() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("prompts/public/p"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor or a ToolSet", response.body());
     }
 
     @Test
@@ -395,7 +600,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/gone"));
 
         assertEquals(404, response.status());
-        assertEquals("A selected Application does not exist", response.body());
+        assertEquals("A selected resource does not exist", response.body());
     }
 
     @Test

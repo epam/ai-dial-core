@@ -537,9 +537,13 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   decision-tree object that picks a rate based on the call's own usage data — the field is
   either a standard name (`cachedReadTokens`, `cachedWriteTokens`, `promptTokens`, `serviceTier`,
   `ttl`) or a `$`-prefixed JSON Path expression. `ttl` is defined only in `cacheWrite`, where it is
-  evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
-  `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
-  own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
+  evaluated separately for each cache TTL bucket the upstream reports: Anthropic Messages
+  `usage.cache_creation.ephemeral_<ttl>_input_tokens` and OpenAI Responses
+  `usage.input_tokens_details.cache_write_tokens_details.ttl_<ttl>_tokens`, including translated upstream usage.
+  A call that writes both 30-minute and 12-hour prefixes is billed at each bucket's own rate. Core preserves
+  raw TTL labels, so `60m` and `1h` are distinct condition values. Buckets are ordered by duration, longest first;
+  unparseable labels are kept last and logged at DEBUG. A mistyped or numeric `ttl` condition is not rejected,
+  and may select the wrong rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
   billed as if `ttl` were unresolved. The analytics log entry carries this split as
   `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl` (see [tracing](../tracing.md)). In `prompt`, `completion` and `cacheRead`, `ttl` is never
   resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.

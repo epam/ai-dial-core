@@ -1,5 +1,9 @@
 package com.epam.aidial.core.server.pricing;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.KnownInterface;
@@ -8,6 +12,7 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
@@ -115,6 +120,94 @@ class StandardFieldResolverTest {
         assertEquals(List.of(new CacheWriteBucket("1h", 100)),
                 StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, oneEmpty));
         assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, tree("{ \"usage\": {} }")).isEmpty());
+    }
+
+    @Test
+    void ordersAllDurationUnitsWithTiesAndMalformedLabels() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {"usage":{"input_tokens_details":{"cache_write_tokens_details":{
+                  "ttl_bad_tokens":1,"ttl_0s_tokens":2,"ttl_60m_tokens":3,"ttl_1h_tokens":4,
+                  "ttl_30m_tokens":5,"ttl_2d_tokens":6,"ttl_01h_tokens":7,
+                  "ttl_999999999999999999999999999999d_tokens":8,"ttl_z_tokens":9,
+                  "ttl_99x_tokens":10,"ttl_1s_tokens":11,"ttl__tokens":12
+                }}}}
+                """);
+        assertEquals(List.of(
+                new CacheWriteBucket("999999999999999999999999999999d", 8),
+                new CacheWriteBucket("2d", 6), new CacheWriteBucket("01h", 7),
+                new CacheWriteBucket("1h", 4), new CacheWriteBucket("60m", 3),
+                new CacheWriteBucket("30m", 5), new CacheWriteBucket("1s", 11),
+                new CacheWriteBucket("0s", 2), new CacheWriteBucket("", 12),
+                new CacheWriteBucket("99x", 10), new CacheWriteBucket("bad", 1), new CacheWriteBucket("z", 9)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, root));
+    }
+
+    @Test
+    void equalDurationsInDifferentUnitsKeepRawLabels() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {"usage":{"input_tokens_details":{"cache_write_tokens_details":{
+                  "ttl_86400s_tokens":1,"ttl_24h_tokens":1,"ttl_1440m_tokens":1,"ttl_1d_tokens":1}}}}
+                """);
+        assertEquals(List.of(new CacheWriteBucket("1440m", 1), new CacheWriteBucket("1d", 1),
+                        new CacheWriteBucket("24h", 1), new CacheWriteBucket("86400s", 1)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, root));
+    }
+
+    @Test
+    void discoversOnlyPositiveMatchingBucketsInEachUsageShape() throws JsonProcessingException {
+        JsonNode responses = tree("""
+                {"usage":{"input_tokens_details":{"cache_write_tokens_details":{
+                "ttl_12h_tokens":4,"ttl_30m_tokens":3,"ttl_1h_tokens":0,
+                "ttl_2h_tokens":"9","ttl_5m_tokens":-1,"other":5}}}}
+                """);
+        assertEquals(List.of(new CacheWriteBucket("12h", 4), new CacheWriteBucket("30m", 3)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, responses));
+        assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_CHAT_COMPLETIONS, responses).isEmpty());
+
+        JsonNode anthropic = tree("""
+                {"usage":{"cache_creation":{"ephemeral_24h_input_tokens":4,
+                "ephemeral_5m_input_tokens":3,"ephemeral_1h_input_tokens":0,"other":9}}}
+                """);
+        assertEquals(List.of(new CacheWriteBucket("24h", 4), new CacheWriteBucket("5m", 3)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.ANTHROPIC_MESSAGES, anthropic));
+        assertTrue(StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, tree("{\"usage\":{}}")).isEmpty());
+    }
+
+    @Test
+    void clampsOversizedPositiveBucketsAndIgnoresNonpositiveCounts() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {"usage":{"input_tokens_details":{"cache_write_tokens_details":{
+                  "ttl_1d_tokens":18446744073709551617,"ttl_12h_tokens":9223372036854775808,
+                  "ttl_2h_tokens":-9223372036854775809,"ttl_5m_tokens":1.9,"ttl_1s_tokens":0.5}}}}
+                """);
+        assertEquals(List.of(new CacheWriteBucket("1d", Long.MAX_VALUE), new CacheWriteBucket("12h", Long.MAX_VALUE),
+                        new CacheWriteBucket("5m", 1)),
+                StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, root));
+    }
+
+    @Test
+    void debugLogKeepsTheReportedLabel() {
+        Logger logger = (Logger) LoggerFactory.getLogger(StandardFieldResolver.class);
+        Level previousLevel = logger.getLevel();
+        logger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            String ttl = "bad\n" + "x".repeat(100);
+            JsonNode root = ProxyUtil.MAPPER.createObjectNode().set("usage",
+                    ProxyUtil.MAPPER.createObjectNode().set("input_tokens_details",
+                            ProxyUtil.MAPPER.createObjectNode().set("cache_write_tokens_details",
+                                    ProxyUtil.MAPPER.createObjectNode().put("ttl_" + ttl + "_tokens", 1))));
+            assertEquals(List.of(new CacheWriteBucket(ttl, 1)),
+                    StandardFieldResolver.cacheWriteBuckets(InterfaceType.OPENAI_RESPONSES, root));
+            assertEquals("Unrecognized cache-write TTL: " + ttl, appender.list.get(0).getFormattedMessage());
+            assertEquals(Level.DEBUG, appender.list.get(0).getLevel());
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+            logger.setLevel(previousLevel);
+        }
     }
 
     @Test

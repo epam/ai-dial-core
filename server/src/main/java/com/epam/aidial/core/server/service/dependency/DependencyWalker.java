@@ -40,8 +40,10 @@ import javax.annotation.Nullable;
  * references with their pointers, never a body; the answer is then built from those references, with no read.
  *
  * <p>The {@link DependencyAccessPolicy} decides, once per level, which targets may be listed; the others are left out without a trace, and so
- * is every edge to them. A reference that is not followed is one log record with the resource key, the pointer and a reason, never the value, at
- * DEBUG when the holder is in a user bucket. The instance holds no state of a walk.
+ * is every edge to them. A folder is the exception: the policy only says whether it is a candidate, and it is never read, authorized or
+ * looked up; it is named only by a body that the caller may read, as {@link DependencyAccessPolicy#isBodyReadable} says. A reference that is not
+ * followed is one log record with the resource key, the pointer and a reason, never the value, at DEBUG when the holder is in a user bucket. The
+ * instance holds no state of a walk.
  */
 @Slf4j
 public final class DependencyWalker {
@@ -124,7 +126,8 @@ public final class DependencyWalker {
         private final DependencyAccessPolicy policy;
         /**
          * The resources that exist and were examined, in the order reached (the roots first), each with the resources it refers to and the
-         * pointers of the references that name each, in the order its references were found.
+         * pointers of the references that name each, in the order its references were found. A folder is recorded when it is found, with no
+         * references, though it was neither examined nor authorized.
          */
         private final Map<ResourceDescriptor, Map<ResourceDescriptor, List<String>>> references = new LinkedHashMap<>();
         /** The roots and every target met so far, listed by the policy or not: each is examined, or refused, once. */
@@ -154,7 +157,13 @@ public final class DependencyWalker {
                     }
                     references.put(descriptor, pointersByTarget);
                     for (ResourceDescriptor target : pointersByTarget.keySet()) {
-                        if (seen.add(target)) {
+                        if (!seen.add(target)) {
+                            continue;
+                        }
+                        if (target.isFolder()) {
+                            // terminal: not read, not authorized and not queued; the policy only decided, as it found the reference, that it is a candidate
+                            references.put(target, Map.of());
+                        } else {
                             fresh.add(target);
                         }
                     }
@@ -205,7 +214,7 @@ public final class DependencyWalker {
             }
             if (pointersByTarget == null) {
                 if (isRoot) {
-                    throw new HttpException(HttpStatus.NOT_FOUND, "A selected Application does not exist");
+                    throw new HttpException(HttpStatus.NOT_FOUND, "A selected resource does not exist");
                 }
                 logMissing(descriptor);
             }
@@ -261,9 +270,14 @@ public final class DependencyWalker {
                         DependencyResourceNames.formatReason(issue.kind()), new LoggedPointer(issue.pointer()));
             }
             Map<ResourceDescriptor, List<String>> pointersByTarget = new LinkedHashMap<>();
+            boolean isBodyReadable = policy.isBodyReadable(descriptor);
             for (DiscoveredEdge edge : found.edges()) {
                 if (edge.status() != null) {
                     recordNotFollowed(descriptor, edge.pointer(), edge.status());
+                    continue;
+                }
+                if (edge.target().isFolder() && !isBodyReadable) {
+                    // the URL of the folder is a value of a body that the caller may not read; the reference is valid, so it is no finding
                     continue;
                 }
                 List<String> pointers = pointersByTarget.computeIfAbsent(edge.target(), target -> new ArrayList<>());
@@ -327,9 +341,10 @@ public final class DependencyWalker {
         }
 
         /**
-         * The nodes are the examined resources in the order reached, so the roots come first. An edge is kept when its target is a node, which
-         * leaves out what is missing, skipped or not listed by the policy, as it never was examined. The sources go in the order of the nodes, so
-         * sorting the edges of one source by target gives the order of the answer.
+         * The nodes are the examined resources in the order reached, so the roots come first, and the folders that they name, each right after the
+         * first resource that names it. An edge is kept when its target is a node, which leaves out what is missing, skipped or not listed by the
+         * policy, as it never was examined. The sources go in the order of the nodes, so sorting the edges of one source by target gives the order
+         * of the answer.
          */
         private DependencyGraphResponse buildAnswer(List<ResourceDescriptor> roots) {
             Map<ResourceDescriptor, Integer> idByDescriptor = new HashMap<>();

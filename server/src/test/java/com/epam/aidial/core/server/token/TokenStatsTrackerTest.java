@@ -600,8 +600,40 @@ public class TokenStatsTrackerTest {
         tracker.updateDeploymentStats(traceId, "model", "gpt-4", usage);
         assertTtl(record, BACKGROUND_TTL);
 
-        // the poller ends the root span of a background job by trace id
-        tracker.endSpan(traceId);
+        // the poller ends the root span of a background job by trace and span id
+        tracker.endSpan(traceId, "root");
+        assertFalse(record.isExists());
+    }
+
+    @Test
+    public void testEndSpanOfOneRootKeepsTheOtherRootOfTheSameTrace() {
+        // a client retries with the same traceparent, so two roots share one record
+        final String traceId = "trace-id-two-roots";
+        ProxyContext firstRoot = mock(ProxyContext.class);
+        when(firstRoot.getSpanId()).thenReturn("root-1");
+        when(firstRoot.getTraceId()).thenReturn(traceId);
+        tracker.startSpan(firstRoot);
+        ProxyContext firstModel = mock(ProxyContext.class);
+        when(firstModel.getSpanId()).thenReturn("model-1");
+        when(firstModel.getTraceId()).thenReturn(traceId);
+        when(firstModel.getParentSpanId()).thenReturn("root-1");
+        tracker.startSpan(firstModel);
+        ProxyContext secondRoot = mock(ProxyContext.class);
+        when(secondRoot.getSpanId()).thenReturn("root-2");
+        when(secondRoot.getTraceId()).thenReturn(traceId);
+        tracker.startSpan(secondRoot);
+        RBucket<String> record = getRecord(traceId);
+
+        tracker.endSpan(traceId, "root-2");
+
+        assertTrue(record.isExists());
+        TokenUsage usage = new TokenUsage();
+        usage.setTotalTokens(100);
+        usage.setAggCost(new BigDecimal("1.0"));
+        tracker.updateDeploymentStats(traceId, "model-1", "gpt-4", usage);
+        assertEquals(new BigDecimal("1.0"), tracker.getTokenStats(firstRoot).result().getAggCost());
+
+        tracker.endSpan(traceId, "root-1");
         assertFalse(record.isExists());
     }
 
@@ -687,7 +719,7 @@ public class TokenStatsTrackerTest {
         CompletableFuture<Void> end;
         // the test holds the lock an update would hold
         try (var ignore = lockService.lock(record.getName())) {
-            end = CompletableFuture.runAsync(() -> tracker.endSpan(traceId));
+            end = CompletableFuture.runAsync(() -> tracker.endSpan(traceId, "root"));
             assertThrows(TimeoutException.class, () -> end.get(200, TimeUnit.MILLISECONDS));
             assertTrue(record.isExists());
         }
