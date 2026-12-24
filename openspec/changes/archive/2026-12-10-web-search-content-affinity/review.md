@@ -6,8 +6,8 @@
   apply and validate) require an `id` on every upstream of a model that sets it, and the ids must differ.
 - Stamping for such models, on the Messages API and on chat completions, streaming and not: each
   `web_search_result.encrypted_content` and each citation `encrypted_index` becomes
-  `dialenc:<base64url({"h","d"})>;<original>`. `h` is a keyed hash of the upstream id (`EncryptionService.hmac`,
-  which stays generic); the id itself is never written.
+  `dialenc:<base64url({"u","d"})>;<original>`. `u` is the upstream id, as in the Responses stamps; a keyed hash was
+  tried and taken out again, to be introduced for both kinds of stamp together (#2569).
 - Restoring for every model: stamps are removed before the request leaves Core. Content that the chosen upstream
   cannot read (stamp of another model, of an upstream no longer configured, or of another upstream) is dropped with
   its `server_tool_use` and its stamped citations, with one warning per request. Unstamped content is kept.
@@ -33,7 +33,8 @@
 
 ## Drift from design.md
 
-None.
+None. The stamp carries the plain upstream id like the Responses stamps do, and `design.md` D1 says so; the keyed
+hash that the first version had is a rejected option there.
 
 ## Not done
 
@@ -46,7 +47,7 @@ None.
   open. `docs/dynamic-settings/models.md` says so.
 - Left to follow-up issues after the PR review: a signal of a removal beyond the log warning, such as a metric, an
   analytics field or a response header (#2566); keeping the `url` and `title` of removed results as a text note
-  (#2567); an opt-in strict mode that answers with an error (#2568); moving the Responses reasoning stamps from the
-  plain upstream `id` to the keyed hash (#2569). `models.md` now says that URLs and citations go with a removed block,
+  (#2567); an opt-in strict mode that answers with an error (#2568); hiding the upstream `id` in the Responses and the
+  web search stamps alike, with a keyed hash (#2569). `models.md` now says that URLs and citations go with a removed block,
   that the loss lasts for the rest of the conversation, and that only the log shows it.
 - The branch is behind `development`; CI must confirm the full suite after the merge.

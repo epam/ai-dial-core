@@ -3,7 +3,6 @@ package com.epam.aidial.core.server.encryption;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Upstream;
-import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -14,17 +13,15 @@ import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
-import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 
@@ -56,8 +53,6 @@ public class EncryptedContentAffinityUtil {
     private static final String WEB_SEARCH_RESULT_LOCATION = "web_search_result_location";
     private static final String WEB_SEARCH_TOOL_RESULT = "web_search_tool_result";
     private static final String SERVER_TOOL_USE = "server_tool_use";
-    private static final String UPSTREAM_HASH_PURPOSE = "web-search-affinity";
-    private static final int UPSTREAM_HASH_BYTES = 12;
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
@@ -388,7 +383,7 @@ public class EncryptedContentAffinityUtil {
     }
 
     /**
-     * Reads the stamp of a web search value, which carries the model and an optional upstream hash rather than an upstream id.
+     * Reads the stamp of a web search value, which carries the model and, when the model has upstreams, the upstream id.
      */
     @Nullable
     private WebSearchValue readWebSearchValue(String value) {
@@ -409,34 +404,20 @@ public class EncryptedContentAffinityUtil {
     }
 
     /**
-     * The tag of an upstream id that a web search stamp carries as {@code h}: the first 12 bytes of its keyed hash, in
-     * base64url. The key comes from the encryption settings, so a holder of the tag cannot find the id by hashing likely names.
-     */
-    public UnaryOperator<String> upstreamHasher(EncryptionService encryptionService) {
-        return upstreamId -> ENCODER.encodeToString(
-                Arrays.copyOf(encryptionService.hmac(UPSTREAM_HASH_PURPOSE, upstreamId), UPSTREAM_HASH_BYTES));
-    }
-
-    /**
      * Stamps each {@code encrypted_content} of a {@code web_search_result} and each {@code encrypted_index} of a
-     * {@code web_search_result_location} found anywhere in {@code tree} with the model name and a hash of the upstream
-     * that produced it. The hash is left out when {@code upstreamId} is {@code null}.
+     * {@code web_search_result_location} found anywhere in {@code tree} with the model name and the upstream id that
+     * produced it. The upstream id is left out when {@code upstreamId} is {@code null}.
      *
      * @return whether a value was stamped
      */
-    public boolean stampWebSearch(JsonNode tree, @Nullable String upstreamId, String deploymentName, UnaryOperator<String> upstreamHash) {
-        String hash = upstreamId == null ? null : upstreamHash.apply(upstreamId);
-        return stampWebSearch(tree, hash, deploymentName);
-    }
-
-    private boolean stampWebSearch(JsonNode node, @Nullable String hash, String deploymentName) {
+    public boolean stampWebSearch(JsonNode node, @Nullable String upstreamId, String deploymentName) {
         boolean changed = false;
         if (node instanceof ObjectNode object) {
             String field = webSearchValueField(object);
             if (field != null && object.path(field).isTextual()) {
                 ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
-                if (hash != null) {
-                    payload.put("h", hash);
+                if (upstreamId != null) {
+                    payload.put("u", upstreamId);
                 }
                 payload.put("d", deploymentName);
                 object.put(field, encodeContentStamp(payload, object.path(field).asText()));
@@ -444,7 +425,7 @@ public class EncryptedContentAffinityUtil {
             }
         }
         for (JsonNode child : node) {
-            changed |= stampWebSearch(child, hash, deploymentName);
+            changed |= stampWebSearch(child, upstreamId, deploymentName);
         }
         return changed;
     }
@@ -461,24 +442,22 @@ public class EncryptedContentAffinityUtil {
      * kept. One warning is logged per request that removed content.
      */
     public WebSearchResolution resolveWebSearch(List<? extends JsonNode> roots, Model model, @Nullable String preferredUpstreamId,
-                                                Predicate<String> isAvailable, UnaryOperator<String> upstreamHash) {
+                                                Predicate<String> isAvailable) {
         List<WebSearchStamp> stamps = new ArrayList<>();
         roots.forEach(root -> collectWebSearchStamps(root, stamps));
         if (stamps.isEmpty()) {
             return new WebSearchResolution(preferredUpstreamId, false);
         }
-        Map<String, String> upstreamByHash = new HashMap<>();
-        for (Upstream upstream : model.getUpstreams()) {
-            if (upstream.getId() != null) {
-                upstreamByHash.put(upstreamHash.apply(upstream.getId()), upstream.getId());
-            }
-        }
+        Set<String> configuredUpstreams = model.getUpstreams().stream()
+                .map(Upstream::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
         List<String> stampedUpstreams = new ArrayList<>();
         Map<ObjectNode, WebSearchStamp> stampByNode = new IdentityHashMap<>();
         for (WebSearchStamp stamp : stamps) {
             stampByNode.put(stamp.node(), stamp);
-            if (model.getName().equals(stamp.deployment()) && upstreamByHash.containsKey(stamp.hash())) {
-                stampedUpstreams.add(upstreamByHash.get(stamp.hash()));
+            if (model.getName().equals(stamp.deployment()) && configuredUpstreams.contains(stamp.upstreamId())) {
+                stampedUpstreams.add(stamp.upstreamId());
             }
         }
         String chosen = preferredUpstreamId;
@@ -487,7 +466,7 @@ public class EncryptedContentAffinityUtil {
                 chosen = stampedUpstreams.get(i);
             }
         }
-        WebSearchPruner pruner = new WebSearchPruner(model.getName(), upstreamByHash, stampByNode, chosen);
+        WebSearchPruner pruner = new WebSearchPruner(model.getName(), configuredUpstreams, stampByNode, chosen);
         roots.forEach(pruner::collectDroppedToolUses);
         for (JsonNode root : roots) {
             pruner.prune(root);
@@ -529,7 +508,7 @@ public class EncryptedContentAffinityUtil {
         if (stamp == null || !stamp.payload().path("d").isTextual()) {
             return null;
         }
-        return new WebSearchStamp(object, field, stamp.payload().path("h").asText(null), stamp.payload().path("d").asText(), stamp.original());
+        return new WebSearchStamp(object, field, stamp.payload().path("u").asText(null), stamp.payload().path("d").asText(), stamp.original());
     }
 
     public record WebSearchResolution(@Nullable String upstreamId, boolean changed) {
@@ -538,22 +517,22 @@ public class EncryptedContentAffinityUtil {
     private record WebSearchValue(JsonNode payload, String original) {
     }
 
-    private record WebSearchStamp(ObjectNode node, String field, @Nullable String hash, String deployment, String original) {
+    private record WebSearchStamp(ObjectNode node, String field, @Nullable String upstreamId, String deployment, String original) {
     }
 
     private static final class WebSearchPruner {
         private final String deploymentName;
-        private final Map<String, String> upstreamByHash;
+        private final Set<String> configuredUpstreams;
         private final Map<ObjectNode, WebSearchStamp> stampByNode;
         private final String chosen;
         private final Set<String> droppedToolUseIds = new HashSet<>();
         private int removed;
         private boolean changed;
 
-        private WebSearchPruner(String deploymentName, Map<String, String> upstreamByHash, Map<ObjectNode, WebSearchStamp> stampByNode,
+        private WebSearchPruner(String deploymentName, Set<String> configuredUpstreams, Map<ObjectNode, WebSearchStamp> stampByNode,
                                 @Nullable String chosen) {
             this.deploymentName = deploymentName;
-            this.upstreamByHash = upstreamByHash;
+            this.configuredUpstreams = configuredUpstreams;
             this.stampByNode = stampByNode;
             this.chosen = chosen;
         }
@@ -562,11 +541,10 @@ public class EncryptedContentAffinityUtil {
             if (!deploymentName.equals(stamp.deployment())) {
                 return false;
             }
-            if (stamp.hash() == null) {
+            if (stamp.upstreamId() == null) {
                 return true;
             }
-            String upstream = upstreamByHash.get(stamp.hash());
-            return upstream != null && upstream.equals(chosen);
+            return configuredUpstreams.contains(stamp.upstreamId()) && stamp.upstreamId().equals(chosen);
         }
 
         private void collectDroppedToolUses(JsonNode node) {
