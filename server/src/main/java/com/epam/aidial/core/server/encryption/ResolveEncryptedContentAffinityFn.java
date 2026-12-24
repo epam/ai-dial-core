@@ -1,14 +1,13 @@
-package com.epam.aidial.core.server.function.enhancement;
+package com.epam.aidial.core.server.encryption;
 
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.encryption.EncryptedContentAffinityUtil.WebSearchResolution;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
 import com.epam.aidial.core.server.upstream.UpstreamRouteProvider;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil.WebSearchResolution;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 
