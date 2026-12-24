@@ -44,4 +44,9 @@ None.
   Google-managed Vertex AI and Bedrock do not offer it. A unit test pins that Core restores such a history unchanged
   and, when it drops the nested search pair, keeps the code execution blocks; whether a provider accepts that is
   open. `docs/dynamic-settings/models.md` says so.
+- Left to follow-ups after the PR review (listed in the Open Questions of `design.md`): a signal of a removal beyond the
+  log warning (metric, analytics field or response header); keeping the `url` and `title` of removed results as a text
+  note; an opt-in strict mode that answers with an error; moving the Responses reasoning stamps from the plain upstream
+  `id` to the keyed hash. `models.md` now says that URLs and citations go with a removed block, that the loss lasts for
+  the rest of the conversation, and that only the log shows it.
 - The branch is behind `development`; CI must confirm the full suite after the merge.

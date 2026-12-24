@@ -36,7 +36,9 @@ Core never puts an endpoint into a stamp. Each result and each citation carries 
 of them alone (D4).
 
 **Rejected: the upstream id in plain form** (as reasoning stamps carry it today) - a client that decodes the stamp
-sees ids that may name cloud projects.
+sees ids that may name cloud projects. The reasoning stamps of Responses (`{"u", "d", "o"}`) still carry the plain
+`id`, so one installation hides it in one stamp and shows it in the other. This change does not touch them: moving them
+to `h` needs a read of the old `u` stamps for as long as such conversations live (Open Questions).
 **Rejected: a hash without a key** - ids follow patterns, so a client could find an id by hashing likely names.
 **Rejected: the id encrypted with `EncryptionService`** - longer, and with its fixed IV the same id always gives the
 same value, so it hides no more than the keyed hash; the hash also needs no decryption.
@@ -80,7 +82,9 @@ not depend on that order.
 Two upstreams in one conversation happen only after a move (D5): the stamped upstream cooled down, its content was
 dropped, and later turns searched on another upstream. The newest stamp wins, so the conversation stays where it
 moved: it keeps the newest search results, which matter most for the next answer, and it does not move back and drop
-every search made since the move when the first upstream recovers.
+every search made since the move when the first upstream recovers. The price is that the search content from before the
+move stays unreadable for the rest of the conversation: the client keeps it stamped and sends it again, and Core removes
+it on every later turn, also after the first upstream has recovered. `docs/dynamic-settings/models.md` says so.
 
 **Rejected: the first stamp wins** (as `drop-conflicting-reasoning` does for reasoning) - after the first upstream
 recovers, the next turn goes back to it and drops all the newer searches; the turns before the move keep their prompt
@@ -99,11 +103,20 @@ its result in a finished turn. It removes a stamped citation by the same rule, a
 the text stays. Unstamped content, and stamps of the current model without `h`, are kept. Core logs one warning per
 request with the count, like `drop-conflicting-reasoning`. The turn goes on with less context instead of failing.
 
+The removal takes more than the provider forces: only `encrypted_content` and `encrypted_index` are unreadable, but the
+`url`, `title` and `page_age` of a result and the `url`, `title` and `cited_text` of a citation go with the block, so a
+later "open the second source" cannot be answered from the history. Keeping them needs a block of another shape (the
+text note below), which changes what the client sent, so it stays out of this change. The signal of a removal is the
+warning in the log only: the answer, the response headers and the analytics row do not say that a turn ran with less
+context. Both are in the Open Questions.
+
 **Rejected: an error answer (`400` or `409`)** - the chat UI and the coding harnesses cannot remove the blocks, so every
 later turn of the conversation would fail. `drop-conflicting-reasoning` removed the `409` for reasoning for this reason.
 **Rejected: dropping the whole state of a chat message** - it also drops the thinking blocks of that turn, which the
 API needs in the last assistant turn of a tool loop with thinking on.
-**Rejected: a text note in place of the dropped results** - Core would add content to the conversation.
+**Rejected: a text note in place of the dropped results** - Core would add content to the conversation. A note that
+lists only the `url` and `title` of the removed results repeats what the history held, but it still changes the block
+structure of the client's message; see the Open Questions.
 
 ### D5. An upstream that cools down or has weight 0 is skipped before the request; a failed pinned attempt is not moved
 
@@ -211,6 +224,17 @@ Content made before the field was set has no stamp and is forwarded as today.
 
 - D3: with `X-UPSTREAM-ID`, this change drops foreign web search content, while Responses forwards foreign reasoning.
   Align Responses in a later change?
+- D1: the Responses reasoning stamps carry the plain upstream `id`. Move them to the keyed hash with the same
+  `EncryptedContentAffinityUtil.upstreamHasher`, still reading the old `u` stamps so earlier conversations keep routing?
+  The parameter name `encryptedUpstreamId` of the reasoning code would then also change; it holds the raw
+  `Upstream.getId()` today.
+- D4: a removal is visible only in a log warning. Add a metric, a field of the analytics row (count of removed blocks
+  and the reason: cool-down or drain, `X-UPSTREAM-ID`, another model), or a response header that a client could show?
+  The analytics row and a header are changes of their own specs.
+- D4: keep the sources of removed results, as a text note with their `url` and `title`, so a follow-up question about a
+  source can still be answered?
+- D4: an opt-in strict mode per model that answers with an error instead of removing, for evaluations and answers that
+  must keep their citations. Build it when a consumer asks for it.
 
 ## Code map
 
