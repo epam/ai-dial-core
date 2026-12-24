@@ -12,7 +12,6 @@ import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -594,11 +593,6 @@ class AliasPublicApiTest extends ResourceBaseTest {
         Response response = send(HttpMethod.GET, "/openai/models", null, "", "api-key", apiKey);
         assertEquals(200, response.status(), response.body());
         return response;
-    }
-
-    @SneakyThrows
-    private ApiKeyData readKey(String key) {
-        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     private static List<String> ids(Response response) {

@@ -3,8 +3,8 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.data.ApiKeyData;
@@ -123,6 +123,9 @@ public class ProxyContext {
      */
     @Setter(AccessLevel.NONE)
     private String keyId;
+    // the uid of that key (see Key.uid), set as keyId is; null for a file key too
+    @Setter(AccessLevel.NONE)
+    private String keyUid;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -240,13 +243,17 @@ public class ProxyContext {
             this.budgetIndication = apiKeyData.getBudgetIndication();
             this.headerCostObject = apiKeyData.getHeaderCostObject();
             this.keyId = apiKeyData.getKeyId();
+            this.keyUid = apiKeyData.getKeyUid();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
-            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
+            // the key starts the chain only when no token came with it
+            Key chainKey = extractedClaims == null ? key : null;
+            this.keyId = chainKey == null ? null : chainKey.getId();
+            this.keyUid = chainKey == null ? null : chainKey.getUid();
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;
@@ -314,8 +321,10 @@ public class ProxyContext {
         GenAiTraceAttributes.setFailureStatus(this, status);
         response.setStatusCode(status).end(body);
 
-        if (status < 200 || status >= 300) {
-            log.warn("Responding with error. Body: {}", body);
+        if (status >= 500) {
+            log.warn("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
+        } else if (status < 200 || status >= 300) {
+            log.debug("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
         }
 
         return Future.succeededFuture();
@@ -474,7 +483,8 @@ public class ProxyContext {
         // a name is url form for an application and plain config text for a model, so it is decoded the same
         // lenient way as the source deployment above - a model named "claude-opus-4-8[1m]" is not a valid URI
         String decodedName = UrlUtil.tryDecodePath(deployment.getName());
-        if (apiKeyData.getInterceptors() == null || !decodedName.equals(getInitialDeployment())) {
+        // a router's candidate has its own list, resolved without the interceptors of the chain that called the router
+        if (apiKeyData.getInterceptors() == null || decision != null || !decodedName.equals(getInitialDeployment())) {
             return !interceptors.isEmpty();
         } else { // make sure if a next interceptor is available from the list
             return apiKeyData.getInterceptorIndex() + 1 < apiKeyData.getInterceptors().size();
@@ -486,12 +496,12 @@ public class ProxyContext {
      * {@code type}. The chain target is stored decoded, matching {@link #hasNextInterceptor()}. The interface, not the list,
      * tells the chain: behind a router the key's list lacks the interceptors that ran in front of it.
      */
-    public boolean isChainContinuation(InterfaceType type) {
+    public boolean isChainContinuation(KnownInterface type) {
         return isChainContinuation(deployment.getName(), type);
     }
 
     /** Whether the deployment {@code deploymentName} is the initial one of the key's interceptor chain, called on {@code type}. */
-    public boolean isChainContinuation(String deploymentName, InterfaceType type) {
+    public boolean isChainContinuation(String deploymentName, KnownInterface type) {
         return UrlUtil.tryDecodePath(deploymentName).equals(apiKeyData.getInitialDeployment())
                 && type.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }

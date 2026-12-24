@@ -27,6 +27,7 @@ import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.tracing.TracingSettings;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.upstream.UpstreamRouteProvider;
+import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
@@ -34,6 +35,7 @@ import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.api.trace.Span;
 import io.vertx.core.Context;
@@ -78,6 +80,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_API_KEY;
 import static com.epam.aidial.core.server.Proxy.HEADER_APPLICATION_ID;
@@ -100,6 +103,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
@@ -109,6 +114,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -1004,6 +1010,67 @@ public class DeploymentPostControllerTest {
         verify(logStore).save(any(AnalyticsLogContext.class));
         verify(tokenStatsTracker).endSpan(eq(context));
         verify(bufferingReadStream).end(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    public void testUsageNodeIsParsedOnceAndShared(boolean hasWrites) {
+        Model model = new Model();
+        when(context.getDeployment()).thenReturn(model);
+        when(context.getUserId()).thenReturn("test-user");
+        HttpServerResponse response = mock(HttpServerResponse.class);
+        when(context.getResponse()).thenReturn(response);
+        when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
+        when(proxy.getRateLimiter()).thenReturn(rateLimiter);
+        when(rateLimiter.increase(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
+        when(context.getRequest()).thenReturn(request);
+        when(request.path()).thenReturn("/openai/deployments/name/chat/completions");
+        when(context.getRequestBody()).thenReturn(Buffer.buffer("{}"));
+        Buffer body = Buffer.buffer("{\"usage\":{\"prompt_tokens\":2,\"total_tokens\":2,\"prompt_tokens_details\":{\"cache_write_tokens\":"
+                + (hasWrites ? 1 : 0) + "}}}");
+        when(context.getResponseBody()).thenReturn(body);
+        doCallRealMethod().when(context).setTokenUsage(any());
+        doCallRealMethod().when(context).getTokenUsage();
+        AtomicReference<JsonNode> parsed = new AtomicReference<>();
+
+        try (var json = mockStatic(JsonUtil.class, CALLS_REAL_METHODS)) {
+            json.when(() -> JsonUtil.tryParse(any(byte[].class))).thenAnswer(invocation -> {
+                JsonNode node = (JsonNode) invocation.callRealMethod();
+                parsed.set(node);
+                return node;
+            });
+            controller.collectTokenUsage(body);
+            ArgumentCaptor<JsonNode> nodeCaptor = ArgumentCaptor.forClass(JsonNode.class);
+            verify(rateLimiter, times(1)).increase(eq(model), any(), any(), any(), any(), any(), nodeCaptor.capture(), any());
+            assertSame(parsed.get(), nodeCaptor.getValue());
+            json.verify(() -> JsonUtil.tryParse(any(byte[].class)), times(1));
+        }
+    }
+
+    @Test
+    public void testLiveUsageNodeIsReusedWithoutParsing() {
+        Model model = new Model();
+        when(context.getDeployment()).thenReturn(model);
+        when(context.getUserId()).thenReturn("test-user");
+        HttpServerResponse response = mock(HttpServerResponse.class);
+        when(context.getResponse()).thenReturn(response);
+        when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
+        when(proxy.getRateLimiter()).thenReturn(rateLimiter);
+        when(rateLimiter.increase(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(Future.succeededFuture());
+        when(context.getRequest()).thenReturn(request);
+        when(request.path()).thenReturn("/openai/deployments/name/chat/completions");
+        Buffer body = Buffer.buffer("{\"usage\":{\"prompt_tokens\":2,\"total_tokens\":2}}");
+        when(context.getRequestBody()).thenReturn(Buffer.buffer("{}"));
+        when(context.getResponseBody()).thenReturn(body);
+        JsonNode live = JsonUtil.tryParse(body.getBytes());
+        when(context.getPricingUsageNode()).thenReturn(live);
+        doCallRealMethod().when(context).setTokenUsage(any());
+        doCallRealMethod().when(context).getTokenUsage();
+        try (var json = mockStatic(JsonUtil.class, CALLS_REAL_METHODS)) {
+            controller.collectTokenUsage(body);
+            verify(rateLimiter, times(1)).increase(eq(model), any(), any(), any(), any(), any(), same(live), any());
+            json.verify(() -> JsonUtil.tryParse(any(byte[].class)), never());
+        }
     }
 
     @Test

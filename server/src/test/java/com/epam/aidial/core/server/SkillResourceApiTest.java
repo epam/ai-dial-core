@@ -433,6 +433,42 @@ public class SkillResourceApiTest extends ResourceBaseTest {
     }
 
     @Test
+    @SneakyThrows
+    void testFileTimestampsFollowTheFileWrite() {
+        verify(uploadSkill("/ts", Map.of("SKILL.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8))), 200);
+        verify(putSkillFile("/ts", "refs/a.md", "a".getBytes(StandardCharsets.UTF_8)), 200);
+        JsonNode a = fileTimestamps("refs/a.md");
+        Thread.sleep(50);
+        verify(putSkillFile("/ts", "refs/b.md", "b".getBytes(StandardCharsets.UTF_8)), 200);
+
+        assertEquals(a, fileTimestamps("refs/a.md"));
+        assertTrue(fileTimestamps("refs/b.md").get("updatedAt").asLong() > a.get("updatedAt").asLong());
+    }
+
+    /** createdAt, updatedAt and author of a file of skill {@code ts}; fails when the v1 metadata and the v2 listing disagree. */
+    @SneakyThrows
+    private JsonNode fileTimestamps(String filePath) {
+        Response v1 = send(HttpMethod.GET, "/v1/metadata/skills/" + bucket + "/ts/files/" + filePath, null, "");
+        verify(v1, 200);
+        Response v2 = send(HttpMethod.GET, "/v2/metadata/skills/" + bucket + "/ts/files/refs/", null, "");
+        verify(v2, 200);
+        JsonNode fromV1 = ProxyUtil.MAPPER.readTree(v1.body());
+        JsonNode fromV2 = null;
+        for (JsonNode item : ProxyUtil.MAPPER.readTree(v2.body()).get("items")) {
+            if (item.get("name").asText().equals(filePath.substring(filePath.lastIndexOf('/') + 1))) {
+                fromV2 = item;
+            }
+        }
+        assertNotNull(fromV2);
+        var result = ProxyUtil.MAPPER.createObjectNode();
+        for (String field : new String[] {"createdAt", "updatedAt", "author"}) {
+            assertEquals(fromV1.get(field), fromV2.get(field), field);
+            result.set(field, fromV1.get(field));
+        }
+        return result;
+    }
+
+    @Test
     void testMetadataListingClassifiesChildren() {
         Map<String, byte[]> files = Map.of("SKILL.md", VALID_MANIFEST.getBytes(StandardCharsets.UTF_8));
         // deep PUT auto-vivifies the "cat" grouping folder

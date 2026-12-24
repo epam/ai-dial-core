@@ -1,16 +1,21 @@
 package com.epam.aidial.core.server.pricing;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.LongNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import lombok.experimental.UtilityClass;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import javax.annotation.Nullable;
 
 /**
  * Resolves a {@link StandardField} against the usage shape of a specific upstream {@link InterfaceType},
@@ -19,6 +24,7 @@ import java.util.function.Function;
  * one implementation of "what does cachedReadTokens/cachedWriteTokens mean for this shape."
  */
 @UtilityClass
+@Slf4j
 class StandardFieldResolver {
 
     private static final Map<InterfaceType, Map<StandardField, Function<JsonNode, JsonNode>>> TABLE = Map.of(
@@ -39,15 +45,27 @@ class StandardFieldResolver {
                     StandardField.SERVICE_TIER, r -> r.path("usage").path("service_tier")));
 
     private static final Map<InterfaceType, Function<JsonNode, List<CacheWriteBucket>>> CACHE_WRITE_BUCKETS = Map.of(
-            InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets);
+            InterfaceType.ANTHROPIC_MESSAGES, StandardFieldResolver::anthropicCacheWriteBuckets,
+            InterfaceType.OPENAI_RESPONSES, StandardFieldResolver::responsesCacheWriteBuckets);
 
-    static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
-        if (type == null) {
-            return MissingNode.getInstance();
-        }
-        return TABLE.getOrDefault(type, Map.of())
-                .getOrDefault(field, r -> MissingNode.getInstance())
-                .apply(root);
+    static JsonNode resolve(@Nullable KnownInterface type, StandardField field, JsonNode root) {
+        return switch (type) {
+            case null -> MissingNode.getInstance();
+            case InterfaceType builtIn -> TABLE.getOrDefault(builtIn, Map.of())
+                    .getOrDefault(field, r -> MissingNode.getInstance())
+                    .apply(root);
+            case InterfaceDefinition definition -> resolve(definition.usagePaths(), field, root);
+        };
+    }
+
+    // a counter the answer lacks reads as 0, not as unresolved
+    private static JsonNode resolve(InterfaceDefinition.UsagePaths usage, StandardField field, JsonNode root) {
+        return switch (field) {
+            case CACHED_READ_TOKENS -> LongNode.valueOf(usage.cachedReadTokens(root));
+            case CACHED_WRITE_TOKENS -> LongNode.valueOf(usage.cachedWriteTokens(root));
+            case PROMPT_TOKENS -> LongNode.valueOf(usage.promptTokens(root));
+            case SERVICE_TIER, TTL -> MissingNode.getInstance();
+        };
     }
 
     /**
@@ -55,25 +73,57 @@ class StandardFieldResolver {
      * buckets with a positive count are returned. Empty for any other shape. The list is ordered longest TTL first,
      * which callers rely on when the buckets add up to more than the call's cache-write total.
      */
-    static List<CacheWriteBucket> cacheWriteBuckets(InterfaceType type, JsonNode root) {
-        if (type == null) {
+    static List<CacheWriteBucket> cacheWriteBuckets(@Nullable KnownInterface type, JsonNode root) {
+        if (!(type instanceof InterfaceType builtIn)) {
             return List.of();
         }
-        return CACHE_WRITE_BUCKETS.getOrDefault(type, r -> List.of()).apply(root);
+        return CACHE_WRITE_BUCKETS.getOrDefault(builtIn, r -> List.of()).apply(root);
     }
 
     private static List<CacheWriteBucket> anthropicCacheWriteBuckets(JsonNode root) {
         JsonNode creation = root.path("usage").path("cache_creation");
-        List<CacheWriteBucket> buckets = new ArrayList<>(2);
-        addBucket(buckets, "1h", creation.path("ephemeral_1h_input_tokens"));
-        addBucket(buckets, "5m", creation.path("ephemeral_5m_input_tokens"));
-        return buckets;
+        return extractBuckets(creation, "ephemeral_", "_input_tokens");
     }
 
-    private static void addBucket(List<CacheWriteBucket> buckets, String ttl, JsonNode tokens) {
-        if (tokens.isNumber() && tokens.asLong() > 0) {
-            buckets.add(new CacheWriteBucket(ttl, tokens.asLong()));
+    private static List<CacheWriteBucket> responsesCacheWriteBuckets(JsonNode root) {
+        JsonNode details = root.path("usage").path("input_tokens_details").path("cache_write_tokens_details");
+        return extractBuckets(details, "ttl_", "_tokens");
+    }
+
+    private static List<CacheWriteBucket> extractBuckets(JsonNode fields, String prefix, String suffix) {
+        List<OrderedBucket> buckets = new ArrayList<>();
+        for (Map.Entry<String, JsonNode> entry : fields.properties()) {
+            String name = entry.getKey();
+            if (!name.startsWith(prefix) || !name.endsWith(suffix) || name.length() < prefix.length() + suffix.length()) {
+                continue;
+            }
+            long tokens = positiveTokens(entry.getValue());
+            if (tokens == 0) {
+                continue;
+            }
+            String ttl = name.substring(prefix.length(), name.length() - suffix.length());
+            CacheTtlDuration duration = CacheTtlDuration.parse(ttl);
+            if (duration == null) {
+                log.debug("Unrecognized cache-write TTL: {}", ttl);
+            }
+            buckets.add(new OrderedBucket(new CacheWriteBucket(ttl, tokens), duration));
         }
+        buckets.sort(Comparator.comparing(OrderedBucket::duration, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(bucket -> bucket.bucket().ttl()));
+        return buckets.stream().map(OrderedBucket::bucket).toList();
+    }
+
+    private static long positiveTokens(JsonNode tokens) {
+        if (!tokens.isNumber()) {
+            return 0;
+        }
+        if (tokens.canConvertToLong()) {
+            return Math.max(0, tokens.asLong());
+        }
+        return tokens.asDouble() > 0 ? Long.MAX_VALUE : 0;
+    }
+
+    private record OrderedBucket(CacheWriteBucket bucket, @Nullable CacheTtlDuration duration) {
     }
 
     private static JsonNode anthropicPromptTokens(JsonNode root) {

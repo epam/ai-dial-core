@@ -136,17 +136,24 @@ public class TokenStatsTracker {
     }
 
     /**
-     * Ends the root span of the trace: deletes its usage record.
+     * Ends a root span of the trace: removes it and the spans below it from the usage record, and deletes the record
+     * unless another root of the trace is still running. A client that retries with the same {@code traceparent}
+     * has two roots in one record.
      */
-    public Future<Void> endSpan(String traceId) {
-        if (isUntraced(traceId, null)) {
+    public Future<Void> endSpan(String traceId, String spanId) {
+        if (isUntraced(traceId, spanId)) {
             return Future.succeededFuture();
         }
         return taskExecutor.submit(() -> blockingCallTracer.trace("cost_stats.delete", () -> {
             RBucket<String> bucket = getBucket(traceId);
             // under the lock, so a racing update cannot write back the deleted record
             try (var ignore = lockService.lock(bucket.getName())) {
-                bucket.delete();
+                TraceContext traceContext = ProxyUtil.convertToObject(bucket.get(), TraceContext.class);
+                if (traceContext != null && traceContext.endRoot(spanId)) {
+                    bucket.set(ProxyUtil.convertToString(traceContext), traceContext.background ? backgroundTtl : ttl);
+                } else {
+                    bucket.delete();
+                }
             }
             return null;
         }));
@@ -157,7 +164,7 @@ public class TokenStatsTracker {
      */
     public Future<Void> endSpan(ProxyContext context) {
         if (context.isOriginalRequest()) {
-            return endSpan(context.getTraceId());
+            return endSpan(context.getTraceId(), context.getSpanId());
         } else {
             // we don't need to remove the span from trace context right now.
             // we can do it later when the initial span is completed
@@ -261,6 +268,27 @@ public class TokenStatsTracker {
                 parent.securedBelow = true;
                 parentSpanId = parent.parentSpanId;
             }
+        }
+
+        /**
+         * Removes the root's span and every span below it.
+         *
+         * @return whether another root span is left in the record
+         */
+        boolean endRoot(String rootSpanId) {
+            Set<String> removedSpanIds = new HashSet<>();
+            removedSpanIds.add(rootSpanId);
+            boolean grown = true;
+            while (grown) {
+                grown = false;
+                for (Map.Entry<String, TokenStats> entry : spans.entrySet()) {
+                    if (removedSpanIds.contains(entry.getValue().parentSpanId) && removedSpanIds.add(entry.getKey())) {
+                        grown = true;
+                    }
+                }
+            }
+            spans.keySet().removeAll(removedSpanIds);
+            return spans.values().stream().anyMatch(tokenStats -> tokenStats.parentSpanId == null);
         }
 
         UsageStats getUsageStats(String spanId) {

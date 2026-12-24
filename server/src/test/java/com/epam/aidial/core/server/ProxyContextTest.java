@@ -113,7 +113,29 @@ public class ProxyContextTest {
     }
 
     @Test
-    public void testRespondWithErrorStatusLogsWarning() {
+    public void testRespondWithServerErrorStatusLogsWarning() {
+        Logger logger = (Logger) LoggerFactory.getLogger(ProxyContext.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        Level previous = logger.getLevel();
+        logger.setLevel(Level.WARN);
+        try {
+            context(null).respond(HttpStatus.INTERNAL_SERVER_ERROR.getCode(), Buffer.buffer("boom"));
+
+            assertEquals(1, appender.list.size(), appender.list::toString);
+            ILoggingEvent event = appender.list.get(0);
+            assertEquals(Level.WARN, event.getLevel());
+            assertTrue(event.getFormattedMessage().contains("boom"), event.getFormattedMessage());
+            assertTrue(event.getFormattedMessage().contains("500"), event.getFormattedMessage());
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    public void testRespondWithClientErrorStatusDoesNotLogWarning() {
         Logger logger = (Logger) LoggerFactory.getLogger(ProxyContext.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -123,10 +145,7 @@ public class ProxyContextTest {
         try {
             context(null).respond(HttpStatus.BAD_REQUEST.getCode(), Buffer.buffer("boom"));
 
-            assertEquals(1, appender.list.size(), appender.list::toString);
-            ILoggingEvent event = appender.list.get(0);
-            assertEquals(Level.WARN, event.getLevel());
-            assertTrue(event.getFormattedMessage().contains("boom"), event.getFormattedMessage());
+            assertTrue(appender.list.isEmpty(), appender.list::toString);
         } finally {
             logger.setLevel(previous);
             logger.detachAppender(appender);

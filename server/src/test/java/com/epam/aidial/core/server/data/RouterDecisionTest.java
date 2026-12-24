@@ -79,6 +79,22 @@ class RouterDecisionTest {
     }
 
     @Test
+    void selectionCountsTheCandidatesTried() {
+        RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1", "m2"), 1);
+        assertEquals(new RouterDecision.Selection("r1", 1), decision.toSelection());
+
+        decision.skip(503, "upstream");
+        assertEquals(new RouterDecision.Selection("r1", 2), decision.toSelection());
+
+        // m2 failed and no new verdict replaced it: its row is the second attempt, not a third
+        decision.fail(503, "upstream", true);
+        assertEquals(new RouterDecision.Selection("r1", 2), decision.toSelection());
+
+        decision.redecided(List.of("m3"), 1);
+        assertEquals(new RouterDecision.Selection("r1", 3), decision.toSelection());
+    }
+
+    @Test
     void routerRowTakenOnce() {
         RouterDecision decision = new RouterDecision(router("r1"), InterfaceType.OPENAI_CHAT_COMPLETIONS, List.of("m1"), 1);
         assertTrue(decision.takeRow());

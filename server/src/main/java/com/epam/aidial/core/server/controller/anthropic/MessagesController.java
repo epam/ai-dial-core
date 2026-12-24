@@ -48,6 +48,7 @@ import io.vertx.core.http.HttpServerResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -261,6 +262,12 @@ public class MessagesController extends MessagesBaseController {
                 });
     }
 
+    @Override
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return () -> context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED,
+                AnthropicLimitResponses.putNoBudget(context.getResponse().headers(), message));
+    }
+
     /**
      * Answers the client as a direct call of the target does: the 429's message as the 402, and none of the target pass's
      * other headers.
@@ -329,10 +336,5 @@ public class MessagesController extends MessagesBaseController {
     @Override
     protected InterfaceType interfaceType() {
         return InterfaceType.ANTHROPIC_MESSAGES;
-    }
-
-    @Override
-    protected boolean isIntercepted() {
-        return true;
     }
 }

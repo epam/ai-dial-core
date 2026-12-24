@@ -2,8 +2,8 @@ package com.epam.aidial.core.server.function.request;
 
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.cache.CachePrefixPath;
+import com.epam.aidial.core.server.encryption.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ChatUtil;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -18,11 +18,22 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 import javax.annotation.Nullable;
 
 @Slf4j
 @RequiredArgsConstructor
 public class ResponsesApiRequest implements RequestObject {
+    private static final List<String> INPUT_ATTACHMENT_PATHS = List.of(
+            "$.input[?(!@.type || @.type == 'message')].content[?(@.type == 'input_image')].image_url",
+            "$.input[?(!@.type || @.type == 'message')].content[?(@.type == 'input_file')].file_url",
+            "$.input[?(@.type == 'custom_tool_call_output' || @.type == 'function_call_output')].output[?(@.type == 'input_image')].image_url",
+            "$.input[?(@.type == 'custom_tool_call_output' || @.type == 'function_call_output')].output[?(@.type == 'input_file')].file_url",
+            "$.input[?(@.type == 'computer_call_output')].output.image_url");
+    private static final List<String> TOOLS_ATTACHMENT_PATHS = List.of(
+            "$.tools[?(@.type == 'image_generation')].input_image_mask.image_url");
+    private static final List<String> ATTACHMENT_PATHS = Stream.concat(INPUT_ATTACHMENT_PATHS.stream(), TOOLS_ATTACHMENT_PATHS.stream()).toList();
+
     @Getter
     @JsonIgnore
     private final ObjectNode tree;
@@ -48,13 +59,7 @@ public class ResponsesApiRequest implements RequestObject {
 
     @Override
     public Set<String> collectAttachments() {
-        return ChatUtil.collectAttachments(tree, List.of(
-                "$.input[?(!@.type || @.type == 'message')].content[?(@.type == 'input_image')].image_url",
-                "$.input[?(!@.type || @.type == 'message')].content[?(@.type == 'input_file')].file_url",
-                "$.input[?(@.type == 'custom_tool_call_output' || @.type == 'function_call_output')].output[?(@.type == 'input_image')].image_url",
-                "$.input[?(@.type == 'custom_tool_call_output' || @.type == 'function_call_output')].output[?(@.type == 'input_file')].file_url",
-                "$.input[?(@.type == 'computer_call_output')].output.image_url",
-                "$.tools[?(@.type == 'image_generation')].input_image_mask.image_url"));
+        return ChatUtil.collectAttachments(tree, tree.path("input").isTextual() ? TOOLS_ATTACHMENT_PATHS : ATTACHMENT_PATHS);
     }
 
     @Override

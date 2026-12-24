@@ -238,6 +238,7 @@ public class AiDial {
             BlockingCallTracer blockingCallTracer = new BlockingCallTracer(setupTracing(vertxOptions));
 
             vertx = Vertx.vertx(vertxOptions);
+            vertx.exceptionHandler(new UnhandledExceptionHandler());
             BackgroundOperationTracer backgroundTracer = new BackgroundOperationTracer(vertx);
             // bound to the registries, not the global composite: it would keep the gauges of the first vertx after a restart
             NettyEventExecutorMetrics eventLoopMetrics = new NettyEventExecutorMetrics(vertx.nettyEventLoopGroup());
@@ -313,8 +314,9 @@ public class AiDial {
             ExternalServiceService externalServiceService = new ExternalServiceService(resourceService,
                     resourceAuthSettingsEncryptionService, resourceCredentialsService, secretFieldProcessor, resourceAuthSettingsService);
 
-            // Before the config stores: they validate every plugins entry against the provider its pluginId names
-            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"));
+            // Before the config stores: they validate every plugins entry against the provider its pluginId names.
+            // A plugin's blocking tasks run as Core's own: on the same threads, measured by the same meters
+            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"), taskExecutor.workerPool());
             String onInvalidEntity = settings("config").getString("onInvalidEntity", MergedConfigStore.MODE_ABORT);
             boolean softValidation = settings("config").getJsonObject("write", new JsonObject())
                     .getBoolean("softValidation", false);

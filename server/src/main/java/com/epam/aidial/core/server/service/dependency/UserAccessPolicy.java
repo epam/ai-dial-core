@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.config.ConfigState;
+import com.epam.aidial.core.server.service.PublicationService;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 
@@ -19,6 +20,7 @@ import javax.annotation.Nullable;
  * caller's own standing; a Model, an Application or a ToolSet of the configuration is listed by its roles; an Interceptor and a schema of
  * the configuration are listed. A global-reader or administrator standing and the grants of a calling key do not widen the list: the right to
  * read is the caller's own, as {@code AccessService.lookupInitiatorPermissions} answers it, so a caller with such a standing is served here too.
+ * {@link AdminAccessPolicy} asks this policy for the resources in a user bucket, so an explicit admin is served here for them as well.
  */
 public final class UserAccessPolicy implements DependencyAccessPolicy {
 
@@ -79,10 +81,15 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return allowed;
     }
 
+    @Override
+    public boolean isBodyReadable(ResourceDescriptor listed) {
+        return !isConfiguration(listed);
+    }
+
     /** A resource in {@code public/} or in a user bucket: the right to read decides. */
     private static boolean isInStoredBucket(ResourceDescriptor target) {
         String location = target.getBucketLocation();
-        return !FileConfigEntities.isFile(target) && (ResourceDescriptor.PUBLIC_LOCATION.equals(location) || isUserBucket(location));
+        return !FileConfigEntities.isFile(target) && (ResourceDescriptor.PUBLIC_LOCATION.equals(location) || isInUserBucket(target));
     }
 
     /** An entity of the file configuration or of {@code platform/}: the roles decide, where it has any. */
@@ -90,13 +97,19 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return FileConfigEntities.isFile(target) || ResourceDescriptor.PLATFORM_LOCATION.equals(target.getBucketLocation());
     }
 
-    private static boolean isUserBucket(String location) {
+    /** Whether the resource lies in a user bucket or in the bucket of a project key, where the right to read decides. */
+    static boolean isInUserBucket(ResourceDescriptor target) {
+        String location = target.getBucketLocation();
         return location.startsWith(USER_BUCKET_PREFIX) || location.startsWith(API_KEY_BUCKET_PREFIX);
     }
 
-    /** A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key. */
+    /**
+     * A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key, or a folder of them; the root folder of a
+     * bucket is none of these, as it has no name, and neither is a folder in a review bucket, as no right to read is asked for a folder.
+     */
     private static boolean isUserBucketResource(ResourceDescriptor target) {
-        return !target.isFolder() && isUserBucket(target.getBucketLocation()) && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target));
+        return isInUserBucket(target) && !target.isRootFolder() && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target))
+                && !(target.isFolder() && PublicationService.isReviewBucket(target));
     }
 
     private Set<ResourceDescriptor> selectReadable(Set<ResourceDescriptor> resources) {
