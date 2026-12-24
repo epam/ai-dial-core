@@ -606,6 +606,7 @@
       "dial:applicationTypeViewerUrl": "https://mydial.somewhere.com/custom_application_schemas/viewer",
       "dial:applicationTypeDisplayName": "Chained Application Type",
       "dial:applicationTypeCompletionEndpoint": "http://localhost:4848/chat/completions",
+      "type": "object",
       "properties": {
         "property1": {
           "title": "Property 1",

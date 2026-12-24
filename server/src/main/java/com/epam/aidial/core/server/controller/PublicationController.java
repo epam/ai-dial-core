@@ -22,6 +22,7 @@ import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.server.validation.ApplicationTypeSchemaValidationException;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.MetadataBase;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
@@ -363,6 +364,9 @@ public class PublicationController {
         } else if (error instanceof IllegalArgumentException e) {
             status = HttpStatus.BAD_REQUEST;
             body = e.getMessage();
+        } else if (error instanceof ApplicationTypeSchemaValidationException e) {
+            status = HttpStatus.BAD_REQUEST;
+            body = "Custom application validation failed " + e.getValidationMessages();
         } else if (error instanceof PermissionDeniedException e) {
             status = HttpStatus.FORBIDDEN;
             body = e.getMessage();
@@ -373,6 +377,7 @@ public class PublicationController {
         if (!(error instanceof HttpException)
                 && !(error instanceof ResourceNotFoundException)
                 && !(error instanceof IllegalArgumentException)
+                && !(error instanceof ApplicationTypeSchemaValidationException)
                 && !(error instanceof PermissionDeniedException)) {
             log.warn(message, error);
         }
