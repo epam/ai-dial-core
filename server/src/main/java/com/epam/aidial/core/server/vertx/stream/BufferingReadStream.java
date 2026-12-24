@@ -153,6 +153,11 @@ public class BufferingReadStream implements ReadStream<Buffer> {
         return endStream.future();
     }
 
+    /** Waits for transformations of events already received, including after an upstream error. */
+    public Future<Void> eventProcessingFuture() {
+        return eventListener == null ? Future.succeededFuture() : eventListener.streamHandlerChain;
+    }
+
     private synchronized void handleChunk(Buffer chunk) {
         if (ended) {
             return;

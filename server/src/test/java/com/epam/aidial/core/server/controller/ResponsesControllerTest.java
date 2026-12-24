@@ -13,21 +13,24 @@ import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
-import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.data.ResponseMetadata;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.proxy.ProxyClient;
+import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
-import com.epam.aidial.core.server.service.ResponseMappingService;
+import com.epam.aidial.core.server.service.ResponseMetadataService;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
+import com.epam.aidial.core.server.tracing.TracingSettings;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -36,6 +39,7 @@ import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
@@ -55,6 +59,8 @@ import io.vertx.junit5.VertxTestContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
@@ -63,6 +69,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -360,7 +367,6 @@ public class ResponsesControllerTest {
         when(proxy.getClientOptions()).thenReturn(new HttpClientOptions());
         when(httpClient.request(any())).thenReturn(Future.succeededFuture(proxyRequest));
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
-        when(proxy.getGenerator().get()).thenReturn("fixed-uuid-1234");
 
         when(proxy.getTokenStatsTracker().startSpan(context))
                 .thenReturn(Future.succeededFuture());
@@ -399,7 +405,8 @@ public class ResponsesControllerTest {
 
         verify(httpClient).request(argThat(req ->
                 "/responses?arg=value".equals(req.getURI().toString())));
-        assertEquals(responseBody, context.getResponseBody());
+        assertEquals(ResponseIdUtil.createResponseId("test", ProxyUtil.MAPPER.readTree(responseBody.getBytes()).path("id").asText()),
+                ProxyUtil.MAPPER.readTree(context.getResponseBody().getBytes()).path("id").asText());
         assertEquals(tokenUsage, context.getTokenUsage());
         // Ensure the list of attached files is updated before it's saved
         verify(apiKeyStore).assignPerRequestApiKey(argThat(arg ->
@@ -479,7 +486,6 @@ public class ResponsesControllerTest {
         when(proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(deployment))
                 .thenReturn(deployment);
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
-        when(proxy.getGenerator().get()).thenReturn("fixed-uuid-1234");
 
         when(proxy.getTokenStatsTracker().startSpan(context))
                 .thenReturn(Future.succeededFuture());
@@ -510,7 +516,8 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        assertEquals(responseBody, context.getResponseBody());
+        assertEquals(ResponseIdUtil.createResponseId("test", ProxyUtil.MAPPER.readTree(responseBody.getBytes()).path("id").asText()),
+                ProxyUtil.MAPPER.readTree(context.getResponseBody().getBytes()).path("id").asText());
 
         TokenUsage expectedOwnUsage = new TokenUsage();
         expectedOwnUsage.setPromptTokens(19);
@@ -558,7 +565,7 @@ public class ResponsesControllerTest {
     }
 
     @Test
-    public void testResponseIdMappingCreated(Vertx vertx, VertxTestContext textContext) throws Throwable {
+    public void testResponseMetadataCreated(Vertx vertx, VertxTestContext textContext) throws Throwable {
         Application deployment = new Application();
         deployment.setName("test");
         deployment.setResponsesEndpoint("http://adapter/responses");
@@ -572,10 +579,8 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = "dial_test_fixed-uuid-1234";
-        ResponseMapping expectedMapping = ResponseMapping.builder()
-                .upstreamResponseId("upstream-resp-id")
-                .upstreamKey("endpoint")
+        String expectedDialId = ResponseIdUtil.createResponseId("test", "upstream-resp-id");
+        ResponseMetadata expectedMetadata = ResponseMetadata.builder()
                 .deploymentName("test")
                 .initiatorBucket("Users/test-user/")
                 .build();
@@ -613,8 +618,7 @@ public class ResponsesControllerTest {
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
         when(proxy.getTokenStatsTracker().getUsageStats(context))
                 .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
-        ResponseMappingService responseMappingService = proxy.getResponseMappingService();
-        when(responseMappingService.saveMapping(any(), any())).thenReturn(expectedDialId);
+        ResponseMetadataService responseMetadataService = proxy.getResponseMetadataService();
 
         when(context.getUserId()).thenReturn("test-user");
         doAnswer(invocation -> {
@@ -640,7 +644,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
 
-        verify(responseMappingService).saveMapping(eq(context), eq(expectedMapping));
+        verify(responseMetadataService).saveMetadata(eq(expectedDialId), eq(expectedMetadata));
         ArgumentCaptor<Buffer> bodyCaptor = ArgumentCaptor.forClass(Buffer.class);
         verify(response).end(bodyCaptor.capture());
         JsonNode sentJson = ProxyUtil.MAPPER.readTree(bodyCaptor.getValue().getBytes());
@@ -661,7 +665,7 @@ public class ResponsesControllerTest {
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         String upstreamId = "upstream-resp-stream";
-        String expectedDialId = "dial_test_fixed-uuid-1234";
+        String expectedDialId = ResponseIdUtil.createResponseId("test", upstreamId);
         String sseContent = "event: response.created\n"
                 + "data: {\"response\":{\"id\":\"" + upstreamId + "\"}}\n\n"
                 + "event: response.completed\n"
@@ -724,7 +728,6 @@ public class ResponsesControllerTest {
                 .thenReturn(deployment);
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
         when(context.getUserId()).thenReturn("test-user");
-        when(proxy.getResponseMappingService().saveMapping(any(), any())).thenReturn(expectedDialId);
         when(proxy.getBackgroundJobService().deleteJob(anyString())).thenReturn(Future.succeededFuture(Boolean.TRUE));
 
         when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
@@ -816,6 +819,9 @@ public class ResponsesControllerTest {
     public void testBackgroundJobRecordSaved(Vertx vertx, VertxTestContext textContext) throws Throwable {
         ApiKeyStore apiKeyStore = mock(ApiKeyStore.class);
         stubBackgroundJobRequest(vertx, apiKeyStore);
+        Map<String, Object> attributes = new HashMap<>();
+        when(context.getTracingSettings()).thenReturn(new TracingSettings(true, false, List.of()));
+        when(context.getTracingAttributes()).thenReturn(attributes);
         // a background job's usage record gets the longer TTL, so the flag must be set before startSpan
         AtomicBoolean backgroundAtStartSpan = new AtomicBoolean();
         when(proxy.getTokenStatsTracker().startSpan(context)).thenAnswer(invocation -> {
@@ -831,6 +837,7 @@ public class ResponsesControllerTest {
 
         await(textContext);
         assertTrue(backgroundAtStartSpan.get());
+        assertEquals(ResponseIdUtil.createResponseId("test", "upstream-resp-id"), attributes.get("gen_ai.response.id"));
         // the job's poller polls with the pass's key and ends the pass, so this pass must not invalidate it
         verify(apiKeyStore, after(300).never()).invalidatePerRequestApiKey(any());
     }
@@ -853,6 +860,103 @@ public class ResponsesControllerTest {
         verify(response).end(any(Buffer.class));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testBufferedBackgroundResponseWaitsForRegistration(boolean succeeds, Vertx vertx,
+                                                                  VertxTestContext testContext) throws Throwable {
+        ApiKeyStore apiKeyStore = mock(ApiKeyStore.class);
+        stubBackgroundJobRequest(vertx, apiKeyStore);
+        when(proxy.getTokenStatsTracker().startSpan(context)).thenReturn(Future.succeededFuture());
+        if (!succeeds) {
+            when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(true));
+        }
+        Promise<Void> registration = Promise.promise();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenAnswer(invocation -> {
+            testContext.completeNow();
+            return registration.future();
+        });
+
+        controller.handle();
+        await(testContext);
+        assertFalse(registration.future().isComplete());
+        verify(context, never()).isBackgroundJobRecorded();
+        verify(response, never()).end(any(Buffer.class));
+        verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
+
+        if (succeeds) {
+            registration.complete();
+        } else {
+            registration.fail("blob store down");
+        }
+        verify(response, org.mockito.Mockito.timeout(3000)).end(any(Buffer.class));
+        assertEquals(succeeds, registration.future().succeeded());
+        verify(context, never()).setBackgroundJobRecorded(anyBoolean());
+        if (succeeds) {
+            verify(apiKeyStore, never()).invalidatePerRequestApiKey(any());
+        } else {
+            verify(apiKeyStore, org.mockito.Mockito.timeout(3000)).invalidatePerRequestApiKey(any());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @SuppressWarnings("unchecked")
+    public void testBrokenStreamingBackgroundRegistration(boolean succeeds) throws Exception {
+        ProxyResponse proxyResponse = org.mockito.Mockito.mock(ProxyResponse.class);
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.isStreamingRequest()).thenReturn(true);
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        if (!succeeds) {
+            when(proxy.getLogStore().isErrorRowsEnabled()).thenReturn(true);
+            when(proxy.getTokenStatsTracker().readSecuredBelow(context)).thenReturn(Future.succeededFuture());
+        } else {
+            doCallRealMethod().when(context).setBackgroundJobRecorded(anyBoolean());
+        }
+        Promise<Void> registration = Promise.promise();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenReturn(registration.future());
+        var method = ResponsesController.class.getDeclaredMethod("registerBackgroundJob", String.class);
+        method.setAccessible(true);
+        Future<Boolean> result = (Future<Boolean>) method.invoke(controller, "response-id");
+
+        assertFalse(result.isComplete());
+        assertFalse(context.isBackgroundJobRecorded());
+        verify(proxy.getLogStore(), never()).saveErrorRow(context);
+
+        if (succeeds) {
+            registration.complete();
+            assertTrue(result.succeeded());
+            assertTrue(result.result());
+            assertTrue(context.isBackgroundJobRecorded());
+            verify(proxy.getLogStore(), never()).saveErrorRow(context);
+        } else {
+            registration.fail("blob store down");
+            assertTrue(result.failed());
+            assertFalse(context.isBackgroundJobRecorded());
+            assertTrue(controller.saveBrokenStreamRow().succeeded());
+            verify(proxy.getLogStore()).saveErrorRow(context);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testSynchronousBackgroundRegistrationFailureDoesNotRecordJob() throws Exception {
+        ProxyResponse proxyResponse = org.mockito.Mockito.mock(ProxyResponse.class);
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.isStreamingRequest()).thenReturn(true);
+        doCallRealMethod().when(context).isBackgroundJobRecorded();
+        when(proxy.getBackgroundJobService().saveJob(anyString(), any())).thenThrow(new IllegalStateException("save failed"));
+        var method = ResponsesController.class.getDeclaredMethod("registerBackgroundJob", String.class);
+        method.setAccessible(true);
+
+        Future<Boolean> result = (Future<Boolean>) method.invoke(controller, "response-id");
+
+        assertTrue(result.failed());
+        assertFalse(context.isBackgroundJobRecorded());
+        verify(proxy.getLogStore(), never()).saveErrorRow(context);
+    }
+
     private void stubBackgroundJobRequest(Vertx vertx, ApiKeyStore apiKeyStore) {
         Application deployment = new Application();
         deployment.setName("test");
@@ -866,7 +970,7 @@ public class ResponsesControllerTest {
         proxyApiKeyData.setPerRequestKey(PER_REQUEST_KEY);
         Buffer requestBody = Buffer.buffer("{\"model\":\"test\",\"background\":true}");
         Buffer responseBody = Buffer.buffer("{\"id\":\"upstream-resp-id\",\"status\":\"completed\"}");
-        String expectedDialId = "dial_test_fixed-uuid-1234";
+        String expectedDialId = ResponseIdUtil.createResponseId("test", "upstream-resp-id");
 
         when(request.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn(HEADER_CONTENT_TYPE_APPLICATION_JSON);
         when(request.body()).thenReturn(Future.succeededFuture(requestBody));
@@ -895,7 +999,6 @@ public class ResponsesControllerTest {
         when(proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(deployment))
                 .thenReturn(deployment);
         when(proxy.getApiKeyStore()).thenReturn(apiKeyStore);
-        when(proxy.getResponseMappingService().saveMapping(any(), any())).thenReturn(expectedDialId);
         when(context.getUserId()).thenReturn("test-user");
         doCallRealMethod().when(context).setDeployment(any());
         doCallRealMethod().when(context).getDeployment();
@@ -905,6 +1008,7 @@ public class ResponsesControllerTest {
         doCallRealMethod().when(context).setUpstreamRoute(any());
         doCallRealMethod().when(context).getUpstreamRoute();
         doCallRealMethod().when(context).setProxyResponse(any());
+        doCallRealMethod().when(context).getProxyResponse();
         doCallRealMethod().when(context).setStoreResponse(anyBoolean());
         doCallRealMethod().when(context).isStoreResponse();
         doCallRealMethod().when(context).setBackgroundJob(anyBoolean());

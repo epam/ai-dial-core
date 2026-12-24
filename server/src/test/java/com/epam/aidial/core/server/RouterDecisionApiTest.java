@@ -2460,8 +2460,9 @@ class RouterDecisionApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
-    void storedResponseOfGrantedCandidateBehindInterceptorsStaysClosed() {
+    void storedResponseOfGrantedCandidateReadBackBehindInterceptors() {
         verdict.set("{\"candidates\": [\"hidden-int\"]}");
+        List<Integer> callbacks = new CopyOnWriteArrayList<>();
         Response stored;
         try (TestWebServer server = new TestWebServer(4848, request -> {
             received.add(request);
@@ -2469,15 +2470,18 @@ class RouterDecisionApiTest extends ResourceBaseTest {
                 return answer(request);
             }
             if (request.getPath().startsWith("/i2/")) {
-                Response callback = send(HttpMethod.POST, request.getPath().substring("/i2".length()), null, request.getBody().readUtf8(),
+                Response callback = send(HttpMethod.valueOf(request.getMethod()), request.getPath().substring("/i2".length()), null,
+                        request.getBody().readUtf8(),
                         "api-key", request.getHeader("api-key"), "content-type", "application/json");
+                callbacks.add(callback.status());
                 return TestWebServer.createResponse(callback.status(), callback.body(), "content-type", "application/json");
             }
             return TestWebServer.createResponse(200, STORED_ANSWER, "content-type", "application/json");
         })) {
             stored = createAndReadBack("r-grant", "proxyKey1");
         }
-        verify(stored, 403);
+        verify(stored, 200);
+        assertEquals(List.of(200, 200), callbacks);
     }
 
     @Test
