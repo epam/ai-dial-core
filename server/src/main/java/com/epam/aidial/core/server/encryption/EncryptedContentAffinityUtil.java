@@ -14,10 +14,14 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import javax.annotation.Nullable;
 
@@ -32,6 +36,9 @@ import javax.annotation.Nullable;
  * ("upstream config id" below - not to be confused with the provider's own response id string); incoming items are
  * decoded back to that id to force routing, then restored to their original, provider-native shape before forwarding
  * upstream. Items the winning upstream could not decrypt are dropped.
+ *
+ * <p>The same stamp format also carries the web search results and citations of Anthropic answers
+ * ({@link #stampWebSearch}, {@link #resolveWebSearch}).
  */
 @Slf4j
 @UtilityClass
@@ -42,6 +49,10 @@ public class EncryptedContentAffinityUtil {
     private static final String LOGPROBS = "logprobs";
     private static final String ID_WRAP_PREFIX = "dialenc_";
     private static final String CONTENT_WRAP_PREFIX = "dialenc:";
+    private static final String WEB_SEARCH_RESULT = "web_search_result";
+    private static final String WEB_SEARCH_RESULT_LOCATION = "web_search_result_location";
+    private static final String WEB_SEARCH_TOOL_RESULT = "web_search_tool_result";
+    private static final String SERVER_TOOL_USE = "server_tool_use";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
@@ -361,6 +372,262 @@ public class EncryptedContentAffinityUtil {
         ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
         payload.put("u", encryptedUpstreamId);
         payload.put("d", deploymentName);
-        return CONTENT_WRAP_PREFIX + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload)) + ";";
+        return encodeContentStamp(payload, "");
+    }
+
+    @SneakyThrows
+    private String encodeContentStamp(ObjectNode payload, String originalContent) {
+        return CONTENT_WRAP_PREFIX
+                + ENCODER.encodeToString(ProxyUtil.MAPPER.writeValueAsBytes(payload))
+                + ";" + originalContent;
+    }
+
+    /**
+     * Reads the stamp of a web search value, which carries the model and, when the model has upstreams, the upstream id.
+     */
+    @Nullable
+    private WebSearchValue readWebSearchValue(String value) {
+        if (!value.startsWith(CONTENT_WRAP_PREFIX)) {
+            return null;
+        }
+        String wrapped = value.substring(CONTENT_WRAP_PREFIX.length());
+        int separator = wrapped.indexOf(';');
+        if (separator < 0) {
+            return null;
+        }
+        try {
+            return new WebSearchValue(ProxyUtil.MAPPER.readTree(DECODER.decode(wrapped.substring(0, separator))), wrapped.substring(separator + 1));
+        } catch (Exception e) {
+            // malformed/garbage wrapper - treat as not wrapped, pass through untouched
+            return null;
+        }
+    }
+
+    /**
+     * Stamps each {@code encrypted_content} of a {@code web_search_result} and each {@code encrypted_index} of a
+     * {@code web_search_result_location} found anywhere in {@code tree} with the model name and the upstream id that
+     * produced it. The upstream id is left out when {@code upstreamId} is {@code null}.
+     *
+     * @return whether a value was stamped
+     */
+    public boolean stampWebSearch(JsonNode node, @Nullable String upstreamId, String deploymentName) {
+        boolean changed = false;
+        if (node instanceof ObjectNode object) {
+            String field = webSearchValueField(object);
+            if (field != null && object.path(field).isTextual()) {
+                ObjectNode payload = ProxyUtil.MAPPER.createObjectNode();
+                if (upstreamId != null) {
+                    payload.put("u", upstreamId);
+                }
+                payload.put("d", deploymentName);
+                object.put(field, encodeContentStamp(payload, object.path(field).asText()));
+                changed = true;
+            }
+        }
+        for (JsonNode child : node) {
+            changed |= stampWebSearch(child, upstreamId, deploymentName);
+        }
+        return changed;
+    }
+
+    /**
+     * Restores the stamped web search values in {@code roots}, chooses the upstream for the request and removes the
+     * web search content that this upstream cannot read, all in place. The upstream is {@code preferredUpstreamId}, else
+     * the upstream of the last stamp of this model that {@code isAvailable} accepts, else none.
+     *
+     * <p>A stamp is unreadable when it names another model, an upstream that the model does not have, or an upstream
+     * other than the chosen one (any upstream when none is chosen). A {@code web_search_tool_result} with such a result
+     * is removed with each {@code server_tool_use} of its {@code tool_use_id}; such a citation is removed alone, and
+     * a {@code citations} list left empty with it. Unstamped values and stamps of this model without an upstream are
+     * kept. One warning is logged per request that removed content.
+     */
+    public WebSearchResolution resolveWebSearch(List<? extends JsonNode> roots, Model model, @Nullable String preferredUpstreamId,
+                                                Predicate<String> isAvailable) {
+        List<WebSearchStamp> stamps = new ArrayList<>();
+        roots.forEach(root -> collectWebSearchStamps(root, stamps));
+        if (stamps.isEmpty()) {
+            return new WebSearchResolution(preferredUpstreamId, false);
+        }
+        Set<String> configuredUpstreams = model.getUpstreams().stream()
+                .map(Upstream::getId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        List<String> stampedUpstreams = new ArrayList<>();
+        Map<ObjectNode, WebSearchStamp> stampByNode = new IdentityHashMap<>();
+        for (WebSearchStamp stamp : stamps) {
+            stampByNode.put(stamp.node(), stamp);
+            if (model.getName().equals(stamp.deployment()) && configuredUpstreams.contains(stamp.upstreamId())) {
+                stampedUpstreams.add(stamp.upstreamId());
+            }
+        }
+        String chosen = preferredUpstreamId;
+        for (int i = stampedUpstreams.size() - 1; chosen == null && i >= 0; i--) {
+            if (isAvailable.test(stampedUpstreams.get(i))) {
+                chosen = stampedUpstreams.get(i);
+            }
+        }
+        WebSearchPruner pruner = new WebSearchPruner(model.getName(), configuredUpstreams, stampByNode, chosen);
+        roots.forEach(pruner::collectDroppedToolUses);
+        for (JsonNode root : roots) {
+            pruner.prune(root);
+        }
+        if (pruner.removed > 0) {
+            log.warn("Removed {} web search block(s) that upstream '{}' of model '{}' cannot read", pruner.removed, chosen, model.getName());
+        }
+        return new WebSearchResolution(chosen, pruner.changed);
+    }
+
+    private void collectWebSearchStamps(JsonNode node, List<WebSearchStamp> out) {
+        if (node instanceof ObjectNode object) {
+            WebSearchStamp stamp = readWebSearchStamp(object);
+            if (stamp != null) {
+                out.add(stamp);
+            }
+        }
+        for (JsonNode child : node) {
+            collectWebSearchStamps(child, out);
+        }
+    }
+
+    @Nullable
+    private String webSearchValueField(ObjectNode object) {
+        return switch (object.path("type").asText()) {
+            case WEB_SEARCH_RESULT -> "encrypted_content";
+            case WEB_SEARCH_RESULT_LOCATION -> "encrypted_index";
+            default -> null;
+        };
+    }
+
+    @Nullable
+    private WebSearchStamp readWebSearchStamp(ObjectNode object) {
+        String field = webSearchValueField(object);
+        if (field == null || !object.path(field).isTextual()) {
+            return null;
+        }
+        WebSearchValue stamp = readWebSearchValue(object.path(field).asText());
+        if (stamp == null || !stamp.payload().path("d").isTextual()) {
+            return null;
+        }
+        return new WebSearchStamp(object, field, stamp.payload().path("u").asText(null), stamp.payload().path("d").asText(), stamp.original());
+    }
+
+    public record WebSearchResolution(@Nullable String upstreamId, boolean changed) {
+    }
+
+    private record WebSearchValue(JsonNode payload, String original) {
+    }
+
+    private record WebSearchStamp(ObjectNode node, String field, @Nullable String upstreamId, String deployment, String original) {
+    }
+
+    private static final class WebSearchPruner {
+        private final String deploymentName;
+        private final Set<String> configuredUpstreams;
+        private final Map<ObjectNode, WebSearchStamp> stampByNode;
+        private final String chosen;
+        private final Set<String> droppedToolUseIds = new HashSet<>();
+        private int removed;
+        private boolean changed;
+
+        private WebSearchPruner(String deploymentName, Set<String> configuredUpstreams, Map<ObjectNode, WebSearchStamp> stampByNode,
+                                @Nullable String chosen) {
+            this.deploymentName = deploymentName;
+            this.configuredUpstreams = configuredUpstreams;
+            this.stampByNode = stampByNode;
+            this.chosen = chosen;
+        }
+
+        private boolean isReadable(WebSearchStamp stamp) {
+            if (!deploymentName.equals(stamp.deployment())) {
+                return false;
+            }
+            if (stamp.upstreamId() == null) {
+                return true;
+            }
+            return configuredUpstreams.contains(stamp.upstreamId()) && stamp.upstreamId().equals(chosen);
+        }
+
+        private void collectDroppedToolUses(JsonNode node) {
+            if (node instanceof ObjectNode object && WEB_SEARCH_TOOL_RESULT.equals(object.path("type").asText())
+                    && hasUnreadableResult(object.path("content"))) {
+                droppedToolUseIds.add(object.path("tool_use_id").asText());
+            }
+            for (JsonNode child : node) {
+                collectDroppedToolUses(child);
+            }
+        }
+
+        private boolean hasUnreadableResult(JsonNode content) {
+            for (JsonNode item : content) {
+                if (item instanceof ObjectNode result && WEB_SEARCH_RESULT.equals(result.path("type").asText())) {
+                    WebSearchStamp stamp = stampByNode.get(result);
+                    if (stamp != null && !isReadable(stamp)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private void prune(JsonNode node) {
+            if (node instanceof ArrayNode array) {
+                pruneArray(array);
+            } else if (node instanceof ObjectNode object) {
+                pruneObject(object);
+            }
+        }
+
+        private void pruneArray(ArrayNode array) {
+            List<JsonNode> kept = new ArrayList<>(array.size());
+            for (JsonNode element : array) {
+                if (isRemoved(element)) {
+                    removed++;
+                    changed = true;
+                } else {
+                    kept.add(element);
+                }
+            }
+            if (kept.size() < array.size()) {
+                array.removeAll();
+                array.addAll(kept);
+            }
+            array.forEach(this::prune);
+        }
+
+        private void pruneObject(ObjectNode object) {
+            WebSearchStamp stamp = stampByNode.get(object);
+            if (stamp != null && isReadable(stamp)) {
+                object.put(stamp.field(), stamp.original());
+                changed = true;
+            }
+            List<String> emptied = new ArrayList<>();
+            object.properties().forEach(entry -> {
+                if (entry.getValue() instanceof ArrayNode array) {
+                    int before = removed;
+                    pruneArray(array);
+                    if (removed > before && array.isEmpty() && "citations".equals(entry.getKey())) {
+                        emptied.add(entry.getKey());
+                    }
+                } else {
+                    prune(entry.getValue());
+                }
+            });
+            emptied.forEach(object::remove);
+        }
+
+        private boolean isRemoved(JsonNode element) {
+            if (!(element instanceof ObjectNode object)) {
+                return false;
+            }
+            return switch (object.path("type").asText()) {
+                case WEB_SEARCH_TOOL_RESULT -> droppedToolUseIds.contains(object.path("tool_use_id").asText());
+                case SERVER_TOOL_USE -> droppedToolUseIds.contains(object.path("id").asText());
+                case WEB_SEARCH_RESULT_LOCATION -> {
+                    WebSearchStamp stamp = stampByNode.get(object);
+                    yield stamp != null && !isReadable(stamp);
+                }
+                default -> false;
+            };
+        }
     }
 }

@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.controller.ResponsesController;
 import com.epam.aidial.core.server.controller.SpendCapCheck;
 import com.epam.aidial.core.server.data.AnthropicErrorData;
 import com.epam.aidial.core.server.data.ErrorData;
+import com.epam.aidial.core.server.encryption.ResolveEncryptedContentAffinityFn;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.BuildUpstreamCacheFn;
 import com.epam.aidial.core.server.function.CollectDeploymentsFn;
@@ -25,6 +26,7 @@ import com.epam.aidial.core.server.function.CollectRequestApplicationFilesFn;
 import com.epam.aidial.core.server.function.CollectRequestStandardAttachmentsFn;
 import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
+import com.epam.aidial.core.server.function.StampWebSearchContentFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
@@ -79,6 +81,7 @@ public class MessagesController extends MessagesBaseController {
                 new ApplyDefaultDeploymentSettingsFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES),
                 new EnhanceDeploymentRequestFn(proxy, context),
                 new CollectRequestApplicationFilesFn(proxy, context),
+                new ResolveEncryptedContentAffinityFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES),
                 new CollectDeploymentsFn(proxy, context),
                 new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
@@ -226,7 +229,8 @@ public class MessagesController extends MessagesBaseController {
         }
 
         BufferingReadStream responseStream = createResponseStream(proxyResponse,
-                () -> new MessagesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(new CollectMessagesTokenUsageFn(proxy, context)))));
+                () -> new MessagesSseListener(RouterModelFn.withRouterModel(proxy, context,
+                        List.of(new StampWebSearchContentFn(proxy, context), new CollectMessagesTokenUsageFn(proxy, context)))));
 
         HttpServerResponse response = context.getResponse();
         ProxyUtil.handleChunkedResponse(response, proxyResponse);
@@ -242,9 +246,10 @@ public class MessagesController extends MessagesBaseController {
     }
 
     private Future<Void> handleNonStreamingResponse(ProxyResponse proxyResponse, Buffer upstreamBody) {
-        // the one buffered answer Core does not otherwise re-serialize: a decided request pays a parse for the router name
-        Buffer body = context.getDecision() != null && proxyResponse.statusCode() == 200
+        // a buffered answer is parsed only for a router decision (the router name) or a web search stamp
+        Buffer decided = context.getDecision() != null && proxyResponse.statusCode() == 200
                 ? RouterModelFn.rewrite(upstreamBody, context.getDecision().getAnswerName()) : upstreamBody;
+        Buffer body = proxyResponse.statusCode() == 200 ? new StampWebSearchContentFn(proxy, context).stampBody(decided) : decided;
         context.setResponseBody(body);
         context.setResponseBodyTimestamp(System.currentTimeMillis());
         HttpServerResponse response = context.getResponse();

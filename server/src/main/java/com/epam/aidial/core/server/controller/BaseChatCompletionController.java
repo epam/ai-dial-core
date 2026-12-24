@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
+import com.epam.aidial.core.server.encryption.ResolveEncryptedContentAffinityFn;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.BaseResponseFunction;
 import com.epam.aidial.core.server.function.BuildUpstreamCacheFn;
@@ -17,6 +18,7 @@ import com.epam.aidial.core.server.function.CollectRequestStandardAttachmentsFn;
 import com.epam.aidial.core.server.function.CollectResponseChatCompletionAttachmentsFn;
 import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
+import com.epam.aidial.core.server.function.StampWebSearchContentFn;
 import com.epam.aidial.core.server.function.StripUsagePerModelFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
@@ -91,6 +93,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
                 new ApplyDefaultDeploymentSettingsFn(proxy, context, requestedInterface()),
                 new EnhanceDeploymentRequestFn(proxy, context),
                 new CollectRequestApplicationFilesFn(proxy, context),
+                new ResolveEncryptedContentAffinityFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, requestedInterface()),
                 new CollectDeploymentsFn(proxy, context),
                 new ResolveResourceDependenciesFn<>(proxy, context, requestedInterface()));
@@ -110,6 +113,9 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         proxy.getApiKeyStore().assignPerRequestApiKey(context.getProxyApiKeyData());
 
         String upstreamId = context.getRequest().headers().get(HEADER_UPSTREAM_ID);
+        if (upstreamId == null || upstreamId.isBlank()) {
+            upstreamId = request.getEncryptedUpstreamId();
+        }
         InterfaceType type = requestedInterface();
         UpstreamRoute upstreamRoute;
         try {
@@ -190,8 +196,8 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
         Supplier<BufferingReadStream.BaseEventListener> eventListenerSupplier = () ->
                 new ChatCompletionSseListener(RouterModelFn.withRouterModel(proxy, context, isChatCompletionsPath()
-                        ? List.of(new StripUsagePerModelFn(proxy, context), new CollectResponseChatCompletionAttachmentsFn(proxy, context),
-                                new CollectChatCompletionUsageFn(proxy, context))
+                        ? List.of(new StampWebSearchContentFn(proxy, context), new StripUsagePerModelFn(proxy, context),
+                                new CollectResponseChatCompletionAttachmentsFn(proxy, context), new CollectChatCompletionUsageFn(proxy, context))
                         : List.of(new CollectResponseChatCompletionAttachmentsFn(proxy, context))));
         BufferingReadStream responseStream = createResponseStream(proxyResponse, eventListenerSupplier);
 
@@ -217,7 +223,8 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
      * non-streaming handling) so {@code statistics.usage_per_model} can be injected before the
      * client sees a byte of it.
      */
-    private Future<Void> handleNonStreamingChatCompletionResponse(ProxyResponse proxyResponse, Buffer body) {
+    private Future<Void> handleNonStreamingChatCompletionResponse(ProxyResponse proxyResponse, Buffer upstreamBody) {
+        Buffer body = proxyResponse.statusCode() == 200 ? new StampWebSearchContentFn(proxy, context).stampBody(upstreamBody) : upstreamBody;
         context.setResponseBody(body);
         context.setResponseBodyTimestamp(System.currentTimeMillis());
         HttpServerResponse response = context.getResponse();
