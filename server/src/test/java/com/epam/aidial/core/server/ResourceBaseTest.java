@@ -419,6 +419,8 @@ public class ResourceBaseTest {
             }
 
             FileUtil.deleteDir(testDir);
+            // the inline mock maker keeps every spy and mock, with its recorded calls, until cleared
+            Mockito.framework().clearInlineMocks();
         }
     }
 
@@ -628,6 +630,11 @@ public class ResourceBaseTest {
     List<AnalyticsLogContext> awaitAnalyticsRows(int count) {
         awaitCondition(() -> analyticsRows.size() >= count);
         return List.copyOf(analyticsRows);
+    }
+
+    @SneakyThrows
+    ApiKeyData readKey(String key) {
+        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     /**

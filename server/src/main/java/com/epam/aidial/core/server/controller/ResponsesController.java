@@ -74,6 +74,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_CACHE_POLICY;
@@ -365,15 +366,19 @@ public class ResponsesController extends BaseDeploymentPostController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof NoBudgetException noBudget) {
             respondNoBudget(noBudget, rejection -> respond(buildNoBudgetTextAnswer(rejection)));
-            log.warn("Deployment error {}", deploymentId, error);
+            log.info("Deployment error {}: no budget", deploymentId);
         } else if (error instanceof ResourceConsentRequiredException refusal) {
             respondConsentRequired(deploymentId, refusal);
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (httpException.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, httpException.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
@@ -390,6 +395,12 @@ public class ResponsesController extends BaseDeploymentPostController {
         Map<String, String> headers = new HashMap<>(rejection.getHeaders());
         headers.put(HttpHeaders.CONTENT_TYPE.toString(), TEXT_PLAIN);
         return new HttpException(HttpStatus.BAD_REQUEST, rejection.getReason(), headers);
+    }
+
+    @Override
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return () -> context.respond(new HttpException(HttpStatus.BAD_REQUEST, message,
+                Map.of(HttpHeaders.CONTENT_TYPE.toString(), TEXT_PLAIN, X_SHOULD_RETRY, "false")));
     }
 
     /**
@@ -491,9 +502,7 @@ public class ResponsesController extends BaseDeploymentPostController {
 
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 

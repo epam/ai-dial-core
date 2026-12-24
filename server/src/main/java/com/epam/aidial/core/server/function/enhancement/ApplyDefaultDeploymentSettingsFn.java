@@ -3,27 +3,38 @@ package com.epam.aidial.core.server.function.enhancement;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.google.common.collect.Maps;
 import io.vertx.core.MultiMap;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.Strings;
 
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<RequestObject> {
+
+    /**
+     * Fields of an Anthropic message that its token count does not take: a default for one of them stays out of a count
+     * body, any other default reaches it as on a message.
+     */
+    private static final Set<String> GENERATION_FIELDS = Set.of("max_tokens", "temperature", "top_p", "top_k", "stop_sequences",
+            "stream", "metadata", "service_tier", "container", "inference_geo", "diagnostics");
 
     /**
      * The interface the client called. Every deployment this hop applies settings for resolves them under
      * it - the interceptor it calls as much as the deployment the chain fronts - whatever interface the
      * hop is routed on.
      */
-    private final InterfaceType interfaceType;
+    private final KnownInterface interfaceType;
 
-    public ApplyDefaultDeploymentSettingsFn(Proxy proxy, ProxyContext context, InterfaceType interfaceType) {
+    public ApplyDefaultDeploymentSettingsFn(Proxy proxy, ProxyContext context, KnownInterface interfaceType) {
         super(proxy, context);
         this.interfaceType = interfaceType;
     }
@@ -60,7 +71,11 @@ public class ApplyDefaultDeploymentSettingsFn extends BaseRequestFunction<Reques
      * take precedence over the ones of the deployment it fronts.
      */
     private void applyDefaults(RequestObject request, Deployment deployment) {
-        request.applyDefaults(deployment.resolveDefaults(interfaceType));
+        Map<String, Object> defaults = deployment.resolveDefaults(interfaceType);
+        if (interfaceType == InterfaceType.ANTHROPIC_MESSAGES && Strings.CS.endsWith(context.getRequest().path(), "/count_tokens")) {
+            defaults = Maps.filterKeys(defaults, key -> !GENERATION_FIELDS.contains(key));
+        }
+        request.applyDefaults(defaults);
         applyDefaultHeaders(deployment);
     }
 

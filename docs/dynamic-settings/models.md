@@ -179,6 +179,7 @@ Supported interface types for models:
 * `openaiChatCompletions`: the OpenAI deployments POST family (`chat/completions`, `completions`). Peer of `endpoint`.
 * `openaiEmbeddings`: the OpenAI deployments `embeddings` endpoint.
 * `openaiResponses`: the OpenAI Responses API. Peer of `responsesEndpoint`.
+* `openaiDecisions`, `geminiDecisions`, `typesafeSystemOne`: decision APIs, pass-through only. No legacy field serves them. Refer to [Decision APIs](#decision-apis).
 * `anthropicMessages`: the Anthropic Messages API (`/anthropic/v1/messages`, `/anthropic/v1/messages/count_tokens`).
 
 The `interfaces` map is strict: chat completions is configured via `openaiChatCompletions` and embeddings via `openaiEmbeddings`, and one never stands in for the other — a model declaring only `openaiChatCompletions` answers `503` to `embeddings`, and a model declaring only `openaiEmbeddings` answers `503` to `chat/completions` and `completions`. The untyped legacy `endpoint` predates the split and keeps serving `embeddings` requests verbatim, so models configured before the split keep working unchanged.
@@ -233,6 +234,65 @@ Each value is an object with the following fields:
 }
 ```
 
+### Decision APIs
+
+These interfaces serve APIs that take a shared input and a set of typed questions and return typed answers (a probability, a choice, a score) instead of text. DIAL Core forwards the body to `<base_url>` + the route and relays the answer. Each needs an adapter that serves the route and calls the provider, such as [ai-dial-adapter-openai](https://github.com/epam/ai-dial-adapter-openai/pull/613) for OpenAI Decisions.
+
+| Interface           | API                                                                                                                                      | DIAL Core route                          | Upstream path                        | Usage counters read from the answer                                                                       |
+|---------------------|------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------|--------------------------------------|-----------------------------------------------------------------------------------------------------------|
+| `openaiDecisions`   | [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions), also served by Azure OpenAI                                | `POST /openai/v1/decisions`              | `/v1/decisions`                      | `usage.input_tokens`, `output_tokens`, `total_tokens`, `input_tokens_details.cached_tokens`, `cache_write_tokens` |
+| `geminiDecisions`   | [Gemini Decisions](https://aistudio.google.com/api-reference/decisions)                                                                 | `POST /gemini/v1beta/decisions`          | `/v1beta/decisions`                  | `usage.total_input_tokens`, `total_output_tokens`, `total_tokens`, `total_cached_tokens`                  |
+| `typesafeSystemOne` | [TypeSafe System One](https://docs.typesafe.ai/api/system-one), also served by Microsoft Foundry and Databricks                            | `POST /typesafe/v1/systemone`            | `/v1/systemone`                      | `usage.input_tokens`, `output_tokens`                                                                     |
+
+The upstream path is appended to an upstream's `baseUrl` to give the `X-UPSTREAM-ENDPOINT` the adapter calls, see [models.<model_name>.upstreams.interfaces](#modelsmodel_nameupstreamsinterfaces). Each interface is served the same way:
+
+* The body names the deployment in `model`. The call is handled like any other generation call to a model: role access, consent, `defaults` and `defaultHeaders` of the entry, `overrideName`, the [override path](#override-paths-per-interface) of the route (no `{id}`), a per-request key, and retries over the model's upstreams. Models, applications, routers and aliases can serve it, and `GET /v1/deployments` lists the interface in `interfaces` and `interface_configs`. A deployment that does not serve the interface answers `503`.
+* Limits and budgets are checked before the call and charged after it from the answer's usage counters. A counter the answer lacks counts as `0`, also in a [pricing decision tree](#modelsmodel_namepricing), and a total the answer lacks is the prompt and the completion tokens together, so token limits are charged for an API that reports no total. These APIs bill input tokens, so the output tokens are mostly `0`.
+* A model has one `pricing`: a decision API on a model that also serves Responses is charged at that model's rates, in cost limits, budgets and the row's `price`, and token and request limits are per deployment too. To price or limit it on its own, declare an independent model for it, with its own name and the same upstreams. Cache-write tokens are billed at the `prompt` rate unless `cacheWrite` is set; the split by cache TTL is not read.
+* `openaiDecisions` and `geminiDecisions` cache by the items of `input` (a string is one item): with `features.autoCachingSupported` in the interface entry, DIAL Core sends `prefix.body.input[i]`, pins the upstream that cached the longest prefix and honors `X-DIAL-CACHE-POLICY`, as for Responses. `questions` are not part of the prefix, and a prefix of one API never shares a pin with a prefix of another. `typesafeSystemOne` reports no cached tokens and is never pinned.
+* Every call writes a prompt-log row with `request.body`, `response.body`, the token usage and the price, under the rules of [analytics](analytics.md).
+* No interceptor runs on these routes, and a DIAL file URL in the body is forwarded unchanged: DIAL Core grants the per-request key no access to it. The APIs have no streaming: `stream: true` is forwarded and the origin's answer is relayed. `POST /openai/decisions` is not routed.
+
+An Azure OpenAI upstream serves OpenAI Decisions at `/openai/v1/decisions`, and the upstream path of `openaiDecisions` has no `/openai` segment, so the upstream's `baseUrl` ends in `/openai`, or the entry names the whole `endpoint`. Likewise [Microsoft Foundry](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-microsoft-decision) serves TypeSafe System One under `/providers/microsoft` and a Databricks workspace under `/ai-gateway/typesafe`, so a `typesafeSystemOne` upstream's `baseUrl` ends in that prefix (`https://my-resource.services.ai.azure.com/providers/microsoft`, `https://my-workspace.cloud.databricks.com/ai-gateway/typesafe`). The adapter authenticates to either:
+
+```json
+"models": {
+    "gpt-6-luna": {
+        "type": "chat",
+        "overrideName": "gpt-6-luna",
+        "baseUrl": "http://dial-openai-adapter:5000",
+        "interfaces": {
+            "openaiResponses": {},
+            "openaiDecisions": { "features": { "autoCachingSupported": true } }
+        },
+        "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000002", "cacheRead": "0.0000001" },
+        "upstreams": [
+            {
+                "id": "azure",
+                "baseUrl": "https://my-resource.cognitiveservices.azure.com/openai",
+                "key": "AZURE_KEY",
+                "interfaces": { "openaiResponses": {}, "openaiDecisions": {} }
+            }
+        ]
+    },
+    "openjev": {
+        "type": "chat",
+        "overrideName": "system.ai.openjev-qwen35-4b",
+        "baseUrl": "http://dial-system-one-adapter:5000",
+        "interfaces": { "typesafeSystemOne": {} },
+        "pricing": { "unit": "token", "prompt": "0.0000001" },
+        "upstreams": [
+            {
+                "id": "databricks",
+                "baseUrl": "https://my-workspace.cloud.databricks.com/ai-gateway/typesafe",
+                "key": "DATABRICKS_TOKEN",
+                "interfaces": { "typesafeSystemOne": {} }
+            }
+        ]
+    }
+}
+```
+
 ### Override paths per interface
 
 By default an `interfaces` entry forwards each request to its base URL + the exact ingress path.
@@ -250,6 +310,9 @@ and the value is the path applied to the base URL instead of the ingress path:
 | `getOpenaiResponsesById`           | `GET /openai/v1/responses/{id}`                  |
 | `deleteOpenaiResponsesById`        | `DELETE /openai/v1/responses/{id}`               |
 | `postOpenaiResponsesCancel`        | `POST /openai/v1/responses/{id}/cancel`          |
+| `postOpenaiDecisions`              | `POST /openai/v1/decisions`                      |
+| `postGeminiDecisions`              | `POST /gemini/v1beta/decisions`                  |
+| `postTypesafeSystemOne`            | `POST /typesafe/v1/systemone`                    |
 | `postAnthropicMessages`            | `POST /anthropic/v1/messages`                    |
 | `postAnthropicMessagesCountTokens` | `POST /anthropic/v1/messages/count_tokens`       |
 
@@ -372,9 +435,10 @@ Unlike `defaultHeaders`, the model-level defaults are **not** shared by every in
 | `openaiChatCompletions` | `defaults` | `interfaces.openaiChatCompletions.defaults` |
 | `openaiEmbeddings` | `defaults` | `interfaces.openaiEmbeddings.defaults` |
 | `openaiResponses` | `responsesDefaults` | `interfaces.openaiResponses.defaults` |
+| `openaiDecisions`, `geminiDecisions`, `typesafeSystemOne` | *none* | `interfaces.<interface_type>.defaults` |
 | `anthropicMessages` | *none* | `interfaces.anthropicMessages.defaults` |
 
-`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere.
+`defaults` and `responsesDefaults` hold OpenAI parameters, so **neither reaches an Anthropic request**: a model defaults an Anthropic parameter on `interfaces.anthropicMessages.defaults` or nowhere. On `/anthropic/v1/messages/count_tokens` every default is added except the message fields Anthropic's token count does not take (`max_tokens`, `temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo` and `diagnostics`), so a generation default such as `max_tokens` or `temperature` is left out of a count.
 
 Unlike `defaultHeaders`, the two levels are **not** merged. An interface entry declaring `defaults` states the whole set for that interface, and the model-level source is not laid under it — a key it does not name is simply not defaulted. The model-level source applies only where the entry declares no `defaults` at all.
 
@@ -473,10 +537,15 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   decision-tree object that picks a rate based on the call's own usage data — the field is
   either a standard name (`cachedReadTokens`, `cachedWriteTokens`, `promptTokens`, `serviceTier`,
   `ttl`) or a `$`-prefixed JSON Path expression. `ttl` is defined only in `cacheWrite`, where it is
-  evaluated separately for each cache TTL bucket the upstream reports (Anthropic Messages
-  `cache_creation`), so a call that writes both 5-minute and 1-hour prefixes is billed at each bucket's
-  own rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
-  billed as if `ttl` were unresolved. In `prompt`, `completion` and `cacheRead`, `ttl` is never
+  evaluated separately for each cache TTL bucket the upstream reports: Anthropic Messages
+  `usage.cache_creation.ephemeral_<ttl>_input_tokens` and OpenAI Responses
+  `usage.input_tokens_details.cache_write_tokens_details.ttl_<ttl>_tokens`, including translated upstream usage.
+  A call that writes both 30-minute and 12-hour prefixes is billed at each bucket's own rate. Core preserves
+  raw TTL labels, so `60m` and `1h` are distinct condition values. Buckets are ordered by duration, longest first;
+  unparseable labels are kept last and logged at DEBUG. A mistyped or numeric `ttl` condition is not rejected,
+  and may select the wrong rate. Cache-write tokens not covered by that breakdown, or all of them when there is none, are
+  billed as if `ttl` were unresolved. The analytics log entry carries this split as
+  `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl` (see [tracing](../tracing.md)). In `prompt`, `completion` and `cacheRead`, `ttl` is never
   resolved, so a `ttl` condition there always takes `ifFalse`; use a `$`-prefixed JSON Path instead.
   Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
   all.
@@ -566,7 +635,7 @@ Some models adapters expose specialized HTTP endpoints for tokenization, rate es
 
 A typed alternative to the flat `endpoint`/`responsesEndpoint` fields, declaring the upstream backend URL per LLM API rather than per field. Both shapes are first-class and fully supported — choose whichever you prefer per upstream. Use `interfaces` when a provider serves several APIs for the same model (for example, Fireworks exposes both the OpenAI and the Anthropic API), so that one model deployment can front all of them instead of one deployment per API.
 
-The interface types are the same as on the [model level](#modelsmodel_nameinterfaces) — `openaiChatCompletions`, `openaiEmbeddings`, `openaiResponses`, `anthropicMessages` — but each value carries a complete `endpoint` rather than a `base_url`, because an upstream is the provider itself and no ingress path is routed into it.
+The interface types are the same as on the [model level](#modelsmodel_nameinterfaces) — `openaiChatCompletions`, `openaiEmbeddings`, `openaiResponses`, `anthropicMessages` and the [decision APIs](#decision-apis) — but each value carries a complete `endpoint` rather than a `base_url`, because an upstream is the provider itself and no ingress path is routed into it.
 
 Each value is an object with the following fields, every one of which overrides its upstream-level namesake for that interface alone:
 
@@ -584,11 +653,14 @@ An entry with no `endpoint` is completed from the upstream's `baseUrl` plus the 
 | `openaiChatCompletions` | `/v1/chat/completions`     |
 | `openaiEmbeddings`      | `/v1/embeddings`           |
 | `openaiResponses`       | `/v1/responses`            |
+| `openaiDecisions`       | `/v1/decisions`            |
+| `geminiDecisions`       | `/v1beta/decisions`        |
+| `typesafeSystemOne`     | `/v1/systemone`            |
 | `anthropicMessages`     | `/v1/messages`             |
 
 This is the one difference from `interfaces.<interface_type>.base_url` on the model level, which is instead concatenated with the ingress path the request reached DIAL Core on (`/openai/v1/responses`, `/openai/deployments/{name}/chat/completions`, `/anthropic/v1/messages`, ...).
 
-`baseUrl` applies only to the interface types the upstream declares: `interfaces` is a whitelist, not a default. An interface type absent from the map falls back to the legacy field serving it — `responsesEndpoint` for `openaiResponses`, `endpoint` for every other type — so upstreams configured before the split keep working unchanged.
+`baseUrl` applies only to the interface types the upstream declares: `interfaces` is a whitelist, not a default. An interface type absent from the map falls back to the legacy field serving it — `responsesEndpoint` for `openaiResponses`, `endpoint` for every other type except the [decision APIs](#decision-apis), which no legacy field serves — so upstreams configured before the split keep working unchanged. An upstream that is not to be left without an endpoint header therefore names the decision API in its `interfaces` (an empty `{}` is enough when `baseUrl` is set).
 
 Two rules are enforced on load, and a model violating either is rejected:
 

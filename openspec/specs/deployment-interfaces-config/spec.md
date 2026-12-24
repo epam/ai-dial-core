@@ -13,9 +13,9 @@ are the `deployment-origin` capability; limits and accounting of a translated re
 
 ### Requirement: Interface keys
 Core SHALL read `interfaces` as a map keyed by interface type: `openaiChatCompletions` (deployments-POST
-`chat/completions` and `completions`, `/openai/v1/chat/completions`), `openaiEmbeddings` (`embeddings`),
-`openaiResponses` (`/openai/v1/responses`, `/openai/responses`, item operations) and `anthropicMessages`
-(`/anthropic/v1/messages` and its `count_tokens`). A `null` entry SHALL read as absent; an entry under an unknown
+`chat/completions`, `completions`, `/openai/v1/chat/completions`), `openaiEmbeddings` (`embeddings`), `openaiResponses`
+(`/openai/v1/responses`, `/openai/responses`, item operations), `anthropicMessages` (`/anthropic/v1/messages`,
+`count_tokens`) and the decision APIs of decision-apis. A `null` entry SHALL read as absent; an entry under an unknown
 key SHALL be kept and never routed or listed.
 
 #### Scenario: Null entry reads as absent
@@ -27,6 +27,11 @@ key SHALL be kept and never routed or listed.
 - **WHEN** a model declares `interfaces` with `openaiChatCompletions`, `openaiResponses` and `geminiInteractions`,
   each with a `base_url`
 - **THEN** the config loads, the model keeps all three entries, and no listing advertises `geminiInteractions`
+
+#### Scenario: Decision API entry advertised
+- **WHEN** a model declares `baseUrl: http://adapter` and `interfaces: {"openaiResponses": {}, "openaiDecisions": {}}`
+- **THEN** its listing in `GET /v1/deployments` lists `openaiDecisions` in `interfaces`, and `interface_configs` has exactly
+  the keys `openaiResponses` and `openaiDecisions`, with `chat_completion` and `responses_api` `false` under the second
 
 ### Requirement: Pass-through base url
 For an `interfaces` entry with `mode` absent or `passthrough`, Core SHALL serve the interface from the entry's
@@ -51,7 +56,7 @@ stripped. A deployment-level `baseUrl` SHALL serve only the interface types the 
 Core SHALL serve a type that has no `interfaces` entry, or a pass-through entry that resolves to no url, from the
 pre-`interfaces` field (a `translator`-mode entry never falls back, see Interface mode): `endpoint`
 for the whole deployments-POST family (`chat/completions`, `completions`, `embeddings`) and `responsesEndpoint` for the
-Responses API, each used as the complete URL. No legacy field SHALL serve `anthropicMessages`.
+Responses API, each used as the complete URL. No legacy field SHALL serve `anthropicMessages` or a decision API.
 
 #### Scenario: Endpoint serves embeddings next to a chat interface
 - **WHEN** a model declares `endpoint: http://host/openai/deployments/ada/embeddings` and
@@ -66,6 +71,10 @@ Responses API, each used as the complete URL. No legacy field SHALL serve `anthr
 #### Scenario: Endpoint does not serve Responses
 - **WHEN** a model declares only `endpoint` and a client sends `POST /openai/v1/responses` for it
 - **THEN** Core answers `503`
+
+#### Scenario: Endpoints do not serve a decision API
+- **WHEN** a model declares `endpoint` and `responsesEndpoint` and a client sends `POST /openai/v1/decisions` for it
+- **THEN** Core answers `503`, and the listing does not advertise `openaiDecisions`
 
 ### Requirement: Typed interfaces do not stand in for each other
 Core SHALL NOT serve embeddings from `interfaces.openaiChatCompletions` nor chat completions from
@@ -180,8 +189,8 @@ entry's own, or its translator's), and no legacy field serving the type. This SH
 ### Requirement: Override paths
 Core SHALL replace the ingress path under a pass-through base url with `interfaces.<type>.overridePaths.<key>`
 (alias `override_paths`), keyed `postAzureOpenaiChatCompletions`, `postAzureOpenaiEmbeddings`, `postOpenaiResponses`,
-`getOpenaiResponsesById`, `deleteOpenaiResponsesById`, `postOpenaiResponsesCancel`, `postAnthropicMessages`,
-`postAnthropicMessagesCountTokens`, substituting only `{overrideName}` and `{id}`.
+`getOpenaiResponsesById`, `deleteOpenaiResponsesById`, `postOpenaiResponsesCancel`, `postOpenaiDecisions`,
+`postGeminiDecisions`, `postTypesafeSystemOne`, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`, substituting only `{overrideName}` and `{id}`.
 
 #### Scenario: Override path with tokens
 - **WHEN** a model `foo-bar` with `overrideName: tst-name` declares
@@ -209,6 +218,11 @@ Core SHALL replace the ingress path under a pass-through base url with `interfac
 - **WHEN** chat completions is served by `endpoint: http://legacy/chat/completions` and only
   `interfaces.anthropicMessages` declares `overridePaths`
 - **THEN** a chat completion is sent to `http://legacy/chat/completions`
+
+#### Scenario: Decision API override path
+- **WHEN** a model with `overrideName: jev-latest` declares `interfaces.typesafeSystemOne: {"base_url": "http://adapter",
+  "overridePaths": {"postTypesafeSystemOne": "/s1/{overrideName}"}}` and a client sends `POST /typesafe/v1/systemone`
+- **THEN** the origin receives `POST http://adapter/s1/jev-latest` with `"model": "jev-latest"`
 
 ### Requirement: Features per interface
 Core SHALL resolve the features in force for an interface field by field: a non-null field of
@@ -253,7 +267,7 @@ under every name the request does not already carry.
 ### Requirement: Defaults per interface
 Core SHALL put in force for an interface `interfaces.<type>.defaults` when the entry declares any, replacing rather
 than merging with the deployment-level set; otherwise `defaults` for `openaiChatCompletions` and `openaiEmbeddings`,
-`responsesDefaults` for `openaiResponses`, and none for `anthropicMessages`. A key the request body carries SHALL
+`responsesDefaults` for `openaiResponses`, and none for `anthropicMessages` and the decision APIs. A key the request body carries SHALL
 be kept.
 
 #### Scenario: Interface defaults replace the model-level set
@@ -265,6 +279,11 @@ be kept.
 #### Scenario: Model-level defaults do not reach Responses
 - **WHEN** the same model declares no `responsesDefaults` and `interfaces.openaiResponses: {}`
 - **THEN** `interface_configs.openaiResponses.defaults` is `{}` and a Responses request gets no `temperature` added
+
+#### Scenario: Decision API defaults come from the entry only
+- **WHEN** a model declares `defaults: {"temperature": 1}` and `interfaces.openaiDecisions.defaults: {"prompt_cache_key": "k"}`,
+  and a client sends `POST /openai/v1/decisions` without `prompt_cache_key`
+- **THEN** the origin body carries `"prompt_cache_key": "k"` and no `temperature`
 
 ### Requirement: Advertised interface types
 Core SHALL advertise an interface type for a deployment when its `interfaces` entry is in `translator` mode with a
@@ -377,7 +396,7 @@ translator name SHALL NOT make the model invalid.
 Core SHALL reject a model, application or interceptor whose `overridePaths` sits under a `translator`-mode entry or
 one served by a plugin url (its own `base_url`, or the deployment-level `baseUrl` when it declares none), names a known
 key under an interface that does not own it, holds an empty template, or uses `{id}` for an operation with no id
-(`postOpenaiResponses`, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`). An unknown key SHALL be ignored.
+(`postOpenaiResponses`, the decision API keys, `postAnthropicMessages`, `postAnthropicMessagesCountTokens`). An unknown key SHALL be ignored.
 
 #### Scenario: Key under the wrong interface
 - **WHEN** a model declares `interfaces.openaiChatCompletions.overridePaths.postAnthropicMessages: /v1/messages`
@@ -401,6 +420,14 @@ key under an interface that does not own it, holds an empty template, or uses `{
 - **WHEN** an admin sends `PUT /v1/applications/platform/a` declaring `baseUrl: dial-plugin://p1` and
   `interfaces.openaiChatCompletions: {"overridePaths": {"postAzureOpenaiChatCompletions": "/x"}}`
 - **THEN** Core answers `422` with a body containing `An interface with a plugin is served by its plugin: overridePaths has no effect`
+
+#### Scenario: Id on a decision API override
+- **WHEN** an application declares `interfaces.openaiDecisions.overridePaths.postOpenaiDecisions: /v1/{id}/decisions`
+- **THEN** the config is rejected with a message containing `The operation carries no id: {id} cannot render`
+
+#### Scenario: Decision API key under the wrong interface
+- **WHEN** an application declares `interfaces.openaiResponses.overridePaths.postOpenaiDecisions: /v1/decisions`
+- **THEN** the config is rejected with a message containing `Override path key 'postOpenaiDecisions' belongs to interface 'openaiDecisions'`
 
 ### Requirement: Rejection outcome
 Core SHALL apply none of a file config holding a model, application, interceptor, router or translator these rules
@@ -549,45 +576,6 @@ leave out a field that is not set.
 - **WHEN** a model sets none of the three and a caller sends `GET /openai/models`
 - **THEN** the entry has none of `provider`, `deprecation_date` and `end_of_service`
 
-### Requirement: Interceptors on the Anthropic Messages route
-On `POST /anthropic/v1/messages`, Core SHALL run the called deployment's interceptors that serve `anthropicMessages`,
-in chain order, and skip the others. Core SHALL send each one the request body as `POST` to its Anthropic
-URL plus the ingress path, with `X-DIAL-DEPLOYMENT-ID` naming the called deployment, a per-request key as `API-KEY`,
-and the client's `Authorization` only when the interceptor sets `forwardAuthToken`.
-`POST /anthropic/v1/messages/count_tokens` SHALL run no interceptors.
-
-#### Scenario: Interceptor with an Anthropic interface
-- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
-  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
-  `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages` with the client's body,
-  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, and `http://adapter` receives nothing until `i1` calls Core back
-
-#### Scenario: Interceptor without an Anthropic interface
-- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
-  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and `chat-only` receives nothing
-
-#### Scenario: Skipped interceptor in the middle of a chain
-- **WHEN** model `m` has `interceptors: ["i1", "chat-only", "i2"]`, `i1` and `i2` declare pass-through
-  `interfaces.anthropicMessages` with a URL and `chat-only` declares only `endpoint`, and a client sends
-  `POST /anthropic/v1/messages` with body `model: m`
-- **THEN** the request reaches `i1`, then `i2` when `i1` calls Core back, then `m` when `i2` calls Core back
-
-#### Scenario: Client's bearer token stays with Core
-- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` serves `anthropicMessages` and does not set `forwardAuthToken`,
-  and a client sends `POST /anthropic/v1/messages` with body `model: m` and `Authorization: Bearer <DIAL API key>`
-- **THEN** `i1` receives the request with a per-request key as `API-KEY` and no `Authorization` header
-
-#### Scenario: Interceptor that asks for the bearer token
-- **WHEN** the same request is sent for a model whose Anthropic interceptor sets `forwardAuthToken: true`
-- **THEN** that interceptor receives the client's `Authorization` header
-
-#### Scenario: Token counting is not intercepted
-- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages`, and a client sends
-  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
-- **THEN** Core sends the request to `m`'s origin, and `i1` receives nothing
-
 ### Requirement: Interceptors on the other routes
 On chat completions, embeddings and the Responses API, Core SHALL skip the interceptors that do not declare the
 interface Core calls them on there, chat completions for a chat or embeddings request and the Responses API for a
@@ -683,7 +671,7 @@ rejected as "Plugin url with a blank name" states.
 
 ### Requirement: Route rules for a plugin interceptor
 On every route, Core SHALL run or skip an interceptor whose interface resolves to a plugin url by the rules it applies
-to one with an HTTP url ("Interceptors on the Anthropic Messages route", "Interceptors on the other routes",
+to one with an HTTP url ("Interceptors on Anthropic messages and token counting", "Interceptors on the other routes",
 "Anthropic interface of an interceptor"). An interceptor whose plugin url names no `plugins` entry SHALL run, and its
 pass SHALL fail as "Interceptor plugin failure" (deployment-origin) states.
 
@@ -699,6 +687,79 @@ pass SHALL fail as "Interceptor plugin failure" (deployment-origin) states.
   declares `interfaces.anthropicMessages: {"mode": "translator", "translator": {"out": "openaiChatCompletions",
   "baseUrl": "dial-plugin://p1"}}`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
 - **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and the plugin receives nothing
+
+### Requirement: Interceptors on Anthropic messages and token counting
+On `POST /anthropic/v1/messages` and `POST /anthropic/v1/messages/count_tokens`, Core SHALL run the called
+deployment's interceptors that serve `anthropicMessages`, in chain order, and skip the others. Core SHALL send each one
+the request body as `POST` to its Anthropic URL plus the ingress path or its override path, with `X-DIAL-DEPLOYMENT-ID`
+naming the called deployment, a per-request key as `API-KEY`, and the client's `Authorization` only when the interceptor sets
+`forwardAuthToken`.
+
+#### Scenario: Interceptor with an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, and `http://adapter` receives nothing until `i1` calls Core back
+
+#### Scenario: Interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages`, and `chat-only` receives nothing
+
+#### Scenario: Skipped interceptor in the middle of a chain
+- **WHEN** model `m` has `interceptors: ["i1", "chat-only", "i2"]`, `i1` and `i2` declare pass-through
+  `interfaces.anthropicMessages` with a URL and `chat-only` declares only `endpoint`, and a client sends
+  `POST /anthropic/v1/messages` with body `model: m`
+- **THEN** the request reaches `i1`, then `i2` when `i1` calls Core back, then `m` when `i2` calls Core back
+
+#### Scenario: Client's bearer token stays with Core
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` serves `anthropicMessages` and does not set `forwardAuthToken`,
+  and a client sends `POST /anthropic/v1/messages` with body `model: m` and `Authorization: Bearer <DIAL API key>`
+- **THEN** `i1` receives the request with a per-request key as `API-KEY` and no `Authorization` header
+
+#### Scenario: Interceptor that asks for the bearer token
+- **WHEN** the same request is sent for a model whose Anthropic interceptor sets `forwardAuthToken: true`
+- **THEN** that interceptor receives the client's `Authorization` header
+
+#### Scenario: Token counting is intercepted
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["i1"]`,
+  `i1` declares `interfaces.anthropicMessages.base_url: http://guard`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/anthropic/v1/messages/count_tokens` with the client's body,
+  `X-DIAL-DEPLOYMENT-ID: m` and a per-request key, `http://adapter` receives nothing until `i1` calls Core back, and
+  the client gets the answer `i1` relays
+
+#### Scenario: Token counting skips an interceptor without an Anthropic interface
+- **WHEN** model `m` declares `interfaces.anthropicMessages.base_url: http://adapter` and `interceptors: ["chat-only"]`,
+  `chat-only` declares only `endpoint`, and a client sends `POST /anthropic/v1/messages/count_tokens` with body
+  `model: m`
+- **THEN** Core sends the request to `http://adapter/anthropic/v1/messages/count_tokens`, and `chat-only` receives
+  nothing
+
+#### Scenario: Interceptor's override path for token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "overridePaths": {"postAnthropicMessagesCountTokens": "/v1/count"}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1` receives `POST http://guard/v1/count`
+
+#### Scenario: Interceptor's defaults on token counting
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded"}}`, and a client sends `POST /anthropic/v1/messages/count_tokens`
+  with body `model: m` and no `system`
+- **THEN** `i1` receives the body with `system: "guarded"`
+
+### Requirement: Defaults on a token count
+On `POST /anthropic/v1/messages/count_tokens`, Core SHALL add every field of `anthropicMessages.defaults`, the
+interceptor's and the deployment's, except the message fields Anthropic's token count does not take: `max_tokens`,
+`temperature`, `top_p`, `top_k`, `stop_sequences`, `stream`, `metadata`, `service_tier`, `container`, `inference_geo`
+and `diagnostics`.
+
+#### Scenario: A generation default stays out of a count
+- **WHEN** model `m` has `interceptors: ["i1"]`, `i1` declares `interfaces.anthropicMessages: {"base_url":
+  "http://guard", "defaults": {"system": "guarded", "temperature": 0.5}}`, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m` and neither `system` nor `temperature`
+- **THEN** `i1` receives the body with `system: "guarded"` and no `temperature`
 
 ### Requirement: Author of an application or toolset on create
 An application or toolset created through the Resource API, the Configuration API, `/v1/admin/apply` or file migration

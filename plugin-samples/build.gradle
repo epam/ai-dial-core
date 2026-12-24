@@ -1,13 +1,12 @@
 // Sample plugins, built into a jar of their own: a Core image carries it in its plugins directory only when built
-// with --build-arg SAMPLE_PLUGINS=true. Core's class loader provides the plugin API, Vert.x and Jackson at run time.
+// with --build-arg SAMPLE_PLUGINS=true. Set up as an external plugin is: the BOM pins the versions, Core's class
+// loader provides the plugin API and everything else it shares at run time.
 dependencies {
+    compileOnly platform(project(':aidial-core-plugin-bom'))
     compileOnly project(':aidial-core-plugin-api')
-    compileOnly("io.vertx:vertx-core:${vertx_version}")
-    compileOnly("com.fasterxml.jackson.core:jackson-databind:${jackson_core_version}")
 
+    testImplementation platform(project(':aidial-core-plugin-bom'))
     testImplementation project(':aidial-core-plugin-api')
-    testImplementation("io.vertx:vertx-core:${vertx_version}")
-    testImplementation("com.fasterxml.jackson.core:jackson-databind:${jackson_core_version}")
     testImplementation("org.junit.jupiter:junit-jupiter-api:${junit_version}")
     testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:${junit_version}")
 }

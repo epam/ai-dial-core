@@ -86,6 +86,14 @@ public class DependencyNamesTest {
         assertEquals("unresolved-short-name", DependencyResourceNames.formatReason(EdgeStatus.UNRESOLVED_SHORT_NAME));
     }
 
+    @Test
+    public void testPointerInLogWritesControlCharactersWithTheirCodeAndNothingElseChanges() {
+        assertEquals("/application_properties/a~1b~0c/0", DependencyResourceNames.formatPointer("/application_properties/a~1b~0c/0"));
+        assertEquals("/x{U+000A}WARN forged/a{U+000D}b/c{U+2028}d/e{U+2029}f/g{U+0009}h",
+                DependencyResourceNames.formatPointer("/x\nWARN forged/a\rb/c d/e f/g\th"));
+        assertEquals("", DependencyResourceNames.formatPointer(""));
+    }
+
 
     @Test
     public void testDeploymentOfIsNullForWhatTheFileConfigurationDoesNotHold() {

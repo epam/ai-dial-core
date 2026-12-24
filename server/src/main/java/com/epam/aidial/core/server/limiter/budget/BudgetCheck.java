@@ -7,13 +7,21 @@ import javax.annotation.Nullable;
 /**
  * What the pre-call budget check found for one model call of a JWT caller, written to the call's analytics row.
  *
- * @param costObject the cost object the call is charged to; null in {@code off} mode
- * @param outcome    null in {@code off} mode and when a budget counter could not be read
- * @param payer      the budget that pays, set with {@link Outcome#PAID} only
+ * @param costObject  the cost object the call is charged to; null in {@code off} mode
+ * @param outcome     null in {@code off} mode and when a budget counter could not be read
+ * @param payer       the budget that pays, set with {@link Outcome#PAID} only
+ * @param packageName the name, without {@code @}, of the package through which the budget that decided covers the call: the
+ *                    payer of a {@link Outcome#PAID} outcome, the budget or cap behind an {@link Outcome#EXHAUSTED} one; null
+ *                    when no package does
  */
-public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer) {
+public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer,
+                          @Nullable String packageName) {
 
     public static final BudgetCheck OFF = new BudgetCheck(SpendingLimitMode.OFF, null, null, null);
+
+    public BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @Nullable Outcome outcome, @Nullable BudgetPayer payer) {
+        this(mode, costObject, outcome, payer, null);
+    }
 
     /**
      * The check of a call in {@code shadow} or {@code enforce} mode before a budget counter is read: no outcome yet.
@@ -22,16 +30,16 @@ public record BudgetCheck(SpendingLimitMode mode, @Nullable String costObject, @
         return new BudgetCheck(mode, costObject, null, null);
     }
 
-    public BudgetCheck paidBy(BudgetPayer payer) {
-        return new BudgetCheck(mode, costObject, Outcome.PAID, payer);
+    public BudgetCheck paidBy(BudgetPayer payer, @Nullable String packageName) {
+        return new BudgetCheck(mode, costObject, Outcome.PAID, payer, packageName);
     }
 
     public BudgetCheck noBudget() {
         return new BudgetCheck(mode, costObject, Outcome.NO_BUDGET, null);
     }
 
-    public BudgetCheck exhausted() {
-        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null);
+    public BudgetCheck exhausted(@Nullable String packageName) {
+        return new BudgetCheck(mode, costObject, Outcome.EXHAUSTED, null, packageName);
     }
 
     /** True when the check refused the call: {@code enforce} mode, and no budget pays. */

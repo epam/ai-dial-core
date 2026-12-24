@@ -328,7 +328,7 @@ public class ConsentController {
             log.warn("Forbidden deployment {}", deploymentId);
             context.respond(HttpStatus.FORBIDDEN, error.getMessage());
         } else if (error instanceof ResourceNotFoundException) {
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
             context.respond(HttpStatus.NOT_FOUND, error.getMessage());
         } else {
             log.error("Failed to process {} consent", kind, error);

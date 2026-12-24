@@ -6,7 +6,9 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.limiter.CostRateLimit;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -491,6 +493,60 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             assertEquals(1440, error.get("limit_window_minutes").asInt());
             assertEquals("You've exceeded your daily cost limit", error.get("display_message").asText());
             assertEquals("100", header(response, PRIMARY + "used-percent"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfExhaustedBudgetInTheRowOnMessages() {
+        putPackage("engineering", "claude-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        spend("projA/a1", "claude-spend", "10");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postMessages("claude-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfExhaustedBudgetInTheRowOnResponses() {
+        putPackage("engineering", "gpt-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        spend("projA/a1", "gpt-spend", "10");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.EXHAUSTED).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfPayingBudgetInTheRowOnMessages() {
+        putPackage("engineering", "claude-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postMessages("claude-spend", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.PAID).packageName());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testPackageOfPayingBudgetInTheRowOnResponses() {
+        putPackage("engineering", "gpt-spend");
+        budgetFor("projA/a1", 10, "10", null, List.of("@engineering"));
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-spend", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals("engineering", awaitBudgetCheck(BudgetCheck.Outcome.PAID).packageName());
         }
     }
 
@@ -1476,6 +1532,91 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testBudgetUsedUpThroughAliasAndRouterThatCannotDecideAgain() {
+        budget("projA/a1", 10, "10", null);
+        spend("projA/a1", "m1", "10");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postMessages("strong", USER_A);
+
+            assertEquals(429, response.status(), response.body());
+            assertEquals(2, decisions.get());
+            assertEquals(0, upstreamCalls.get());
+            assertEquals("billing_error", parse(response.body()).get("error").get("type").asText());
+            assertEquals("rejected", header(response, UNIFIED + "status"));
+            assertEquals("false", header(response, "x-should-retry"));
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasAndRouterThatCannotDecideAgain() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postMessages("strong", USER_A);
+
+            assertNoBudgetMessagesAnswer(response, "m1");
+            assertEquals(2, decisions.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasAndRouterThatCannotDecideAgainOnResponses() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = decideOnceThenNothing(server, "alias-m1");
+
+            Response response = postResponses("r1", USER_A);
+
+            assertNoBudgetTextAnswer(response, "m1");
+            assertEquals(2, decisions.get());
+            assertEquals(0, upstreamCalls.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetThroughAliasThenNextCandidateServes() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            AtomicInteger decisions = new AtomicInteger();
+            server.map(HttpMethod.POST, "/decide", request -> {
+                decisions.incrementAndGet();
+                return TestWebServer.createResponse(200, "{\"candidates\": [\"alias-m1\", \"claude-other\"]}",
+                        "Content-Type", "application/json");
+            });
+
+            Response response = postMessages("strong", USER_A);
+
+            // the kept refusal of alias-m1's target is dropped: the last candidate's answer wins
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, decisions.get());
+            assertEquals(1, upstreamCalls.get());
+        }
+    }
+
+    /**
+     * Has the router {@code r1} choose {@code candidate} on the first decide request and fail every one after it, as a
+     * router that offers no candidate twice and has none left.
+     */
+    private static AtomicInteger decideOnceThenNothing(TestWebServer server, String candidate) {
+        AtomicInteger decisions = new AtomicInteger();
+        server.map(HttpMethod.POST, "/decide", request -> decisions.incrementAndGet() == 1
+                ? TestWebServer.createResponse(200, "{\"candidates\": [\"" + candidate + "\"]}", "Content-Type", "application/json")
+                : TestWebServer.createResponse(503, "{\"error\": \"no untried candidates left\"}", "Content-Type", "application/json"));
+        return decisions;
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testRoleCostLimitReachedBudgetNotThroughAnAlias() {
         roleSpend("Users/user/", "10");
         budget("projA/a1", 10, "10", null);
@@ -1570,6 +1711,32 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             return TestWebServer.createResponse(200, "{\"candidates\": [\"" + candidate + "\"]}", "Content-Type", "application/json");
         });
         return decisions;
+    }
+
+    private void putPackage(String name, String... deployments) {
+        ArrayNode list = ProxyUtil.MAPPER.createArrayNode();
+        List.of(deployments).forEach(list::add);
+        verify(send(HttpMethod.PUT, "/v1/packages/platform/" + name, null, ProxyUtil.MAPPER.createObjectNode().set("deployments", list).toString(),
+                "authorization", "admin"), 200);
+    }
+
+    /**
+     * The check of the last row that has the outcome, once a row has it.
+     */
+    private BudgetCheck awaitBudgetCheck(BudgetCheck.Outcome outcome) {
+        awaitCondition(() -> lastCheck(outcome) != null);
+        return lastCheck(outcome);
+    }
+
+    private BudgetCheck lastCheck(BudgetCheck.Outcome outcome) {
+        BudgetCheck found = null;
+        for (AnalyticsLogContext row : List.copyOf(analyticsRows)) {
+            BudgetCheck check = row.getBudgetCheck();
+            if (check != null && check.outcome() == outcome) {
+                found = check;
+            }
+        }
+        return found;
     }
 
     private void budget(String instanceId, int priority, String day, String month) {

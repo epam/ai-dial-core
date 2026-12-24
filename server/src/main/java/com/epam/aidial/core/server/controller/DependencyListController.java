@@ -12,7 +12,7 @@ import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.dependency.AdminAccessPolicy;
 import com.epam.aidial.core.server.service.dependency.DependencyAccessPolicy;
-import com.epam.aidial.core.server.service.dependency.DependencyListResponse;
+import com.epam.aidial.core.server.service.dependency.DependencyGraphResponse;
 import com.epam.aidial.core.server.service.dependency.DependencyListSettings;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestBody;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
@@ -38,7 +38,8 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * {@code POST /v1/ops/resource/list-dependencies}: for each Application that the body names, the flat list of the resources that it reaches.
+ * {@code POST /v1/ops/resource/list-dependencies}: the graph of the resources that the roots named in the body reach (an Application, a Model, an
+ * Interceptor or a ToolSet), with the places where one resource names another.
  *
  * <p>Every authenticated caller is served and the policy decides what the answer holds. A caller that holds a per-request key (an
  * application, not a person) is refused before the body is read. A body larger than {@link DependencyRequestParser#MAX_BODY_BYTES} is refused
@@ -76,7 +77,7 @@ public class DependencyListController implements Controller {
         MergedConfigStore store = (MergedConfigStore) proxy.getConfigStore();
         return new DependencyWalker(store::getState, proxy.getResourceService(), proxy.getApplicationSchemaService(),
                 proxy.getCatalogSchemaService(), proxy.getEncryptionService(), proxy.getComplexResourceService(),
-                proxy.getDependencyListSettings().maxResources());
+                proxy.getDependencyListSettings());
     }
 
     @Override
@@ -87,15 +88,18 @@ public class DependencyListController implements Controller {
             tags = {"Dependencies"},
             requestBody = @ApiSchema(implementation = DependencyRequestBody.class),
             responses = {
-                    @ApiResponse(code = 200, description = "For each selected Application, the flat list of the resources it reaches",
-                            body = @ApiSchema(implementation = DependencyListResponse.class), contentTypes = {"application/json"}),
+                    @ApiResponse(code = 200, description = "The graph of the resources that the selected resources reach: roots, nodes and edges with "
+                            + "the JSON Pointers of the references",
+                            body = @ApiSchema(implementation = DependencyGraphResponse.class), contentTypes = {"application/json"}),
                     @ApiResponse(code = 400, description = "The body is missing, holds a field other than resources, holds more than "
-                            + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications; "
-                            + "for an administrator, also a selected Application outside public/ and platform/; "
+                            + DependencyRequestParser.MAX_ROOTS + " items, or is not a valid selection of Applications, Models, Interceptors or ToolSets; "
+                            + "for an administrator, also a selected resource outside public/, platform/ and the buckets the administrator may read, "
+                            + "or in a location that does not hold its type; "
                             + "the request reaches more resources than dependencyList.maxResources allows ("
-                            + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default)"),
+                            + DependencyListSettings.DEFAULT_MAX_RESOURCES + " by default) or holds more references than "
+                            + "dependencyList.maxReferences allows (" + DependencyListSettings.DEFAULT_MAX_REFERENCES + " by default)"),
                     @ApiResponse(code = 403, description = "The caller authenticates with a per-request key, or is not an administrator and may not use a selected root"),
-                    @ApiResponse(code = 404, description = "A selected Application does not exist"),
+                    @ApiResponse(code = 404, description = "A selected resource does not exist"),
                     @ApiResponse(code = 413, description = "The body is larger than " + DependencyRequestParser.MAX_BODY_BYTES + " bytes"),
                     @ApiResponse(code = 500)
             },
@@ -161,7 +165,7 @@ public class DependencyListController implements Controller {
         return promise.future();
     }
 
-    private Future<DependencyListResponse> list(Buffer body) {
+    private Future<DependencyGraphResponse> list(Buffer body) {
         DependencyRequest request = DependencyRequestParser.parse(body.toString(StandardCharsets.UTF_8), encryptionService);
         boolean isAdmin = authorizationService.isAdmin(context);
         DependencyWalker walker = walkerSource.get();
@@ -169,14 +173,14 @@ public class DependencyListController implements Controller {
     }
 
     /** Blocks: runs on a task thread. A root that does not exist ends the walk with 404. */
-    private DependencyListResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
-        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy() : newUserPolicy();
+    private DependencyGraphResponse buildList(DependencyWalker walker, DependencyRequest request, boolean isAdmin) {
+        DependencyAccessPolicy policy = isAdmin ? new AdminAccessPolicy(newUserPolicy()) : newUserPolicy();
         List<ResourceDescriptor> roots = request.roots();
         Set<ResourceDescriptor> allowed = policy.selectAllowedRoots(new LinkedHashSet<>(roots));
         for (int i = 0; i < roots.size(); i++) {
             if (!allowed.contains(roots.get(i))) {
                 // an admin is told what is wrong with the root; any other caller is told nothing that depends on whether it exists
-                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, "resources[" + i + "] must be in public/ or platform/")
+                throw isAdmin ? new HttpException(HttpStatus.BAD_REQUEST, AdminAccessPolicy.describeRefusedRoot(i, roots.get(i)))
                         : new HttpException(HttpStatus.FORBIDDEN, "Forbidden");
             }
         }

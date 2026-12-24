@@ -167,10 +167,12 @@ public class AccessService {
     }
 
     /**
-     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down.
+     * Read access other than what a role in a unit below gives, which only lists a unit's folder on the way down; an
+     * application acting for an admin reads every unit's folder.
      */
     public boolean hasReadAccessBesidesRolesBelow(ResourceDescriptor folder, ProxyContext context) {
-        return hasReadAccessBesidesUnitRoles(folder, context, null) || orgUnitGrants.readsWithoutRolesBelow(context, folder)
+        return hasReadAccessBesidesUnitRoles(folder, context, null) || (isInitiatorAdmin(context) && isInUnit(folder))
+                || orgUnitGrants.readsWithoutRolesBelow(context, folder)
                 || readable(getKeyAccessOnMaster(Set.of(folder), context), folder);
     }
 
@@ -221,7 +223,8 @@ public class AccessService {
     }
 
     private boolean readsEveryPartBelow(ResourceDescriptor folder, ProxyContext context) {
-        return !hasFolderHiddenByRulesBelow(folder, context) && orgUnitGrants.readsEveryUnitUnder(context, folder);
+        return !hasFolderHiddenByRulesBelow(folder, context)
+                && (isInitiatorAdmin(context) || orgUnitGrants.readsEveryUnitUnder(context, folder));
     }
 
     /**
@@ -444,6 +447,34 @@ public class AccessService {
     }
 
     /**
+     * What the caller holds on {@code resourcesToCheck} together, for a refusal without {@code needed}, and whether
+     * a consent of the user would fix that refusal on {@code askableResource}: both are read off the event loop. A failure
+     * of the second read leaves the refusal plain.
+     */
+    public PermissionLookup lookupPermissionsAndAskable(Set<ResourceDescriptor> resourcesToCheck, ResourceDescriptor askableResource,
+                                                        Set<ResourceAccessType> needed, ProxyContext context) {
+        Map<ResourceDescriptor, Set<ResourceAccessType>> lookup = lookupPermissions(resourcesToCheck, context, ResourceAccessType.ALL, permissionRules, needed);
+        Set<ResourceAccessType> permissions = lookup.values().stream().flatMap(Set::stream)
+                .collect(Collectors.toCollection(() -> EnumSet.noneOf(ResourceAccessType.class)));
+        boolean consentAskable = false;
+        if (!permissions.containsAll(needed)) {
+            try {
+                consentAskable = isConsentAskable(askableResource, needed, context);
+            } catch (RuntimeException e) {
+                log.warn("Failed to check whether a consent is askable for resource={}", askableResource.getUrl(), e);
+            }
+        }
+        return new PermissionLookup(permissions, consentAskable);
+    }
+
+    /**
+     * @param permissions   the rights held on the looked up resources together
+     * @param consentAskable whether a consent of the user would give the rights that are missing
+     */
+    public record PermissionLookup(Set<ResourceAccessType> permissions, boolean consentAskable) {
+    }
+
+    /**
      * Permissions the request initiator holds on {@code resources} on their own standing. A folder that spans org units
      * keeps only the rights the initiator's roles give in every one of them, as a grant on it reaches them all; admin
      * rights add read. A folder whose rules hide a folder below it from the initiator counts not at all. Not
@@ -476,8 +507,8 @@ public class AccessService {
 
     /**
      * What a key's star gives: the initiator's reach now, within the star's rights the covering record still covers;
-     * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered when it was
-     * issued, or one pending: the application declared no list, and the user's consent is read on the request.
+     * never {@code SHARE}, and no more than {@code READ} on applications and toolsets. A key has a star covered by the
+     * administrator when it was issued, or one pending: the user's consent, or none yet, is read on the request.
      */
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getStarAccess(Set<ResourceDescriptor> resources, ProxyContext context) {
@@ -509,6 +540,35 @@ public class AccessService {
     public boolean hasStar(ProxyContext context) {
         ApiKeyData apiKeyData = context.getApiKeyData();
         return apiKeyData.getInitiatorAccess() != null || apiKeyData.isPendingStar() && !resolveStarRights(context).isEmpty();
+    }
+
+    /**
+     * Whether a consent of the user to the key's application would give the key the {@code needed} rights on {@code resource}:
+     * the check that a refusal may ask the user, run only after a refusal. Checks that read nothing come first, the user's
+     * reach last.
+     */
+    @VisibleForTesting
+    boolean isConsentAskable(ResourceDescriptor resource, Set<ResourceAccessType> needed, ProxyContext context) {
+        if (!isUserWithPendingStar(context)
+                || !ResourceDependencyValidator.starRightsOn(resource.getType(), ResourceDependencyValidator.STAR_RIGHTS).containsAll(needed)
+                || filterStarCandidates(Set.of(resource), context).isEmpty()
+                || resolveStarRights(context).containsAll(needed)) {
+            return false;
+        }
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        Set<ResourceAccessType> limit = context.getProxy().getUserResourceConsentService()
+                .findStarLimit(context, apiKeyData.getSourceDeployment(), apiKeyData.getAliasName());
+        if (limit == null || !ResourceDependencyValidator.starRightsOn(resource.getType(), limit).containsAll(needed)) {
+            return false;
+        }
+        return lookupInitiatorPermissions(Set.of(resource), context).getOrDefault(resource, Set.of()).containsAll(needed);
+    }
+
+    /** Whether the key is an application's, called on behalf of a user, whose star is pending. Reads nothing. */
+    private static boolean isUserWithPendingStar(ProxyContext context) {
+        ApiKeyData apiKeyData = context.getApiKeyData();
+        return !context.isOriginalRequest() && UserResourceConsentService.canHoldConsent(context)
+                && apiKeyData.isPendingStar() && apiKeyData.getSourceDeployment() != null;
     }
 
     private static boolean hasStarKey(ApiKeyData apiKeyData) {
@@ -546,7 +606,8 @@ public class AccessService {
 
     /**
      * A user-covered star holds only while the user's record is for the application's current creation time, so a
-     * star baked into a key stops working once the application is deleted or re-created.
+     * star baked into a key stops working once the application is deleted or re-created. Only a key issued by an older
+     * Core carries one: a new key leaves the user's star pending.
      */
     private static Set<ResourceAccessType> readStarRights(ProxyContext context, InitiatorAccess star) {
         String application = context.getApiKeyData().getSourceDeployment();
@@ -618,12 +679,17 @@ public class AccessService {
     }
 
     /**
-     * What the caller's roles grant on the shared-space resources units own; admins already hold everything.
+     * What the caller's roles grant on the shared-space resources units own; admins already hold everything, and an
+     * application acting for an admin reads it all, whatever roles the admin holds.
      */
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getUnitRoleAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
         if (!orgUnitGrants.isEnabled() || hasAdminAccess(context)) {
             return Map.of();
+        }
+        if (isInitiatorAdmin(context)) {
+            return orgUnitGrants.insideUnits(resources).stream()
+                    .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.READ_ONLY));
         }
         return orgUnitGrants.access(context, resources);
     }
@@ -936,33 +1002,42 @@ public class AccessService {
             }
             Set<ResourceDescriptor> inside = new HashSet<>(all);
             inside.removeAll(outside);
-            allowed.addAll(orgUnitGrants.visibleInListing(context, inside));
+            allowed.addAll(isInitiatorAdmin(context) ? orgUnitGrants.insideUnits(inside) : orgUnitGrants.visibleInListing(context, inside));
             folder.setItems(items.stream().filter(item -> allowed.contains(resources.get(item))).toList());
         }
     }
 
     public void populatePermissions(ProxyContext context, Collection<MetadataBase> metadata) {
         Map<ResourceDescriptor, MetadataBase> allMetadata = new HashMap<>();
+        int failed = 0;
         for (MetadataBase meta : metadata) {
-            expandMetadata(meta, allMetadata);
+            failed += expandMetadata(meta, allMetadata);
+        }
+        if (failed > 0) {
+            log.debug("Unable to expand {} resource metadata item(s)", failed);
         }
 
         Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = lookupPermissions(allMetadata.keySet(), context);
         allMetadata.forEach((resource, meta) -> meta.setPermissions(permissions.get(resource)));
     }
 
-    private void expandMetadata(MetadataBase metadata, Map<ResourceDescriptor, MetadataBase> result) {
+    /**
+     * @return the number of items that could not be expanded, this one and those below it
+     */
+    private int expandMetadata(MetadataBase metadata, Map<ResourceDescriptor, MetadataBase> result) {
+        int failed = 0;
         try {
             ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(metadata.getUrl(), encryptionService);
             result.put(resource, metadata);
             if (metadata instanceof ResourceFolderMetadata folderMetadata && folderMetadata.getItems() != null) {
                 for (MetadataBase item : folderMetadata.getItems()) {
-                    expandMetadata(item, result);
+                    failed += expandMetadata(item, result);
                 }
             }
         } catch (Exception error) {
-            log.warn("Unable to expand resource metadata {} due to the error: ", metadata.getUrl(), error);
+            failed++;
         }
+        return failed;
     }
 
     private static List<Rule> adminRules(JsonObject settings) {

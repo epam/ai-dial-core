@@ -24,8 +24,10 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -85,6 +87,29 @@ class McpAuthorizationChallengeProviderTest {
         assertEquals(400, bareProbe.statusCode(), "the fixture must refuse a request that is not a real MCP initialize");
 
         assertEquals(Optional.of(CHALLENGE), new McpAuthorizationChallengeProvider(httpClientBuilder).challenge(endpoint));
+    }
+
+    /** A server that checks the protocol version before auth gives its challenge to the retried initialize (#2506). */
+    @Test
+    void drawsTheChallengeAfterTheServerRejectsTheProtocolVersion() throws Exception {
+        List<String> versions = new CopyOnWriteArrayList<>();
+        String endpoint = serve(exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            String version = exchange.getRequestHeaders().getFirst("MCP-Protocol-Version");
+            versions.add(version);
+            if (!"2025-03-26".equals(version)) {
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                respond(exchange, 400, """
+                        {"error":{"code":-32022,"message":"Bad Request: The MCP-Protocol-Version header value '%s' is not supported.",\
+                        "data":{"supported":["2025-03-26"],"requested":"%s"}},"jsonrpc":"2.0"}""".formatted(version, version));
+                return;
+            }
+            exchange.getResponseHeaders().add("WWW-Authenticate", CHALLENGE);
+            respond(exchange, 401, "");
+        });
+
+        assertEquals(Optional.of(CHALLENGE), new McpAuthorizationChallengeProvider(httpClientBuilder).challenge(endpoint));
+        assertEquals(List.of("2025-11-25", "2025-03-26"), versions);
     }
 
     @Test

@@ -85,7 +85,9 @@ public interface PluginProvider {
     /**
      * Creates the plugin serving one {@code plugins} entry from its settings, which {@link #validate} has accepted.
      * Core calls it on the first request the entry serves and again on the first request after the entry changes,
-     * possibly on a Vert.x event loop, so it must be quick and must not block. {@code settings} is read-only.
+     * possibly on a Vert.x event loop, so it must be quick and must not block. {@code settings} is read-only. For a
+     * plugin loaded from a plugin directory, it runs on a Vert.x context of the plugin's own, which holds no request
+     * and whose class loader is the plugin's: the timers and clients created here keep that context.
      *
      * @param vertx Core's Vert.x instance, for the clients and timers the plugin needs: create them here, once,
      *              rather than on the first request

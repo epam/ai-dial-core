@@ -20,7 +20,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -673,11 +672,6 @@ class DelegatedLinkApiTest extends ResourceBaseTest {
 
     private RecordedRequest lastDecide() {
         return received.stream().filter(request -> request.getPath().endsWith("/decide")).toList().getLast();
-    }
-
-    @SneakyThrows
-    private ApiKeyData readKey(String key) {
-        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 
     @SneakyThrows

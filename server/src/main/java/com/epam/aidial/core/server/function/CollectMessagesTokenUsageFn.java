@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.token.MessagesTokenUsageParser;
 import com.epam.aidial.core.server.util.MergeChunks;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 
 /**
@@ -27,6 +28,7 @@ public class CollectMessagesTokenUsageFn extends BaseResponseFunction {
     // Merged verbatim, unlike the scalars above, so pricing-relevant fields the scalars don't
     // capture (service_tier, the cache_creation TTL-bucket breakdown) survive for cost evaluation.
     private JsonNode mergedUsage;
+    private ObjectNode customFields;
 
     public CollectMessagesTokenUsageFn(Proxy proxy, ProxyContext context) {
         super(proxy, context);
@@ -34,6 +36,18 @@ public class CollectMessagesTokenUsageFn extends BaseResponseFunction {
 
     @Override
     public Future<JsonNode> apply(JsonNode tree) {
+        boolean pricingChanged = false;
+        JsonNode fields = "message_start".equals(tree.path("type").asText())
+                ? tree.path("message").get("custom_fields") : tree.get("custom_fields");
+        if (fields instanceof ObjectNode fieldsObject && fieldsObject.has("upstream_usage")) {
+            if (customFields == null) {
+                customFields = ProxyUtil.MAPPER.createObjectNode();
+            }
+            ObjectNode update = ProxyUtil.MAPPER.createObjectNode();
+            update.set("upstream_usage", fieldsObject.get("upstream_usage"));
+            mergeFields(customFields, update);
+            pricingChanged = true;
+        }
         JsonNode usage = switch (tree.path("type").asText()) {
             case "message_start" -> tree.path("message").path("usage");
             case "message_delta" -> tree.path("usage");
@@ -49,8 +63,29 @@ public class CollectMessagesTokenUsageFn extends BaseResponseFunction {
             context.setTokenUsage(MessagesTokenUsageParser.build(
                     inputTokens, outputTokens, cacheReadTokens, cacheCreationTokens, thinkingTokens));
             mergedUsage = MergeChunks.merge(mergedUsage, usage);
-            context.setPricingUsageNode(ProxyUtil.MAPPER.createObjectNode().set("usage", mergedUsage));
+            pricingChanged = true;
+        }
+        if (pricingChanged) {
+            ObjectNode pricingNode = ProxyUtil.MAPPER.createObjectNode();
+            if (mergedUsage != null) {
+                pricingNode.set("usage", mergedUsage);
+            }
+            if (customFields != null) {
+                pricingNode.set("custom_fields", customFields);
+            }
+            context.setPricingUsageNode(pricingNode);
         }
         return Future.succeededFuture(tree);
+    }
+
+    private void mergeFields(ObjectNode target, ObjectNode update) {
+        update.properties().forEach(entry -> {
+            JsonNode existing = target.get(entry.getKey());
+            if (existing instanceof ObjectNode existingObject && entry.getValue() instanceof ObjectNode updatedObject) {
+                mergeFields(existingObject, updatedObject);
+            } else {
+                target.set(entry.getKey(), entry.getValue().deepCopy());
+            }
+        });
     }
 }

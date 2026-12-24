@@ -10,7 +10,6 @@ import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,29 +54,9 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
     }
 
-    private static JsonNode rootOf(Response response) throws Exception {
+    private static JsonNode graphOf(Response response) throws Exception {
         verify(response, 200);
-        return ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0);
-    }
-
-    /** An item with a URL reads as the URL, because nothing else is written; an item without one reads as {@code type:name:origin}. */
-    private static List<String> describe(JsonNode root) {
-        List<String> items = new ArrayList<>();
-        root.get("dependencies").forEach(item -> {
-            if (item.get("url").isNull()) {
-                items.add(item.get("type").asText() + ":" + item.get("name").asText() + ":" + item.get("origin").asText());
-            } else {
-                assertEquals(List.of("url"), fieldNames(item), "an item with a URL holds nothing else");
-                items.add(item.get("url").asText());
-            }
-        });
-        return items;
-    }
-
-    private static List<String> fieldNames(JsonNode node) {
-        List<String> names = new ArrayList<>();
-        node.fieldNames().forEachRemaining(names::add);
-        return names;
+        return ProxyUtil.MAPPER.readTree(response.body());
     }
 
     @Test
@@ -88,10 +67,13 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
 
         Response response = list("user", "applications/" + bucket + "/own");
 
-        JsonNode root = rootOf(response);
-        assertEquals(List.of("url", "dependencies"), fieldNames(root));
-        assertEquals("applications/" + bucket + "/own", root.get("url").asText());
-        assertEquals(List.of("files/" + bucket + "/icon.png"), describe(root));
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("roots", "nodes", "edges"), DependencyListApiSupport.fieldsOf(graph));
+        assertEquals("applications/" + bucket + "/own", graph.get("nodes").get(0).get("url").asText());
+        assertEquals("private", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals("private", graph.get("nodes").get(1).get("origin").asText());
+        assertEquals(List.of("files/" + bucket + "/icon.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph), "an edge joins the two");
         assertFalse(response.body().contains("Users/"), "the answer holds no decrypted bucket");
     }
 
@@ -103,7 +85,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         store("Users/admin/applications/shared", "{\"endpoint\":\"http://shared.invalid\",\"dependencies\":[\"applications/public/open\"]}");
         shareWithUser(shared, "[\"READ\"]");
 
-        assertEquals(List.of("applications/public/open"), describe(rootOf(list("user", shared))));
+        assertEquals(List.of("applications/public/open"), DependencyListApiSupport.describeDependencies(graphOf(list("user", shared))));
     }
 
     @Test
@@ -121,9 +103,38 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
             log = logs.text();
         }
 
-        assertEquals(List.of("files/" + own + "/mine.png"), describe(rootOf(response)));
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("files/" + own + "/mine.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/1]"), DependencyListApiSupport.edgeLines(graph), "no edge to the file that the caller may not read");
         assertFalse(log.contains("pointer=/dependencies/0"), "a hidden dependency leaves no record: " + log);
         assertFalse(response.body().contains("theirs.png"));
+    }
+
+    @Test
+    void testFolderTheCallerMayNotReadBecomesNodeWhileFileInItDoesNot() throws Exception {
+        String own = bucketOf("user");
+        String other = bucketOf("admin");
+        uploadFile("admin", "private/theirs.png");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/" + other + "/private/\",\"files/"
+                + other + "/private/theirs.png\",\"files/" + own + "/mine/\"]}");
+        Response response = list("user", "applications/" + own + "/app");
+
+        assertEquals(List.of("files/" + other + "/private/", "files/" + own + "/mine/"), DependencyListApiSupport.describeDependencies(graphOf(response)),
+                "a folder is a node without a check of the right on it, a file in it is not");
+        assertFalse(response.body().contains("Users/"), "the bucket of a folder is encrypted");
+    }
+
+    @Test
+    void testFolderInReviewBucketIsLeftOutWhoeverOwnsIt() throws Exception {
+        String own = bucketOf("user");
+        String review = encryptionService.encrypt("Users/admin/publications/p1/");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/" + review + "/dir/\",\"files/" + own
+                + "/mine/\"]}");
+        Response response = list("user", "applications/" + own + "/app");
+
+        assertEquals(List.of("files/" + own + "/mine/"), DependencyListApiSupport.describeDependencies(graphOf(response)),
+                "a folder is not asked for the right to read, so a review copy is never named by one");
+        assertFalse(response.body().contains(review));
     }
 
     @Test
@@ -140,7 +151,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"files/public/closed/b.txt\","
                 + "\"files/public/open/a.txt\"]}");
 
-        assertEquals(List.of("files/public/open/a.txt"), describe(rootOf(list("user", "applications/" + own + "/app"))));
+        assertEquals(List.of("files/public/open/a.txt"), DependencyListApiSupport.describeDependencies(graphOf(list("user", "applications/" + own + "/app"))));
     }
 
     @Test
@@ -150,8 +161,11 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"secured-app\",\"gpt-4\","
                 + "\"chat-gpt-35-turbo\"]}");
 
-        assertEquals(List.of("application:secured-app:file", "model:chat-gpt-35-turbo:file"),
-                describe(rootOf(list("user", "applications/" + own + "/app"))));
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("application:secured-app:file", "model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "0->2 [/dependencies/2]"), DependencyListApiSupport.edgeLines(graph),
+                "no edge to the Model that the roles do not admit");
     }
 
     @Test
@@ -163,8 +177,23 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         String own = bucketOf("user");
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/viaplatform\"]}");
 
-        assertEquals(List.of("models/platform/viaplatform", "files/public/open/icon.png"),
-                describe(rootOf(list("user", "applications/" + own + "/app"))));
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("models/platform/viaplatform", "files/public/open/icon.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/icon_url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testEdgeShowsWhichPlatformModelNamesTheInterceptor() throws Exception {
+        store("platform/models/guarded", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"interceptors\":[\"interceptor1\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/guarded\"]}");
+
+        JsonNode graph = graphOf(list("user", "applications/" + own + "/app"));
+
+        assertEquals(List.of("models/platform/guarded", "interceptor:interceptor1:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/interceptors/0]"), DependencyListApiSupport.edgeLines(graph));
     }
 
     @Test
@@ -172,7 +201,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         String own = bucketOf("user");
         store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"interceptors\":[\"interceptor1\"]}");
 
-        assertEquals(List.of("interceptor:interceptor1:file"), describe(rootOf(list("user", "applications/" + own + "/app"))));
+        assertEquals(List.of("interceptor:interceptor1:file"), DependencyListApiSupport.describeDependencies(graphOf(list("user", "applications/" + own + "/app"))));
     }
 
     @Test
@@ -193,6 +222,78 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
         openPublicFolder("public/");
 
         verify(list("user", "applications/public/gone"), 404);
+    }
+
+    @Test
+    void testOwnToolSetIsRootWithItsFile() throws Exception {
+        String bucket = bucketOf("user");
+        uploadFile("user", "icon.png");
+        store("Users/user/toolsets/own", "{\"endpoint\":\"http://own.invalid/mcp\",\"dependencies\":[\"files/" + bucket + "/icon.png\"]}");
+
+        JsonNode graph = graphOf(list("user", "toolsets/" + bucket + "/own"));
+
+        assertEquals("toolset", graph.get("nodes").get(0).get("type").asText());
+        assertEquals("private", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals(List.of("files/" + bucket + "/icon.png"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicToolSetIsRootWhenTheCallerMayReadItWhateverItsRoles() throws Exception {
+        openPublicFolder("public/");
+        store("public/toolsets/open", "{\"endpoint\":\"http://open.invalid/mcp\",\"user_roles\":[\"a-role-that-the-user-lacks\"]}");
+
+        JsonNode graph = graphOf(list("user", "toolsets/public/open"));
+
+        assertEquals("{\"id\":0,\"type\":\"toolset\",\"url\":\"toolsets/public/open\",\"name\":\"open\",\"origin\":\"public\"}",
+                graph.get("nodes").get(0).toString());
+    }
+
+    @Test
+    void testPlatformModelAndInterceptorRootsAreForbiddenWhetherOrNotTheyExist() {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+
+        Response model = list("user", "models/platform/m");
+        Response missingModel = list("user", "models/platform/gone");
+        Response interceptor = list("user", "interceptors/platform/i");
+        Response missingInterceptor = list("user", "interceptors/platform/gone");
+
+        for (Response response : List.of(model, missingModel, interceptor, missingInterceptor)) {
+            assertEquals(403, response.status());
+        }
+        assertEquals(model.body(), missingModel.body(), "the answer does not depend on whether the Model exists");
+        assertEquals(interceptor.body(), missingInterceptor.body(), "the answer does not depend on whether the Interceptor exists");
+    }
+
+    @Test
+    void testModelInUserBucketIsForbidden() throws Exception {
+        String bucket = bucketOf("user");
+
+        verify(list("user", "models/" + bucket + "/m"), 403);
+    }
+
+    @Test
+    void testModelInPublicIsForbiddenWhetherOrNotItExists() {
+        store("public/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        openPublicFolder("public/");
+
+        Response existing = list("user", "models/public/m");
+        Response missing = list("user", "models/public/gone");
+
+        assertEquals(403, existing.status());
+        assertEquals(403, missing.status());
+        assertEquals(existing.body(), missing.body(), "the answer does not depend on whether the Model exists");
+    }
+
+    @Test
+    void testMissingPublicToolSetIsNotFoundWithResourceText() {
+        openPublicFolder("public/");
+
+        Response response = list("user", "toolsets/public/gone");
+
+        assertEquals(404, response.status());
+        assertEquals("A selected resource does not exist", response.body());
     }
 
     @Test
@@ -219,7 +320,7 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
             log = logs.text();
         }
 
-        assertEquals(List.of("applications/" + own + "/inner"), describe(rootOf(response)));
+        assertEquals(List.of("applications/" + own + "/inner"), DependencyListApiSupport.describeDependencies(graphOf(response)));
         for (String marker : List.of("ENDPOINT-MARKER", "ROLE-MARKER", "UPSTREAM-MARKER", "KEY-MARKER")) {
             assertFalse(response.body().contains(marker), marker);
             assertFalse(log.contains(marker), marker);
@@ -249,9 +350,29 @@ public class DependencyListAccessApiTest extends ResourceBaseTest {
                     "authorization", "user");
 
             verify(response, 200);
-            JsonNode dependencies = ProxyUtil.MAPPER.readTree(response.body()).get("resources").get(0).get("dependencies");
-            assertEquals(1, dependencies.size(), response.body());
-            assertEquals("chat-gpt-35-turbo", dependencies.get(0).get("name").asText());
+            JsonNode nodes = ProxyUtil.MAPPER.readTree(response.body()).get("nodes");
+            assertEquals(2, nodes.size(), response.body());
+            assertEquals("chat-gpt-35-turbo", nodes.get(1).get("name").asText());
         }
+    }
+
+    @Test
+    void testFolderNamedByPlatformModelIsHeldBackForTheCaller() throws Exception {
+        store("platform/models/withfolder", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/chat\",\"dependencies\":[\"files/public/docs/\"]}");
+        rebuildConfig();
+        String own = bucketOf("user");
+        store("Users/user/applications/app", "{\"endpoint\":\"http://app.invalid\",\"dependencies\":[\"models/platform/withfolder\"]}");
+        Response response;
+        String log;
+        try (Logs logs = new Logs()) {
+            response = list("user", "applications/" + own + "/app");
+            log = logs.text();
+        }
+
+        JsonNode graph = graphOf(response);
+        assertEquals(List.of("models/platform/withfolder"), DependencyListApiSupport.describeDependencies(graph),
+                "the user sees the Model by its roles but may not read its body");
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+        assertFalse(log.contains("model:platform:withfolder"), "a folder held back leaves no record: " + log);
     }
 }
