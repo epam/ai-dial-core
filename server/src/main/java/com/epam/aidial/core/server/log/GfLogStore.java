@@ -298,12 +298,13 @@ public class GfLogStore implements LogStore {
             append(entry, Long.toString(tokenUsage.getPromptTokens()), true);
             append(entry, ",\"total_tokens\":", false);
             append(entry, Long.toString(tokenUsage.getTotalTokens()), true);
-            if (tokenUsage.getPromptTokensDetails() != null) {
+            if (tokenUsage.getPromptTokensDetails() != null || tokenUsage.getCacheWriteTokensForAnalytics() != null) {
                 PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
                 append(entry, ",\"prompt_tokens_details\":{\"cached_tokens\":", false);
-                append(entry, Long.toString(details.getCachedTokens()), true);
+                append(entry, Long.toString(details == null ? 0 : details.getCachedTokens()), true);
                 append(entry, ",\"cache_write_tokens\":", false);
-                append(entry, Long.toString(details.getCacheWriteTokens()), true);
+                Long effectiveCacheWrites = tokenUsage.getCacheWriteTokensForAnalytics();
+                append(entry, Long.toString(effectiveCacheWrites != null ? effectiveCacheWrites : details.getCacheWriteTokens()), true);
                 Map<String, Long> byTtl = tokenUsage.getCacheWriteTokensByTtl();
                 if (byTtl != null && !byTtl.isEmpty()) {
                     append(entry, ",\"cache_write_tokens_by_ttl\":", false);

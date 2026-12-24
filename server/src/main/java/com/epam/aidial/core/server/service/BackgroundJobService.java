@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.data.ResponseMapping;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.token.TokenUsage;
@@ -238,11 +239,10 @@ public class BackgroundJobService {
                     Future<Void> limitFuture = Future.succeededFuture();
                     if (deployment instanceof Model && hasUsage) {
                         Buffer requestBody = Buffer.buffer(jobRecord.requestBody());
-                        // null liveUsageNode: this poller never streams, result.body() is a single
-                        // buffered document, so ModelCostCalculator parses it directly.
+                        CacheWriteSplit.setForCall(InterfaceType.OPENAI_RESPONSES, usage, result.usageRoot());
                         limitFuture = rateLimiter.increase(
                                 deployment, responseMapping.getInitiatorBucket(), usage, requestBody, result.body(),
-                                InterfaceType.OPENAI_RESPONSES, null)
+                                InterfaceType.OPENAI_RESPONSES, result.usageRoot())
                                 .transform(limitResult -> {
                                     if (limitResult.failed()) {
                                         log.warn("Failed to increase limit", limitResult.cause());
