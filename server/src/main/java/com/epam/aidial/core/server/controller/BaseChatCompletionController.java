@@ -289,12 +289,17 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         }
         responseStream.end(response);
 
-        String assembledStreamingResponse = null;
         // an alias pass's row drops it, so it is not built
         if (isEventStreamResponse(context.getProxyResponse()) && !(context.getDeployment() instanceof AliasPass)) {
-            assembledStreamingResponse = context.assembledChatCompletionsResponse();
+            context.assembledChatCompletionsResponse().onComplete(result -> {
+                if (result.failed()) {
+                    log.warn("Can't assemble streaming response", result.cause());
+                }
+                finishAndLog(result.result());
+            });
+        } else {
+            finishAndLog(null);
         }
-        finishAndLog(assembledStreamingResponse);
     }
 
     private void finishAndLog(String assembledStreamingResponse) {

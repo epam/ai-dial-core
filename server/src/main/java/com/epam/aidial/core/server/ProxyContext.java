@@ -166,6 +166,9 @@ public class ProxyContext {
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
     // the merged chat completions body, or the terminal Responses frame - whichever surface streamed
     private String assembledStreamingResponse;
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private Future<String> assembledChatCompletionsFuture;
     // the body of the in-process call this child pass serves: an origin plugin's call, or an alias pass's to its target
     private ObjectNode callTree;
     /**
@@ -577,16 +580,30 @@ public class ProxyContext {
         return apiKeyData.getPerRequestKey() == null;
     }
 
-    /**
-     * Merges the streamed chat completions body at most once per request, from {@code responseBody} - the one
-     * body there is. Both the analytics log and the GenAI trace attributes read it, and merging it twice
-     * doubles a full-body scan and merge.
-     */
-    public String assembledChatCompletionsResponse() {
-        if (assembledStreamingResponse == null && responseBody != null) {
-            assembledStreamingResponse = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(responseBody);
+    /** Assemble the completed stream once per request, off the event loop. */
+    public synchronized Future<String> assembledChatCompletionsResponse() {
+        if (assembledChatCompletionsFuture != null) {
+            return assembledChatCompletionsFuture;
         }
-        return assembledStreamingResponse;
+        if (assembledStreamingResponse != null) {
+            return Future.succeededFuture(assembledStreamingResponse);
+        }
+        if (responseBody == null) {
+            return Future.succeededFuture();
+        }
+
+        Buffer completedBody = responseBody;
+        try {
+            assembledChatCompletionsFuture = proxy.getVertx()
+                    .executeBlocking(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody), false)
+                    .map(assembled -> {
+                        assembledStreamingResponse = assembled;
+                        return assembled;
+                    });
+        } catch (Throwable error) {
+            assembledChatCompletionsFuture = Future.failedFuture(error);
+        }
+        return assembledChatCompletionsFuture;
     }
 
     /**

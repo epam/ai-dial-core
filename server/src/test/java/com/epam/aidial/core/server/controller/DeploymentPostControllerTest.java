@@ -38,6 +38,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.api.trace.Span;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -1208,6 +1209,54 @@ public class DeploymentPostControllerTest {
         verify(logStore).save(any(AnalyticsLogContext.class));
         verify(tokenStatsTracker).endSpan(eq(context));
         verify(bufferingReadStream).end(response);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testStreamingAssemblyFinishesBeforeAnalyticsAndFinalization(boolean succeeds) {
+        Application app = new Application();
+        when(context.getDeployment()).thenReturn(app);
+        when(proxy.getLogStore()).thenReturn(logStore);
+        when(context.getUpstreamRoute()).thenReturn(mock(UpstreamRoute.class, RETURNS_DEEP_STUBS));
+        HttpServerResponse response = mock(HttpServerResponse.class);
+        when(context.getResponse()).thenReturn(response);
+        when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
+        Buffer body = Buffer.buffer("data: [DONE]\n\n");
+        when(context.getResponseBody()).thenReturn(body);
+        when(proxy.getTokenStatsTracker()).thenReturn(tokenStatsTracker);
+        when(tokenStatsTracker.getUsageStats(eq(context)))
+                .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
+        when(context.getRequest()).thenReturn(request);
+        when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
+        when(request.method()).thenReturn(HttpMethod.POST);
+        when(request.uri()).thenReturn("/openai/deployments/app/chat/completions");
+        when(request.headers()).thenReturn(new HeadersMultiMap());
+        ProxyResponse proxyResponse = mock(ProxyResponse.class);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(context.isStreamingRequest()).thenReturn(true);
+        BufferingReadStream stream = mock(BufferingReadStream.class);
+        when(stream.getContent()).thenReturn(body);
+        Promise<String> assembly = Promise.promise();
+        when(context.assembledChatCompletionsResponse()).thenReturn(assembly.future());
+
+        controller.handleResponse(stream);
+
+        verify(stream).end(response);
+        verify(context).assembledChatCompletionsResponse();
+        verify(logStore, never()).save(any());
+        verify(tokenStatsTracker, never()).endSpan(context);
+
+        if (succeeds) {
+            assembly.complete("assembled");
+        } else {
+            assembly.fail("worker unavailable");
+        }
+
+        ArgumentCaptor<AnalyticsLogContext> row = ArgumentCaptor.forClass(AnalyticsLogContext.class);
+        verify(logStore).save(row.capture());
+        assertEquals(succeeds ? "assembled" : null, row.getValue().getAssembledStreamingResponse());
+        verify(tokenStatsTracker).endSpan(context);
     }
 
     /**
