@@ -208,8 +208,7 @@ public class AliasService {
         ResourceDependency dependency = new ResourceDependency()
                 .setKind(ResourceDependency.KIND)
                 .setTarget(new ResourceDependency.Target().setUrl(url))
-                .setAccess(ResourceAccessType.READ_ONLY)
-                .setRequired(true);
+                .setAccess(ResourceAccessType.READ_ONLY);
         return List.of(dependency);
     }
 

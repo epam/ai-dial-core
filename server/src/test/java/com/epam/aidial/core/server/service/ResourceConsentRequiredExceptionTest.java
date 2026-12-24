@@ -17,11 +17,10 @@ class ResourceConsentRequiredExceptionTest {
 
         assertEquals(HttpStatus.FORBIDDEN, refusal.getStatus());
         assertEquals("application/json", refusal.getHeaders().get("Content-Type"));
-        assertEquals("The user's resource consent is required: aliases/public/x, applications/public/b", refusal.getReason());
         JsonNode body = ProxyUtil.MAPPER.readTree(refusal.getMessage());
         assertEquals(1, body.size());
         JsonNode error = body.get("error");
-        assertEquals(refusal.getReason(), error.get("message").asText());
+        assertEquals("The user's resource consent is required: aliases/public/x, applications/public/b", error.get("message").asText());
         assertEquals("permission_error", error.get("type").asText());
         assertEquals("resource_consent_required", error.get("code").asText());
         assertEquals(ProxyUtil.MAPPER.readTree("[\"aliases/public/x\", \"applications/public/b\"]"), error.get("applications"));

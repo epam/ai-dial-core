@@ -1,6 +1,7 @@
 package com.epam.aidial.core.config;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -10,15 +11,16 @@ import lombok.experimental.Accessors;
 import java.util.Set;
 
 /**
- * A declared resource dependency: a request, not a grant. The record carries no access of its
- * own — at request start Core verifies the initiator's reach and the required consent,
- * and only then bakes the grant into the per-request key the app already holds. A delegated link
- * ({@link #delegate}) is the exception: a grant by the holder's own authority.
+ * A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's
+ * reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from
+ * starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy
+ * {@code required} property is ignored on input and never written.
  */
 @Data
 @Accessors(chain = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+@JsonIgnoreProperties("required")
 public class ResourceDependency {
 
     public static final String KIND = "dial.resourceLink";
@@ -33,13 +35,6 @@ public class ResourceDependency {
     /** The access types this dependency requests: READ and/or WRITE. */
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private Set<ResourceAccessType> access = Set.of();
-
-    /**
-     * When {@code true}, an unresolvable or unconsented dependency fails the call with an explicit
-     * 403 instead of degrading silently.
-     */
-    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    private boolean required;
 
     /**
      * When {@code true}, the entry is a delegated link: a right the holder gives its callers to call the target,

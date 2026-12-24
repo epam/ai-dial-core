@@ -25,7 +25,6 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
-import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -69,7 +68,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 new EnhanceDeploymentRequestFn(proxy, context),
                 new CollectRequestApplicationFilesFn(proxy, context),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
+                new ResolveResourceDependenciesFn<>(proxy, context));
     }
 
     public Future<?> handle() {
@@ -322,8 +321,6 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 saveErrorResponse();
             });
             log.info("Deployment error {}: no budget", deploymentId);
-        } else if (error instanceof ResourceConsentRequiredException refusal) {
-            respondConsentRequired(deploymentId, refusal, answer -> respond(AnthropicLimitResponses.consentRequired(answer)));
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
             if (httpException.getStatus().is4xx()) {

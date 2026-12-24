@@ -859,6 +859,10 @@ public class AccessService {
     public static Map<ResourceDescriptor, Set<ResourceAccessType>> getAppResourceAccess(
             Set<ResourceDescriptor> resources, ProxyContext context, String deployment) {
 
+        if (context.getUserId() == null && context.getProject() == null) {
+            return Map.of();
+        }
+
         String appPath = BucketBuilder.APPDATA_PATTERN.formatted(deployment);
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = new HashMap<>();
         String location = BucketBuilder.buildAppDataBucket(context);
@@ -905,6 +909,9 @@ public class AccessService {
 
     private Map<ResourceDescriptor, Set<ResourceAccessType>> getSharedAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
+        if (context.getUserId() == null && context.getProject() == null) {
+            return Map.of();
+        }
         String actualUserLocation = BucketBuilder.buildInitiatorBucket(context);
         String actualUserBucket = encryptionService.encrypt(actualUserLocation);
         return shareService.getPermissions(actualUserBucket, actualUserLocation, resources);

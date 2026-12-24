@@ -41,6 +41,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.net.URI;
@@ -53,6 +55,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.stream.IntStream;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.config.InterfaceType.ANTHROPIC_MESSAGES;
@@ -1293,15 +1296,45 @@ public class ConfigPostProcessorTest {
         List<List<ResourceDependency>> sections = new ArrayList<>();
         sections.add(List.of(link("models/platform/m").setDelegate(false)));
         sections.add(List.of(link("models/platform/m").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
-        sections.add(List.of(link("models/platform/m").setRequired(true)));
         sections.add(List.of(link("models/platform/m").setLinkId(null)));
         sections.add(List.of(link("models/platform/m").setLinkId("same"), link("models/platform/n").setLinkId("same")));
         sections.add(List.of(link("models/platform/m").setKind("other")));
         List<ResourceDependency> withNull = new ArrayList<>();
         withNull.add(null);
         sections.add(withNull);
+        sections.add(IntStream.range(0, 101).mapToObj(i -> link("models/platform/m" + i)).toList());
         for (List<ResourceDependency> section : sections) {
             assertRouterRejected(section);
+        }
+        Router missingDelegate = ProxyUtil.convertToObject("""
+                {"resource_dependencies":[{"kind":"dial.resourceLink","link_id":"l1", "access":["read"],
+                "target":{"url":"models/platform/m"}}]}
+                """, Router.class);
+        assertRouterRejected(missingDelegate.getResourceDependencies());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyRouterLinkPropertyDiscard(String value) {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        for (String section : List.of("resource_dependencies", "resourceDependencies")) {
+            for (String mode : List.of("", "\"mode\":\"decision\",")) {
+                Config config = ProxyUtil.convertToObject("{\"routers\":{\"r1\":{" + mode + "\"baseUrl\":\"http://router\",\"" + section
+                        + "\":[{\"kind\":\"dial.resourceLink\",\"link_id\":\"l1\",\"target\":{\"url\":\"models/platform/m\"},"
+                        + "\"delegate\":true,\"access\":[\"read\"]" + legacy + "}]}}}", Config.class);
+
+                ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+                Router router = config.getRouters().get("r1");
+                assertNotNull(router);
+                ResourceDependency link = router.getResourceDependencies().getFirst();
+                assertEquals("models/platform/m", link.getTarget().getUrl());
+                assertEquals("l1", link.getLinkId());
+                assertEquals(ResourceAccessType.READ_ONLY, link.getAccess());
+                assertTrue(link.isDelegate());
+                assertFalse(ProxyUtil.convertToString(router).contains("\"required\""));
+                assertRouterRejected(List.of(link, link));
+            }
         }
     }
 

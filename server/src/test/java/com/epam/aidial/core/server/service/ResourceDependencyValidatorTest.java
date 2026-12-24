@@ -3,9 +3,14 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.Arrays;
 import java.util.List;
@@ -86,6 +91,65 @@ public class ResourceDependencyValidatorTest {
         Application application = appWith(dependency("*"), dependency("*").setLinkId("lnk_2"));
 
         assertTrue(validatorShapeMessage(application).contains("resourceDependencies[1]: a section holds at most one star"));
+    }
+
+    @Test
+    void acceptsLegacyRequiredStar() {
+        ResourceDependency star = ProxyUtil.convertToObject("""
+                {"kind":"dial.resourceLink","link_id":"lnk_1","target":{"url":"*"},"access":["read"],"required":true}
+                """, ResourceDependency.class);
+
+        assertNull(ResourceDependencyValidator.findShapeError(appWith(star), true));
+        assertFalse(ProxyUtil.convertToString(star).contains("\"required\""));
+    }
+
+    @Test
+    void acceptsExplicitEntryNextToTheStar() {
+        Application application = appWith(dependency("*"), dependency("files/public/folder/").setLinkId("lnk_2"));
+
+        assertNull(ResourceDependencyValidator.findShapeError(application, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyPropertyKeepsRequestShapeChecks(String value) throws Exception {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        for (String url : List.of("*", "files/{current-user}/reports/")) {
+            String entry = "{\"kind\":\"dial.resourceLink\",\"link_id\":\"l1\",\"target\":{\"url\":\"" + url
+                    + "\"},\"access\":[\"read\",\"write\"]" + legacy + "}";
+            ObjectNode json = (ObjectNode) ProxyUtil.MAPPER.readTree(entry);
+            List<ObjectNode> invalid = List.of(json.deepCopy().put("kind", "other"), json.deepCopy().putNull("kind"),
+                    json.deepCopy().putNull("link_id"), json.deepCopy().put("link_id", " "), json.deepCopy().putNull("target"),
+                    json.deepCopy().putNull("access"), json.deepCopy().<ObjectNode>set("access", JsonNodeFactory.instance.arrayNode()),
+                    json.deepCopy().<ObjectNode>set("access", JsonNodeFactory.instance.arrayNode().add("share")),
+                    json.deepCopy().<ObjectNode>set("target", JsonNodeFactory.instance.objectNode().put("url", " " + url)),
+                    json.deepCopy().<ObjectNode>set("target", JsonNodeFactory.instance.objectNode().put("url", "models/public/m")),
+                    json.deepCopy().<ObjectNode>set("target", JsonNodeFactory.instance.objectNode().put("url", "applications/public/a")),
+                    json.deepCopy().<ObjectNode>set("target", JsonNodeFactory.instance.objectNode().put("url", "toolsets/public/t")),
+                    json.deepCopy().<ObjectNode>set("target", JsonNodeFactory.instance.objectNode().put("url", "files/public/%zz")));
+            for (String section : List.of("resource_dependencies", "resourceDependencies")) {
+                Application valid = ProxyUtil.convertToObject("{\"" + section + "\":[" + entry + "]}", Application.class);
+                assertNull(ResourceDependencyValidator.findShapeError(valid, true));
+                assertFalse(ProxyUtil.convertToString(valid).contains("\"required\""));
+                for (ObjectNode violation : invalid) {
+                    Application application = ProxyUtil.convertToObject("{\"" + section + "\":[" + violation + "]}", Application.class);
+                    assertNotNull(ResourceDependencyValidator.findShapeError(application, true), violation::toString);
+                }
+                Application nullEntry = ProxyUtil.convertToObject("{\"" + section + "\":[null," + entry + "]}", Application.class);
+                assertTrue(ResourceDependencyValidator.findShapeError(nullEntry, true).contains("entry is null"));
+                Application duplicate = ProxyUtil.convertToObject("{\"" + section + "\":[" + entry + "," + entry + "]}", Application.class);
+                assertTrue(ResourceDependencyValidator.findShapeError(duplicate, true).contains("duplicate linkId"));
+                if (url.equals("*")) {
+                    String second = json.deepCopy().put("link_id", "l2").toString();
+                    Application stars = ProxyUtil.convertToObject("{\"" + section + "\":[" + entry + "," + second + "]}", Application.class);
+                    assertTrue(ResourceDependencyValidator.findShapeError(stars, true).contains("at most one star"));
+                }
+                String tooMany = IntStream.range(0, 101).mapToObj(i -> entry).collect(java.util.stream.Collectors.joining(","));
+                Application oversized = ProxyUtil.convertToObject("{\"" + section + "\":[" + tooMany + "]}", Application.class);
+                assertEquals("Invalid resource dependencies: resourceDependencies: the section exceeds 100 entries",
+                        ResourceDependencyValidator.findShapeError(oversized, true));
+            }
+        }
     }
 
     @Test
@@ -389,9 +453,7 @@ public class ResourceDependencyValidatorTest {
     }
 
     @Test
-    void delegatedLinkHasReadAccessOnlyAndIsNeverRequired() {
-        String required = ResourceDependencyValidator.findShapeError(appWith(link("models/platform/m").setRequired(true)), true);
-        assertTrue(required.contains("never required"), required);
+    void delegatedLinkHasReadAccessOnly() {
         String write = ResourceDependencyValidator.findShapeError(
                 appWith(link("models/platform/m").setAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))), true);
         assertTrue(write.contains("read access only"), write);
@@ -411,11 +473,54 @@ public class ResourceDependencyValidatorTest {
         ResourceDependency request = dependency("files/public/policies/");
 
         assertTrue(ResourceDependencyValidator.isValidLink(link));
-        assertFalse(ResourceDependencyValidator.isValidLink(link("models/platform/m").setRequired(true)));
         assertFalse(ResourceDependencyValidator.isValidLink(link("files/public/policies/")));
         assertFalse(ResourceDependencyValidator.isValidLink(request));
         assertFalse(ResourceDependencyValidator.isValidLink(null));
         assertEquals(List.of(request), ResourceDependencyValidator.requestsOf(appWith(link, request)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "false", "true", "null", "\"legacy\"", "1", "{\"legacy\":true}", "[true,\"legacy\"]"})
+    void testLegacyLinkKeepsTargetAndAccessChecks(String value) {
+        ResourceDependency valid = legacyLink(value);
+        assertNull(ResourceDependencyValidator.findShapeError(appWith(valid), true));
+        assertNull(ResourceDependencyValidator.findRouterError(List.of(valid)));
+        assertTrue(ResourceDependencyValidator.isValidLink(valid));
+        assertFalse(ProxyUtil.convertToString(valid).contains("\"required\""));
+
+        for (String url : List.of("*", "files/public/policies/", "models/platform/m/child", "models/{current-user}/m",
+                "models/public/m", "models/platform/%zz", " models/platform/m", "models/platform/m ",
+                "toolsets/platform/search", "applications/public/app", "aliases/platform/")) {
+            assertInvalidLegacyLink(legacyLink(value).setTarget(new ResourceDependency.Target().setUrl(url)));
+        }
+        for (Set<ResourceAccessType> access : List.of(Set.<ResourceAccessType>of(), Set.of(ResourceAccessType.WRITE),
+                Set.of(ResourceAccessType.SHARE), Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))) {
+            assertInvalidLegacyLink(legacyLink(value).setAccess(access));
+        }
+        assertInvalidLegacyLink(legacyLink(value).setAccess(null));
+        assertInvalidLegacyLink(legacyLink(value).setKind(null));
+        assertInvalidLegacyLink(legacyLink(value).setKind("other"));
+        assertInvalidLegacyLink(legacyLink(value).setLinkId(null));
+        assertInvalidLegacyLink(legacyLink(value).setLinkId(" "));
+        assertInvalidLegacyLink(legacyLink(value).setDelegate(false));
+        assertInvalidLegacyLink(legacyLink(value).setTarget(null));
+
+        List<ResourceDependency> duplicate = List.of(valid, legacyLink(value));
+        assertTrue(ResourceDependencyValidator.findShapeError(new Application().setResourceDependencies(duplicate), true).contains("duplicate linkId"));
+        assertTrue(ResourceDependencyValidator.findRouterError(duplicate).contains("duplicate linkId"));
+        assertTrue(ResourceDependencyValidator.isValidLink(valid), "runtime checks the individual link, not list uniqueness");
+    }
+
+    private static ResourceDependency legacyLink(String value) {
+        String legacy = value.isEmpty() ? "" : ",\"required\":" + value;
+        return ProxyUtil.convertToObject("{\"kind\":\"dial.resourceLink\",\"link_id\":\"l1\",\"target\":{\"url\":\"models/platform/m\"},"
+                + "\"access\":[\"read\"],\"delegate\":true" + legacy + "}", ResourceDependency.class);
+    }
+
+    private static void assertInvalidLegacyLink(ResourceDependency link) {
+        assertFalse(ResourceDependencyValidator.isValidLink(link), link::toString);
+        assertNotNull(ResourceDependencyValidator.findShapeError(appWith(link), true), link::toString);
+        assertNotNull(ResourceDependencyValidator.findRouterError(List.of(link)), link::toString);
     }
 
     private static ResourceDependency link(String url) {

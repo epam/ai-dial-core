@@ -32,7 +32,6 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
-import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.epam.aidial.core.server.token.TokenUsageParser;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
@@ -76,7 +75,7 @@ public class InterfaceDefinitionController extends BaseDeploymentPostController 
                 new EnhanceDeploymentRequestFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, definition),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context, definition));
+                new ResolveResourceDependenciesFn<>(proxy, context));
     }
 
     /**
@@ -104,7 +103,7 @@ public class InterfaceDefinitionController extends BaseDeploymentPostController 
                             headers = @ApiHeader(name = Proxy.HEADER_UPSTREAM_ATTEMPTS,
                                     description = "Number of upstream attempts performed before returning the response")),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
+                    @ApiResponse(code = 403),
                     @ApiResponse(code = 404),
                     @ApiResponse(code = 415),
                     @ApiResponse(code = 429, description = "Rate limit exceeded", body = @ApiSchema(implementation = ErrorData.class)),
@@ -363,8 +362,6 @@ public class InterfaceDefinitionController extends BaseDeploymentPostController 
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
             log.info("Deployment not found {}", deploymentId);
-        } else if (error instanceof ResourceConsentRequiredException refusal) {
-            respondConsentRequired(deploymentId, refusal);
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
             if (httpException.getStatus().is4xx()) {

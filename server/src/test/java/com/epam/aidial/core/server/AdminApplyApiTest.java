@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.service.AdminConsentService;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -14,6 +15,8 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -468,11 +471,12 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                 "authorization", "admin"), 404);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @SneakyThrows
-    void testApplyPrecheckRejectsInvalidResourceDependencies() {
+    void testApplyPrecheckRejectsInvalidResourceDependencies(boolean emptyAccess) {
         Response response = send(HttpMethod.POST, "/v1/admin/apply", null,
-                invalidResourceDependenciesBatch(true, "apply-deps-precheck"), "authorization", "admin");
+                invalidResourceDependenciesBatch(true, "apply-deps-precheck", emptyAccess), "authorization", "admin");
         verify(response, 422);
         JsonNode parsed = ProxyUtil.MAPPER.readTree(response.body());
         assertEquals(0, parsed.get("applied").asInt(), () -> "Body: " + response.body());
@@ -486,11 +490,12 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                 "authorization", "admin"), 404);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @SneakyThrows
-    void testApplyPrecheckFalseFailsInvalidResourceDependencies() {
+    void testApplyPrecheckFalseFailsInvalidResourceDependencies(boolean emptyAccess) {
         Response response = send(HttpMethod.POST, "/v1/admin/apply", null,
-                invalidResourceDependenciesBatch(false, "apply-deps-partial"), "authorization", "admin");
+                invalidResourceDependenciesBatch(false, "apply-deps-partial", emptyAccess), "authorization", "admin");
         verify(response, 200);
         JsonNode parsed = ProxyUtil.MAPPER.readTree(response.body());
         assertEquals(1, parsed.get("applied").asInt(), () -> "Body: " + response.body());
@@ -504,7 +509,7 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                 "authorization", "admin"), 404);
     }
 
-    private static String invalidResourceDependenciesBatch(boolean precheck, String prefix) {
+    private static String invalidResourceDependenciesBatch(boolean precheck, String prefix, boolean emptyAccess) {
         return """
                 {
                   "precheck": %s,
@@ -523,13 +528,63 @@ public class AdminApplyApiTest extends ResourceBaseTest {
                       "spec": {
                         "endpoint": "http://example.com/v1/completions",
                         "resourceDependencies": [
-                          {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "users/bob/files/f/"}, "access": ["read"]}
+                          {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "%s"}, "access": %s}
                         ]
                       }
                     }
                   ]
                 }
-                """.formatted(precheck, prefix, prefix);
+                """.formatted(precheck, prefix, prefix, emptyAccess ? "files/public/f/" : "users/bob/files/f/", emptyAccess ? "[]" : "[\"read\"]");
+    }
+
+    @Test
+    @SneakyThrows
+    void applicationManifestWithRequiredStarAccepted() {
+        String body = """
+                {"precheck": true, "manifests": [{"kind": "Application", "name": "applications/platform/apply-required-star",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "*"}, "access": ["read"], "required": true}]}}]}
+                """;
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, body, "authorization", "admin");
+        verify(response, 200);
+        JsonNode result = ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0);
+        assertEquals("APPLIED", result.get("status").asText(), response::body);
+        Response stored = send(HttpMethod.GET, "/v1/applications/platform/apply-required-star", null, "", "authorization", "admin");
+        verify(stored, 200);
+        ResourceDependencyTestSupport.assertNoRequired(new JsonObject(stored.body()));
+        JsonNode application = ProxyUtil.MAPPER.readTree(stored.body());
+        assertEquals("http://example.com/v1/completions", application.get("endpoint").asText());
+        assertEquals(1, application.get("resource_dependencies").size());
+        assertEquals("*", application.get("resource_dependencies").get(0).get("target").get("url").asText());
+        assertEquals("READ", application.get("resource_dependencies").get(0).get("access").get(0).asText());
+    }
+
+    @Test
+    @SneakyThrows
+    void applyingRequiredToAnApprovedEntryKeepsTheApproval() {
+        String name = "apply-required-approved";
+        String url = "applications/platform/" + name;
+        String entry = "{\"kind\": \"dial.resourceLink\", \"link_id\": \"l1\", \"target\": {\"url\": \"files/public/f/\"}, \"access\": [\"read\"]%s}";
+        String manifest = """
+                {"precheck": false, "manifests": [{"kind": "Application", "name": "%s",
+                  "spec": {"endpoint": "http://example.com/v1/completions", "resourceDependencies": [%s]}}]}
+                """;
+        verify(send(HttpMethod.POST, "/v1/admin/apply", null, manifest.formatted(url, entry.formatted("")), "authorization", "admin"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + name, null, reviewedResources(url), "authorization", "admin"), 200);
+        ResourceDescriptor record = AdminConsentService.adminConsentDescriptor(name);
+        String approval = dial.getProxy().getResourceService().getResource(record);
+        assertNotNull(approval);
+
+        Response response = send(HttpMethod.POST, "/v1/admin/apply", null, manifest.formatted(url, entry.formatted(", \"required\": true")),
+                "authorization", "admin");
+        verify(response, 200);
+        assertEquals("APPLIED", ProxyUtil.MAPPER.readTree(response.body()).get("results").get(0).get("status").asText(), response::body);
+
+        Response status = send(HttpMethod.GET, "/v1/admin-consent/" + name, null, "", "authorization", "admin");
+        verify(status, 200);
+        assertTrue(new JsonObject(status.body()).getBoolean("consented"), status::body);
+        assertEquals(approval, dial.getProxy().getResourceService().getResource(record), "the approval record is not rewritten");
+        ResourceDependencyTestSupport.assertNoRequired(send(HttpMethod.GET, "/v1/" + url, null, "", "authorization", "admin").body());
     }
 
     @Test

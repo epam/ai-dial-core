@@ -39,11 +39,9 @@ public class ResourceConsentStatus {
         /** The rights the caller consented to. */
         private Set<ResourceAccessType> consented;
 
-        /** The rights the application gets for the caller. */
+        /**
+         * The rights covered by administrator approval or the user's resource consent; initiator reach still applies.
+         */
         private Set<ResourceAccessType> covered;
-
-        /** True for an entry declared {@code required}; left out otherwise. */
-        @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-        private boolean required;
     }
 }

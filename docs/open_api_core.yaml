@@ -486,7 +486,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
         "404":
           description: Not found
           content:
@@ -2031,7 +2035,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
         "404":
           description: Not found
           content:
@@ -2400,7 +2408,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorData"
         "403":
-          description: "Forbidden. A user's own call that needs the user's consent to the star of the application, or of an application it declares in `dependencies`, before anything starts gives an error with `error.code` `resource_consent_required` and `error.applications`, the ids to send to `POST /v1/consent/{id}`"
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorData"
         "404":
           description: Not found
           content:
@@ -22839,19 +22851,16 @@ components:
           items:
             $ref: "#/components/schemas/ResourceAccessType"
         covered:
-          description: The rights the application gets for the caller.
+          description: The rights covered by administrator approval or the user's resource consent; initiator reach still applies.
           type: array
           items:
             $ref: "#/components/schemas/ResourceAccessType"
         url:
           description: "As declared, or `*`."
           type: string
-        required:
-          description: True for an entry the application declares `required`; absent otherwise.
-          type: boolean
     ResourceDependency:
       description: |
-        A declared resource dependency — a request, not a grant. The record carries no access of its own; at request start Core verifies the initiator's reach and the required admin consent, and only then bakes the grant into the per-request key the app holds.
+        A declared resource dependency — a request, not a grant. Core checks approval or user consent and the initiator's reach before adding an entry to the application's per-request key. An ungranted entry never prevents the call from starting. A valid delegated link is separate: it grants only permitted READ by the holder's authority. The legacy `required` property is ignored on input and never written.
       type: object
       properties:
         access:
@@ -22865,10 +22874,6 @@ components:
         link_id:
           description: Unique identity of this record within the application's declaration.
           type: string
-        required:
-          description: |
-            When true, an unresolvable or unconsented dependency fails the call with 403. When false (default), the dependency degrades silently.
-          type: boolean
         target:
           $ref: "#/components/schemas/ResourceDependencyTarget"
         delegate:
@@ -23163,7 +23168,7 @@ components:
       type: object
       properties:
         accepted:
-          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one. It says nothing about resources: an uncovered entry, `required` ones included, shows in `resourceConsentStatus` and `dependencyResourceConsentStatus`."
+          description: "Whether the stored deployment consent covers the document, or nothing in the chain requires one."
           type: boolean
         consent:
           $ref: "#/components/schemas/Consent"

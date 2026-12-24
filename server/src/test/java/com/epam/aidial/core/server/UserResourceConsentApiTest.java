@@ -433,23 +433,25 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredStarWithoutCover() {
-        String app = "applications/public/required-star-app";
-        verify(send(HttpMethod.PUT, "/v1/" + app, null, """
-                {"endpoint": "http://localhost:4860/chat/completions", "display_name": "Star", "resource_dependencies": [%s]}"""
-                .formatted(STAR_RW.replace("\"access\"", "\"required\": true, \"access\"")), "authorization", "admin"), 200);
-
-        verify(send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", "proxyKey1", "Content-Type", "application/json"),
-                403, "Required resource dependencies are not accessible: *");
-    }
-
-    @Test
     void testExplicitEntryConsentedByTheUser() {
         String app = putApp("reports-app", REPORTS_R);
         verify(decide(app, "{\"url\": \"files/{current-user}/reports/\", \"access\": [\"read\"]}"), 200);
-
-        ApiKeyData key = callAndCaptureKey(app, "authorization", "user");
+        String report = "/v1/files/" + userBucket + "/reports/first.txt";
+        verify(upload(HttpMethod.PUT, report, null, "report", "authorization", "user"), 200);
+        AtomicReference<ApiKeyData> issuedKey = new AtomicReference<>();
+        AtomicReference<Response> read = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4860, request -> {
+            String originKey = request.getHeader("Api-Key");
+            issuedKey.set(apiKeyStore.getPerRequestKeyDataOnMaster(originKey));
+            read.set(send(HttpMethod.GET, report, null, "", "api-key", originKey));
+            return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                    "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/" + app + "/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        verify(read.get(), 200, "report");
+        ApiKeyData key = issuedKey.get();
 
         assertEquals(Set.of(ResourceAccessType.READ),
                 key.getPerRequestSharedResources().get("files/" + userBucket + "/reports/").permissions());
@@ -720,8 +722,8 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredEntryInTheStatus() {
-        String app = putApp("star-app", STAR_R.replace("\"access\"", "\"required\": true, \"access\"") + ", " + REPORTS_R);
+    void testLegacyRequiredFlagIsLeftOutOfTheStatus() {
+        String app = putApp("star-app", STAR_R + ", " + REPORTS_R.replace("\"access\"", "\"required\": true, \"access\""));
 
         JsonObject status = new JsonObject(send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user").body())
                 .getJsonObject("resourceConsentStatus");
@@ -729,9 +731,18 @@ public class UserResourceConsentApiTest extends ResourceBaseTest {
         List<JsonObject> entries = status.getJsonArray("entries").stream().map(entry -> (JsonObject) entry).toList();
         assertEquals(2, entries.size(), status::encode);
         assertEquals("*", entries.get(0).getString("url"));
-        assertEquals(true, entries.get(0).getBoolean("required"));
+        assertFalse(entries.get(0).containsKey("required"), status::encode);
         assertEquals("files/{current-user}/reports/", entries.get(1).getString("url"));
         assertFalse(entries.get(1).containsKey("required"), status::encode);
+        assertEquals(List.of("READ"), entries.get(1).getJsonArray("access").getList());
+        assertTrue(entries.get(1).getJsonArray("consented").isEmpty());
+        assertTrue(entries.get(1).getJsonArray("covered").isEmpty());
+        verify(decide(app, "{\"url\": \"files/{current-user}/reports/\", \"access\": [\"read\"]}"), 200);
+        JsonObject covered = new JsonObject(send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "user").body())
+                .getJsonObject("resourceConsentStatus").getJsonArray("entries").getJsonObject(1);
+        assertEquals(List.of("READ"), covered.getJsonArray("consented").getList());
+        assertEquals(List.of("READ"), covered.getJsonArray("covered").getList());
+        assertFalse(covered.containsKey("required"), covered::encode);
     }
 
     /** The statuses of the user's file read and written with the key of a call of the application by the user: what the key may do. */

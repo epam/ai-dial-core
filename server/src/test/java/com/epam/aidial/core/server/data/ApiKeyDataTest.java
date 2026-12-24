@@ -344,7 +344,7 @@ class ApiKeyDataTest {
         Deployment pass = mock(Deployment.class, withSettings().extraInterfaces(AliasPass.class));
         when(pass.getName()).thenReturn(name);
         List<ResourceDependency> dependencies = List.of(new ResourceDependency().setKind(ResourceDependency.KIND)
-                .setTarget(new ResourceDependency.Target().setUrl(targetUrl)).setAccess(ResourceAccessType.READ_ONLY).setRequired(true));
+                .setTarget(new ResourceDependency.Target().setUrl(targetUrl)).setAccess(ResourceAccessType.READ_ONLY));
         when(((AliasPass) pass).getTargetDependencies()).thenReturn(dependencies);
         Alias alias = new Alias();
         alias.setName(name);

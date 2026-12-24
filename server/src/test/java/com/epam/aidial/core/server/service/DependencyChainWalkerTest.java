@@ -99,51 +99,6 @@ class DependencyChainWalkerTest {
     }
 
     @Test
-    void testSkippingOtherFailureOfTheLookupPropagates() {
-        Application root = application("root", "b");
-        when(deploymentService.findDeployment(context, "b")).thenThrow(new IllegalStateException("storage unavailable"));
-
-        assertThrows(IllegalStateException.class, () -> walkSkippingUnseen(root));
-    }
-
-    @Test
-    void testSkippingInvalidIdSkipsIt() {
-        // a config file may declare an id that names no deployment: its own call would fail the same way
-        Application root = application("root", "not a deployment", "ok");
-        when(deploymentService.findDeployment(context, "not a deployment")).thenThrow(new IllegalArgumentException("Unknown resource type"));
-        found(application("ok"));
-
-        walkSkippingUnseen(root);
-
-        assertEquals(List.of("ok"), visits);
-    }
-
-    @Test
-    void testSkippingMissingAndForbiddenSkipsTheirDependencies() {
-        Application root = application("root", "gone", "hidden", "ok");
-        when(deploymentService.findDeployment(context, "gone")).thenThrow(new ResourceNotFoundException("gone"));
-        when(deploymentService.findDeployment(context, "hidden")).thenThrow(new PermissionDeniedException("hidden"));
-        found(application("ok"));
-
-        walkSkippingUnseen(root);
-
-        assertEquals(List.of("ok"), visits);
-    }
-
-    @Test
-    void testSkippingAliasWithoutUsableTargetSkipsIt() {
-        Application root = application("root", "x", "ok");
-        Alias alias = new Alias();
-        when(deploymentService.findDeployment(context, "x")).thenReturn(alias);
-        when(aliasService.findTarget(context, alias)).thenThrow(new HttpException(HttpStatus.SERVICE_UNAVAILABLE, "no target"));
-        found(application("ok"));
-
-        walkSkippingUnseen(root);
-
-        assertEquals(List.of("ok"), visits);
-    }
-
-    @Test
     void testOtherFailureOfTheLookupPropagates() {
         Application root = application("root", "b");
         when(deploymentService.findDeployment(context, "b")).thenThrow(new IllegalArgumentException("broken"));
@@ -186,10 +141,6 @@ class DependencyChainWalkerTest {
 
     private void walk(Deployment root) {
         DependencyChainWalker.walk(deploymentService, context, root, List.of(root.getName()), (id, deployment, alias) -> visits.add(id));
-    }
-
-    private void walkSkippingUnseen(Deployment root) {
-        DependencyChainWalker.walkSkippingUnseen(deploymentService, context, root, List.of(root.getName()), (id, deployment, alias) -> visits.add(id));
     }
 
     private void found(Application application) {

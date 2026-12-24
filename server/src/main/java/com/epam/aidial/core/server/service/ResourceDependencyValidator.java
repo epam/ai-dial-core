@@ -244,9 +244,6 @@ public class ResourceDependencyValidator {
         if (!Set.of(ResourceAccessType.READ).equals(dependency.getAccess())) {
             issues.add(at + ": a delegated link has read access only");
         }
-        if (dependency.isRequired()) {
-            issues.add(at + ": a delegated link is never required");
-        }
         return issues;
     }
 

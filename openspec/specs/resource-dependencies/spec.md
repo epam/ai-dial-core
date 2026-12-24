@@ -12,14 +12,13 @@ capabilities; audit lines are described in the change's design.
 
 ### Requirement: Resource dependencies in an application
 An application MAY carry `resource_dependencies` (`resourceDependencies` in a config file): a list of entries
-`{"kind": "dial.resourceLink", "link_id", "target": {"url"}, "access", "required", "delegate"}`. `access` is a non-empty
-list of `read` and `write`, in any case, returned as `READ` and `WRITE`; `required` defaults to `false`. Only a
-delegated link gives the application access of its own. Without the section an application SHALL behave as before,
-apart from a user's consent to its star.
+`{"kind": "dial.resourceLink", "link_id", "target": {"url"}, "access", "delegate"}`. `access` is a non-empty list of
+`read` and `write`, in any case, returned as `READ` and `WRITE`. Only a delegated link gives the application access of
+its own. Without the section an application SHALL behave as before, apart from a user's consent to its star.
 
 #### Scenario: Valid section stored and returned
 - **WHEN** an admin sends `PUT /v1/applications/public/resource-dependency-app` with an entry targeting
-  `skills/{current-user}/` (`write`, `required: true`) and an entry targeting `files/public/policies/` (`read`)
+  `skills/{current-user}/` (`write`) and an entry targeting `files/public/policies/` (`read`)
 - **THEN** Core answers `200` and `GET` of the application returns both entries under `resource_dependencies`
 
 #### Scenario: Config-file spelling
@@ -38,20 +37,6 @@ everything under it.
 - **WHEN** a section declares `files/public/policies/`, `skills/{current-user}/`, `projects/{current-user}/`,
   `prompts/public/my-prompt` or `*`
 - **THEN** the shape check accepts each of them
-
-### Requirement: Write-time shape of resource dependencies
-On `PUT /v1/applications/...` and on the platform config entity `PUT /v1/applications/platform/...`, Core SHALL answer
-`400` `Invalid resource dependencies: ` with every violation when an entry is null, has a `kind` other than
-`dial.resourceLink`, a missing or duplicate `link_id`, a missing `target.url`, an empty `access`, `share` in `access`, or
-a target that is not declarable. More than 100 entries SHALL be reported alone. Messages use the config-file spelling.
-
-#### Scenario: Malformed entries
-- **WHEN** an admin writes an application whose entry has `kind: "dial.resource"`, or has an empty `access`
-- **THEN** each write is answered `400`
-
-#### Scenario: Platform config entity
-- **WHEN** an admin sends `PUT /v1/applications/platform/<name>` with an entry targeting `users/bob/files/f/`
-- **THEN** Core answers `400`
 
 ### Requirement: No write on applications and toolsets
 An entry SHALL NOT declare `write` on an `applications` or `toolsets` target: a write SHALL be answered `400`, and such
@@ -212,8 +197,8 @@ started afterwards SHALL receive none of the application's entries except what u
 carrying a star the approval covered SHALL lose it from its next request.
 
 #### Scenario: Withdraw, then call
-- **WHEN** an admin withdraws the approval of an application with a `required` entry, and a user calls it
-- **THEN** the call is answered `403`
+- **WHEN** an admin withdraws the approval of an application with an explicit entry, and a user without a consent calls it
+- **THEN** the application is called and its key carries no grant for that entry
 
 ### Requirement: The approval follows the application
 Deleting an application SHALL delete its approval, a platform application's included. Moving an application, and
@@ -305,7 +290,7 @@ record. Entries for one URL add up.
 
 #### Scenario: Star the user's consent covers
 - **WHEN** a user whose consent covers the star calls the application
-- **THEN** the key records no star; it is decided on use ("A star no administrator covers is decided on use")
+- **THEN** the key records no star; it is decided on use ("User star decided on use")
 
 #### Scenario: Chat completion receives the grant
 - **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
@@ -322,10 +307,8 @@ record. Entries for one URL add up.
 - **THEN** the key the application receives on each carries the grant
 
 #### Scenario: Token counting
-- **WHEN** a user calls the application through `/anthropic/v1/messages/count_tokens`, before and after its `required`
-  entry is approved
-- **THEN** the first call is answered `403` without reaching the upstream, and on the second the application's key
-  carries the grant
+- **WHEN** a user calls the application through `/anthropic/v1/messages/count_tokens`, before and after its entry is approved
+- **THEN** both calls reach the upstream; the first key carries no grant for the entry and the second key carries it
 
 #### Scenario: Interceptor in front of the application
 - **WHEN** the approved application is protected by an interceptor and a user calls it
@@ -371,9 +354,9 @@ grants, `appdata` and own definition SHALL NOT count. Folder targets follow "Fol
 
 #### Scenario: Unit approver reads a review copy through an entry
 - **WHEN** org units are on, the unit `Acme` gives `admin` to the user, a publication into `public/Acme/` is pending, and an
-  approved application declares the folder of its review copies with `read` and `required`
-- **THEN** the call succeeds and the application reads the review copy with its key; a user who reviews nothing gets
-  `403` on the call
+  approved application declares the folder of its review copies with `read`
+- **THEN** the call succeeds and the application reads the review copy with its key; for a user who reviews nothing the
+  call goes on without the entry and the application gets `403` when it reads the review copy
 
 #### Scenario: Unit editor writes inside a project through an entry
 - **WHEN** org units are on, the unit `Acme` gives `editor` to the user, and an approved application declares
@@ -383,7 +366,7 @@ grants, `appdata` and own definition SHALL NOT count. Folder targets follow "Fol
 
 #### Scenario: Unit viewer reads a unit folder
 - **WHEN** org units are on, the unit `Acme` gives `viewer` to the user, and an approved application declares
-  `files/public/Acme/` with `read` and `required`
+  `files/public/Acme/` with `read`
 - **THEN** the call succeeds and the application reads `files/public/Acme/a.txt` with its key
 
 #### Scenario: Unit editor reaches a unit folder
@@ -394,55 +377,12 @@ grants, `appdata` and own definition SHALL NOT count. Folder targets follow "Fol
 #### Scenario: Public folder target over a folder the rules hide
 - **WHEN** an approved application declares `files/public/dep-parent/` (`read`) and `public/dep-parent/hidden/` has
   rules only admins match
-- **THEN** the folder is not granted, and the application gets `403` on `files/public/dep-parent/hidden/some.txt`
-
-### Requirement: Entries that are not granted
-An entry that is not covered, or whose target the initiator cannot reach with every covered right, SHALL NOT be added.
-When any such entry is `required`, Core SHALL answer the call `403` `Required resource dependencies are not
-accessible: <target urls>`, except as "Consent asked before the start" says; otherwise the call SHALL go on without the
-entry.
-
-#### Scenario: Required entry without approval
-- **WHEN** a user calls an application whose `required` entry has no approval and no consent of the user, through
-  chat completions, Messages or Responses
-- **THEN** Core answers `403` and the upstream is not called
-
-#### Scenario: Optional entry without approval
-- **WHEN** a user calls an application whose optional entry has no approval and no consent of the user
-- **THEN** the call succeeds and the application gets `403` on the target with its key
-
-#### Scenario: List changed after approval
-- **WHEN** an approved application with a `required` entry changes its list and a user who did not consent calls it
-- **THEN** Core answers `403` until the new list is approved or the user consents
-
-#### Scenario: Required star without cover
-- **WHEN** a project API key calls a public application whose star is `required`, without approval
-- **THEN** Core answers `403` `Required resource dependencies are not accessible: *` and the upstream is not called
-
-### Requirement: Dependencies at every hop
-When an application calls another application with its per-request key, Core SHALL resolve the called application's own
-list for the same initiator, on chat completions and MCP alike. A grant held by the calling key SHALL NOT count as the
-initiator's reach.
-
-#### Scenario: Chained call resolves the callee's list
-- **WHEN** a user calls application A, A calls approved application B, and B declares
-  `prompts/{current-user}/...` with `write`
-- **THEN** B's key carries the grant on the user's bucket
-
-#### Scenario: Required entry of the callee unreachable
-- **WHEN** B's `required` entry targets a resource the user cannot reach
-- **THEN** A's call to B is answered `403` `Required resource dependencies are not accessible: ...` and B is not called
-
-#### Scenario: Caller's grants do not widen the callee
-- **WHEN** A's key holds `files/<admin bucket>/secret.txt` in its own `perRequestSharedResources`, B declares the same
-  target with `write`, and the user cannot reach it on their own standing
-- **THEN** B's key carries no grant for it
+- **THEN** the folder is not granted and the application gets `403` on `files/public/dep-parent/hidden/some.txt`
 
 ### Requirement: MCP delivery of dependency grants
 For an MCP application with `mcp.forwardPerRequestKey` (the default), Core SHALL send one per-request key per request,
 the same on a redirect, carrying the resolved grants. With `forwardPerRequestKey: false` no key is sent and nothing is
-granted, and a `required` entry SHALL fail the call `403` ending `— dependency grants cannot be delivered to this
-application`. A request whose Content-Type is not JSON, or whose JSON is not an object, SHALL skip resolution.
+granted. A request whose Content-Type is not JSON, or whose JSON is not an object, SHALL skip resolution.
 
 #### Scenario: Grant on the MCP key
 - **WHEN** a user calls an approved MCP application declaring `prompts/{current-user}/mcp-demo/`
@@ -453,20 +393,17 @@ application`. A request whose Content-Type is not JSON, or whose JSON is not an 
 - **THEN** the second attempt carries the same key with the grant
 
 #### Scenario: Key forwarding off
-- **WHEN** an approved MCP application with `forwardPerRequestKey: false` declares an optional entry, and another a
-  `required` one
-- **THEN** the first call succeeds and its upstream receives no `API-KEY`; the second is answered `403` saying that
-  dependency grants cannot be delivered to this application
+- **WHEN** a user or project API key calls an MCP application with `forwardPerRequestKey: false` and a declared entry
+- **THEN** the call goes on and its upstream receives no per-request key
 
 #### Scenario: Non-JSON request
-- **WHEN** a user sends a non-JSON `POST` to an MCP application with key forwarding whose `required` entry is not
-  approved
+- **WHEN** a user sends a non-JSON `POST` to an MCP application with key forwarding whose entry is not approved
 - **THEN** the call succeeds, the upstream receives a key it can use, and the key carries no grant for the target
 
 ### Requirement: User consent document of a declaring application
 For any application, or an alias of one, `GET /v1/consent/{id}` SHALL return the document, also when it is accepted,
 with the declaration in `resources` (`url` as declared, `access`; absent without a list) and `resourceConsentStatus`
-("The resource consent status"). Acceptance SHALL follow `features.consentRequired` alone, and a stored consent SHALL be
+("Resource consent status entries"). Acceptance SHALL follow `features.consentRequired` alone, and a stored consent SHALL be
 compared without `resources`.
 
 #### Scenario: Declaration in the consent document
@@ -519,14 +456,13 @@ of another bucket, SHALL grant nothing.
 - **THEN** Core answers `400`
 
 #### Scenario: Link that breaks the entry rules
-- **WHEN** an admin writes a platform application whose delegated link has `access: ["read", "write"]`, has
-  `required: true`, or targets `files/public/policies/`, `toolsets/platform/search` or `applications/public/some-app`
+- **WHEN** an admin writes a platform application whose delegated link has `access: ["read", "write"]`, or targets
+  `files/public/policies/`, `toolsets/platform/search` or `applications/public/some-app`
 - **THEN** each write is answered `400`
 
 #### Scenario: Link of a config-file application that breaks the entry rules
 - **WHEN** the config-file application `broken-app` declares a delegated link to `models/platform/hidden-model` with
-  `access: ["read", "write"]` and `required: true`, a caller calls it, and `broken-app` calls `hidden-model` with the
-  key it received
+  `access: ["read", "write"]`, a caller calls it, and `broken-app` calls `hidden-model` with the key it received
 - **THEN** the config loads, `broken-app` is called as an application without that entry is, and its call of
   `hidden-model` answers `403`
 
@@ -803,8 +739,8 @@ as a grant on the folder reaches them all; the initiator's admin rights SHALL ad
 
 #### Scenario: Write on a folder spanning a unit the user only reads
 - **WHEN** org units are on, the unit `Acme` gives `editor` and its child `Acme/Risk` gives `viewer` to the user, and an
-  approved application declares `files/public/Acme/` with `write` and `required`
-- **THEN** the entry is not granted and the call is answered `403`
+  approved application declares `files/public/Acme/` with `write`
+- **THEN** the entry is not granted; the call goes on and the application's write to the folder is refused
 
 ### Requirement: The star entry
 An entry whose `target.url` is `*` (the star) SHALL stand for every resource the initiator can reach, limited to its
@@ -1235,21 +1171,6 @@ nothing was stored. Only a caller with a user's JWT SHALL be served; any other c
 - **WHEN** an application sends `DELETE /v1/consent/<id>` with its key
 - **THEN** Core answers `403`
 
-### Requirement: The resource consent status
-`resourceConsentStatus` SHALL hold `adminConsented` (the admin consent of the current list holds) and `entries`, one per
-declared entry and for a consented star, with `url`, `access` (declared; for an undeclared star, the consented rights),
-`consented` (the caller's), `covered` (what the application gets, while the caller may call it) and `required: true`
-for an entry declared `required`.
-
-#### Scenario: Application without a list
-- **WHEN** a user consented to the star of an application without `resource_dependencies` and reads
-  `GET /v1/consent/<id>`
-- **THEN** the document has no `resources` and `resourceConsentStatus.entries` holds only the star, consented and covered
-
-#### Scenario: Required entry in the status
-- **WHEN** a user reads `GET /v1/consent/applications/<own bucket>/a`, whose star is `required`
-- **THEN** the star entry of `resourceConsentStatus` has `required: true`, and an optional entry has no `required`
-
 ### Requirement: Inheritance of the section
 A non-admin write that omits `resource_dependencies` SHALL keep the stored list. A user's write that changes the list
 SHALL pass the same shape rules as an admin's; the removed setting `applications.allowUserAuthoredDependencies` SHALL be
@@ -1268,152 +1189,17 @@ ignored where it is still configured.
   `PUT /v1/applications/<own bucket>/app` with a valid section and no stored list
 - **THEN** Core answers `200`
 
-### Requirement: Consent asked before the start
-On the user's own call, when the `required` star of the application that serves it, or of an application that
-application declares in `dependencies` at any depth, is not covered and a consent would fix it, Core SHALL answer the
-coded refusal naming those applications and SHALL NOT call the application. A `required` failure of the serving
-application that a consent would not fix SHALL be answered as "Entries that are not granted" says, first.
-
-#### Scenario: Required star of the called application
-- **WHEN** a user calls `applications/<own bucket>/a`, whose star is `required`, without approval or consent, through
-  chat completions
-- **THEN** Core answers `403` with code `resource_consent_required` and `applications` `["applications/<own bucket>/a"]`,
-  and the upstream is not called
-
-#### Scenario: Call after the consent
-- **WHEN** the same user then posts `POST /v1/consent/applications/<own bucket>/a` with the star and calls it again
-- **THEN** the call succeeds and the application's key carries the star
-
-#### Scenario: Required star of a declared dependency
-- **WHEN** `applications/<own bucket>/a` declares `applications/public/b` in `dependencies`, b's star is `required`
-  without approval or consent, and the user may call b
-- **THEN** the user's call to a is answered `403` with code `resource_consent_required` naming only b, and a is not
-  called
-
-#### Scenario: Dependency after the consent
-- **WHEN** the user then consents to b's star and calls a again
-- **THEN** a is called, and its call to b succeeds with the star in b's key
-
-#### Scenario: Root and dependency together
-- **WHEN** both a's and b's stars are `required` and neither is covered
-- **THEN** one refusal names a and b
-
-#### Scenario: Another required entry fails
-- **WHEN** a's star and a's entry targeting `files/{current-user}/reports/` are both `required` and neither is covered
-- **THEN** Core answers `403` with body `Required resource dependencies are not accessible: files/{current-user}/reports/, *`
-
-#### Scenario: Serving application fails otherwise
-- **WHEN** a's entry targeting `files/{current-user}/reports/` is `required` and uncovered, and b's `required` star is
-  not covered
-- **THEN** Core answers `403` with body `Required resource dependencies are not accessible: files/{current-user}/reports/`
-
-#### Scenario: Optional or approved star of a dependency
-- **WHEN** b's star is optional, or `required` and covered by an administrator's approval
-- **THEN** the user's call to a goes on and b is not named
-
-#### Scenario: Component the chain does not declare
-- **WHEN** a calls `applications/public/c`, which a does not declare, and c's star is `required` without cover
-- **THEN** the user's call to a goes on, and a's call to c is answered `403` `Required resource dependencies are not
-  accessible: *`
-
-### Requirement: The user's own call
-A call the user starts with their own token SHALL count as the user's own call of the application that serves it: the
-application they call, the target of the alias they call, the application behind the interceptors of that call, or
-the candidate a router in decision mode chooses for it. A call with an API key, and a call an application makes with
-its key, SHALL NOT.
-
-#### Scenario: Through an alias
-- **WHEN** the user calls `aliases/public/x`, whose target `applications/public/p` has an uncovered `required` star
-- **THEN** Core answers `403` with code `resource_consent_required` and `applications` `["aliases/public/x"]`
-
-#### Scenario: Behind an interceptor
-- **WHEN** a has an interceptor that passes answers on, and an uncovered `required` star, and the user calls a
-- **THEN** the refusal reaches the user with code `resource_consent_required` naming a
-
-#### Scenario: Router candidate
-- **WHEN** the user calls a router in decision mode that chooses a, whose `required` star is not covered
-- **THEN** Core answers `403` with code `resource_consent_required` naming a, without trying the next candidate; after
-  the user consents to a's star, the same call through the router succeeds
-
-#### Scenario: Router candidate behind global interceptors
-- **WHEN** global interceptors run in front of a router in decision mode, called directly or through an alias, and the
-  router chooses a, whose `required` star is not covered, whether or not a has interceptors of its own
-- **THEN** Core answers `403` with code `resource_consent_required` naming a
-
-#### Scenario: API key
-- **WHEN** a project API key calls a public application whose star is `required`, without approval
-- **THEN** Core answers `403` with body `Required resource dependencies are not accessible: *`
-
-### Requirement: When a consent would fix the call
-A consent SHALL be taken to fix an application's refusal when the initiator is a user's JWT with a user id, the user
-may call the application with their own rights, none of its other `required` entries is uncovered, it declares one
-star, and its call carries a per-request key. A dependency the walk cannot find, or one the user cannot see, SHALL be
-skipped.
-
-#### Scenario: Dependency the user may not call
-- **WHEN** a config application declares b in `dependencies` and reaches b only through its delegated link, and b's
-  star is `required` without approval
-- **THEN** the user's call to the config application goes on, and its call to b is answered `403` `Required resource
-  dependencies are not accessible: *`
-
-#### Scenario: Dependency with another required entry
-- **WHEN** b's star and b's entry targeting `files/{current-user}/reports/` are both `required` and uncovered
-- **THEN** b is not named, and a's call to b is answered `403` in plain text
-
-#### Scenario: Router candidate behind the router's link
-- **WHEN** the router reaches its chosen candidate only through its delegated link, and the candidate's star is
-  `required` without approval
-- **THEN** Core answers `403` `Required resource dependencies are not accessible: *`
-
-#### Scenario: MCP application without key forwarding
-- **WHEN** the user calls an MCP application with `forwardPerRequestKey: false` whose star is `required`
-- **THEN** Core answers `403` saying that dependency grants cannot be delivered to this application
-
-#### Scenario: Token without a user id
-- **WHEN** a token with claims but no user id calls a public application whose star is `required`, without approval
-- **THEN** Core answers `403` `Required resource dependencies are not accessible: *`
-
-#### Scenario: Missing dependency
-- **WHEN** a declares an application that was deleted, and a's own list needs nothing
-- **THEN** the user's call to a goes on
-
-### Requirement: The coded refusal
-The refusal SHALL be `403` with `Content-Type: application/json`, message `The user's resource consent is required:
-<ids>`, code `resource_consent_required` and `applications`: the ids the call reached each application by (the alias
-called, the id declared in `dependencies`). On the OpenAI routes and MCP: `{"error": {"message", "type":
-"permission_error", "code", "applications"}}`; on Messages: `{"type": "error", "error": {"type": "permission_error",
-"message", "code", "applications"}}`.
-
-#### Scenario: Messages
-- **WHEN** the user calls a, whose `required` star is not covered, through `/anthropic/v1/messages`
-- **THEN** Core answers `403` with the Messages error shape, error type `permission_error` and code
-  `resource_consent_required`
-
-#### Scenario: Responses
-- **WHEN** the same call goes through `/openai/v1/responses`
-- **THEN** Core answers `403` with the chat-completions error shape and code `resource_consent_required`
-
-#### Scenario: MCP
-- **WHEN** the user calls an MCP application with `forwardPerRequestKey: true` whose `required` star is not covered
-- **THEN** Core answers `403` with the chat-completions error shape, code `resource_consent_required` and
-  `Content-Type: application/json`
-
-#### Scenario: Deployment route
-- **WHEN** the same call goes through `/openai/deployments/applications/<own bucket>/a/chat/completions`
-- **THEN** Core answers `403` with the chat-completions error shape, code `resource_consent_required` and
-  `Content-Type: application/json`
-
 ### Requirement: The chain's resource consent status
 `GET /v1/consent/{id}` SHALL carry `dependencyResourceConsentStatus`: for each application of the chain other than the
 one `{id}` names and its alias target, that the caller may call with their own rights, keyed by the id the chain
-declares it under (the one to post to), the caller's status as "The resource consent status" says, with the
+declares it under (the one to post to), the caller's status as "Resource consent status entries" says, with the
 application's name in `application`.
 
 #### Scenario: Chain with an application and a model
-- **WHEN** a declares b, whose star is `required`, and the model `chat-gpt-35-turbo` in `dependencies`, and a user who consented to
+- **WHEN** a declares b, which declares the star, and the model `chat-gpt-35-turbo` in `dependencies`, and a user who consented to
   nothing reads `GET /v1/consent/applications/<own bucket>/a`
-- **THEN** `dependencyResourceConsentStatus` holds only `applications/public/b`, whose star entry has `required: true`
-  and empty `consented` and `covered`
+- **THEN** `dependencyResourceConsentStatus` holds only `applications/public/b`, whose star entry has empty `consented`
+  and `covered`
 
 #### Scenario: Dependency through an alias
 - **WHEN** a declares `aliases/public/bx`, which admits the user and targets b
@@ -1425,7 +1211,7 @@ application's name in `application`.
 
 ### Requirement: Consent asked during the call
 When a per-request key is refused a read, write or listing of one resource through the Resource API, and a consent of
-the user would allow it ("When a refusal asks"), Core SHALL answer the OpenAI shape of "The coded refusal" with
+the user would allow it ("When a refusal asks"), Core SHALL answer "Body of the coded refusal" with
 `applications`: the key's application, or the alias the call reached it by. Copy, move, attachments, publications,
 sharing and toolset sign-in, sign-out and calls SHALL keep the plain `403`.
 
@@ -1454,9 +1240,28 @@ sharing and toolset sign-in, sign-out and calls SHALL keep the plain `403`.
 - **WHEN** the user then consents to the star, and the application reads the file again with the same key
 - **THEN** Core answers `200`
 
+#### Scenario: File directly inside a declared folder
+- **WHEN** an application declares `files/{current-user}/reports/` with `read`, no administrator or user consent covers
+  it, and the user can read `files/<user bucket>/reports/first.txt` and calls the application, which reads that file
+- **THEN** Core answers the application's read with the coded `403`; after the user's consent to the star with `read`,
+  the same key reads the file successfully
+
+#### Scenario: File nested inside a declared folder
+- **WHEN** the same application reads `files/<user bucket>/reports/current/first.txt` which the user can read
+- **THEN** Core answers the coded `403`; after the user's consent to the star with `read`, the same key reads the file
+
+#### Scenario: Project file outside the declared folder
+- **WHEN** the same application reads `projects/<user bucket>/first-project/files/readme.md` which the user can read
+- **THEN** Core answers the coded `403`; after the user's consent to the star with `read`, the same key reads the file
+
+#### Scenario: Project file without a list
+- **WHEN** an application with no list reads `projects/<user bucket>/first-project/files/readme.md` which the user can
+  read, and the user has not consented to the star
+- **THEN** Core answers the coded `403`; after the user's consent to the star with `read`, the same key reads the file
+
 ### Requirement: When a refusal asks
 A refusal SHALL ask only when all hold: the initiator is a user's JWT with a user id; the key's star is decided on use
-("A star no administrator covers is decided on use"); the star could give the right (the declared `access`, at most
+("User star decided on use"); the star could give the right (the declared `access`, at most
 `READ` on applications and toolsets); the user holds it on the resource; the user may call the application along the
 path of the call. Otherwise the plain `403`. Whether the application can then ask the user is the application's own.
 
@@ -1490,11 +1295,106 @@ path of the call. Otherwise the plain `403`. Whether the application can then as
 - **WHEN** the user lost the right to call the application during the call, and it reads the user's file
 - **THEN** Core answers the plain `403`
 
-### Requirement: A star no administrator covers is decided on use
-For a call of a token with a user id to an application with a list whose star, declared or not, no administrator's
-approval covers when the key is issued, the key's star SHALL be decided on each request made with it, as for an application without a list,
-from the user's record, the creation time, the current list and the user's right to call the application. A consent
-given, or a call right lost, during the call SHALL reach the key.
+### Requirement: Body of the coded refusal
+The refusal SHALL be `403` with `Content-Type: application/json` and the body `{"error": {"message", "type":
+"permission_error", "code": "resource_consent_required", "applications"}}`, message `The user's resource consent is
+required: <ids>`. Core SHALL answer it only as "Consent asked during the call" says; a call of a deployment, through
+any route, SHALL NOT get it for a resource consent.
+
+#### Scenario: Body of the refusal
+- **WHEN** an application's key is refused a read of the user's file that the user's consent to the star would allow
+- **THEN** the body is `{"error": {"message": "The user's resource consent is required: <id>", "type":
+  "permission_error", "code": "resource_consent_required", "applications": ["<id>"]}}`
+
+#### Scenario: No coded refusal on a deployment route
+- **WHEN** a user calls an application whose star is not covered, through chat completions, Responses,
+  Messages, MCP or `/openai/deployments/.../chat/completions`
+- **THEN** no answer carries the code `resource_consent_required`
+
+### Requirement: Shape rules for resource dependency writes
+On `PUT /v1/applications/...` (platform bucket included), Core SHALL answer `400` `Invalid resource dependencies: ` with
+every violation when an entry is null, has a `kind` other than `dial.resourceLink`, a missing or duplicate `link_id`, a
+missing `target.url`, an empty `access`, `share` in `access`, or a target that is not declarable; over 100 entries are
+reported alone. Admin config apply, validate and file migrate SHALL fail such an application with the same message.
+
+#### Scenario: Malformed entries
+- **WHEN** an admin writes an application whose entry has `kind: "dial.resource"`, or has an empty `access`
+- **THEN** each write is answered `400`
+
+#### Scenario: Platform config entity
+- **WHEN** an admin sends `PUT /v1/applications/platform/<name>` with an entry targeting `users/bob/files/f/`
+- **THEN** Core answers `400`
+
+#### Scenario: Config apply, validate and migrate
+- **WHEN** an admin applies, validates or migrates (dry run) an application whose entry has an empty `access`
+- **THEN** the entity is FAILED (`would_fail` for a migration) with an `Invalid resource dependencies` message
+
+### Requirement: Calls with ungranted entries
+An entry that is not covered, or whose target the initiator cannot reach with every covered right, SHALL NOT be added.
+The call SHALL go on without that entry. A later refusal of a resource access SHALL follow "Consent asked during the call".
+
+#### Scenario: Entry without approval
+- **WHEN** a user calls an application whose entry has no approval and no consent of the user, through chat completions,
+  Messages or Responses
+- **THEN** the application is called without that entry
+
+#### Scenario: Optional entry without approval
+- **WHEN** a user calls an application whose entry has no approval and no consent of the user
+- **THEN** the call succeeds and the application gets `403` on the target with its key
+
+#### Scenario: List changed after approval
+- **WHEN** an approved application changes its list and a user who did not consent calls it
+- **THEN** the call goes on without the entries, until the new list is approved or the user consents
+
+#### Scenario: Star without cover
+- **WHEN** a config-file application declares a star that is not covered, and a user calls it, or a project API key calls it
+- **THEN** the application is called; for the user, its read of `files/<user bucket>/a.txt` gets the coded `403` of
+  "Consent asked during the call"
+
+#### Scenario: Star of a declared dependency
+- **WHEN** a user calls application a, which declares b in `dependencies`, b's star is not covered, and a calls b
+- **THEN** a and b are called, and b's read of the user's file gets the coded `403` naming b
+
+### Requirement: Resolving the callee's dependencies
+When an application calls another application with its per-request key, Core SHALL resolve the called application's own
+list for the same initiator, on chat completions and MCP alike. A grant held by the calling key SHALL NOT count as the
+initiator's reach.
+
+#### Scenario: Chained call resolves the callee's list
+- **WHEN** a user calls application A, A calls approved application B, and B declares
+  `prompts/{current-user}/...` with `write`
+- **THEN** B's key carries the grant on the user's bucket
+
+#### Scenario: Entry of the callee unreachable
+- **WHEN** B's entry targets a resource the user cannot reach and A calls B
+- **THEN** B is called without a grant for the entry; its access to the unreachable resource is refused
+
+#### Scenario: Caller's grants do not widen the callee
+- **WHEN** A's key holds `files/<admin bucket>/secret.txt` in its own `perRequestSharedResources`, B declares the same
+  target with `write`, and the user cannot reach it on their own standing
+- **THEN** B's key carries no grant for it
+
+### Requirement: Resource consent status entries
+`resourceConsentStatus` SHALL hold `adminConsented` (the admin consent of the current list holds) and `entries`, one per
+declared entry and for a consented star, with `url`, `access` (declared; for an undeclared star, the consented rights),
+`consented` (the caller's) and `covered` (rights covered by administrator approval or user resource consent, not a
+guarantee of effective resource access). Initiator reach and existing authorization still apply.
+
+#### Scenario: Application without a list
+- **WHEN** a user consented to the star of an application without `resource_dependencies` and reads
+  `GET /v1/consent/<id>`
+- **THEN** the document has no `resources` and `resourceConsentStatus.entries` holds only the star, consented and covered
+
+#### Scenario: Declared entry in the status
+- **WHEN** a user reads `GET /v1/consent/applications/<own bucket>/a`, whose entry targets
+  `files/{current-user}/reports/`
+- **THEN** the status entry contains its declared rights and the consented and covered rights
+
+### Requirement: User star decided on use
+For a user's call of an application with a list whose star, declared or not, no administrator's
+approval covers when the key is issued, the key's star SHALL be decided on each request made with it, as for an
+application without a list, from the user's record, the creation time, the current list and the user's right to call
+the application. A consent given, or a call right lost, during the call SHALL reach the key.
 
 #### Scenario: Consent during the call
 - **WHEN** the user calls an application declaring the star, without a consent, and consents while the call runs
@@ -1514,7 +1414,3 @@ given, or a call right lost, during the call SHALL reach the key.
 - **WHEN** the user consented to the star with all its rights, the key is alive, and the user loses the right to call
   the application
 - **THEN** the key's next read of `files/<user bucket>/a.txt` is answered `403`
-
-#### Scenario: Required star
-- **WHEN** the application declares the star `required` and it is not covered
-- **THEN** the call is refused before the start, as today

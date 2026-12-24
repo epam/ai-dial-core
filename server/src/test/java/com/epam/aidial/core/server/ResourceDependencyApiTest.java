@@ -1,31 +1,148 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.ResourceAccessType;
+import com.epam.aidial.core.server.service.AdminConsentService;
+import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * End-to-end resolution scenarios: the consented flow, the two failure modes distinguished
- * (required vs optional without consent), content binding on declaration change, the initiator's
+ * End-to-end resolution scenarios: consented grants and denied entries without stopping the origin,
+ * content binding on declaration change, the initiator's
  * reach, an interceptor-protected app, and the audit fields. Scenarios run on the chat-completions
- * path; the consented and required-without-consent flows also on Anthropic Messages (count_tokens
+ * path; the consented and unconsented flows also on Anthropic Messages (count_tokens
  * included) and the Responses API.
  */
 public class ResourceDependencyApiTest extends ResourceBaseTest {
 
     private static final String PROMPT_BODY =
             "{\"id\":\"prompt-by-app\",\"folderId\":\"dep-smoke/\",\"name\":\"prompt-by-app\",\"content\":\"app content\"}";
+
+    @Test
+    @DialConfigLocation("dial-config/ignored-required.json")
+    void testConfigFileDependencySpellings() {
+        String file = "/v1/files/public/folder/first.txt";
+        verify(upload(HttpMethod.PUT, file, null, "file", "authorization", "admin"), 200);
+        for (String app : List.of("camel-dependencies", "snake-dependencies")) {
+            verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null,
+                    "{\"resources\":[{\"url\":\"files/public/folder/\",\"access\":[\"READ\"]}]}", "authorization", "admin"), 200);
+            AtomicReference<Response> read = new AtomicReference<>();
+            try (TestWebServer server = new TestWebServer(4848, request -> {
+                String key = request.getHeader("Api-Key");
+                assertNotNull(key);
+                assertEquals(Set.of(ResourceAccessType.READ),
+                        apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().get("files/public/folder/").permissions());
+                read.set(send(HttpMethod.GET, file, null, "", "api-key", key));
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            })) {
+                verify(send(HttpMethod.POST, "/openai/deployments/" + app + "/chat/completions", null,
+                        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+            }
+            verify(read.get(), 200, "file");
+        }
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/ignored-required.json")
+    void testConfigFileInvalidLinkGrantsNothing() {
+        AtomicReference<Response> invocation = new AtomicReference<>();
+        AtomicInteger targetHits = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, "/broken/chat/completions", request -> {
+                String key = request.getHeader("Api-Key");
+                assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+                invocation.set(send(HttpMethod.POST, "/openai/deployments/hidden-model/chat/completions", null,
+                        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "api-key", key, "Content-Type", "application/json"));
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            server.map(HttpMethod.POST, "/hidden/chat/completions", request -> {
+                targetHits.incrementAndGet();
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            });
+            verify(send(HttpMethod.POST, "/openai/deployments/broken-app/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
+        }
+        verify(invocation.get(), 403);
+        assertEquals(0, targetHits.get(), "the individually invalid link never opens the hidden origin");
+        assertFalse(invocation.get().body().contains("resource_consent_required"), invocation.get()::body);
+    }
+
+    @Test
+    void testPlatformDependencyShapeValidation() {
+        Response response = putApp("platform/invalid-shape", """
+                {"kind":"dial.resourceLink","link_id":"bad","target":{"url":"users/bob/files/f/"},"access":["read"]}""", "authorization", "admin");
+        verify(response, 400);
+        assertTrue(response.body().startsWith("Invalid resource dependencies"), response::body);
+        verify(send(HttpMethod.GET, "/v1/applications/platform/invalid-shape", null, "", "authorization", "admin"), 404);
+    }
+
+    @Test
+    void testDependencyShapeViolationsOnApplicationAndManifestWrites() {
+        JsonObject valid = new JsonObject().put("kind", "dial.resourceLink").put("link_id", "l1")
+                .put("target", new JsonObject().put("url", "files/public/f/")).put("access", new JsonArray().add("read"));
+        List<JsonArray> invalid = List.of(
+                new JsonArray().addNull(),
+                new JsonArray().add(valid.copy().put("kind", "dial.resource")),
+                new JsonArray().add(valid.copy().put("link_id", "")),
+                new JsonArray().add(valid.copy().put("link_id", null)),
+                new JsonArray().add(valid.copy()).add(valid.copy()),
+                new JsonArray().add(valid.copy().put("target", null)),
+                new JsonArray().add(valid.copy().put("target", new JsonObject().put("url", " files/public/f/ "))),
+                new JsonArray().add(valid.copy().put("target", new JsonObject().put("url", "users/bob/files/f/"))),
+                new JsonArray().add(valid.copy().put("access", new JsonArray())),
+                new JsonArray().add(valid.copy().put("access", null)),
+                new JsonArray().add(valid.copy().put("access", new JsonArray().add("share"))),
+                new JsonArray().add(valid.copy().put("target", new JsonObject().put("url", "applications/public/f/"))
+                        .put("access", new JsonArray().add("write"))),
+                new JsonArray().add(valid.copy().put("target", new JsonObject().put("url", "toolsets/public/f/"))
+                        .put("access", new JsonArray().add("write"))),
+                new JsonArray().add(valid.copy().put("target", new JsonObject().put("url", "*")))
+                        .add(valid.copy().put("link_id", "l2").put("target", new JsonObject().put("url", "*"))));
+        JsonArray tooMany = new JsonArray();
+        for (int i = 0; i < 101; i++) {
+            tooMany.add(valid.copy().put("link_id", "l" + i));
+        }
+        List<JsonArray> cases = new ArrayList<>(invalid);
+        cases.add(tooMany);
+        String authorBucket = bucketOf("admin");
+        for (int i = 0; i < cases.size(); i++) {
+            JsonObject spec = new JsonObject().put("endpoint", "http://localhost:4849/chat/completions").put("resource_dependencies", cases.get(i));
+            for (String application : List.of("applications/" + authorBucket + "/invalid-" + i, "applications/platform/invalid-" + i)) {
+                Response write = send(HttpMethod.PUT, "/v1/" + application, null, spec.encode(), "authorization", "admin");
+                verify(write, 400);
+                assertTrue(write.body().startsWith("Invalid resource dependencies"), write::body);
+                verify(send(HttpMethod.GET, "/v1/" + application, null, "", "authorization", "admin"), 404);
+            }
+            JsonArray manifests = new JsonArray().add(new JsonObject().put("kind", "Application")
+                    .put("name", "applications/platform/invalid-manifest-" + i).put("spec", spec));
+            for (String path : List.of("/v1/admin/apply", "/v1/admin/validate")) {
+                Response response = send(HttpMethod.POST, path, null, new JsonObject().put("precheck", true).put("manifests", manifests).encode(),
+                        "authorization", "admin");
+                verify(response, 422);
+                JsonObject result = new JsonObject(response.body()).getJsonArray("results").getJsonObject(0);
+                assertEquals("FAILED", result.getString("status"), response::body);
+                assertTrue(result.getString("error").startsWith("Invalid resource dependencies"), response::body);
+                verify(send(HttpMethod.GET, "/v1/applications/platform/invalid-manifest-" + i, null, "", "authorization", "admin"), 404);
+            }
+        }
+    }
 
     private String userBucket() {
         return bucketOf("user");
@@ -61,8 +178,10 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         try (TestWebServer server = new TestWebServer(4849)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
                 String perRequestKey = request.getHeader("Api-Key");
-                targetStatus.set(send(HttpMethod.PUT, targetPath, null, PROMPT_BODY,
-                        "api-key", perRequestKey).status());
+                assertNotNull(perRequestKey, "the origin is invoked with an issued key");
+                Response write = send(HttpMethod.PUT, targetPath, null, PROMPT_BODY, "api-key", perRequestKey);
+                targetStatus.set(write.status());
+                assertPromptGrant(perRequestKey, targetPath, write.status());
                 return TestWebServer.createResponse(200,
                         "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
                         "Content-Type", "application/json");
@@ -92,13 +211,38 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
 
     /** A call to the declaring app through {@code ingressPath}; the upstream exercises the declared target with the app's key. */
     private Response call(String ingressPath, String body, AtomicReference<Integer> targetStatus, String targetPath) {
+        return call(ingressPath, body, targetStatus, targetPath, "authorization", "user");
+    }
+
+    private Response call(String ingressPath, String body, AtomicReference<Integer> targetStatus, String targetPath, String header, String credential) {
         try (TestWebServer server = new TestWebServer(4849)) {
             server.map(HttpMethod.POST, ingressPath, request -> {
-                targetStatus.set(send(HttpMethod.PUT, targetPath, null, PROMPT_BODY, "api-key", request.getHeader("Api-Key")).status());
-                return TestWebServer.createResponse(200, "{}", "Content-Type", "application/json");
+                String key = request.getHeader("Api-Key");
+                assertNotNull(key, "each interface invokes the origin with an issued key");
+                Response write = send(HttpMethod.PUT, targetPath, null, PROMPT_BODY, "api-key", key);
+                targetStatus.set(write.status());
+                assertPromptGrant(key, targetPath, write.status());
+                String answer = ingressPath.endsWith("count_tokens") ? "{\"input_tokens\":1}"
+                        : ingressPath.contains("messages") ? "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\","
+                        + "\"content\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
+                        : "{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"output\":[],"
+                        + "\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}";
+                return TestWebServer.createResponse(200, answer, "Content-Type", "application/json");
             });
             return send(HttpMethod.POST, ingressPath, null, body,
-                    "authorization", "user", "Content-Type", "application/json", "anthropic-version", "2023-06-01");
+                    header, credential, "Content-Type", "application/json", "anthropic-version", "2023-06-01");
+        }
+    }
+
+    private void assertPromptGrant(String key, String targetPath, int status) {
+        var issued = apiKeyStore.getPerRequestKeyDataOnMaster(key);
+        assertNotNull(issued);
+        String folder = targetPath.substring("/v1/".length(), targetPath.lastIndexOf('/') + 1);
+        if (status == 200) {
+            assertEquals(Set.of(ResourceAccessType.WRITE), issued.getPerRequestSharedResources().get(folder).permissions());
+        } else {
+            assertEquals(403, status, "the resource refusal is not a parsing or server error");
+            assertFalse(issued.getPerRequestSharedResources().containsKey(folder), "an uncovered entry is not baked into the key");
         }
     }
 
@@ -117,28 +261,31 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testRequiredDependencyWithoutConsentFailsMessagesAndResponses() {
+    void testUnconsentedDependencyLeavesTheKeyWithoutGrantOnMessagesAndResponses() {
         verify(putDeclaringApp(REQUIRED_WRITE_PROMPTS), 200);
-        String target = "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(userBucket());
-
-        for (List<String> entry : MESSAGES_AND_RESPONSES) {
-            AtomicReference<Integer> targetStatus = new AtomicReference<>();
-            Response response = call(entry.get(0), entry.get(1), targetStatus, target);
-            assertEquals(403, response.status(), () -> entry.get(0) + ": " + response.body());
-            assertNull(targetStatus.get(), entry.get(0) + ": the upstream must never be reached when a required dependency fails");
+        for (String caller : List.of("user", "proxyKey1")) {
+            String header = caller.equals("user") ? "authorization" : "api-key";
+            String callerBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", header, caller).body()).getString("bucket");
+            String target = "/v1/prompts/" + callerBucket + "/dep-smoke/prompt-by-app";
+            for (List<String> entry : MESSAGES_AND_RESPONSES) {
+                AtomicReference<Integer> targetStatus = new AtomicReference<>();
+                Response response = call(entry.get(0), entry.get(1), targetStatus, target, header, caller);
+                assertEquals(200, response.status(), () -> entry.get(0) + ": " + response.body());
+                assertEquals(403, targetStatus.get(), entry.get(0) + ": the origin runs without the denied grant");
+            }
         }
     }
 
     @Test
     void testCountTokensResolvesLikeMessages() {
-        // count_tokens generates nothing, yet it runs the Messages chain: the app's key gets the grants, and a required entry gates the call
+        // count_tokens resolves entries like Messages, even though it generates nothing.
         verify(putDeclaringApp(REQUIRED_WRITE_PROMPTS), 200);
         String target = "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(userBucket());
 
         AtomicReference<Integer> unconsentedStatus = new AtomicReference<>();
         Response unconsented = call(COUNT_TOKENS_PATH, MESSAGES_BODY, unconsentedStatus, target);
-        assertEquals(403, unconsented.status(), () -> "Body: " + unconsented.body());
-        assertNull(unconsentedStatus.get(), "the upstream must never be reached when a required dependency fails");
+        assertEquals(200, unconsented.status(), () -> "Body: " + unconsented.body());
+        assertEquals(403, unconsentedStatus.get(), "the origin runs without the unconsented entry");
 
         verify(grantConsent(), 200);
         AtomicReference<Integer> consentedStatus = new AtomicReference<>();
@@ -198,26 +345,55 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
 
         assertEquals(200, readThroughTheApp("admin", file), "the admin's read reaches the app's key through the entry");
         assertEquals(403, readThroughTheApp("user", file), "a user the rules hide the folder from gets nothing");
+        String caller = "applications/public/admin-reader-caller";
+        verify(send(HttpMethod.PUT, "/v1/" + caller, null, new JsonObject().put("endpoint", "http://localhost:4853/chat/completions")
+                .put("dependencies", List.of("applications/public/dep-e2e-app")).encode(), "authorization", "admin"), 200);
+        AtomicReference<Integer> chainedRead = new AtomicReference<>();
+        try (TestWebServer origin = new TestWebServer(4853, request -> {
+            String key = request.getHeader("Api-Key");
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty());
+            chainedRead.set(readThroughTheApp("api-key", key, file));
+            return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                    "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/" + caller + "/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "admin", "Content-Type", "application/json"), 200);
+        }
+        assertEquals(200, chainedRead.get(), "B resolves the admin initiator's READ independently of A's key");
     }
 
     /** A chat completion by {@code authorization}; returns what the upstream got reading {@code path} with the app's key. */
     private int readThroughTheApp(String authorization, String path) {
+        return readThroughTheApp("authorization", authorization, path);
+    }
+
+    private int readThroughTheApp(String header, String credential, String path) {
         AtomicReference<Integer> status = new AtomicReference<>();
         try (TestWebServer server = new TestWebServer(4849)) {
             server.map(HttpMethod.POST, "/chat/completions", request -> {
-                status.set(send(HttpMethod.GET, path, null, "", "api-key", request.getHeader("Api-Key")).status());
+                String key = request.getHeader("Api-Key");
+                Response read = send(HttpMethod.GET, path, null, "", "api-key", key);
+                status.set(read.status());
+                String target = path.substring("/v1/".length(), path.lastIndexOf('/') + 1);
+                if (read.status() == 200) {
+                    assertEquals("a", read.body());
+                    assertEquals(Set.of(ResourceAccessType.READ), apiKeyStore.getPerRequestKeyDataOnMaster(key)
+                            .getPerRequestSharedResources().get(target).permissions());
+                } else {
+                    assertFalse(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().containsKey(target));
+                }
                 return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
                         "Content-Type", "application/json");
             });
             verify(send(HttpMethod.POST, "/openai/deployments/applications/public/dep-e2e-app/chat/completions", null,
-                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", authorization,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", header, credential,
                     "Content-Type", "application/json"), 200);
         }
         return status.get();
     }
 
     @Test
-    void testRequiredDependencyWithoutConsentFailsTheCall() {
+    void testUnconsentedWriteDependencyDoesNotFailTheCall() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": true}
                 """), 200);
@@ -226,12 +402,12 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         AtomicReference<Integer> targetStatus = new AtomicReference<>();
         Response completion = chat(targetStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket));
 
-        assertEquals(403, completion.status(), () -> "Body: " + completion.body());
-        assertEquals(null, targetStatus.get(), "the upstream must never be reached when a required dependency fails");
+        assertEquals(200, completion.status(), () -> "Body: " + completion.body());
+        assertEquals(403, targetStatus.get(), "the origin runs without the unconsented entry");
     }
 
     @Test
-    void testOptionalDependencyWithoutConsentDegradesSilently() {
+    void testUnconsentedDependencyDegradesSilently() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": false}
                 """), 200);
@@ -245,7 +421,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     }
 
     @Test
-    void testConsentedRequiredDependencyGrantsAndFailsAfterWithdrawal() {
+    void testConsentedDependencyGrantsAndLeavesNoGrantAfterWithdrawal() {
         verify(putDeclaringApp("""
                 {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": true}
                 """), 200);
@@ -259,10 +435,13 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
 
         verify(send(HttpMethod.DELETE, "/v1/admin-consent/applications/public/dep-e2e-app", null, "",
                 "authorization", "admin"), 200);
+        verify(send(HttpMethod.DELETE, "/v1/admin-consent/applications/public/dep-e2e-app", null, "",
+                "authorization", "admin"), 200);
 
         AtomicReference<Integer> withdrawnStatus = new AtomicReference<>();
         Response afterWithdrawal = chat(withdrawnStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket));
-        assertEquals(403, afterWithdrawal.status(), "after withdrawal the next call fails for a required dependency");
+        assertEquals(200, afterWithdrawal.status(), "withdrawal does not prevent the origin from running");
+        assertEquals(403, withdrawnStatus.get(), "the withdrawn entry grants nothing");
     }
 
     @Test
@@ -281,7 +460,12 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         AtomicReference<Integer> targetStatus = new AtomicReference<>();
         Response completion = chat(targetStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket));
 
-        assertEquals(403, completion.status(), "the stale grant must not cover the changed declaration");
+        assertEquals(200, completion.status(), "stale approval does not stop the origin");
+        assertEquals(403, targetStatus.get(), "the stale grant must not cover the changed declaration");
+        verify(grantConsent(), 200);
+        AtomicReference<Integer> approvedStatus = new AtomicReference<>();
+        verify(chat(approvedStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket)), 200);
+        assertEquals(200, approvedStatus.get(), "approval of the new list restores the grant");
     }
 
     @Test
@@ -418,16 +602,17 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
                     {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": false}
                     """), 200);
 
-            // optional, unconsented: the call succeeds and the denial is audited
+            // unconsented: the call succeeds and the denial is audited
             AtomicReference<Integer> targetStatus = new AtomicReference<>();
             assertEquals(200, chat(targetStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket)).status());
 
-            // required, unconsented: the call fails and the runtime failure is audited
+            // Legacy true is ignored: the call still succeeds and the denial is audited.
             verify(putDeclaringApp("""
                     {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "prompts/{current-user}/dep-smoke/"}, "access": ["write"], "required": true}
                     """), 200);
             AtomicReference<Integer> failedStatus = new AtomicReference<>();
-            assertEquals(403, chat(failedStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket)).status());
+            assertEquals(200, chat(failedStatus, "/v1/prompts/%s/dep-smoke/prompt-by-app".formatted(bucket)).status());
+            assertEquals(403, failedStatus.get());
         });
 
         String denial = events.stream().filter(e -> e.contains("event=resource_dependency_denial")).findFirst().orElse(null);
@@ -438,11 +623,7 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
         assertTrue(denial.contains("trace_id=") && !denial.contains("trace_id=,") && !denial.contains("trace_id=null"), denial);
         assertTrue(denial.contains("source_deployment=root"), denial);
 
-        String runtimeFail = events.stream()
-                .filter(e -> e.contains("event=resource_dependency_runtime_fail")).findFirst().orElse(null);
-        assertNotNull(runtimeFail, () -> "Events: " + events);
-        assertTrue(runtimeFail.contains("outcome=RUNTIME_FAIL"), runtimeFail);
-        assertTrue(runtimeFail.contains("source_deployment=root"), runtimeFail);
+        assertTrue(events.stream().noneMatch(e -> e.startsWith("event=resource_dependency_runtime_fail")), events::toString);
 
         // consented: the call succeeds and the grant is audited, by content
         verify(grantConsent(), 200);
@@ -558,7 +739,6 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
     void platformApplicationLinkThatBreaksTheRulesRefused() {
         List<String> links = List.of(
                 LINK.replace("[\"read\"]", "[\"read\", \"write\"]"),
-                LINK.replace("\"delegate\": true", "\"delegate\": true, \"required\": true"),
                 LINK.replace("models/platform/hidden-model", "files/public/policies/"),
                 LINK.replace("models/platform/hidden-model", "toolsets/platform/search"),
                 LINK.replace("models/platform/hidden-model", "applications/public/some-app"));
@@ -588,6 +768,48 @@ public class ResourceDependencyApiTest extends ResourceBaseTest {
                     "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "user", "Content-Type", "application/json"), 200);
         }
         assertEquals(200, read.get());
+    }
+
+    public static class AdminRulesUnconfigured extends ResourceBaseTest {
+
+        @Override
+        protected JsonObject additionalSettingsOverrides() {
+            return new JsonObject().put("access", new JsonObject().put("admin", new JsonObject().put("rules", new JsonArray())));
+        }
+
+        @Test
+        void testAdministratorReadsThroughAnEntryWithoutAdminRules() {
+            String adminBucket = new JsonObject(send(HttpMethod.GET, "/v1/bucket", null, "", "authorization", "admin").body()).getString("bucket");
+            String app = "applications/" + adminBucket + "/no-admin-reader";
+            String folder = "files/public/no-admin-read/";
+            String file = folder + "a.txt";
+            dial.getResourceService().putResource(ResourceDescriptorFactory.fromAnyUrl(file, encryptionService), "hidden", EtagHeader.ANY);
+            dial.getProxy().getRuleService().storeRules("public/no-admin-read/", rolesRule("nobody"));
+            verify(send(HttpMethod.PUT, "/v1/" + app, null, new JsonObject().put("endpoint", "http://localhost:4849/chat/completions")
+                    .put("resource_dependencies", new JsonArray().add(new JsonObject().put("kind", "dial.resourceLink").put("link_id", "read")
+                            .put("target", new JsonObject().put("url", folder)).put("access", new JsonArray().add("read")))).encode(),
+                    "authorization", "admin"), 200);
+            dial.getResourceService().putResource(AdminConsentService.findAdminConsentDescriptor(app),
+                    "{\"consent\":{\"resources\":[{\"url\":\"" + folder + "\",\"access\":[\"READ\"]}]},\"grantedBy\":\"admin\",\"grantedAt\":1}", EtagHeader.ANY);
+            verify(send(HttpMethod.GET, "/v1/" + file, null, "", "authorization", "admin"), 200, "hidden");
+            Response consent = send(HttpMethod.GET, "/v1/consent/" + app, null, "", "authorization", "admin");
+            verify(consent, 200);
+            assertTrue(new JsonObject(consent.body()).getJsonObject("resourceConsentStatus").getBoolean("adminConsented"), consent::body);
+            AtomicReference<Response> read = new AtomicReference<>();
+            try (TestWebServer origin = new TestWebServer(4849, request -> {
+                String key = request.getHeader("Api-Key");
+                assertNotNull(apiKeyStore.getPerRequestKeyDataOnMaster(key));
+                assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "approval cannot create initiator reach");
+                read.set(send(HttpMethod.GET, "/v1/" + file, null, "", "api-key", key));
+                return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                        "Content-Type", "application/json");
+            })) {
+                verify(send(HttpMethod.POST, "/openai/deployments/" + app + "/chat/completions", null,
+                        "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "admin", "Content-Type", "application/json"), 200);
+            }
+            verify(read.get(), 403);
+            assertFalse(read.get().body().contains("resource_consent_required"), read.get()::body);
+        }
     }
 
     /** A global reader's rights never reach an application's key, whatever entry it declares. */

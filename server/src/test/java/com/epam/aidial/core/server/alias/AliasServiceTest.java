@@ -16,6 +16,7 @@ import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.ToolSetService;
+import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.exception.ResourceNotFoundException;
@@ -89,7 +90,19 @@ class AliasServiceTest {
         assertEquals(ResourceDependency.KIND, dependency.getKind());
         assertEquals(url, dependency.getTarget().getUrl());
         assertEquals(ResourceAccessType.READ_ONLY, dependency.getAccess());
-        assertTrue(dependency.isRequired());
+        assertFalse(ProxyUtil.convertToString(dependency).contains("\"required\""));
+    }
+
+    @Test
+    void testTargetDependencyReadWithoutRetiredSetter() {
+        Alias alias = alias(null, "models/gpt-4");
+        AliasPass pass = (AliasPass) service.toPass(context, alias);
+
+        assertTargetDependency(pass, "models/platform/gpt-4");
+        assertFalse(pass.getTargetDependencies().getFirst().isDelegate());
+        when(context.getUserRoles()).thenReturn(List.of("default-user"));
+        HttpException denied = assertThrows(HttpException.class, () -> service.toPass(context, alias));
+        assertEquals(HttpStatus.FORBIDDEN, denied.getStatus());
     }
 
     @Test

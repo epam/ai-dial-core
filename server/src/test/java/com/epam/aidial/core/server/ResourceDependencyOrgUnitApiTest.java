@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.config.ResourceAccessType;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ToIntFunction;
 
@@ -65,7 +66,7 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
         // with read in every unit the folder resolves
         assign("public/Acme/Risk", "viewer", "ed");
-        assertOnly("event=resource_dependency_grant", captureAuditEvents(APP, () -> readThroughTheApp("authorization", "azp:ed")));
+        assertOnly("event=resource_dependency_grant", captureAuditEvents(APP, () -> assertEquals(200, readThroughTheApp("authorization", "azp:ed"))));
     }
 
     @Test
@@ -106,14 +107,7 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         // at a chained hop the reach still counts the initiator's unit writes, which the calling key never has
         String app = putApprovedApp("unit-hop-write-app", "files/public/Acme/", "write", false);
         assign("public/Acme/Risk", "editor", "ed");
-        ApiKeyData orchestratorKey = new ApiKeyData();
-        orchestratorKey.setExtractedClaims(createWorkloadClaims("ed"));
-        orchestratorKey.setSourceDeployment("testapp");
-        orchestratorKey.setTraceId("trace-id");
-        orchestratorKey.setExecutionPath(List.of("orchestrator"));
-        apiKeyStore.assignPerRequestApiKey(orchestratorKey);
-
-        int upload = throughTheApp(app, "api-key", orchestratorKey.getPerRequestKey(),
+        int upload = throughTheChain(app,
                 key -> upload(HttpMethod.PUT, "/v1/files/public/Acme/b.txt", null, "b", "api-key", key).status());
 
         assertEquals(200, upload);
@@ -125,10 +119,11 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         String app = putApprovedApp("unit-span-write-app", "files/public/Acme/", "write", true);
         assign("public/Acme/Risk", "viewer", "ed");
 
-        Response completion = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "azp:ed", "Content-Type", "application/json");
-
-        assertEquals(403, completion.status(), completion.body());
+        int write = throughTheApp(app, "authorization", "azp:ed", key -> {
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "the spanning WRITE is not granted");
+            return upload(HttpMethod.PUT, "/v1/files/public/Acme/Risk/denied.txt", null, "denied", "api-key", key).status();
+        });
+        assertEquals(403, write, "the origin runs, but the denied WRITE stays unavailable");
     }
 
     @Test
@@ -145,11 +140,13 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         assign("public/Acme", "admin", "rv");
 
         int read = throughTheApp(app, "authorization", "azp:rv", key -> send(HttpMethod.GET, "/v1/" + reviewUrl, null, null, "api-key", key).status());
-        Response outsider = send(HttpMethod.POST, "/openai/deployments/%s/chat/completions".formatted(app), null,
-                "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "azp:nobody", "Content-Type", "application/json");
+        int outsider = throughTheApp(app, "authorization", "azp:nobody", key -> {
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty());
+            return send(HttpMethod.GET, "/v1/" + reviewUrl, null, null, "api-key", key).status();
+        });
 
         assertEquals(200, read, "the approver's review copy reaches the app's key through the entry");
-        assertEquals(403, outsider.status(), "a user who reviews nothing gets no entry: " + outsider.body());
+        assertEquals(403, outsider, "a user who reviews nothing runs without the entry and cannot read the review copy");
     }
 
     @Test
@@ -171,35 +168,38 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
     @Test
     void testUnitViewerReadsUnitFolder() {
-        // the key reads the unit through the user's roles anyway; a required entry shows whether the entry itself is granted
+        // Unit reads may succeed independently; inspect the explicit grant too.
         String app = putApprovedApp("unit-read-app", "files/public/Acme/", "read", true);
         assign("public/Acme", "viewer", "vi");
         assign("public/Acme/Risk", "viewer", "vi");
         assertEquals(200, upload(HttpMethod.PUT, "/v1/files/public/Acme/a.txt", null, "a", "authorization", "admin").status());
 
-        int read = throughTheApp(app, "authorization", "azp:vi", key -> send(HttpMethod.GET, "/v1/files/public/Acme/a.txt", null, null, "api-key", key).status());
+        int read = throughTheApp(app, "authorization", "azp:vi", key -> {
+            assertEquals(Set.of(ResourceAccessType.READ),
+                    apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().get("files/public/Acme/").permissions());
+            return send(HttpMethod.GET, "/v1/files/public/Acme/a.txt", null, null, "api-key", key).status();
+        });
 
-        assertEquals(200, read, "the required entry is granted, so the call goes on and the key reads the unit");
+        assertEquals(200, read, "the explicit entry is granted and the key reads the unit");
     }
 
     @Test
     void testChainedHopJudgesTheUnitsByTheInitiator() {
-        ApiKeyData orchestratorKey = new ApiKeyData();
-        orchestratorKey.setExtractedClaims(createWorkloadClaims("ed"));
-        orchestratorKey.setSourceDeployment("testapp");
-        orchestratorKey.setTraceId("trace-id");
-        orchestratorKey.setExecutionPath(List.of("orchestrator"));
-        apiKeyStore.assignPerRequestApiKey(orchestratorKey);
-        String key = orchestratorKey.getPerRequestKey();
-
         AtomicReference<Integer> unitFile = new AtomicReference<>();
-        List<String> denied = captureAuditEvents(APP, () -> unitFile.set(readThroughTheApp("api-key", key)));
+        List<String> denied = captureAuditEvents(APP, () -> unitFile.set(throughTheChain(APP, key -> {
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty());
+            return send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", key).status();
+        })));
         assertEquals(403, unitFile.get());
         assertOnly("event=resource_dependency_denial", denied);
 
         // the hop reads with the initiator's unit roles, not the calling key's
         assign("public/Acme/Risk", "viewer", "ed");
-        assertOnly("event=resource_dependency_grant", captureAuditEvents(APP, () -> readThroughTheApp("api-key", key)));
+        assertOnly("event=resource_dependency_grant", captureAuditEvents(APP, () -> assertEquals(200, throughTheChain(APP, key -> {
+            assertEquals(Set.of(ResourceAccessType.READ),
+                    apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().get("files/public/").permissions());
+            return send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", key).status();
+        }))));
     }
 
     @Test
@@ -257,6 +257,26 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
                 """;
         String value = field.contains("base_url") || field.endsWith("endpoint") ? "http://editor.example" : "Edited";
         assertEditorRoundTripKeepsApproval(app, declaring, field, value, kept);
+    }
+
+    @Test
+    void testUnitEditorAddingRequiredKeepsApproval() {
+        String app = "applications/public/Acme/required-edit-app";
+        String body = """
+                {
+                  "endpoint": "http://localhost:4850/chat/completions",
+                  "display_name": "Required Edit App",
+                  "resource_dependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/public/"}, "access": ["read"]%s}
+                  ]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted(""), "authorization", "admin", "If-None-Match", "*"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted(", \"required\": true"), "authorization", "azp:ed"), 200);
+
+        assertConsented(app, true);
     }
 
     @Test
@@ -534,7 +554,34 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
     /** Calls the app; returns what its upstream got reading the unit file with the key it received. */
     private Integer readThroughTheApp(String header, String credential) {
-        return throughTheApp(APP, header, credential, key -> send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", key).status());
+        return throughTheApp(APP, header, credential, key -> {
+            Response read = send(HttpMethod.GET, UNIT_FILE, null, null, "api-key", key);
+            if (read.status() == 200) {
+                assertEquals("r", read.body());
+                assertEquals(Set.of(ResourceAccessType.READ),
+                        apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().get("files/public/").permissions());
+            }
+            return read.status();
+        });
+    }
+
+    private int throughTheChain(String callee, ToIntFunction<String> withKey) {
+        String caller = "applications/public/unit-orchestrator";
+        verify(send(HttpMethod.PUT, "/v1/" + caller, null, new JsonObject()
+                .put("endpoint", "http://localhost:4852/chat/completions").put("dependencies", List.of(callee)).encode(),
+                "authorization", "admin"), 200);
+        AtomicReference<Integer> status = new AtomicReference<>();
+        try (TestWebServer origin = new TestWebServer(4852, request -> {
+            String key = request.getHeader("Api-Key");
+            assertTrue(apiKeyStore.getPerRequestKeyDataOnMaster(key).getPerRequestSharedResources().isEmpty(), "A has no resource grants");
+            status.set(throughTheApp(callee, "api-key", key, withKey));
+            return TestWebServer.createResponse(200, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion\",\"choices\":[]}",
+                    "Content-Type", "application/json");
+        })) {
+            verify(send(HttpMethod.POST, "/openai/deployments/" + caller + "/chat/completions", null,
+                    "{\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}", "authorization", "azp:ed", "Content-Type", "application/json"), 200);
+        }
+        return status.get();
     }
 
     private static void assertOnly(String event, List<String> events) {

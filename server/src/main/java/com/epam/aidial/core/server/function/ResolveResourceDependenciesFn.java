@@ -1,8 +1,6 @@
 package com.epam.aidial.core.server.function;
 
-import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
-import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.Proxy;
@@ -13,7 +11,6 @@ import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.consent.Consent;
 import com.epam.aidial.core.server.data.consent.UserResourceConsent;
 import com.epam.aidial.core.server.log.ResourceDependencyAuditLog;
-import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.service.ResourceCover;
 import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.service.UserResourceConsentService;
@@ -36,23 +33,14 @@ import javax.annotation.Nullable;
  * Bakes the called application's covered resource dependencies into its per-request key, each explicit entry only as far
  * as the initiator can reach the target on their own standing, and records the star: baked when the administrator's
  * approval covers it, pending when the user's consent does or nothing does. An entry is covered by the
- * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. On the user's own
- * call it first asks for the consents that would fix a {@code required} star of the application or of the applications it
- * declares in {@code dependencies}, with {@link ResourceConsentRequiredException}.
+ * administrator's approval of the list, or by the user's own consent. Runs on every hop of a call chain. Ungranted entries
+ * never fail the call; an uncovered star is decided on use.
  */
 @Slf4j
 public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
-    private static final String UNDELIVERABLE_REASON = "dependency grants cannot be delivered: mcp.forwardPerRequestKey is false";
-    private static final String UNDELIVERABLE_MESSAGE = "dependency grants cannot be delivered to this application";
-
-    /** The interface the route serves; null where no interceptor chain applies (MCP). */
-    @Nullable
-    private final KnownInterface type;
-
-    public ResolveResourceDependenciesFn(Proxy proxy, ProxyContext context, @Nullable KnownInterface type) {
+    public ResolveResourceDependenciesFn(Proxy proxy, ProxyContext context) {
         super(proxy, context);
-        this.type = type;
     }
 
     @Override
@@ -66,13 +54,10 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
         // null only for an MCP application with forwardPerRequestKey=false
         boolean hasKeyToBakeInto = context.getProxyApiKeyData() != null;
         try {
-            boolean asksUser = hasKeyToBakeInto && proxy.getDeploymentService().isUsersOwnCall(context, type);
-            // an API-key initiator holds no consent, so its call never reads one
-            UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null && !declaration.isEmpty()
-                    ? findCoveringConsent(application) : null;
-            boolean hasChainToCheck = asksUser && !application.getDependencies().isEmpty();
-            if (!declaration.isEmpty() || consent != null || hasChainToCheck) {
-                resolve(application, declaration, consent, hasKeyToBakeInto, asksUser);
+            if (!declaration.isEmpty()) {
+                // an API-key initiator holds no consent, so its call never reads one
+                UserResourceConsent consent = hasKeyToBakeInto && context.getExtractedClaims() != null ? findCoveringConsent(application) : null;
+                resolve(application, declaration, consent, hasKeyToBakeInto);
             }
             markStarPending(hasKeyToBakeInto);
         } catch (HttpException e) {
@@ -86,37 +71,15 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
     }
 
     private void resolve(Application application, List<ResourceDependency> declaration, @Nullable UserResourceConsent consent,
-                         boolean hasKeyToBakeInto, boolean asksUser) {
+                         boolean hasKeyToBakeInto) {
         String applicationId = application.getName();
-        boolean adminConsented = hasKeyToBakeInto && !declaration.isEmpty()
+        boolean adminConsented = hasKeyToBakeInto
                 && proxy.getAdminConsentService().isAdminConsented(applicationId, declaration);
-        ResourceCover cover = new ResourceCover(adminConsented, consent);
-        Resolution resolution = hasKeyToBakeInto ? resolveCovered(declaration, cover) : Resolution.unresolved(declaration);
+        Resolution resolution = hasKeyToBakeInto ? resolveCovered(declaration, new ResourceCover(adminConsented, consent))
+                : Resolution.unresolved(declaration);
 
         ResourceDependencyAuditLog.grant(context, applicationId, Consent.toResourceEntries(resolution.granted()));
         ResourceDependencyAuditLog.denial(context, applicationId, Consent.toResourceEntries(resolution.unresolved()));
-        List<String> requiredFailures = requiredUrlsOf(resolution.unresolved());
-        // the failure is the star alone, which the user's consent would fix: a key always takes the grants, so no schema is read
-        boolean isRootAskable = asksUser && requiredFailures.equals(List.of(ResourceDependencyValidator.STAR))
-                && proxy.getConsentService().isStarConsentMissing(context, application, context.getCallingAlias(), () -> cover);
-        if (!requiredFailures.isEmpty() && !isRootAskable) {
-            ResourceDependencyAuditLog.runtimeFail(context, applicationId, requiredFailures,
-                    hasKeyToBakeInto ? "required dependencies unresolvable" : UNDELIVERABLE_REASON);
-            String message = "Required resource dependencies are not accessible: " + String.join(", ", requiredFailures);
-            throw new HttpException(HttpStatus.FORBIDDEN, hasKeyToBakeInto ? message : message + " — " + UNDELIVERABLE_MESSAGE);
-        }
-        if (asksUser) {
-            List<String> consentsRequired = new ArrayList<>();
-            if (isRootAskable) {
-                Alias callingAlias = context.getCallingAlias();
-                consentsRequired.add(callingAlias != null ? callingAlias.getName() : applicationId);
-            }
-            consentsRequired.addAll(proxy.getConsentService().findDependenciesWithoutStarConsent(context, application));
-            if (!consentsRequired.isEmpty()) {
-                ResourceDependencyAuditLog.consentRequired(context, applicationId, consentsRequired, null);
-                throw new ResourceConsentRequiredException(consentsRequired);
-            }
-        }
     }
 
     /** A star no administrator covers at issue is decided when the key is used: the user's consent may be widened or withdrawn by then. */
@@ -221,13 +184,6 @@ public class ResolveResourceDependenciesFn<T> extends BaseRequestFunction<T> {
 
     private void bakeGrant(ResourceDescriptor target, Set<ResourceAccessType> requestedAccess) {
         context.getProxyApiKeyData().grant(target.getUrl(), requestedAccess);
-    }
-
-    private static List<String> requiredUrlsOf(List<ResourceDependency> unresolved) {
-        return unresolved.stream()
-                .filter(ResourceDependency::isRequired)
-                .map(dependency -> Objects.requireNonNullElse(ResourceDependencyValidator.readTargetUrl(dependency), "<missing target.url>"))
-                .toList();
     }
 
     /**
