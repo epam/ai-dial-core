@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.encryption;
 
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Stamps, in the JSON text of one function call's arguments fed chunk by chunk, the string values of the top-level
@@ -37,7 +38,7 @@ public final class EncryptedArgumentsStamper {
         StringBuilder stamped = new StringBuilder(chunk.length() + stamp.length());
         int[] copied = {0};
         scanner.feed(chunk, (key, index) -> {
-            if (key != null && parameters.contains(key)) {
+            if (isMarked(key)) {
                 stamped.append(chunk, copied[0], index).append(stamp);
                 copied[0] = index;
             }
@@ -47,5 +48,16 @@ public final class EncryptedArgumentsStamper {
             return chunk;
         }
         return stamped.append(chunk, copied[0], chunk.length()).toString();
+    }
+
+    private boolean isMarked(@Nullable String key) {
+        if (key == null) {
+            return false;
+        }
+        if (parameters.contains(key)) {
+            return true;
+        }
+        // decoded only here, where a name with escapes could match a parameter
+        return key.indexOf('\\') >= 0 && parameters.contains(JsonTopLevelStringScanner.decodeKey(key));
     }
 }

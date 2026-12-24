@@ -98,4 +98,15 @@ public class EncryptedContentWrapFnTest {
         String p = ProxyUtil.MAPPER.readTree(results.get(1).path("response").path("output").get(0).path("arguments").asText()).path("p").asText();
         assertTrue(p.startsWith("dialenc:") && p.endsWith(";C"), p);
     }
+
+    @Test
+    void emptyAnswerToolsDoNotHideLaterOnes() throws Exception {
+        send("{\"type\":\"response.created\",\"response\":{\"tools\":[],\"output\":[]}}");
+        JsonNode completed = send("{\"type\":\"response.completed\",\"response\":{\"tools\":[{\"type\":\"function\",\"name\":\"late\","
+                + "\"parameters\":{\"properties\":{\"p\":{\"encrypted\":true}}}}],\"output\":[{\"type\":\"function_call\",\"name\":\"late\","
+                + "\"arguments\":\"{\\\"p\\\":\\\"C\\\"}\"}]}}");
+
+        String p = ProxyUtil.MAPPER.readTree(completed.path("response").path("output").get(0).path("arguments").asText()).path("p").asText();
+        assertTrue(p.startsWith("dialenc:") && p.endsWith(";C"), p);
+    }
 }

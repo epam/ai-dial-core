@@ -228,7 +228,7 @@ public class ResponseMappingServiceTest {
     @Test
     void mappingWithFieldsOfNewerVersionIsRead() {
         String json = "{\"upstreamResponseId\":\"r\",\"upstreamKey\":\"k\",\"deploymentName\":\"m\",\"fieldOfNewerVersion\":1,"
-                + "\"encryptedToolParameters\":[{\"name\":\"spawn_agent\",\"parameters\":[\"message\"]}]}";
+                + "\"encryptedToolParameters\":[{\"name\":\"spawn_agent\",\"parameters\":[\"message\"],\"fieldOfNewerVersion\":1}]}";
 
         ResponseMapping mapping = ProxyUtil.convertToObject(json, ResponseMapping.class);
 

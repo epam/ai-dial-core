@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.encryption;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonValue;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -28,8 +29,10 @@ public final class EncryptedToolParameters {
     }
 
     /**
-     * One tool's encrypted parameters, the JSON shape of this class.
+     * One tool's encrypted parameters, the JSON shape of this class. Unknown fields are ignored, so a node reads the
+     * mapping of a newer one.
      */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Tool(@Nullable String namespace, String name, Set<String> parameters) {
     }

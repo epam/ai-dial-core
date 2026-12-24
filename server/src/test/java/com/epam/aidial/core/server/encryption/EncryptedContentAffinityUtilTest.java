@@ -434,6 +434,24 @@ public class EncryptedContentAffinityUtilTest {
     }
 
     @Test
+    void warningWithoutRemovedCallsNamesNoOutputs() {
+        ArrayNode input = array(wrapped("rs_a", "cipher-a", "upstream-a"), wrapped("rs_b", "cipher-b", "upstream-b"));
+        Logger logger = (Logger) LoggerFactory.getLogger(EncryptedContentAffinityUtil.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            EncryptedContentAffinityUtil.resolveAndUnwrap(input, MODEL);
+        } finally {
+            logger.detachAppender(appender);
+        }
+
+        assertEquals(1, appender.list.size());
+        String message = appender.list.getFirst().getFormattedMessage();
+        assertTrue(message.startsWith("Dropped 1 item(s)") && !message.contains("function calls"), message);
+    }
+
+    @Test
     void escapedMarkedKeyInArgumentsIsWrappedAndRestored() {
         ObjectNode call = functionCall("call_1", "{\"mess\\u0061ge\":\"CIPHER\"}");
 

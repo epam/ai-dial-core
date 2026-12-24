@@ -14,7 +14,8 @@ final class JsonTopLevelStringScanner {
 
     interface Listener {
         /**
-         * @param key   the member name with its escapes decoded; {@code null} when longer than the scanner keeps
+         * @param key   the member name as written between its quotes, escapes included (see {@link JsonTopLevelStringScanner#decodeKey});
+         *              {@code null} when longer than the scanner keeps
          * @param index the index in the current chunk just after the opening quote of the value
          */
         void onStringValue(@Nullable String key, int index);
@@ -86,7 +87,7 @@ final class JsonTopLevelStringScanner {
             inString = false;
             if (readingKey) {
                 readingKey = false;
-                lastKey = keyTooLong ? null : decodeKey(key.toString());
+                lastKey = keyTooLong ? null : key.toString();
             }
             return;
         }
@@ -100,10 +101,11 @@ final class JsonTopLevelStringScanner {
     }
 
     /**
-     * Decodes the escapes of a member name as written between its quotes, so a name with an escaped letter matches.
+     * Decodes the escapes of a member name as written between its quotes, so a name with an escaped letter matches;
+     * {@code null} when it is not a valid JSON string.
      */
     @Nullable
-    private static String decodeKey(String written) {
+    static String decodeKey(String written) {
         if (written.indexOf('\\') < 0) {
             return written;
         }

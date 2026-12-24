@@ -214,9 +214,9 @@ public class EncryptedContentAffinityUtil {
             }
         }
         if (dropped > 0) {
-            log.warn("Dropped {} item(s) with encrypted content stamped by upstreams {}, with the outputs of their function calls {}: "
-                            + "the request is routed to upstream '{}', which cannot decrypt them",
-                    dropped, droppedUpstreamIds, droppedCallIds, winningUpstreamId);
+            String outputs = droppedCallIds.isEmpty() ? "" : ", with the outputs of their function calls " + droppedCallIds;
+            log.warn("Dropped {} item(s) with encrypted content stamped by upstreams {}{}: the request is routed to upstream '{}', which cannot decrypt them",
+                    dropped, droppedUpstreamIds, outputs, winningUpstreamId);
         }
         for (String deploymentName : deploymentNames) {
             if (!deploymentName.equals(model.getName())) {

@@ -54,8 +54,8 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
 
         if (tree.get("response") instanceof ObjectNode response) {
             // response.created/completed/...: only the output items, not the echoed request fields
-            if (!answerToolsRead && response.path("tools").isArray()) {
-                // the same tools come with every such event: read them once
+            if (!answerToolsRead && response.path("tools").isArray() && !response.path("tools").isEmpty()) {
+                // the same tools come with every such event: read them once, from the first that has any
                 toolParameters = toolParameters.merge(EncryptedToolParameters.from(response.get("tools")));
                 answerToolsRead = true;
             }
@@ -72,7 +72,7 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
             case "response.output_item.done" -> {
                 EncryptedContentAffinityUtil.wrapReasoningId(item, encryptedUpstreamId, deploymentName);
                 EncryptedContentAffinityUtil.wrapArguments(item, encryptedUpstreamId, deploymentName, toolParameters);
-                String key = callKey(tree, item.path("id"));
+                String key = stampersByCall.isEmpty() ? null : callKey(tree, item.path("id"));
                 if (key != null) {
                     stampersByCall.remove(key);
                 }
@@ -102,8 +102,11 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
 
     private void startArguments(JsonNode event, JsonNode item, String encryptedUpstreamId, String deploymentName) {
         Set<String> parameters = toolParameters.resolveFor(item);
+        if (parameters.isEmpty()) {
+            return;
+        }
         String key = callKey(event, item.path("id"));
-        if (parameters.isEmpty() || key == null) {
+        if (key == null) {
             return;
         }
         EncryptedArgumentsStamper stamper = new EncryptedArgumentsStamper(parameters, encryptedUpstreamId, deploymentName);
@@ -114,6 +117,10 @@ public class EncryptedContentWrapFn extends BaseResponseFunction {
 
     @Nullable
     private EncryptedArgumentsStamper stamperFor(JsonNode argumentsEvent) {
+        if (stampersByCall.isEmpty()) {
+            // no call to a tool with encrypted parameters is open: no key to build
+            return null;
+        }
         String key = callKey(argumentsEvent, argumentsEvent.path("item_id"));
         return key == null ? null : stampersByCall.get(key);
     }
