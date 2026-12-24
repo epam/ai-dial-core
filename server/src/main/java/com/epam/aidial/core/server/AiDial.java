@@ -92,12 +92,14 @@ import com.epam.aidial.core.server.service.ToolSetRepairService;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
 import com.epam.aidial.core.server.service.UserExternalServiceService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.VertxTimerService;
 import com.epam.aidial.core.server.service.WellKnownResourceMetadataService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.codeinterpreter.CodeInterpreterService;
 import com.epam.aidial.core.server.service.config.ConfigApplyService;
 import com.epam.aidial.core.server.service.config.ConfigValidationService;
+import com.epam.aidial.core.server.service.dependency.DependencyListSettings;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.service.resource.ComplexResourceSweepService;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
@@ -236,6 +238,7 @@ public class AiDial {
             BlockingCallTracer blockingCallTracer = new BlockingCallTracer(setupTracing(vertxOptions));
 
             vertx = Vertx.vertx(vertxOptions);
+            vertx.exceptionHandler(new UnhandledExceptionHandler());
             BackgroundOperationTracer backgroundTracer = new BackgroundOperationTracer(vertx);
             // bound to the registries, not the global composite: it would keep the gauges of the first vertx after a restart
             NettyEventExecutorMetrics eventLoopMetrics = new NettyEventExecutorMetrics(vertx.nettyEventLoopGroup());
@@ -311,8 +314,9 @@ public class AiDial {
             ExternalServiceService externalServiceService = new ExternalServiceService(resourceService,
                     resourceAuthSettingsEncryptionService, resourceCredentialsService, secretFieldProcessor, resourceAuthSettingsService);
 
-            // Before the config stores: they validate every plugins entry against the provider its pluginId names
-            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"));
+            // Before the config stores: they validate every plugins entry against the provider its pluginId names.
+            // A plugin's blocking tasks run as Core's own: on the same threads, measured by the same meters
+            PluginRegistry pluginRegistry = PluginRegistry.load(settings("plugins"), taskExecutor.workerPool());
             String onInvalidEntity = settings("config").getString("onInvalidEntity", MergedConfigStore.MODE_ABORT);
             boolean softValidation = settings("config").getJsonObject("write", new JsonObject())
                     .getBoolean("softValidation", false);
@@ -407,8 +411,10 @@ public class AiDial {
             DeploymentService deploymentService = new DeploymentService(encryptionService, applicationService, accessService,
                     toolSetService, resourceService, applicationSchemaService, aliasService);
 
-            ConsentService consentService = new ConsentService(deploymentService, resourceService);
             AdminConsentService adminConsentService = new AdminConsentService(deploymentService, resourceService, clock);
+            UserResourceConsentService userResourceConsentService = new UserResourceConsentService(resourceService, deploymentService);
+            ConsentService consentService = new ConsentService(deploymentService, resourceService, userResourceConsentService, adminConsentService,
+                    applicationSchemaService);
             applicationService.setAdminConsentService(adminConsentService);
 
             HealthCheckController healthCheckController = new HealthCheckController(redis, taskExecutor);
@@ -472,7 +478,8 @@ public class AiDial {
                     storage, encryptionService, apiKeyStore, tokenStatsTracker, resourceService, invitationService,
                     shareService, publicationService, accessService, lockService, resourceOperationService, ruleService,
                     notificationService, applicationService, externalServiceService, userExternalServiceService, codeInterpreterService, heartbeatService, upstreamCacheService,
-                    consentService, adminConsentService, deploymentService, healthCheckController, wellKnownResourceMetadataService, resourceMetadataController,
+                    consentService, adminConsentService, userResourceConsentService, deploymentService, healthCheckController,
+                    wellKnownResourceMetadataService, resourceMetadataController,
                     toolSetService, securedResourceService, mcpHttpClientBuilder, toolSetRepairService, applicationSchemaService,
                     catalogSchemaService, authorizationHeaderProvider,
                     resourceAuthSettingsService, resourceCredentialsService,
@@ -484,7 +491,7 @@ public class AiDial {
                     TracingSettings.from(settings("tracing")), blockingCallTracer,
                     adminSystemExportService, adminSystemExportSettings, orgUnitService,
                     adminSystemImportService, adminSystemImportSettings, proxyClient,
-                    new DefaultBudgetService(resourceService));
+                    new DefaultBudgetService(resourceService), DependencyListSettings.from(settings("dependencyList")));
 
             HttpServerOptions serverOptions = new HttpServerOptions(serverSettings);
             // each instance listens on the same port from its own event loop; Vert.x hands new connections to them in turn

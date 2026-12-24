@@ -5,6 +5,7 @@ import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.LimitBreach;
 import com.epam.aidial.core.server.limiter.SpendCap;
 import com.epam.aidial.core.server.limiter.SpendCaps;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -170,6 +171,20 @@ class AnthropicLimitResponses {
 
     private String formatReset(long epochMillis) {
         return MESSAGE_RESET_FORMAT.format(Instant.ofEpochMilli(epochMillis));
+    }
+
+    /**
+     * The refusal of a call that needs the user's consent, in the Messages error shape with the code and the applications
+     * the OpenAI routes carry.
+     */
+    HttpException consentRequired(ResourceConsentRequiredException refusal) {
+        ObjectNode body = ProxyUtil.MAPPER.createObjectNode();
+        body.put("type", "error");
+        ObjectNode error = body.putObject("error");
+        error.put("type", ResourceConsentRequiredException.ERROR_TYPE).put("message", refusal.getReason())
+                .put("code", ResourceConsentRequiredException.CODE);
+        refusal.getApplications().forEach(error.putArray("applications")::add);
+        return new HttpException(HttpStatus.FORBIDDEN, body.toString(), Map.of(CONTENT_TYPE, APPLICATION_JSON));
     }
 
     private String errorBody(String type, String message) {

@@ -50,7 +50,7 @@ public class GfLogStore implements LogStore {
 
     private static final Log LOGGER = LogFactory.getLog("aidial.log");
     // Max allowed size is 4 mb for request/response body
-    private static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
+    static final int MAX_BODY_SIZE_BYTES = 4 * 1024 * 1024;
     // Max allowed size for a single collected request header value
     private static final int MAX_HEADER_VALUE_LENGTH = 4 * 1024;
     // Max allowed size for a single collected claim value, matching the header limit
@@ -58,9 +58,11 @@ public class GfLogStore implements LogStore {
     // the ,"name":" fragments of the optional spending_limits fields
     private static final String COST_OBJECT_KEY = ",\"cost_object\":\"";
     private static final String OUTCOME_KEY = ",\"outcome\":\"";
+    private static final String PACKAGE_KEY = ",\"package\":\"";
     private static final String POLICY_KEY = ",\"policy\":\"";
     private static final String ASSIGNMENT_KEY = ",\"assignment\":\"";
     private static final String SOURCE_KEY = ",\"source\":\"";
+    private static final String UID_KEY = ",\"uid\":\"";
 
     private static final String[] CONTROL_SYMBOLS = new String[0x1F + 1];
 
@@ -160,12 +162,13 @@ public class GfLogStore implements LogStore {
 
     /**
      * Decides which row to queue. A secured caller's row never writes its bodies, and while the bodies already waiting
-     * reach the limit no row does, so those rows are queued without them. The bodies of the others are counted.
+     * reach the limit no row does, so those rows are queued without them. A secured MCP row has its {@code mcp} field read
+     * from its answer first (see {@link ToolTrace#readTrace}). The bodies kept are counted.
      */
     @VisibleForTesting
     AnalyticsLogContext admit(AnalyticsLogContext logContext) {
         if (isSecured(logContext)) {
-            return logContext.withoutBodies();
+            return ToolTrace.isTraced(logContext) ? ToolTrace.readTrace(logContext) : logContext.withoutBodies();
         }
         long bytes = countBodyBytes(logContext);
         long pending = pendingBodyBytes.get();
@@ -221,6 +224,7 @@ public class GfLogStore implements LogStore {
     @VisibleForTesting
     void append(AnalyticsLogContext logContext, LogEntry entry) throws JsonProcessingException {
         boolean withBodies = !logContext.isSecuredApiKey() && !logContext.isSecuredDeployment() && !logContext.isBodiesOmitted();
+        ToolTrace.Mcp mcp = ToolTrace.mcp(logContext);
 
         append(entry, "{\"apiType\":\"DialOpenAI\",\"chat\":{\"id\":\"", false);
         append(entry, logContext.getConversationId(), true);
@@ -244,6 +248,7 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
             appendField(entry, COST_OBJECT_KEY, budgetCheck.costObject());
             appendField(entry, OUTCOME_KEY, budgetCheck.outcome() == null ? null : budgetCheck.outcome().toValue());
+            appendField(entry, PACKAGE_KEY, budgetCheck.packageName());
             BudgetPayer payer = budgetCheck.payer();
             if (payer != null) {
                 appendField(entry, POLICY_KEY, payer.instance().policyPath());
@@ -258,6 +263,14 @@ public class GfLogStore implements LogStore {
             append(entry, "\"", false);
             CostObject.Source source = logContext.getCostObjectSource();
             appendField(entry, SOURCE_KEY, source == null ? null : source.toValue());
+            append(entry, "}", false);
+        }
+
+        if (logContext.getApiKeyId() != null) {
+            append(entry, ",\"api_key\":{\"id\":\"", false);
+            append(entry, logContext.getApiKeyId(), true);
+            append(entry, "\"", false);
+            appendField(entry, UID_KEY, logContext.getApiKeyUid());
             append(entry, "}", false);
         }
 
@@ -285,12 +298,18 @@ public class GfLogStore implements LogStore {
             append(entry, Long.toString(tokenUsage.getPromptTokens()), true);
             append(entry, ",\"total_tokens\":", false);
             append(entry, Long.toString(tokenUsage.getTotalTokens()), true);
-            if (tokenUsage.getPromptTokensDetails() != null) {
+            if (tokenUsage.getPromptTokensDetails() != null || tokenUsage.getCacheWriteTokensForAnalytics() != null) {
                 PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
                 append(entry, ",\"prompt_tokens_details\":{\"cached_tokens\":", false);
-                append(entry, Long.toString(details.getCachedTokens()), true);
+                append(entry, Long.toString(details == null ? 0 : details.getCachedTokens()), true);
                 append(entry, ",\"cache_write_tokens\":", false);
-                append(entry, Long.toString(details.getCacheWriteTokens()), true);
+                Long effectiveCacheWrites = tokenUsage.getCacheWriteTokensForAnalytics();
+                append(entry, Long.toString(effectiveCacheWrites != null ? effectiveCacheWrites : details.getCacheWriteTokens()), true);
+                Map<String, Long> byTtl = tokenUsage.getCacheWriteTokensByTtl();
+                if (byTtl != null && !byTtl.isEmpty()) {
+                    append(entry, ",\"cache_write_tokens_by_ttl\":", false);
+                    append(entry, ProxyUtil.MAPPER.writeValueAsString(byTtl), false);
+                }
                 append(entry, "}", false);
             }
             if (tokenUsage.getCompletionTokensDetails() != null) {
@@ -319,6 +338,11 @@ public class GfLogStore implements LogStore {
         if (logContext.getDecision() != null) {
             append(entry, ",\"decision\":", false);
             append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getDecision()), false);
+        }
+
+        if (logContext.getSelection() != null) {
+            append(entry, ",\"selection\":", false);
+            append(entry, ProxyUtil.MAPPER.writeValueAsString(logContext.getSelection()), false);
         }
 
         if (logContext.getDeploymentName() != null) {
@@ -355,6 +379,8 @@ public class GfLogStore implements LogStore {
             append(entry, logContext.getRouteType(), true);
             append(entry, "\"", false);
         }
+
+        appendMcp(entry, mcp);
 
         append(entry, ",\"operation_duration_ms\":", false);
         append(entry, Long.toString(logContext.getOperationDurationMs()), true);
@@ -616,7 +642,7 @@ public class GfLogStore implements LogStore {
      * Cuts a value known to be longer than {@code length}, never between the halves of a surrogate pair: a lone
      * surrogate has no UTF-8 encoding and would reach the log as a replacement character at best.
      */
-    private static String truncate(String value, int length) {
+    static String truncate(String value, int length) {
         int end = Character.isHighSurrogate(value.charAt(length - 1)) ? length - 1 : length;
         return value.substring(0, end);
     }
@@ -657,6 +683,24 @@ public class GfLogStore implements LogStore {
 
     private static boolean exceedLimit(Buffer body) {
         return body.length() > MAX_BODY_SIZE_BYTES;
+    }
+
+    /**
+     * Appends the {@code mcp} object of an MCP row.
+     */
+    private static void appendMcp(LogEntry entry, @Nullable ToolTrace.Mcp mcp) {
+        if (mcp != null) {
+            append(entry, ",\"mcp\":{\"method\":\"", false);
+            append(entry, mcp.method(), true);
+            append(entry, "\"", false);
+            appendField(entry, ",\"tool\":\"", mcp.tool());
+            appendField(entry, OUTCOME_KEY, mcp.outcome());
+            if (mcp.errorCode() != null) {
+                append(entry, ",\"error_code\":", false);
+                append(entry, Long.toString(mcp.errorCode()), false);
+            }
+            append(entry, "}", false);
+        }
     }
 
     /**

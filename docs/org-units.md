@@ -204,7 +204,10 @@ unit removes its assignments; a unit recorded again in the same place starts wit
 A caller matches a subject when the claim holds one of the targets, ignoring case, read the same way as a read rule
 reads it (`roles` means the caller's DIAL roles). Signed-in people and API keys get everything their roles grant; an API
 key has no other claims, so it matches only `roles` subjects, through its configured roles. An application's
-per-request key matches with its user's claims and only reads through what it matches; an approved
+per-request key matches with its user's claims and only reads through what it matches. When its user is a DIAL admin
+(matches `access.admin.rules`), it reads all unit content, lists unit folders in full, lists their publication rules
+and attaches them, as a role that reads in every unit would let it. It may also create publication requests into a
+unit, which the unit's approvers decide, and still writes, approves and rejects nothing there. An approved
 [resource dependency](dynamic-settings/applications.md#applicationsapplication_nameresourcedependencies) granted in the key may also write there. A stored subject with any
 other function, a source that isn't a plain claim name or path, `EQUAL` without targets or `TRUE` with them grants
 nothing.
@@ -224,7 +227,8 @@ units in it.
 A person or an API key that holds a role in a unit also sees every unit above it, with no assignment there: in the
 unit list, and in listings, where each unit above holds only the child unit on the way down, not its other child
 units or any content. Taking the role away hides them again. Applications acting for a person don't get this; they
-reach a unit by its path.
+reach a unit by its path. One acting for a DIAL admin reads every unit's content and lists unit folders in full, but
+the unit list still shows it no units.
 
 Applications and toolsets are edited like any content, every field included, with these limits for anyone who isn't
 a DIAL admin:
@@ -245,7 +249,12 @@ a DIAL admin:
   needs `read` on every one of them, and none of them may be a folder.
 - Attaching a whole folder to a request shares everything below it with the application, so it needs read in every
   unit the folder spans: the unit owning it and each unit below it. Attaching `public/Acme/` needs read at Acme and at
-  each of its child units; `public/` itself needs it at every unit.
+  each of its child units; `public/` itself needs it at every unit. Its part under no unit needs the read rules of the
+  folder and of every folder below it; rules inside a unit still count for nothing. A rule counts by its folder path
+  whether or not anything is stored there, so a rule left on an empty folder, or set by a rules-only publication before
+  any content, still keeps the folders above it from being handed on. Passing a folder on with `read`
+  through `per-request-permissions/grant`, and a folder an approved application declares as a resource dependency,
+  need the same.
 - Requesting a publication into a unit needs `read` there on the types it adds; outside every unit the read rules
   decide, as before.
 

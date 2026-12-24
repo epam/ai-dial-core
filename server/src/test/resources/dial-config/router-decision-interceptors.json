@@ -4,13 +4,17 @@
     "i1": {
       "endpoint": "http://localhost:4848/openai/deployments/i1/chat/completions",
       "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/i1"}}
+    },
+    "i2": {
+      "endpoint": "http://localhost:4848/openai/deployments/i2/chat/completions",
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848/i2"}}
     }
   },
   "routers": {
     "r1": {
       "baseUrl": "http://localhost:4848",
       "mode": "decision",
-      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}, "openaiEmbeddings": {}}
     },
     "r-tier": {
       "baseUrl": "http://localhost:4848",
@@ -38,6 +42,18 @@
       "baseUrl": "http://localhost:4848",
       "userRoles": [],
       "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+    },
+    "m-int": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interceptors": ["i2"],
+      "interfaces": {"openaiChatCompletions": {}, "openaiResponses": {}}
+    },
+    "e-int": {
+      "type": "embedding",
+      "baseUrl": "http://localhost:4848",
+      "interceptors": ["i2"],
+      "interfaces": {"openaiEmbeddings": {}}
     },
     "guard": {
       "type": "chat",

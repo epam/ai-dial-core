@@ -4,6 +4,8 @@ import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KnownInterface;
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouteType;
@@ -13,6 +15,7 @@ import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.proxy.embedded.EmbeddedServerRequest;
@@ -50,6 +53,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.annotation.Nullable;
@@ -103,6 +108,8 @@ public class ProxyContext {
     @Setter(AccessLevel.NONE)
     private boolean callerSecuredBelow;
     private String userId;
+    // the JSON-RPC method and the tools/call tool name an MCP pass read from its request; null otherwise
+    private McpCall mcpCall;
     private List<String> userRoles;
     // the cost object the identity provider resolved from the caller's token at costObjectPath
     private String claimCostObject;
@@ -117,6 +124,9 @@ public class ProxyContext {
      */
     @Setter(AccessLevel.NONE)
     private String keyId;
+    // the uid of that key (see Key.uid), set as keyId is; null for a file key too
+    @Setter(AccessLevel.NONE)
+    private String keyUid;
     // what the pre-call budget check found, for the analytics row and the charge; null when budgets were not considered
     private BudgetCheck budgetCheck;
     private String userHash;
@@ -202,6 +212,16 @@ public class ProxyContext {
     // the org units above those where the caller holds a role, read at most once per request
     private Set<String> unitsAboveHeldRoles;
 
+    // the star rights the covering record still allows, read at most once per request
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private Set<ResourceAccessType> starRights;
+
+    // the use of a pending star was written to the audit log, once per request
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private final AtomicBoolean starUseLogged = new AtomicBoolean();
+
     // stands for "nothing to read" in masterApiKeyData, so a miss or a failed read is not repeated
     private static final ApiKeyData NO_MASTER_COPY = new ApiKeyData();
 
@@ -224,13 +244,17 @@ public class ProxyContext {
             this.budgetIndication = apiKeyData.getBudgetIndication();
             this.headerCostObject = apiKeyData.getHeaderCostObject();
             this.keyId = apiKeyData.getKeyId();
+            this.keyUid = apiKeyData.getKeyUid();
             this.traceId = apiKeyData.getTraceId();
             this.parentSpanId = apiKeyData.getSpanId();
             this.sourceDeployment = apiKeyData.getSourceDeployment();
             this.decodedSourceDeployment = sourceDeployment != null ? UrlUtil.tryDecodePath(sourceDeployment) : null;
         } else {
             initExtractedClaims(extractedClaims, apiKeyData.getOriginalKey());
-            this.keyId = extractedClaims == null && key != null ? key.getId() : null;
+            // the key starts the chain only when no token came with it
+            Key chainKey = extractedClaims == null ? key : null;
+            this.keyId = chainKey == null ? null : chainKey.getId();
+            this.keyUid = chainKey == null ? null : chainKey.getUid();
             this.traceId = traceId;
             this.parentSpanId = null;
             this.sourceDeployment = null;
@@ -238,6 +262,19 @@ public class ProxyContext {
         }
         this.spanId = spanId;
         this.traceFlags = traceFlags;
+    }
+
+    /** The star rights, read by {@code reader} on the first call only, also when concurrent checks ask at once. */
+    public synchronized Set<ResourceAccessType> resolveStarRights(Supplier<Set<ResourceAccessType>> reader) {
+        if (starRights == null) {
+            starRights = reader.get();
+        }
+        return starRights;
+    }
+
+    /** Whether this call is the first to write the use of the star to the audit log. */
+    public boolean claimStarUseLog() {
+        return starUseLogged.compareAndSet(false, true);
     }
 
     private void initExtractedClaims(ExtractedClaims extractedClaims, Key originalKey) {
@@ -285,8 +322,10 @@ public class ProxyContext {
         GenAiTraceAttributes.setFailureStatus(this, status);
         response.setStatusCode(status).end(body);
 
-        if (status < 200 || status >= 300) {
-            log.warn("Responding with error. Body: {}", body);
+        if (status >= 500) {
+            log.warn("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
+        } else if (status < 200 || status >= 300) {
+            log.debug("Responding with error. Status: {}. Method: {}. Body: {}", status, request.method(), body);
         }
 
         return Future.succeededFuture();
@@ -445,11 +484,27 @@ public class ProxyContext {
         // a name is url form for an application and plain config text for a model, so it is decoded the same
         // lenient way as the source deployment above - a model named "claude-opus-4-8[1m]" is not a valid URI
         String decodedName = UrlUtil.tryDecodePath(deployment.getName());
-        if (apiKeyData.getInterceptors() == null || !decodedName.equals(getInitialDeployment())) {
+        // a router's candidate has its own list, resolved without the interceptors of the chain that called the router
+        if (apiKeyData.getInterceptors() == null || decision != null || !decodedName.equals(getInitialDeployment())) {
             return !interceptors.isEmpty();
         } else { // make sure if a next interceptor is available from the list
             return apiKeyData.getInterceptorIndex() + 1 < apiKeyData.getInterceptors().size();
         }
+    }
+
+    /**
+     * Whether the deployment this pass serves is the initial one of the key's interceptor chain, called on the interface
+     * {@code type}. The chain target is stored decoded, matching {@link #hasNextInterceptor()}. The interface, not the list,
+     * tells the chain: behind a router the key's list lacks the interceptors that ran in front of it.
+     */
+    public boolean isChainContinuation(KnownInterface type) {
+        return isChainContinuation(deployment.getName(), type);
+    }
+
+    /** Whether the deployment {@code deploymentName} is the initial one of the key's interceptor chain, called on {@code type}. */
+    public boolean isChainContinuation(String deploymentName, KnownInterface type) {
+        return UrlUtil.tryDecodePath(deploymentName).equals(apiKeyData.getInitialDeployment())
+                && type.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
 
     public String getInitialDeployment() {

@@ -2,6 +2,7 @@ package com.epam.aidial.core.server;
 
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonObject;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.RecordedRequest;
 import okhttp3.mockwebserver.SocketPolicy;
@@ -270,6 +271,28 @@ class SecuredDeploymentAnalyticsLogApiTest extends ResourceBaseTest {
             assertTrue(analyticsStore.isSecured(awaitRows("m", 1).getFirst()));
             verify(chat("m"), 200);
             assertFalse(analyticsStore.isSecured(awaitRows("m", 2).get(1)));
+        }
+    }
+
+    // spec: deployment-aliases, "Alias in public storage", scenario "Secured stored alias"
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testSecuredStoredAlias() {
+        String body = "{\"presentAs\": \"model\", \"target\": {\"path\": \"models/m\"}, \"analyticsSecured\": true}";
+        verify(send(HttpMethod.PUT, "/v1/aliases/public/sec-v1", null, body, "authorization", "admin"), 200);
+        verify(send(HttpMethod.PUT, "/v1/aliases/platform/sec-plt", null, body, "authorization", "admin"), 200);
+        for (String url : List.of("/v1/aliases/public/sec-v1", "/v1/aliases/platform/sec-plt")) {
+            Response read = send(HttpMethod.GET, url, null, null, "authorization", "admin");
+            assertEquals(200, read.status(), read.body());
+            assertTrue(new JsonObject(read.body()).getBoolean("analyticsSecured", false), read.body());
+        }
+        try (TestWebServer server = upstream()) {
+            verify(chat("aliases/public/sec-v1"), 200);
+            assertTrue(analyticsStore.isSecured(awaitRows("m", 1).getFirst()));
+            verify(chat("sec-plt"), 200);
+            assertTrue(analyticsStore.isSecured(awaitRows("m", 2).get(1)));
+            verify(chat("m"), 200);
+            assertFalse(analyticsStore.isSecured(awaitRows("m", 3).get(2)));
         }
     }
 

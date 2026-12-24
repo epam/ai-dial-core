@@ -26,6 +26,7 @@ import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -61,7 +62,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     /**
-     * The chain of {@code count_tokens}; {@link MessagesController} declares its own.
+     * The chain of the {@code count_tokens} pass that calls the deployment; {@link MessagesController} declares its own.
      */
     protected List<BaseRequestFunction<RequestObject>> buildEnhancementFunctions() {
         return List.of(new CollectRequestStandardAttachmentsFn(proxy, context),
@@ -70,7 +71,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 new CollectRequestApplicationFilesFn(proxy, context),
                 new ResolveEncryptedContentAffinityFn(proxy, context),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
     }
 
     public Future<?> handle() {
@@ -87,34 +88,25 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
     }
 
     /**
-     * Whether the route runs the deployment's interceptors that serve {@code anthropicMessages}; {@link MessagesController}
-     * does, {@code count_tokens} does not.
-     */
-    protected boolean isIntercepted() {
-        return false;
-    }
-
-    /**
      * The body's {@code model} picks the deployment, an interceptor's call included: one naming the deployment its chain
-     * leads to goes on along the chain only when the key's chain runs on this route. Otherwise it calls the deployment
-     * with this route's interceptors, as a path does on {@code /openai/deployments/{id}/...}.
+     * leads to goes on along the chain when the key's chain is an Anthropic one, made on either path. Otherwise it calls
+     * the deployment with its Anthropic interceptors, as a path does on {@code /openai/deployments/{id}/...}.
      */
     private Future<Void> dispatch(MessagesApiRequest request) {
         ApiKeyData apiKeyData = context.getApiKeyData();
-        boolean fromInterceptor = isIntercepted() && apiKeyData.isInterceptor();
+        boolean fromInterceptor = apiKeyData.isInterceptor();
         if (fromInterceptor) {
             context.setInitialDeployment(apiKeyData.getInitialDeployment());
         }
         String model = request.getModel();
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(model)))
                 .compose(ignore -> {
-                    if (fromInterceptor && isChainContinuation(apiKeyData)) {
+                    if (fromInterceptor && context.isChainContinuation(InterfaceType.ANTHROPIC_MESSAGES)) {
                         int nextIndex = apiKeyData.getInterceptorIndex() + 1;
                         if (nextIndex < apiKeyData.getInterceptors().size()) {
-                            context.setInterceptors(apiKeyData.getInterceptors());
                             return handleInterceptor(nextIndex);
                         }
-                    } else if (isIntercepted() && !context.getInterceptors().isEmpty()) {
+                    } else if (!context.getInterceptors().isEmpty()) {
                         context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
                     }
@@ -123,13 +115,6 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                             .compose(decided -> decided ? serveCandidate(request) : proceedToDeployment(request));
                 })
                 .otherwise(error -> handleRequestError(model, error));
-    }
-
-    // The chain target is stored decoded, matching ProxyContext.hasNextInterceptor. The interface, not the list, tells the
-    // chain: behind a router the key's list lacks the interceptors that ran in front of it
-    private boolean isChainContinuation(ApiKeyData apiKeyData) {
-        return UrlUtil.tryDecodePath(context.getDeployment().getName()).equals(apiKeyData.getInitialDeployment())
-                && InterfaceType.ANTHROPIC_MESSAGES.getValue().equals(apiKeyData.getInitialDeploymentApi());
     }
 
     private Future<Void> handleInterceptor(int interceptorIndex) {
@@ -146,7 +131,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         return proxy.getTaskExecutor().submit(() -> proxy.getBlockingCallTracer().trace("deployment.resolve", () -> setupDeployment(candidate)))
                 .compose(ignore -> {
                     request.setModel(candidate);
-                    if (isIntercepted() && context.hasNextInterceptor()) {
+                    if (context.hasNextInterceptor()) {
                         decisions.handOffToInterceptors(request, candidate);
                         context.setInitialDeployment(UrlUtil.tryDecodePath(context.getDeployment().getName()));
                         return handleInterceptor(0);
@@ -228,9 +213,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
 
         context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
         context.setDeployment(deployment);
-        if (isIntercepted()) {
-            context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
-        }
+        context.setInterceptors(resolveInterceptors(deployment, InterfaceType.ANTHROPIC_MESSAGES));
 
         return null;
     }
@@ -292,9 +275,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
         UpstreamRoute upstreamRoute = context.getUpstreamRoute();
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 
@@ -337,7 +318,7 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else if (error instanceof NoBudgetException noBudget) {
             respondNoBudget(noBudget, rejection -> {
                 finalizeRequest();
@@ -345,10 +326,16 @@ abstract class MessagesBaseController extends BaseDeploymentPostController {
                 context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED, body);
                 saveErrorResponse();
             });
-            log.warn("Deployment error {}", deploymentId, error);
+            log.info("Deployment error {}: no budget", deploymentId);
+        } else if (error instanceof ResourceConsentRequiredException refusal) {
+            respondConsentRequired(deploymentId, refusal, answer -> respond(AnthropicLimitResponses.consentRequired(answer)));
         } else if (error instanceof HttpException httpException) {
             respond(httpException);
-            log.warn("Deployment error {}", deploymentId, error);
+            if (httpException.getStatus().is4xx()) {
+                log.info("Deployment error {}. Status: {}", deploymentId, httpException.getStatus().getCode());
+            } else {
+                log.warn("Deployment error {}", deploymentId, error);
+            }
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);

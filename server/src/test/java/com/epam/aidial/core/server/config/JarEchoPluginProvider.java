@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.jar.Attributes;
@@ -32,6 +33,8 @@ public class JarEchoPluginProvider implements PluginProvider {
     public static final String ID = "jar-echo";
     public static final String DESCRIPTION = "Echoes the greeting";
     public static final String VERSION = "1.2.0";
+    // the fixture classes writeJar copies into a jar: a plugin directory's loader does not see the test classpath
+    private static final String TEST_PACKAGE = "com.epam.aidial.core.server.";
 
     @Override
     public String id() {
@@ -65,8 +68,8 @@ public class JarEchoPluginProvider implements PluginProvider {
 
     /**
      * Writes a jar registering the provider class {@code className}, with {@code Implementation-Version: 1.2.0} in its
-     * manifest. The class itself stays on the test classpath, which the plugin class loader asks first, so the jar
-     * carries the registration only.
+     * manifest, and carrying its compiled implementation, including this base provider: a plugin directory's loader
+     * does not see the test classpath.
      */
     public static void writeJar(Path jar, String className) throws IOException {
         Manifest manifest = new Manifest();
@@ -76,6 +79,43 @@ public class JarEchoPluginProvider implements PluginProvider {
             out.putNextEntry(new JarEntry("META-INF/services/" + PluginProvider.class.getName()));
             out.write(className.getBytes(StandardCharsets.UTF_8));
             out.closeEntry();
+            // the class, its superclasses from the test classpath (such as WithSchema), and each one's enclosing and
+            // nested classes, which the fixtures refer to (UnusedRef reads RemoteRef's schema)
+            Class<?> type;
+            try {
+                type = Class.forName(className, false, JarEchoPluginProvider.class.getClassLoader());
+            } catch (ClassNotFoundException e) {
+                // a registration of a class that does not exist, for the load errors
+                type = JarEchoPluginProvider.class;
+            }
+            Set<String> written = new HashSet<>();
+            for (; type != null && type.getName().startsWith(TEST_PACKAGE); type = type.getSuperclass()) {
+                Class<?> outer = type;
+                while (outer.getEnclosingClass() != null) {
+                    outer = outer.getEnclosingClass();
+                }
+                writeClassTree(out, outer, written);
+            }
+        }
+    }
+
+    private static void writeClassTree(JarOutputStream out, Class<?> type, Set<String> written) throws IOException {
+        if (written.add(type.getName())) {
+            writeClass(out, type.getName());
+            for (Class<?> nested : type.getDeclaredClasses()) {
+                writeClassTree(out, nested, written);
+            }
+        }
+    }
+
+    private static void writeClass(JarOutputStream out, String className) throws IOException {
+        String entry = className.replace('.', '/') + ".class";
+        try (var input = JarEchoPluginProvider.class.getClassLoader().getResourceAsStream(entry)) {
+            if (input != null) {
+                out.putNextEntry(new JarEntry(entry));
+                input.transferTo(out);
+                out.closeEntry();
+            }
         }
     }
 
@@ -149,32 +189,37 @@ public class JarEchoPluginProvider implements PluginProvider {
      */
     public static class RemoteRef extends WithSchema {
 
-        public static volatile String url;
+        // A system property, not a static field: the plugin directory's copy of this class has statics of its own
+        public static final String URL_PROPERTY = "aidial.test.remoteRefUrl";
+
+        public static String url() {
+            return System.getProperty(URL_PROPERTY);
+        }
 
         @Override
         String schema() {
-            return "{\"$ref\": \"" + url + "\"}";
+            return "{\"$ref\": \"" + url() + "\"}";
         }
     }
 
     /**
-     * A schema with a {@code $ref} to {@link RemoteRef#url} under {@code definitions}, which nothing refers to.
+     * A schema with a {@code $ref} to {@link RemoteRef#url()} under {@code definitions}, which nothing refers to.
      */
     public static class UnusedRef extends WithSchema {
         @Override
         String schema() {
-            return "{\"type\": \"object\", \"definitions\": {\"x\": {\"$ref\": \"" + RemoteRef.url + "\"}}}";
+            return "{\"type\": \"object\", \"definitions\": {\"x\": {\"$ref\": \"" + RemoteRef.url() + "\"}}}";
         }
     }
 
     /**
-     * A schema with a {@code $ref} to {@link RemoteRef#url} in a property named {@code default} of a definition nothing
+     * A schema with a {@code $ref} to {@link RemoteRef#url()} in a property named {@code default} of a definition nothing
      * refers to: a keyword name in {@code properties} is a property, so the walk must read it.
      */
     public static class PropertyNamedDefault extends WithSchema {
         @Override
         String schema() {
-            return "{\"type\": \"object\", \"definitions\": {\"x\": {\"properties\": {\"default\": {\"$ref\": \"" + RemoteRef.url + "\"}}}}}";
+            return "{\"type\": \"object\", \"definitions\": {\"x\": {\"properties\": {\"default\": {\"$ref\": \"" + RemoteRef.url() + "\"}}}}}";
         }
     }
 

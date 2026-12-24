@@ -45,6 +45,25 @@ class UnboundKeysGuardTest {
     }
 
     @Test
+    void testMigratedFileKeyWithoutSecretFieldIsNotCounted() {
+        Map<String, Key> keys = new LinkedHashMap<>();
+        keys.put("keys/platform/imf-app", key("imf-secret", "keys/platform/imf-app", true));
+        // a file key is declared by its secret as the map key; its own secret field is filled only after this check
+        keys.put("imf-secret", key(null, null, false));
+
+        assertTrue(KeyValidator.findUnboundKeys(keys).isEmpty());
+    }
+
+    @Test
+    void testFileKeyWithoutSecretFieldAndNoApiKeyIsCounted() {
+        Map<String, Key> keys = new LinkedHashMap<>();
+        keys.put("keys/platform/imf-app", key("imf-secret", "keys/platform/imf-app", true));
+        keys.put("other-secret", key(null, null, false));
+
+        assertEquals(List.of("a file key of project P"), KeyValidator.findUnboundKeys(keys));
+    }
+
+    @Test
     void testEnforceRefusesConfigWithUnboundKey() {
         Exception error = assertThrows(IllegalStateException.class,
                 () -> MergedConfigStore.checkUnboundKeys(config(SpendingLimitMode.ENFORCE)));

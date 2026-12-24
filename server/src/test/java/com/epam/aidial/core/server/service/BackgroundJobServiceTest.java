@@ -3,6 +3,8 @@ package com.epam.aidial.core.server.service;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Pricing;
+import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.credentials.encryption.CredentialEncryptionService;
@@ -22,6 +24,7 @@ import com.epam.aidial.core.server.token.UsagePerModel;
 import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
+import com.epam.aidial.core.server.util.ModelCostCalculator;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
@@ -45,11 +48,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Answers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.Redisson;
+import org.redisson.api.RScoredSortedSet;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.codec.StringCodec;
 import org.redisson.config.ConfigSupport;
 import redis.embedded.RedisServer;
 
@@ -63,6 +70,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -71,8 +79,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -248,7 +258,7 @@ class BackgroundJobServiceTest {
 
     @Test
     void saveJobStartsPollingAndCompletesJob(VertxTestContext ctx) throws Throwable {
-        doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
+        doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage(), ProxyUtil.MAPPER.createObjectNode())))
                 .when(service).poll(any(), any());
         Config config = mock(Config.class);
         when(configStore.get()).thenReturn(config);
@@ -270,7 +280,7 @@ class BackgroundJobServiceTest {
     void pollingContinuesUntilTerminalResult(VertxTestContext ctx) throws Throwable {
         doReturn(Future.succeededFuture(null))
                 .doReturn(Future.succeededFuture(null))
-                .doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
+                .doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage(), ProxyUtil.MAPPER.createObjectNode())))
                 .when(service).poll(any(), any());
         when(configStore.get()).thenReturn(mock(Config.class));
         when(apiKeyStore.getApiKeyData(anyString(), any())).thenReturn(Future.failedFuture("not found"));
@@ -315,7 +325,7 @@ class BackgroundJobServiceTest {
                 .doReturn(Future.succeededFuture(null))
                 .doReturn(Future.failedFuture("upstream error"))
                 .doReturn(Future.failedFuture("upstream error"))
-                .doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
+                .doReturn(Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage(), ProxyUtil.MAPPER.createObjectNode())))
                 .when(bundle.service()).poll(any(), any());
         when(configStore.get()).thenReturn(mock(Config.class));
         when(apiKeyStore.getApiKeyData(anyString(), any())).thenReturn(Future.failedFuture("not found"));
@@ -345,11 +355,72 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage())))
+                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage(), ProxyUtil.MAPPER.createObjectNode())))
                 .onFailure(ctx::failNow);
 
         await(ctx);
         verify(apiKeyStore).invalidatePerRequestApiKey(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false", "false,true", "true,false", "true,true"})
+    void terminalTreeIsSharedWithoutExtraBlobOperations(boolean hasWrites, boolean hasPricing, Vertx vertx, VertxTestContext ctx)
+            throws Throwable {
+        BackgroundJobService.Settings settings = buildTestSettings(10);
+        settings.setInitialPollIntervalMs(60000);
+        AsyncTaskExecutor executor = new AsyncTaskExecutor(vertx, new JsonObject().put("useVirtualThreads", false));
+        RedissonClient measuredRedis = spy(redissonClient);
+        RScoredSortedSet<String> schedule = spy(redissonClient.getScoredSortedSet(
+                "background_job_schedule:{background_jobs:testprefix}:queue", StringCodec.INSTANCE));
+        doReturn(schedule).when(measuredRedis).getScoredSortedSet(anyString(), eq(StringCodec.INSTANCE));
+        BackgroundJobService measured = new BackgroundJobService(vertx, measuredRedis, PREFIX, responseMappingService,
+                resourceService, executor, configStore, apiKeyStore, rateLimiter, tokenStatsTracker, httpClient, logStore,
+                encryptionService, settings, mock(BackgroundOperationTracer.class));
+        measured.init();
+        Model model = new Model();
+        if (hasPricing) {
+            Pricing pricing = new Pricing();
+            pricing.setUnit("token");
+            pricing.setPrompt(PricingRate.flat("1"));
+            model.setPricing(pricing);
+        }
+        Config config = mock(Config.class);
+        when(configStore.get()).thenReturn(config);
+        when(config.selectDeployment(DEPLOYMENT_NAME)).thenReturn(model);
+        when(apiKeyStore.getApiKeyData(anyString(), any())).thenReturn(Future.failedFuture("not found"));
+        when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(true));
+        AtomicReference<BigDecimal> calculated = new AtomicReference<>();
+        when(rateLimiter.increase(any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            calculated.set(ModelCostCalculator.calculate(invocation.getArgument(0), invocation.getArgument(2),
+                    invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5), invocation.getArgument(6)));
+            return Future.succeededFuture();
+        });
+        String body = "{\"status\":\"completed\",\"usage\":{\"input_tokens\":2,\"total_tokens\":2,"
+                + "\"input_tokens_details\":{\"cache_write_tokens\":" + (hasWrites ? 1 : 0)
+                + ",\"cache_write_tokens_details\":{\"ttl_30m_tokens\":1}}}}";
+        Buffer measuredBody = spy(Buffer.buffer(body));
+        ResponsesApiClient.TerminalResult result = ResponsesApiClient.parseTerminalBody(measuredBody);
+
+        measured.saveJob(JOB_ID, proxyContext)
+                .compose(ignored -> measured.tryComplete(JOB_ID, buildMapping(), result))
+                .onSuccess(ignored -> ctx.completeNow())
+                .onFailure(ctx::failNow);
+        await(ctx);
+
+        verify(rateLimiter, times(1)).increase(eq(model), any(), same(result.usage()), any(), any(),
+                eq(InterfaceType.OPENAI_RESPONSES), same(result.usageRoot()));
+        verify(measuredBody, times(1)).getBytes();
+        if (hasPricing) {
+            assertEquals(0, new BigDecimal("2").compareTo(calculated.get()));
+        } else {
+            assertNull(calculated.get());
+        }
+        verify(resourceService, times(1)).putResource(any(ResourceDescriptor.class), anyString(), any(EtagHeader.class));
+        verify(resourceService, times(1)).getResource(any(ResourceDescriptor.class));
+        verify(resourceService, times(1)).deleteResource(any(ResourceDescriptor.class), any(EtagHeader.class));
+        verify(schedule, times(1)).addIfAbsentAsync(anyDouble(), eq(JOB_ID));
+        verify(schedule, times(1)).removeAsync(JOB_ID);
+        verify(measuredRedis, times(1)).getMap(anyString(), eq(StringCodec.INSTANCE));
     }
 
     /**
@@ -386,7 +457,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), usage)))
+                        JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), usage, ProxyUtil.MAPPER.createObjectNode())))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -421,7 +492,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null, ProxyUtil.MAPPER.createObjectNode())))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -496,7 +567,7 @@ class BackgroundJobServiceTest {
 
         service.saveJob(JOB_ID, proxyContext)
                 .compose(ignored -> service.tryComplete(
-                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null)))
+                        JOB_ID, buildMapping(), new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null, ProxyUtil.MAPPER.createObjectNode())))
                 .onFailure(ctx::failNow);
 
         await(ctx);
@@ -507,7 +578,7 @@ class BackgroundJobServiceTest {
     void tryCompleteIsNoOpWhenNoRecord(VertxTestContext ctx) throws Throwable {
         ResponseMapping mapping = buildMapping();
 
-        service.tryComplete(JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null))
+        service.tryComplete(JOB_ID, mapping, new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null, ProxyUtil.MAPPER.createObjectNode()))
                 .onSuccess(ignored -> ctx.completeNow())
                 .onFailure(ctx::failNow);
 
@@ -683,7 +754,7 @@ class BackgroundJobServiceTest {
             // another handler (e.g. tryComplete) wins the race and removes the record first
             resourceStore.clear();
             ctx.completeNow();
-            return Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage()));
+            return Future.succeededFuture(new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), new TokenUsage(), ProxyUtil.MAPPER.createObjectNode()));
         }).when(service).poll(any(), any());
 
         service.saveJob(JOB_ID, proxyContext).onFailure(ctx::failNow);

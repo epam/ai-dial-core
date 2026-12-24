@@ -4,7 +4,6 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
-import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
@@ -65,10 +64,13 @@ public class ApiKeyData {
     private String budgetIndication;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String headerCostObject;
-    // the id of the API key that started the chain, which a budget binding names. The root key's own id is never
-    // written; this is set only while spending limits are on, as a Core without the field refuses a key that has it
+    // the id of the API key that started the chain, which a budget binding names and the analytics row carries. The root
+    // key's own id is never written. Left out when null: a Core before 0.51.0 refuses a key that has it
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String keyId;
+    // the uid of that key (see Key.uid), carried beside keyId because originalKey never has it. Left out when null, as keyId
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String keyUid;
     // OpenTelemetry trace ID
     private String traceId;
     // OpenTelemetry span ID created by the Core
@@ -102,6 +104,10 @@ public class ApiKeyData {
     private String initialDeployment;
     // the interface Core called the interceptor on; the Anthropic route continues only a chain of its own
     private String initialDeploymentApi;
+    // the router's pick of initialDeployment, when a decided pass handed the candidate to its interceptors: the row of the
+    // pass the chain ends in carries it. Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private RouterDecision.Selection selection;
     // Original HTTP headers to be stored during an interceptor invocation chain
     private Map<String, String> httpHeaders = new HashMap<>();
     // Map of receivers whom resources are shared to by per request API key.
@@ -131,8 +137,20 @@ public class ApiKeyData {
     // Left out when false, as rootDeployment is when null
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean analyticsSecured;
+    // the star covered when the key was issued, for the called application only: never copied into the keys it sends on.
+    // Left out when null, as rootDeployment
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private InitiatorAccess initiatorAccess;
+    // the star the user's consent decides on each request made with the key, not copied into the keys it sends on; left out when false
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean pendingStar;
 
     public ApiKeyData() {
+    }
+
+    /** The id the user's consent to the key's application is given by: the alias the call came by, else the application. */
+    public String resolveConsentApplicationId() {
+        return aliasName != null ? aliasName : sourceDeployment;
     }
 
     public static ApiKeyData createProxyApiKeyData(ProxyContext context) {
@@ -185,9 +203,9 @@ public class ApiKeyData {
             proxyApiKeyData.setExtractedClaims(context.getExtractedClaims());
             proxyApiKeyData.setBudgetIndication(context.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(context.getHeaderCostObject());
-            if (context.getExtractedClaims() == null && context.getKeyId() != null
-                    && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF) {
+            if (context.getExtractedClaims() == null) {
                 proxyApiKeyData.setKeyId(context.getKeyId());
+                proxyApiKeyData.setKeyUid(context.getKeyUid());
             }
             proxyApiKeyData.setTraceId(context.getTraceId());
         } else {
@@ -196,6 +214,7 @@ public class ApiKeyData {
             proxyApiKeyData.setBudgetIndication(apiKeyData.getBudgetIndication());
             proxyApiKeyData.setHeaderCostObject(apiKeyData.getHeaderCostObject());
             proxyApiKeyData.setKeyId(apiKeyData.getKeyId());
+            proxyApiKeyData.setKeyUid(apiKeyData.getKeyUid());
             proxyApiKeyData.setTraceId(apiKeyData.getTraceId());
         }
         String receiver = null;
@@ -306,6 +325,19 @@ public class ApiKeyData {
                     union.addAll(added.permissions());
                     return new PerRequestSharedData(union);
                 }));
+    }
+
+    /**
+     * The router pick of the pass's row: the decision's on a decided pass; on the pass an interceptor chain ends in, the one
+     * the chain carries; none on an interceptor's own pass or any other.
+     */
+    @Nullable
+    public static RouterDecision.Selection resolveSelection(ProxyContext context) {
+        if (context.getDecision() != null) {
+            return context.getDecision().toSelection();
+        }
+        ApiKeyData key = context.getApiKeyData();
+        return key.isInterceptor() && !(context.getDeployment() instanceof Interceptor) ? key.getSelection() : null;
     }
 
     @JsonIgnore

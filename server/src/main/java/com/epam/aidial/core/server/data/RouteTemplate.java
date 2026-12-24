@@ -319,7 +319,7 @@ public enum RouteTemplate {
             "/v1/ops/publication/rule/list"
     ),
     RESOURCE_OPERATIONS(
-            "^/v1/ops/resource/(move|copy|subscribe)$",
+            "^/v1/ops/resource/(move|copy|subscribe|list-dependencies)$",
             "/v1/ops/resource/{operation}"
     ),
     NOTIFICATIONS(
@@ -382,6 +382,10 @@ public enum RouteTemplate {
     USER_CONSENT(
             "^/v1/consent/(?<id>.+?)$",
             "/v1/consent/{id}"
+    ),
+    USER_CONSENTS(
+            "^/v1/consent$",
+            "/v1/consent"
     ),
     USER_INFO(
             "^/v1/user/info$",

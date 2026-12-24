@@ -2,6 +2,7 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -306,6 +307,10 @@ public class ControllerSelector {
             ConsentController controller = new ConsentController(context, proxy);
             return () -> controller.requestConsent(deploymentId);
         });
+        get(RouteTemplate.USER_CONSENTS, (proxy, context, pathMatcher) -> {
+            ConsentController controller = new ConsentController(context, proxy);
+            return controller::listResourceConsents;
+        });
         get(RouteTemplate.APP_SCHEMAS, (proxy, context, pathMatcher) -> {
             ApplicationTypeSchemaController controller = new ApplicationTypeSchemaController(context);
             String operation = pathMatcher.group(1);
@@ -385,6 +390,9 @@ public class ControllerSelector {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;
         });
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            api(definition);
+        }
         post(RouteTemplate.LLM_RESPONSES_API_UNVERSIONED, (proxy, context, pathMatcher) -> {
             ResponsesController controller = new ResponsesController(proxy, context);
             return controller::handle;
@@ -505,6 +513,9 @@ public class ControllerSelector {
         });
         post(RouteTemplate.RESOURCE_OPERATIONS, (proxy, context, pathMatcher) -> {
             String operation = pathMatcher.group(1);
+            if ("list-dependencies".equals(operation)) {
+                return new DependencyListController(proxy, context);
+            }
             ResourceOperationController controller = new ResourceOperationController(proxy, context);
 
             return switch (operation) {
@@ -641,6 +652,12 @@ public class ControllerSelector {
             };
         });
         // DELETE routes
+        delete(RouteTemplate.USER_CONSENT, (proxy, context, pathMatcher) -> {
+            // the record name as listed, URL-encoded as a path segment
+            String recordName = pathMatcher.group(1);
+            ConsentController controller = new ConsentController(context, proxy);
+            return () -> controller.revokeResourceConsent(recordName);
+        });
         delete(RouteTemplate.ADMIN_CONSENT, (proxy, context, pathMatcher) -> {
             String deploymentId = UrlUtil.decodePath(pathMatcher.group(1));
             ConsentController controller = new ConsentController(context, proxy);
@@ -766,6 +783,17 @@ public class ControllerSelector {
                 .filter(Objects::nonNull)
                 .findAny()
                 .orElse(DEFAULT_CONTROLLER_TEMPLATE);
+    }
+
+    /** Serves every operation of the definition with an {@link InterfaceDefinitionController}. */
+    private static void api(InterfaceDefinition definition) {
+        for (InterfaceDefinition.Operation operation : definition.operations()) {
+            Pattern path = Pattern.compile("^/+" + Pattern.quote(operation.path().substring(1)) + "$");
+            ROUTES.add(new ControllerRoute(HttpMethod.valueOf(operation.method()), path, (proxy, context, pathMatcher) -> {
+                InterfaceDefinitionController controller = new InterfaceDefinitionController(proxy, context, definition, operation);
+                return controller::handle;
+            }));
+        }
     }
 
     private static void get(RouteTemplate template, ControllerRoute.Initializer controllerTemplate) {

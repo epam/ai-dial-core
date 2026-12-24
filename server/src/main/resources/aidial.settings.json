@@ -105,8 +105,11 @@
     "connectTimeout": 10000
   },
   "applications": {
-    "includeCustomApps": true,
-    "allowUserAuthoredDependencies": true
+    "includeCustomApps": true
+  },
+  "dependencyList": {
+    "maxResources": 1000,
+    "maxReferences": 50000
   },
   "access": {
     "admin": {

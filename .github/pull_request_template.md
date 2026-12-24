@@ -2,6 +2,8 @@
 
 <!-- Please link the GitHub issues related to this PR (You can reference an issue using # then number, e.g. #123) -->
 - fixes #
+<!-- For an OpenSpec change that is not small (openspec/config.yaml "Size"): link the approved stage-1 PR with proposal.md and the spec deltas. -->
+- spec PR: 
 
 ### Description of changes
 

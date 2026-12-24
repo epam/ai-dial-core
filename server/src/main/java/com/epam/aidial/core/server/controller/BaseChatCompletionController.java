@@ -96,7 +96,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
                 new ResolveEncryptedContentAffinityFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, requestedInterface()),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, requestedInterface()));
     }
 
     /**
@@ -167,9 +167,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
         int responseStatusCode = proxyResponse.statusCode();
         if (isRetriableError(responseStatusCode)) {
-            upstreamRoute.fail(proxyResponse);
-            proxyResponse.discard();
-            sendRequest(); // try next
+            dropRetriableAnswer(proxyResponse).onComplete(ignore -> sendRequest()); // try next
             return;
         }
 

@@ -55,7 +55,7 @@ public class UploadFileController extends AccessControlBaseController {
                                     @ApiHeader(name = "ETag", description = "Entity tag for the uploaded file", required = true)
                             }),
                     @ApiResponse(code = 400),
-                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
                     @ApiResponse(code = 412),
                     @ApiResponse(code = 413),
                     @ApiResponse(code = 500)
@@ -102,7 +102,11 @@ public class UploadFileController extends AccessControlBaseController {
 
     private void handleError(Throwable error, ResourceDescriptor resource) {
         context.respond(error, "Failed to upload file: " + resource.getUrl());
-        log.warn("Failed to upload file: {}", resource.getUrl(), error);
+        if (error instanceof HttpException e && e.getStatus().is4xx()) {
+            log.info("Failed to upload file: {}. Status: {}", resource.getUrl(), e.getStatus().getCode());
+        } else {
+            log.warn("Failed to upload file: {}", resource.getUrl(), error);
+        }
     }
 
     private EtagHeader validateRequest(HttpServerRequest request, ResourceDescriptor resource) {

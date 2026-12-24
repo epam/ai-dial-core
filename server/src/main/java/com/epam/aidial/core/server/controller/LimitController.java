@@ -244,7 +244,7 @@ public class LimitController {
             log.warn("LimitController. Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             context.respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("LimitController. Deployment not found {}", deploymentId, error);
+            log.info("LimitController. Deployment not found {}", deploymentId);
         } else {
             context.respond(HttpStatus.INTERNAL_SERVER_ERROR,
                     "Failed to get limit stats for deployment=%s".formatted(deploymentId));

@@ -91,7 +91,7 @@ When Core checks the limits of a call to a model by a JWT caller, or by an API k
 write, in that model's row, right after
 `project`, a `spending_limits` object with `mode` (`off`, `shadow` or `enforce`). In `shadow` and `enforce` it SHALL
 also carry `cost_object` (the cost object the call is charged to) and `outcome`: `paid` when a budget pays,
-`no_budget` when the budget check refuses with a 403 code, or `exhausted` when the budget that would pay is used up.
+`no_budget` when the check refuses with a 403 code, or `exhausted` when the budget that would pay, or a cap, is used up.
 
 #### Scenario: Enforce mode
 - **WHEN** `spendingLimits.mode` is `enforce`, a caller whose token carries project `projA` has one budget, policy
@@ -563,3 +563,212 @@ the same trace written after it started, error and MCP rows included, without `r
 - **WHEN** model `m` had `analyticsSecured: true`, the config is reloaded with `m` not `analyticsSecured`, and a caller
   that is not secured calls `m`
 - **THEN** `m`'s row has its `request.body` and `response.body`
+
+### Requirement: MCP call in a row
+Core SHALL write every MCP row with `mcp`, secured or not, with or without bodies. `mcp` SHALL hold the JSON-RPC
+`method`, the `tool` name of a `tools/call`, and, for a 2xx answer of at most 4 MiB that a secured row had or that the
+row keeps, the `outcome` and an error's `error_code`. A secured row SHALL have its outcome read when it is queued, so
+it does not depend on the log writer. It SHALL NOT hold arguments, results or error messages.
+
+#### Scenario: Secured tool call that succeeds
+- **WHEN** a secured caller sends toolset `t` `{"method": "tools/call", "params": {"name": "search", "arguments":
+  {"q": "board minutes"}}}` and `t` answers `200` with a `result` that has no `isError: true`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`, no `request.body`
+  and no `response.body`
+
+#### Scenario: Secured tool call with a tool error
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with a `result`
+  that has `isError: true`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "tool_error"}`
+
+#### Scenario: Secured tool call with a JSON-RPC error
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with
+  `{"error": {"code": -32602, "message": "Unknown tool: search"}}`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "error", "error_code": -32602}`,
+  and the row holds no error message
+
+#### Scenario: Secured tool call answered as an event stream
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `200` with
+  `text/event-stream`, a progress notification and then a message with a `result`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`
+
+#### Scenario: Secured MCP call that is not a tool call
+- **WHEN** a secured caller sends toolset `t` `{"method": "tools/list"}` and `t` answers `200` with a `result`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/list", "outcome": "success"}`
+
+#### Scenario: Secured tool call refused by the toolset's origin
+- **WHEN** a secured caller sends toolset `t` a `tools/call` of tool `search`, and `t` answers `500`
+- **THEN** `t`'s row has `mcp` `{"method": "tools/call", "tool": "search"}` and `response.status` `500`
+
+#### Scenario: Tool call row that keeps its bodies
+- **WHEN** a caller that is not secured sends toolset `t` a `tools/call` of tool `search`, no deployment of the trace
+  has `analyticsSecured: true`, and `t` answers `200` with a `result`
+- **THEN** `t`'s row has its `request.body` and `response.body`, and `mcp`
+  `{"method": "tools/call", "tool": "search", "outcome": "success"}`
+
+#### Scenario: MCP row while the log writer is behind
+- **WHEN** the bodies waiting to be written reach the limit, and a caller that is not secured sends a `tools/call` of
+  tool `search`
+- **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search"}`, no `request.body` and no `response.body`
+
+#### Scenario: Secured MCP row while the log writer is behind
+- **WHEN** the bodies waiting to be written reach the limit, and a secured caller sends a `tools/call` of tool
+  `search` that `t` answers `200` with a `result`
+- **THEN** the row has `mcp` `{"method": "tools/call", "tool": "search", "outcome": "success"}`, and the row is not
+  counted in `dial_analytics_log_bodies_skipped_total`
+
+### Requirement: Package of the budget in the analytics row
+When `spending_limits.outcome` is `paid` or `exhausted`, `spending_limits` SHALL also carry `package`, right after
+`outcome`: the name, without `@`, of the package through which the budget that decided covers the call. For `paid` that
+is the budget that pays; for `exhausted`, the budget or cap whose window sets the refusal's `retry-after`. It SHALL be
+written in `shadow` mode too, and in the error row of an `enforce` refusal, which Core writes while
+`analytics.collectFailedRequests` is on.
+
+#### Scenario: Budget used up, covered through a package
+- **WHEN** `spendingLimits.mode` is `enforce`, a caller's only budget has `object` `"@engineering"` =
+  `["weak", "strong"]` and is used up, and the caller sends a chat completion to `weak`
+- **THEN** Core answers 429 with `error.code` `budget_exhausted`, and the error row has `spending_limits` with
+  `outcome` `exhausted` and `package` `engineering`, in that order
+
+#### Scenario: Budget pays through a package
+- **WHEN** `spendingLimits.mode` is `enforce`, a caller's budget has `object` `"@engineering"` = `["m"]` and room, and
+  the caller sends a chat completion to `m`
+- **THEN** the row has `spending_limits` with `outcome` `paid`, `package` `engineering`, `policy` and `assignment`, in
+  that order
+
+#### Scenario: Shadow mode
+- **WHEN** `spendingLimits.mode` is `shadow` and the same budget is used up
+- **THEN** the call succeeds and the model's row has `spending_limits` with `outcome` `exhausted` and `package`
+  `engineering`
+
+#### Scenario: Covered through an alias
+- **WHEN** a used-up budget has `object` `"@tiers"` = `["strong"]` and the caller calls `strong`, an alias that
+  reaches model `m`
+- **THEN** the row has `package` `tiers`
+
+#### Scenario: Attached cap used up
+- **WHEN** a budget with `object` `"*"` has an attached cap with `object` `"@opus"` = `["strong"]` that is used up,
+  and no other budget pays a call to `strong`
+- **THEN** the row has `package` `opus`
+
+#### Scenario: Standalone cap used up
+- **WHEN** a standalone cap with `object` `"@opus"` = `["strong"]` is used up and a call to `strong` is refused with
+  `cap_exhausted`
+- **THEN** the row has `outcome` `exhausted` and `package` `opus`
+
+#### Scenario: Two used-up budgets
+- **WHEN** a caller's budget `projA/a` with `object` `"@pa"` is used up for the day and `projA/b` with `object`
+  `"@pb"` is used up for the month, and both cover the call
+- **THEN** the row has `package` `pa`, the budget that can pay again first
+
+#### Scenario: Refusal through a router's last candidate
+- **WHEN** a router has one candidate left and a used-up budget with `object` `"@engineering"` refuses it
+- **THEN** the row of the refusal answer has `package` `engineering`
+
+### Requirement: No package in the row of a budget
+`spending_limits` SHALL carry no `package` when the budget that decided has `object` `"*"`, lists the call's matched
+object (see budget-coverage) by name, or has no package that contains it, and SHALL carry none when `outcome` is
+`no_budget`. When several packages of its `object` contain the matched object, `package` SHALL be the first by name. A
+standalone cap used up in `shadow` mode sets no outcome, so its row has no `package`.
+
+#### Scenario: Every deployment
+- **WHEN** the used-up budget has `object` `"*"`
+- **THEN** the row has `outcome` `exhausted` and no `package`
+
+#### Scenario: Deployment listed by name
+- **WHEN** the used-up budget has `object` `["@engineering", "weak"]`, `engineering` contains `weak`, and the caller
+  calls `weak`
+- **THEN** the row has no `package`
+
+#### Scenario: Two packages contain the matched object
+- **WHEN** the used-up budget has `object` `["@zeta", "@alpha"]` and both contain the called deployment
+- **THEN** the row has `package` `alpha`
+
+#### Scenario: No budget
+- **WHEN** `spendingLimits.mode` is `enforce` and no budget covers the call, so Core refuses it with `no_budget`
+- **THEN** the error row has `outcome` `no_budget` and no `package`
+
+#### Scenario: Budget pays
+- **WHEN** a budget with `object` `"*"` pays the call
+- **THEN** the row has `outcome` `paid`, `policy` and `assignment`, and no `package`
+
+#### Scenario: Standalone cap in shadow mode
+- **WHEN** `spendingLimits.mode` is `shadow`, a standalone cap with `object` `"@opus"` = `["m"]` is used up, and a
+  budget pays a call to `m`
+- **THEN** the call succeeds and the row has `outcome` `paid` and no `package`
+
+### Requirement: API key in the analytics row
+Every row of a chain started with an API key that has an id, and no token, SHALL carry `api_key` with `id`, the key's
+id (`keys/platform/<name>`), after `cost_object`, whatever `spendingLimits.mode` is: the root's row, the rows of the calls
+below it, the router's row and a background Responses job's row, which carries the key that started the job. A row of
+a chain started with a token, or with a file key that declares no `id`, SHALL carry no `api_key`.
+
+#### Scenario: Direct call with a key
+- **WHEN** `spendingLimits.mode` is `off` and a client with the file key `imf-file-secret`, declared with `"id": "keys/platform/imf-app"`, calls model `m`
+- **THEN** the row has `"api_key":{"id":"keys/platform/imf-app"}` right after `cost_object`
+
+#### Scenario: Model called by an application
+- **WHEN** `spendingLimits.mode` is `off`, a client with key `imf-file-secret` calls application `app`, and `app` calls model `m`
+  with the key Core sent it
+- **THEN** both rows have `api_key.id` `keys/platform/imf-app`
+
+#### Scenario: File key without an id
+- **WHEN** a config file declares key `edu-file-secret` without an `id` and a client with it calls model `m`
+- **THEN** the row has no `api_key`
+
+#### Scenario: Token caller
+- **WHEN** a caller with a token calls model `m`
+- **THEN** the row has no `api_key`
+
+#### Scenario: Background job
+- **WHEN** a client with key `imf-file-secret` starts a background Responses job on model `m` and the job ends
+- **THEN** the row Core writes from the job record has `api_key.id` `keys/platform/imf-app`
+
+### Requirement: Uid of an API-managed key in the analytics row
+A row that carries `api_key.id` for a key managed through the API (a blob under `keys/platform/`) SHALL also carry
+`api_key.uid` right after `id`: a UUID string that names this key for its whole life. An update of the key SHALL keep the
+uid, a delete and a new create under the same name SHALL give another one, and a system import SHALL keep it. Clients
+cannot set it, and key reads SHALL NOT return it. A key from a config file SHALL have no uid until it is migrated to a
+blob.
+
+#### Scenario: Key managed through the API
+- **WHEN** an admin creates key `k1` with `PUT /v1/keys/platform/k1` and a client with its secret calls model `m`
+- **THEN** the row has `api_key` with `id` `keys/platform/k1` and `uid`, a UUID string, right after `id`
+
+#### Scenario: Model called by an application with an API-managed key
+- **WHEN** a client with the secret of API-managed key `k1` calls application `app`, and `app` calls model `m` with the
+  key Core sent it
+- **THEN** both rows have the same `api_key.uid`
+
+#### Scenario: Update keeps the uid
+- **WHEN** key `k1` is created, a client calls model `m` with it, an admin then sends `PUT /v1/keys/platform/k1` with a new
+  secret and other roles, and a client calls `m` with the new secret
+- **THEN** both rows have the same `api_key.uid`
+
+#### Scenario: Delete and create again gives a new uid
+- **WHEN** key `k1` is created, a client calls model `m` with it, an admin deletes `k1` and creates `k1` again with the
+  same body, and a client calls `m` with it
+- **THEN** both rows have `api_key.id` `keys/platform/k1` and the two rows have different `api_key.uid`
+
+#### Scenario: Supplied uid is ignored and not returned
+- **WHEN** an admin creates key `k1` with a body that has `"uid": "11111111-1111-1111-1111-111111111111"`, reads it back
+  with `GET /v1/keys/platform/k1`, and a client calls model `m` with it
+- **THEN** the read has no `uid`, and the row's `api_key.uid` is not `11111111-1111-1111-1111-111111111111`
+
+#### Scenario: Key from a config file
+- **WHEN** a client with the file key `imf-file-secret`, declared with `"id": "keys/platform/imf-app"`, calls model `m`
+- **THEN** the row's `api_key` has `id` and no `uid`
+
+#### Scenario: Migrated file key
+- **WHEN** an admin migrates the file key declared with `"id": "keys/platform/imf-app"` with
+  `POST /v1/admin/config/file/migrate` and a client with its secret calls model `m`
+- **THEN** the row has `api_key.id` `keys/platform/imf-app` and an `api_key.uid`
+
+#### Scenario: System import keeps the uid
+- **WHEN** API-managed key `k1` is in blob storage, an admin exports, and imports the archive with `mode=replace`, which
+  deletes every blob of the bucket and writes the archive's back
+- **THEN** `k1` has the same uid as before, and so has the `api_key.uid` of a row of a call made with it
+
+#### Scenario: Background job with an API-managed key
+- **WHEN** a client with API-managed key `k1` starts a background Responses job on model `m` and the job ends
+- **THEN** the row Core writes from the job record has the `api_key.uid` of `k1`

@@ -26,8 +26,7 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
 
     @Override
     protected JsonObject additionalSettingsOverrides() {
-        return new JsonObject().put("orgUnits", new JsonObject().put("enabled", true))
-                .put("applications", new JsonObject().put("allowUserAuthoredDependencies", true));
+        return new JsonObject().put("orgUnits", new JsonObject().put("enabled", true));
     }
 
     @BeforeEach
@@ -475,6 +474,26 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
         assertConsented(app, true);
     }
 
+    @Test
+    void testUnitEditorChangingTheListDropsApproval() {
+        String app = "applications/public/Acme/relisted-app";
+        String body = """
+                {
+                  "endpoint": "http://localhost:4850/chat/completions",
+                  "display_name": "Relisted App",
+                  "resource_dependencies": [
+                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "%s"}, "access": ["read"]}
+                  ]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted("files/public/"), "authorization", "admin", "If-None-Match", "*"), 200);
+        verify(send(HttpMethod.POST, "/v1/admin-consent/" + app, null, reviewedResources(app), "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.PUT, "/v1/" + app, null, body.formatted("prompts/public/"), "authorization", "azp:ed"), 200);
+
+        assertConsented(app, false);
+    }
+
     private void assertConsented(String app, boolean consented) {
         Response status = send(HttpMethod.GET, "/v1/admin-consent/" + app, null, "", "authorization", "admin");
         verify(status, 200);
@@ -528,69 +547,5 @@ public class ResourceDependencyOrgUnitApiTest extends ResourceBaseTest {
                 "{\"roleName\": \"%s\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"%s\"]}}"
                         .formatted(roleName, azp), "authorization", "admin");
         assertEquals(200, response.status(), response.body());
-    }
-
-    /** allowUserAuthoredDependencies is off: a unit editor may not introduce or change the list, but may omit it. */
-    public static class FlagOff extends ResourceBaseTest {
-
-        private static final String APP = "applications/public/Acme/flag-off-app";
-        private static final String DECLARING_BODY = """
-                {
-                  "endpoint": "http://localhost:4850/chat/completions",
-                  "display_name": "Flag Off App",
-                  "resource_dependencies": [
-                    {"kind": "dial.resourceLink", "link_id": "lnk", "target": {"url": "files/public/"}, "access": ["read"]}
-                  ]
-                }
-                """;
-
-        @Override
-        protected JsonObject additionalSettingsOverrides() {
-            return new JsonObject()
-                    .put("orgUnits", new JsonObject().put("enabled", true))
-                    .put("applications", new JsonObject().put("allowUserAuthoredDependencies", false));
-        }
-
-        @BeforeEach
-        void setup() {
-            Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
-                    {"targetFolder": "public/Acme/", "resources": [], "rules": [{"source": "title", "function": "EQUAL", "targets": ["Manager"]}]}
-                    """, "authorization", "admin");
-            assertEquals(200, created.status(), created.body());
-            assertEquals(200, send(HttpMethod.POST, "/v1/ops/publication/approve", null,
-                    new JsonObject().put("url", new JsonObject(created.body()).getString("url")).encode(), "authorization", "admin").status());
-            assertEquals(200, send(HttpMethod.POST, "/v1/org-units/public", null, "{\"name\": \"Acme\"}", "authorization", "admin").status());
-            Response assignment = send(HttpMethod.POST, "/v1/org-units/public/Acme/role-assignments", null,
-                    "{\"roleName\": \"editor\", \"subject\": {\"type\": \"claimsPredicate\", \"source\": \"azp\", \"function\": \"EQUAL\", \"targets\": [\"ed\"]}}",
-                    "authorization", "admin");
-            assertEquals(200, assignment.status(), assignment.body());
-
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, DECLARING_BODY, "authorization", "admin", "If-None-Match", "*"), 200);
-            String reviewed = "{\"resources\": [{\"url\": \"files/public/\", \"access\": [\"READ\"]}]}";
-            verify(send(HttpMethod.POST, "/v1/admin-consent/" + APP, null, reviewed, "authorization", "admin"), 200);
-        }
-
-        @Test
-        void testEditorWithDifferentListIsRejected() {
-            String differentList = DECLARING_BODY.replace("files/public/", "prompts/public/");
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, differentList, "authorization", "azp:ed"), 403);
-        }
-
-        @Test
-        void testEditorCreatingAppWithEmptyListIsAccepted() {
-            verify(send(HttpMethod.PUT, "/v1/applications/public/Acme/empty-list-app", null, """
-                    {"endpoint": "http://localhost:4850/chat/completions", "display_name": "Empty", "resource_dependencies": []}
-                    """, "authorization", "azp:ed", "If-None-Match", "*"), 200);
-        }
-
-        @Test
-        void testEditorOmittingTheListInheritsItAndKeepsApproval() {
-            verify(send(HttpMethod.PUT, "/v1/" + APP, null, """
-                    {"endpoint": "http://localhost:4850/chat/completions", "display_name": "Flag Off App"}
-                    """, "authorization", "azp:ed"), 200);
-            Response status = send(HttpMethod.GET, "/v1/admin-consent/" + APP, null, "", "authorization", "admin");
-            verify(status, 200);
-            assertEquals(true, new JsonObject(status.body()).getBoolean("consented"), status.body());
-        }
     }
 }

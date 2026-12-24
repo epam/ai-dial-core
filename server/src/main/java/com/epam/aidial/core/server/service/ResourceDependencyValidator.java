@@ -11,6 +11,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceType;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
+import com.google.common.collect.Sets;
 
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -29,7 +30,6 @@ import static com.epam.aidial.core.storage.http.HttpStatus.FORBIDDEN;
 /**
  * Write-time shape rules for the {@code resourceDependencies} section.
  * Declaring needs no permission on the target; the user's reach is checked per request.
- * The user-authored ceiling is enforced in {@link ApplicationService#inheritOrGuardDependencies}.
  */
 public class ResourceDependencyValidator {
 
@@ -64,6 +64,12 @@ public class ResourceDependencyValidator {
 
     private static final String ISSUES_PREFIX = "Invalid resource dependencies: ";
 
+    /** The star: a token for every resource the initiator reaches, not a path or a pattern. */
+    public static final String STAR = "*";
+
+    /** The rights the star can give: never {@code SHARE}, and on applications and toolsets only {@code READ}. */
+    public static final Set<ResourceAccessType> STAR_RIGHTS = Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE);
+
     /**
      * @param platform whether the application is of the platform bucket, the only bucket a write may hold delegated
      *                 links in
@@ -96,6 +102,39 @@ public class ResourceDependencyValidator {
                 && collectLinkIssues("", dependency).isEmpty();
     }
 
+    /** What the star's {@code rights} give on a resource of {@code type}, within {@link #STAR_RIGHTS}. */
+    public static Set<ResourceAccessType> starRightsOn(ResourceType type, Set<ResourceAccessType> rights) {
+        Set<ResourceAccessType> limit = READ_ONLY_RESOURCE_TYPES.contains(type) ? ResourceAccessType.READ_ONLY : STAR_RIGHTS;
+        return Set.copyOf(Sets.intersection(rights, limit));
+    }
+
+    /** Whether {@code dependency} targets the star. */
+    public static boolean isStar(@Nullable ResourceDependency dependency) {
+        return dependency != null && STAR.equals(readTargetUrl(dependency));
+    }
+
+    /** The star of {@code requests}: a list holds one, and when a config file holds more, only the first counts; null when none. */
+    @Nullable
+    public static ResourceDependency firstStar(List<ResourceDependency> requests) {
+        return requests.stream().filter(ResourceDependencyValidator::isStar).findFirst().orElse(null);
+    }
+
+    /** The rights the star could give: the declared star's grantable access within {@link #STAR_RIGHTS}, or all of them when none is declared. */
+    public static Set<ResourceAccessType> starLimit(@Nullable ResourceDependency declaredStar) {
+        if (declaredStar == null) {
+            return STAR_RIGHTS;
+        }
+        Set<ResourceAccessType> grantable = grantableAccessOf(declaredStar);
+        return grantable == null ? Set.of() : Set.copyOf(Sets.intersection(grantable, STAR_RIGHTS));
+    }
+
+    /** The star as the user consented to it, with {@code access}: what an application that declares no star is recorded as using. */
+    public static ResourceDependency consentedStar(Set<ResourceAccessType> access) {
+        return new ResourceDependency().setKind(ResourceDependency.KIND)
+                .setTarget(new ResourceDependency.Target().setUrl(STAR))
+                .setAccess(access);
+    }
+
     /** The entries of {@code application} that are requests: every entry but the delegated links, in their order. */
     public static List<ResourceDependency> requestsOf(Application application) {
         List<ResourceDependency> section = application.getResourceDependencies();
@@ -119,6 +158,7 @@ public class ResourceDependencyValidator {
             return List.of("resourceDependencies: the section exceeds " + MAX_DECLARED_DEPENDENCIES + " entries");
         }
         Set<String> seenLinkIds = new HashSet<>();
+        boolean starSeen = false;
         for (int i = 0; i < section.size(); i++) {
             ResourceDependency dependency = section.get(i);
             String at = "resourceDependencies[" + i + "]";
@@ -134,6 +174,16 @@ public class ResourceDependencyValidator {
                 issues.add(at + ": linkId is required");
             } else if (!seenLinkIds.add(linkId)) {
                 issues.add(at + ": duplicate linkId '" + linkId + "'");
+            }
+            if (isStar(dependency)) {
+                if (dependency.isDelegate()) {
+                    issues.add(at + ": the star is never a delegated link");
+                    continue;
+                }
+                if (starSeen) {
+                    issues.add(at + ": a section holds at most one star");
+                }
+                starSeen = true;
             }
             if (dependency.isDelegate()) {
                 issues.addAll(mayHoldLinks ? collectLinkIssues(at, dependency)
@@ -162,6 +212,9 @@ public class ResourceDependencyValidator {
         }
         if (!url.equals(url.strip())) {
             return List.of(at + ": target.url must not have surrounding whitespace");
+        }
+        if (STAR.equals(url)) {
+            return List.of();
         }
         try {
             String[] segments = checkTarget(url);
@@ -243,8 +296,11 @@ public class ResourceDependencyValidator {
      *
      * @throws IllegalArgumentException when {@code url} is not a declarable target
      */
-    public static ResourceDescriptor resolveTarget(String url, AuthBucket initiator, EncryptionService encryption) {
+    public static ResourceDescriptor resolveTarget(String url, @Nullable AuthBucket initiator, EncryptionService encryption) {
         String[] segments = checkTarget(url);
+        if (initiator == null && isPlaceholder(segments[1])) {
+            throw new IllegalArgumentException("the initiator has no bucket for " + CURRENT_USER_PLACEHOLDER);
+        }
         return parseTarget(() -> isPlaceholder(segments[1])
                 ? ResourceDescriptorFactory.fromEncoded(ResourceTypes.of(UrlUtil.tryDecodePath(segments[0])),
                         initiator.getUserBucket(), initiator.getUserBucketLocation(), stripTypeAndBucket(url, segments))
@@ -333,8 +389,10 @@ public class ResourceDependencyValidator {
         return url.substring(segments[0].length() + segments[1].length() + 2);
     }
 
-    private static String readTargetUrl(ResourceDependency dependency) {
-        if (dependency.getTarget() == null || dependency.getTarget().getUrl() == null) {
+    /** The entry's {@code target.url}; null when the entry, its target or the url is missing or empty. */
+    @Nullable
+    public static String readTargetUrl(@Nullable ResourceDependency dependency) {
+        if (dependency == null || dependency.getTarget() == null || dependency.getTarget().getUrl() == null) {
             return null;
         }
         String url = dependency.getTarget().getUrl();

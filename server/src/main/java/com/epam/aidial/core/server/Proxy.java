@@ -51,11 +51,13 @@ import com.epam.aidial.core.server.service.ToolSetRepairService;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
 import com.epam.aidial.core.server.service.UserExternalServiceService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.WellKnownResourceMetadataService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.codeinterpreter.CodeInterpreterService;
 import com.epam.aidial.core.server.service.config.ConfigApplyService;
 import com.epam.aidial.core.server.service.config.ConfigValidationService;
+import com.epam.aidial.core.server.service.dependency.DependencyListSettings;
 import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
@@ -197,6 +199,7 @@ public class Proxy implements Handler<HttpServerRequest> {
     private final UpstreamCacheService upstreamCacheService;
     private final ConsentService consentService;
     private final AdminConsentService adminConsentService;
+    private final UserResourceConsentService userResourceConsentService;
     private final DeploymentService deploymentService;
     private final HealthCheckController healthCheckController;
     private final WellKnownResourceMetadataService resourceMetadataService;
@@ -235,6 +238,7 @@ public class Proxy implements Handler<HttpServerRequest> {
     private final AdminSystemImportService.Settings adminSystemImportSettings;
     private final ProxyClient proxyClient;
     private final DefaultBudgetService defaultBudgetService;
+    private final DependencyListSettings dependencyListSettings;
 
     @Override
     public void handle(HttpServerRequest request) {

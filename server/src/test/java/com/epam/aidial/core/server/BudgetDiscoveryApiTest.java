@@ -65,6 +65,74 @@ class BudgetDiscoveryApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testEntryNamesItsPolicyAndPriority() {
+        policy("project", 10, "\"*\"", "[\"subject\"]");
+        policy("ticket", 20, "\"*\"", "[\"subject\"]");
+        assign("projA/eng-alice", "project", MANAGER, "");
+        assign("projA/t-1", "ticket", MANAGER, "");
+
+        JsonNode list = budgets("user").get("budgets");
+
+        assertEquals(List.of("projA/eng-alice", "projA/t-1"), field(list, "budget"));
+        assertEquals("project", list.get(0).get("policy").asText());
+        assertEquals(10, list.get(0).get("priority").asInt());
+        assertEquals("ticket", list.get(1).get("policy").asText());
+        assertEquals(20, list.get(1).get("priority").asInt());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testRepointedAssignmentKeepsItsBudgetAndSpend() {
+        policy("project", 10, "\"*\"", "[\"subject\"]");
+        policy("team", 20, "\"*\"", "[\"subject\"]");
+        assign("projA/a", "project", MANAGER, "");
+        assign("projA/b", "project", MANAGER, "");
+        charge("projA", "projA/b", "user", null, "4");
+        assign("projA/b", "team", MANAGER, "");
+
+        JsonNode list = budgets("user").get("budgets");
+
+        assertEquals(List.of("projA/a", "projA/b"), field(list, "budget"));
+        assertEquals(List.of("project", "team"), field(list, "policy"));
+        assertEquals(0, new BigDecimal("4").compareTo(list.get(1).get("windows").get("day").get("used").decimalValue()));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testCostObjectIsTheCallersChargedOne() {
+        policy("project", 10, "\"*\"", "[\"subject\"]");
+        assign("projA/m1", "project", MANAGER, "");
+        assign("projB/m1", "project", MANAGER, "");
+
+        JsonNode answer = budgets("user@projA");
+
+        assertEquals("projA", answer.get("costObject").asText());
+        assertEquals(List.of("projA/m1", "projB/m1"), field(answer.get("budgets"), "budget"));
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/user-budgets-default.json")
+    void testCostObjectFallsBackToTheDefault() {
+        assertEquals("PERSONAL", budgets("user").get("costObject").asText());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/budget-caps-off.json")
+    void testNoCostObjectWhenSpendingLimitsOff() {
+        assertFalse(budgets("user@projA").has("costObject"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoCostObjectForAnApiKey() {
+        Response response = send(HttpMethod.GET, PATH, null, null, "api-key", "proxyKey1");
+        verify(response, 200);
+
+        assertFalse(readJson(response).has("costObject"));
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testExpiredAndForeignBudgetsAreNotListed() {
         policy("project", 10, "\"*\"", "[\"subject\"]");
         assign("projA/live", "project", MANAGER, "");

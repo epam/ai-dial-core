@@ -7,6 +7,7 @@ import com.epam.aidial.core.server.limiter.LimitBreach.Kind;
 import com.epam.aidial.core.server.limiter.LimitBreach.Window;
 import com.epam.aidial.core.server.limiter.SpendCap;
 import com.epam.aidial.core.server.limiter.SpendCaps;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
@@ -299,5 +300,24 @@ class AnthropicLimitResponsesTest {
         assertEquals(headers.get("anthropic-ratelimit-unified-overage-reset"), String.valueOf(Instant.parse(active.getResetsAt()).getEpochSecond()));
         assertEquals("weekly", active.getGroup());
         assertEquals("weekly", AnthropicLimitResponses.spendCapReached(week, NOW).getHeaders().get("anthropic-ratelimit-unified-overage-period"));
+    }
+
+    @Test
+    void consentRequired_isTheMessagesShapeWithTheCodeAndTheApplications() throws Exception {
+        ResourceConsentRequiredException refusal = new ResourceConsentRequiredException(List.of("applications/public/a", "applications/public/b"));
+
+        HttpException exception = AnthropicLimitResponses.consentRequired(refusal);
+
+        assertEquals(HttpStatus.FORBIDDEN, exception.getStatus());
+        assertEquals("application/json", exception.getHeaders().get("Content-Type"));
+        JsonNode body = ProxyUtil.MAPPER.readTree(exception.getMessage());
+        assertEquals("error", body.get("type").asText());
+        assertEquals(2, body.size());
+        JsonNode error = body.get("error");
+        assertEquals("permission_error", error.get("type").asText());
+        assertEquals("The user's resource consent is required: applications/public/a, applications/public/b", error.get("message").asText());
+        assertEquals("resource_consent_required", error.get("code").asText());
+        assertEquals(ProxyUtil.MAPPER.readTree("[\"applications/public/a\", \"applications/public/b\"]"), error.get("applications"));
+        assertEquals(4, error.size());
     }
 }

@@ -1,35 +1,50 @@
 package com.epam.aidial.core.server.security;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
+import com.epam.aidial.core.server.data.InitiatorAccess;
 import com.epam.aidial.core.server.data.permission.PerRequestSharedData;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
+import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.OrgUnitApprovals;
 import com.epam.aidial.core.server.service.OrgUnitGrants;
 import com.epam.aidial.core.server.service.RuleService;
 import com.epam.aidial.core.server.service.ShareService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.storage.data.MetadataBase;
+import com.epam.aidial.core.storage.data.ResourceFolderMetadata;
+import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import com.epam.aidial.core.storage.service.ResourceService;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,6 +55,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -510,7 +526,7 @@ public class AccessServiceTest {
         lenient().when(context.getApiKeyData()).thenReturn(chained);
         lenient().when(context.isOriginalRequest()).thenAnswer(invocation -> context.getApiKeyData().getPerRequestKey() == null);
         lenient().when(context.getSourceDeployment()).thenReturn("app1");
-        when(context.getUserId()).thenReturn("user-sub");
+        lenient().when(context.getUserId()).thenReturn("user-sub");
     }
 
     private AccessService accessService(ApplicationSchemaService applicationSchemaService) {
@@ -793,6 +809,73 @@ public class AccessServiceTest {
         Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.getGlobalReaderAccess(Set.of(resource), context);
 
         assertTrue(result.isEmpty());
+    }
+
+    @Test
+    public void testApplicationOfAdminReadsUnitContentOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of("Acme"), "public", "public/", false);
+        applicationOfAdminInUnits(unitFile);
+
+        assertFalse(emptyAdminRules().hasReadAccess(unitFile, context), "an empty admin rule set makes no one's application read every unit");
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccess(unitFile, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminListsUnitFolderRulesOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        applicationOfAdminInUnits(unitFolder);
+
+        assertFalse(emptyAdminRules().hasReadAccessBesidesRolesBelow(unitFolder, context));
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccessBesidesRolesBelow(unitFolder, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminPassesOnUnitFolderOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        applicationOfAdminInUnits(unitFolder);
+
+        assertFalse(emptyAdminRules().hasReadAccessToEverythingUnder(unitFolder, context));
+        assertTrue(accessService(mock(ApplicationSchemaService.class)).hasReadAccessToEverythingUnder(unitFolder, context));
+    }
+
+    @Test
+    public void testApplicationOfAdminListsUnitItemsOnlyWithAdminRulesConfigured() {
+        ResourceDescriptor unitFolder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("Acme"), "public", "public/", true);
+        ResourceDescriptor unitFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of("Acme"), "public", "public/", false);
+        applicationOfAdminInUnits(unitFolder, unitFile);
+
+        assertEquals(List.of(), listed(emptyAdminRules(), unitFolder, unitFile), "an empty admin rule set lists no unit item to an application");
+        assertEquals(List.of(unitFile.getUrl()), listed(accessService(mock(ApplicationSchemaService.class)), unitFolder, unitFile));
+    }
+
+    private List<String> listed(AccessService accessService, ResourceDescriptor folder, ResourceDescriptor item) {
+        ResourceFolderMetadata metadata = new ResourceFolderMetadata(folder);
+        metadata.setItems(List.of(new ResourceItemMetadata(item)));
+        accessService.filterForbidden(context, folder, metadata);
+        return metadata.getItems().stream().map(MetadataBase::getUrl).toList();
+    }
+
+    /** A chained hop of an admin's application; units own every resource given and nothing else. */
+    private void applicationOfAdminInUnits(ResourceDescriptor... inUnits) {
+        chainedHop();
+        lenient().when(context.getUserRoles()).thenReturn(List.of("admin"));
+        lenient().when(orgUnitGrants.isEnabled()).thenReturn(true);
+        Set<ResourceDescriptor> owned = Set.of(inUnits);
+        lenient().when(orgUnitGrants.outsideUnits(any())).thenAnswer(invocation -> {
+            Set<ResourceDescriptor> outside = new HashSet<>(invocation.<Set<ResourceDescriptor>>getArgument(0));
+            outside.removeAll(owned);
+            return outside;
+        });
+        lenient().when(orgUnitGrants.insideUnits(any())).thenAnswer(invocation -> {
+            Set<ResourceDescriptor> inside = new HashSet<>(invocation.<Set<ResourceDescriptor>>getArgument(0));
+            inside.retainAll(owned);
+            return inside;
+        });
+    }
+
+    private AccessService emptyAdminRules() {
+        return new AccessService(encryptionService, shareService, ruleService, orgUnitApprovals, orgUnitGrants,
+                mock(ApplicationSchemaService.class), new JsonObject("{\"admin\": {\"rules\": []}}"));
     }
 
     // ---- lookupInitiatorPermissions ----
@@ -1139,13 +1222,32 @@ public class AccessServiceTest {
     }
 
     @Test
-    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusing() {
-        // a public folder in a unit the caller has no role in, attached to the key a moment ago
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingInsideUnit() {
+        // a public folder attached to the key a moment ago, in a unit the caller has no role in
         ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
         ApiKeyData apiKeyData = new ApiKeyData();
         apiKeyData.setPerRequestKey("prk");
         lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
-        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        AccessService accessService = accessService(mock(ApplicationSchemaService.class));
+
+        assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
+
+        ApiKeyData onMaster = new ApiKeyData();
+        onMaster.getAttachedFolders().put(folder.getUrl(), new AutoSharedData(ResourceAccessType.READ_ONLY));
+        when(context.loadMasterApiKeyData()).thenReturn(onMaster);
+
+        assertTrue(accessService.hasReadAccessToEverythingUnder(folder, context));
+    }
+
+    @Test
+    public void testHasReadAccessToEverythingUnder_ReadsTheKeyOnMasterBeforeRefusingUnderNoUnit() {
+        // a public folder attached to the key a moment ago, under no unit as with org units off, where the rules don't
+        // let the caller in
+        ResourceDescriptor folder = new ResourceDescriptor(ResourceTypes.FILE, null, List.of("docs"), "public", "public/", true);
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey("prk");
+        lenient().when(context.getApiKeyData()).thenReturn(apiKeyData);
+        when(orgUnitGrants.outsideUnits(Set.of(folder))).thenReturn(Set.of(folder));
         AccessService accessService = accessService(mock(ApplicationSchemaService.class));
 
         assertFalse(accessService.hasReadAccessToEverythingUnder(folder, context));
@@ -1178,5 +1280,582 @@ public class AccessServiceTest {
         // the needed access is missing
         assertFalse(accessService.hasWriteAccess(attached, context));
         verify(context).loadMasterApiKeyData();
+    }
+
+    // ---- the star of an application without a list, decided on the request ----
+
+    private static final ResourceDescriptor USER_FILE =
+            new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/user-sub/", false);
+    private static final InitiatorAccess STAR_RW =
+            new InitiatorAccess(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE), InitiatorAccess.CoveredBy.USER);
+
+    @Mock
+    private Proxy proxy;
+    @Mock
+    private UserResourceConsentService userResourceConsentService;
+
+    /** A chained hop whose key holds a pending star; the star rights and the audit flag are kept on the context as the real one does. */
+    private void pendingStarHop() {
+        chainedHop();
+        context.getApiKeyData().setPendingStar(true);
+        keepStarStateOnTheContext();
+        lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
+    }
+
+    private void keepStarStateOnTheContext() {
+        AtomicReference<Set<ResourceAccessType>> cache = new AtomicReference<>();
+        AtomicBoolean logged = new AtomicBoolean();
+        lenient().when(context.resolveStarRights(any())).thenAnswer(invocation -> {
+            if (cache.get() == null) {
+                cache.set(invocation.<Supplier<Set<ResourceAccessType>>>getArgument(0).get());
+            }
+            return cache.get();
+        });
+        lenient().when(context.claimStarUseLog()).thenAnswer(invocation -> logged.compareAndSet(false, true));
+        lenient().when(context.getProxy()).thenReturn(proxy);
+        starRightsCache = cache;
+    }
+
+    private AtomicReference<Set<ResourceAccessType>> starRightsCache;
+
+    private List<String> auditLinesOf(Runnable action) {
+        Logger auditLogger = (Logger) LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLogger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            auditLogger.detachAppender(appender);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("event=resource_dependency_star_use")).toList();
+    }
+
+    private AccessService starAccessService() {
+        return accessService(mock(ApplicationSchemaService.class));
+    }
+
+    @Test
+    public void testPendingStar_GivesTheConsentedRightsOnTheUsersFile() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE));
+    }
+
+    @Test
+    public void testPendingStar_ReadsNoConsentForResourceOutsideTheFilter() {
+        ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
+        pendingStarHop();
+
+        assertTrue(starAccessService().lookupPermissions(Set.of(other), context).get(other).isEmpty());
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testPendingStar_NothingWhenTheStarIsNotDecided() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(null);
+
+        assertTrue(starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE).isEmpty());
+        assertTrue(auditLinesOf(() -> starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.READ))).isEmpty());
+    }
+
+    @Test
+    public void testPendingStar_ReadsOncePerRequestAndLogsOnce() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+        AccessService accessService = starAccessService();
+        Set<ResourceAccessType> needed = Set.of(ResourceAccessType.READ);
+
+        List<String> lines = auditLinesOf(() -> {
+            accessService.lookupPermissions(USER_FILE, context, needed);
+            accessService.lookupPermissions(USER_FILE, context, needed);
+        });
+
+        verify(userResourceConsentService, times(1)).findPendingStar(context, "app1", null);
+        assertEquals(1, lines.size());
+        assertTrue(lines.get(0).contains("targets=*"), lines.get(0));
+        assertTrue(lines.get(0).contains("READ") && lines.get(0).contains("WRITE"), lines.get(0));
+    }
+
+    @Test
+    public void testPendingStar_AuditLineForEmptyNeededWhenOnlyTheStarGaveTheRights() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE)));
+
+        assertEquals(1, lines.size());
+        assertTrue(lines.get(0).contains("targets=*"), lines.get(0));
+        assertTrue(lines.get(0).contains("READ") && lines.get(0).contains("WRITE"), lines.get(0));
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineForEmptyNeededWhenOtherRulesGaveEverything() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(STAR_RW.access())));
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        List<String> lines = auditLinesOf(() ->
+                starAccessService().lookupPermissions(Set.of(USER_FILE), context));
+
+        assertTrue(lines.isEmpty(), lines.toString());
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineWhenOtherRulesGaveTheNeededRight() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        // the star is asked for write, which the key's grant lacks, and gives it
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.WRITE))));
+
+        assertEquals(1, lines.size());
+    }
+
+    @Test
+    public void testPendingStar_NoAuditLineForCoveredStar() {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        starRightsCache.set(STAR_RW.access());
+
+        List<String> lines = auditLinesOf(() ->
+                assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.READ))));
+
+        assertTrue(lines.isEmpty(), lines.toString());
+    }
+
+    @Test
+    public void testPendingStar_AskedWhenNeededIsNotHeld() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.WRITE)));
+
+        verify(userResourceConsentService).findPendingStar(context, "app1", null);
+    }
+
+    @Test
+    public void testPendingStar_AskedForAnEmptyNeededWhenCollectedIsPartial() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertEquals(STAR_RW.access(), starAccessService().lookupPermissions(USER_FILE, context, Set.of()));
+
+        verify(userResourceConsentService).findPendingStar(context, "app1", null);
+    }
+
+    @Test
+    public void testPendingStar_NotAskedWhereItCannotCompleteNeeded() {
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+
+        assertTrue(starAccessService().lookupPermissions(app, context, Set.of(ResourceAccessType.WRITE)).isEmpty());
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testPendingStar_GivesAtMostReadOnApplicationsAndToolsets() {
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+        ResourceDescriptor toolset = new ResourceDescriptor(ResourceTypes.TOOL_SET, "tools", List.of(), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        Map<ResourceDescriptor, Set<ResourceAccessType>> permissions = starAccessService().getStarAccess(Set.of(app, toolset), context);
+
+        assertEquals(ResourceAccessType.READ_ONLY, permissions.get(app));
+        assertEquals(ResourceAccessType.READ_ONLY, permissions.get(toolset));
+    }
+
+    @Test
+    public void testStar_CoveredStarGivesItsRights() {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        starRightsCache.set(Set.of(ResourceAccessType.READ));
+
+        assertEquals(ResourceAccessType.READ_ONLY, starAccessService().getStarAccess(Set.of(USER_FILE), context).get(USER_FILE));
+    }
+
+    @Test
+    public void testPendingStar_ComplexPathIsJudgedWithItsOwnersRights() {
+        ResourceDescriptor skill = new ResourceDescriptor(ResourceTypes.SKILL, "s", List.of(), "bucket", "Users/user-sub/", false);
+        ResourceDescriptor path = new ResourceDescriptor(ResourceTypes.SKILL, "a.md", List.of("s", "files"), "bucket", "Users/user-sub/", false);
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(skill.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+
+        starAccessService().lookupPermissions(path, context, Set.of(ResourceAccessType.WRITE));
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testPendingStar_HasStarDoesNotLog() {
+        pendingStarHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertTrue(starAccessService().hasStar(context));
+
+        assertTrue(auditLinesOf(() -> starAccessService().hasStar(context)).isEmpty());
+    }
+
+    @Test
+    public void testPendingStar_NotAskedWhenTheNeededAccessIsHeld() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ))));
+
+        assertEquals(ResourceAccessType.READ_ONLY, starAccessService().lookupPermissions(USER_FILE, context, Set.of(ResourceAccessType.READ)));
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testPendingStar_NotAskedWhenTheStarCouldAddNothing() {
+        pendingStarHop();
+        context.getApiKeyData().getPerRequestSharedResources().put(USER_FILE.getUrl(),
+                new PerRequestSharedData(new HashSet<>(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE))));
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                starAccessService().lookupPermissions(Set.of(USER_FILE), context).get(USER_FILE));
+
+        verify(userResourceConsentService, never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testStarFilter_NoCandidatesForInitiatorWithoutBucket() {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.ADMIN));
+        lenient().when(context.getUserId()).thenReturn(null);
+        keepStarStateOnTheContext();
+
+        assertTrue(starAccessService().getStarAccess(Set.of(USER_FILE), context).isEmpty());
+    }
+
+    @Test
+    public void testStarFilter_ReviewCopy() {
+        ResourceDescriptor review = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/publications/", false);
+        assertStarAsked(review, false, false, true);
+    }
+
+    @Test
+    public void testStarFilter_PublicResourceWithOrgUnitsOn() {
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "public", "public/", false);
+        assertStarAsked(publicFile, true, false, true);
+    }
+
+    @Test
+    public void testStarFilter_PublicResourceWithOrgUnitsOffForNonAdmin() {
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "public", "public/", false);
+        assertStarAsked(publicFile, false, false, false);
+    }
+
+    @Test
+    public void testStarFilter_PublicResourceForInitiatorAdminWithOrgUnitsOff() {
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "public", "public/", false);
+        assertStarAsked(publicFile, false, true, true);
+    }
+
+    @Test
+    public void testStarFilter_PublicApplicationSourceForInitiatorAdmin() {
+        ResourceDescriptor source = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "public/deployments/app/", false);
+        assertStarAsked(source, false, true, true);
+    }
+
+    @Test
+    public void testStarFilter_PublicApplicationSourceForNonAdmin() {
+        ResourceDescriptor source = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "public/deployments/app/", false);
+        assertStarAsked(source, false, false, false);
+    }
+
+    private void assertStarAsked(ResourceDescriptor resource, boolean unitsEnabled, boolean isAdmin, boolean expected) {
+        pendingStarHop();
+        lenient().when(orgUnitGrants.isEnabled()).thenReturn(unitsEnabled);
+        lenient().when(context.getUserRoles()).thenReturn(isAdmin ? List.of("admin") : List.of());
+        lenient().when(userResourceConsentService.findPendingStar(any(), any(), any())).thenReturn(STAR_RW);
+
+        starAccessService().lookupPermissions(Set.of(resource), context);
+
+        verify(userResourceConsentService, expected ? times(1) : never()).findPendingStar(any(), any(), any());
+    }
+
+    @Test
+    public void testStarFilter_ConfirmedStarGivesUnitRoleRightsOnPublicResourceWithOrgUnitsOn() {
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "public", "public/", false);
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        when(orgUnitGrants.isEnabled()).thenReturn(true);
+        when(orgUnitGrants.initiatorAccess(any(), any())).thenReturn(Map.of(publicFile, ResourceAccessType.ALL));
+        starRightsCache.set(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE));
+
+        assertEquals(Set.of(ResourceAccessType.READ, ResourceAccessType.WRITE),
+                starAccessService().lookupPermissions(Set.of(publicFile), context).get(publicFile));
+    }
+
+    // ---- a star of the user covered in a key an older Core issued ----
+
+    private void keyOfAnOlderCore(String record, long applicationCreatedAt) {
+        chainedHop();
+        context.getApiKeyData().setInitiatorAccess(STAR_RW);
+        keepStarStateOnTheContext();
+        lenient().when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        ResourceService resourceService = mock(ResourceService.class);
+        DeploymentService deploymentService = mock(DeploymentService.class);
+        Application application = new Application();
+        application.setName("app1");
+        application.setCreatedAt(applicationCreatedAt);
+        when(deploymentService.findApplication(context, "app1")).thenReturn(application);
+        when(resourceService.getResource(any(ResourceDescriptor.class))).thenReturn(record);
+        when(proxy.getDeploymentService()).thenReturn(deploymentService);
+        when(proxy.getUserResourceConsentService()).thenReturn(new UserResourceConsentService(resourceService, deploymentService));
+    }
+
+    private static final String RECORD_RW = "{\"createdAt\": %d, \"entries\": [{\"url\": \"*\", \"access\": [\"READ\", \"WRITE\"]}]}";
+
+    @Test
+    public void testUserCoveredStarOfOlderCore_NothingForRecordOfAnotherCreation() {
+        keyOfAnOlderCore(RECORD_RW.formatted(5), 7);
+
+        assertTrue(starAccessService().getStarAccess(Set.of(USER_FILE), context).isEmpty());
+    }
+
+    @Test
+    public void testUserCoveredStarOfOlderCore_RightsOfTheCurrentRecord() {
+        keyOfAnOlderCore(RECORD_RW.formatted(7), 7);
+
+        assertEquals(STAR_RW.access(), starAccessService().getStarAccess(Set.of(USER_FILE), context).get(USER_FILE));
+    }
+
+    // ---- isConsentAskable: would a consent of the user fix the refusal ----
+
+    private static final Set<ResourceAccessType> NEED_READ = Set.of(ResourceAccessType.READ);
+    private static final Set<ResourceAccessType> NEED_WRITE = Set.of(ResourceAccessType.WRITE);
+
+    /** A hop of a user's call whose pending star nothing covers; the star's consent would give what the application's declaration allows. */
+    private void askingHop() {
+        pendingStarHop();
+        lenient().when(context.getExtractedClaims()).thenReturn(mock(ExtractedClaims.class));
+        lenient().when(proxy.getUserResourceConsentService()).thenReturn(userResourceConsentService);
+        lenient().when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(STAR_RW.access());
+        lenient().when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(null);
+    }
+
+    @Test
+    public void testConsentAskable_Pending() {
+        askingHop();
+
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotForAnOriginalRequest() {
+        askingHop();
+        context.getApiKeyData().setPerRequestKey(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForAnApiKeyInitiator() {
+        askingHop();
+        when(context.getExtractedClaims()).thenReturn(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForProjectOnlyToken() {
+        askingHop();
+        when(context.getUserId()).thenReturn(null);
+        lenient().when(context.getProject()).thenReturn("project1");
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWithoutStar() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWhoseStarTheAdministratorCovers() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+        context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.ADMIN));
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForKeyWhoseStarTheUserCoveredAtIssue() {
+        askingHop();
+        context.getApiKeyData().setPendingStar(false);
+        context.getApiKeyData().setInitiatorAccess(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER));
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotForResourceTheStarCannotAddTo() {
+        askingHop();
+        ResourceDescriptor other = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
+
+        assertFalse(starAccessService().isConsentAskable(other, NEED_READ, context));
+        verifyNoInteractions(userResourceConsentService);
+    }
+
+    @Test
+    public void testConsentAskable_NotWhenConsentWouldNotGiveIt() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(null);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotWhenTheDeclaredStarGivesNothing() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of());
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotForRightsTheTypeCapsBeforeAnythingIsRead() {
+        askingHop();
+        ResourceDescriptor app = new ResourceDescriptor(ResourceTypes.APPLICATION, "app", List.of(), "bucket", "Users/user-sub/", false);
+
+        assertFalse(starAccessService().isConsentAskable(app, NEED_WRITE, context));
+        verifyNoInteractions(userResourceConsentService);
+        verify(proxy, never()).getDeploymentService();
+    }
+
+    @Test
+    public void testConsentAskable_OnlyForTheRightsTheDeclaredStarCanGive() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenReturn(Set.of(ResourceAccessType.READ));
+
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+    }
+
+    @Test
+    public void testConsentAskable_AsksTheConsentServiceAboutTheTypeAndTheAlias() {
+        askingHop();
+        context.getApiKeyData().setAliasName("aliases/public/a1");
+
+        starAccessService().isConsentAskable(USER_FILE, NEED_READ, context);
+
+        verify(userResourceConsentService).findStarLimit(context, "app1", "aliases/public/a1");
+    }
+
+    @Test
+    public void testConsentAskable_NotWhenTheStarAlreadyGivesTheRights() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+    }
+
+    @Test
+    public void testConsentAskable_WhenTheStarCoversLessThanNeeded() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null))
+                .thenReturn(new InitiatorAccess(Set.of(ResourceAccessType.READ), InitiatorAccess.CoveredBy.USER));
+
+        assertTrue(starAccessService().isConsentAskable(USER_FILE, NEED_WRITE, context));
+        assertFalse(starAccessService().isConsentAskable(USER_FILE, NEED_READ, context));
+    }
+
+    @Test
+    public void testConsentAskable_NotForResourceTheInitiatorCannotReach() {
+        askingHop();
+        // the star candidates admit a review copy, and every earlier check passes: the initiator's own reach decides
+        ResourceDescriptor ownReviewCopy =
+                new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/user-sub/publications/1/", false);
+        ResourceDescriptor othersReviewCopy =
+                new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/publications/1/", false);
+
+        assertTrue(starAccessService().isConsentAskable(ownReviewCopy, NEED_READ, context));
+        assertFalse(starAccessService().isConsentAskable(othersReviewCopy, NEED_READ, context));
+        verify(userResourceConsentService, times(2)).findStarLimit(eq(context), eq("app1"), any());
+    }
+
+    // ---- lookupPermissionsAndAskable ----
+
+    private static final ResourceDescriptor OTHERS_FILE =
+            new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/other-user/", false);
+
+    @Test
+    public void testLookupPermissionsAndAskable_NothingIsReadWhenTheNeededRightsAreHeld() {
+        askingHop();
+        when(userResourceConsentService.findPendingStar(context, "app1", null)).thenReturn(STAR_RW);
+
+        AccessService.PermissionLookup lookup = starAccessService().lookupPermissionsAndAskable(Set.of(USER_FILE), USER_FILE, NEED_READ, context);
+
+        assertFalse(lookup.consentAskable());
+        assertTrue(lookup.permissions().containsAll(NEED_READ));
+        verify(userResourceConsentService, never()).findStarLimit(any(), any(), any());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_PermissionsAreTheUnionOverTheResourcesToCheck() {
+        askingHop();
+        ResourceDescriptor publicFile = new ResourceDescriptor(ResourceTypes.FILE, "doc.json", List.of(), "public", "public/", false);
+        when(ruleService.getAllowedPublicResources(eq(context), any())).thenReturn(Set.of(publicFile));
+
+        AccessService.PermissionLookup lookup =
+                starAccessService().lookupPermissionsAndAskable(Set.of(publicFile, USER_FILE), USER_FILE, NEED_READ, context);
+
+        // the file the user may consent for holds nothing, but the other resource gives the right
+        assertEquals(ResourceAccessType.READ_ONLY, lookup.permissions());
+        assertFalse(lookup.consentAskable());
+        verify(userResourceConsentService, never()).findStarLimit(any(), any(), any());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_AskabilityIsJudgedOnTheAskableResourceOnly() {
+        askingHop();
+        Set<ResourceDescriptor> toCheck = Set.of(USER_FILE, OTHERS_FILE);
+
+        assertTrue(starAccessService().lookupPermissionsAndAskable(toCheck, USER_FILE, NEED_READ, context).consentAskable());
+        assertFalse(starAccessService().lookupPermissionsAndAskable(toCheck, OTHERS_FILE, NEED_READ, context).consentAskable());
+    }
+
+    @Test
+    public void testLookupPermissionsAndAskable_FailureOfTheAskableCheckLeavesTheRefusalPlain() {
+        askingHop();
+        when(userResourceConsentService.findStarLimit(eq(context), eq("app1"), any())).thenThrow(new IllegalStateException("redis is down"));
+
+        AccessService.PermissionLookup lookup = starAccessService().lookupPermissionsAndAskable(Set.of(USER_FILE), USER_FILE, NEED_READ, context);
+
+        assertEquals(new AccessService.PermissionLookup(Set.of(), false), lookup);
     }
 }

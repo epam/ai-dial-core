@@ -185,7 +185,9 @@ pattern's fixed suffix.
 
 ### Requirement: Deployment interfaces
 Core SHALL route `POST /openai/deployments/{id}/(completions|chat/completions|embeddings)` to the deployment request
-handler (deployment-origin), `POST /openai/v1/chat/completions` to the OpenAI chat completions API and
+handler (deployment-origin), `POST /openai/v1/chat/completions` to the OpenAI chat completions API,
+`POST /openai/v1/decisions`, `POST /gemini/v1beta/decisions` and `POST /typesafe/v1/systemone` to the decision APIs
+(decision-apis), and
 `POST /anthropic/v1/messages` and `POST /anthropic/v1/messages/count_tokens` to the Anthropic Messages API.
 
 #### Scenario: Deployment chat completions
@@ -195,6 +197,10 @@ handler (deployment-origin), `POST /openai/v1/chat/completions` to the OpenAI ch
 #### Scenario: count_tokens is not a messages call
 - **WHEN** an authenticated client sends `POST /anthropic/v1/messages/count_tokens`
 - **THEN** Core selects the count-tokens handler, not the messages handler
+
+#### Scenario: Decision API call
+- **WHEN** an authenticated client sends `POST /openai/v1/decisions` or `POST /typesafe/v1/systemone`
+- **THEN** Core selects the handler of `openaiDecisions` or `typesafeSystemOne`
 
 ### Requirement: Responses routes
 Core SHALL route `POST /openai/v1/responses` and `POST /openai/responses` to Responses create,
@@ -362,8 +368,8 @@ Core SHALL route `GET /v1/admin/health/config`, `POST /v1/admin/validate`, `POST
 
 ### Requirement: Bucket, user and schema routes
 Core SHALL route `GET /v1/bucket`, `GET /v1/user/info`, `GET /v1/user/limits`, `GET /v1/user/usage`,
-`GET /v1/user/offline-credentials`, `POST /v1/user/offline-credentials/(signin|signout)`, `GET` and
-`POST /v1/consent/{id}`, `GET`, `POST` and `DELETE /v1/admin-consent/{id}`, and
+`GET /v1/user/offline-credentials`, `POST /v1/user/offline-credentials/(signin|signout)`, `GET /v1/consent`, `GET`,
+`POST` and `DELETE /v1/consent/{id}`, `GET`, `POST` and `DELETE /v1/admin-consent/{id}`, and
 `GET /v1/application_type_schemas/(schemas|schema|meta_schema)` and
 `GET /v1/catalog_schemas/(schemas|schema|meta_schema)` to their handlers.
 
@@ -378,6 +384,10 @@ Core SHALL route `GET /v1/bucket`, `GET /v1/user/info`, `GET /v1/user/limits`, `
 #### Scenario: Admin-consent suffix on a user consent path
 - **WHEN** an admin sends `POST /v1/consent/applications/public/dependency-consent-app/admin-consent` with no body
 - **THEN** the user consent handler answers `400` (it demands a body), and no admin consent is stored
+
+#### Scenario: User consent list and revoke
+- **WHEN** a user sends `GET /v1/consent` and `DELETE /v1/consent/applications/<bucket>/app`
+- **THEN** the user consent handler answers both
 
 ### Requirement: Share and invitation routes
 Core SHALL route `POST /v1/ops/resource/share/(create|list|discard|revoke|copy)` to sharing, `GET /v1/invitations` to

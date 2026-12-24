@@ -88,10 +88,11 @@ deployment.
   `initialDeployment: "m"`
 
 ### Requirement: Interceptor call back on the Anthropic Messages route
-On `POST /anthropic/v1/messages`, a call made with an interceptor's key SHALL go on along the key's chain when its
-`initialDeploymentApi` is `anthropicMessages` and the body `model` names its `initialDeployment`: to the key's next
-interceptor, and after the last to that deployment. A call whose body `model` names another deployment SHALL be a call
-to that deployment.
+On `POST /anthropic/v1/messages` and its `count_tokens`, a call made with an interceptor's key SHALL go on along the
+key's chain, on the path the call names, when its `initialDeploymentApi` is `anthropicMessages` and the body `model`
+names its `initialDeployment`: to the key's next interceptor, and after the last to that deployment. This SHALL hold
+whichever of the two paths the key was made on. A call whose body `model` names another deployment SHALL be a call to
+that deployment.
 
 #### Scenario: Next interceptor on the Anthropic Messages route
 - **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
@@ -110,6 +111,26 @@ to that deployment.
   the body it received, and a client sends `POST /anthropic/v1/messages` with body `model: r`
 - **THEN** the request reaches `g`, then `i2`, then `m`'s origin, each once
 
+#### Scenario: Token counting goes on along the chain
+- **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
+  with a URL, each calls Core back on the path it received with the key and the body it received, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** `i1`, then `i2`, then `m`'s origin receive `POST .../anthropic/v1/messages/count_tokens`, each once, and the
+  client gets `m`'s count
+
+#### Scenario: Router candidate on token counting
+- **WHEN** the config declares `globalInterceptors: ["g"]`, router `r` chooses `m`, `m` has `interceptors: ["i2"]`,
+  `g` and `i2` declare pass-through `interfaces.anthropicMessages` with a URL, each interceptor calls Core back on the
+  path it received with the body it received, and a client sends `POST /anthropic/v1/messages/count_tokens` with body
+  `model: r`
+- **THEN** `g`, then `i2`, then `m`'s origin receive `POST .../anthropic/v1/messages/count_tokens`, each once
+
+#### Scenario: Key made on messages goes on along the chain on token counting
+- **WHEN** deployment `m` has interceptors `["i1", "i2"]`, both declare pass-through `interfaces.anthropicMessages`
+  with a URL, a client sends `POST /anthropic/v1/messages` with body `model: m`, and `i1` sends
+  `POST /anthropic/v1/messages/count_tokens` with the key it received and body `model: m`
+- **THEN** `i2` receives `POST .../anthropic/v1/messages/count_tokens` with a key carrying `interceptorIndex: 1`
+
 ### Requirement: Attached resources and per-request shares in the key
 Core SHALL record in the key the files, folders, deployments, prompts, skills and resource credentials the request
 attaches (`attachedFiles`, `attachedFolders`, `attachedDeployments`, `attachedPrompts`, `attachedSkills`,
@@ -126,13 +147,31 @@ entries for the called deployment and for `initialDeployment`.
 
 ### Requirement: Dependency grants in the key
 For a called application that declares `resource_dependencies`, Core SHALL add to `perRequestSharedResources` each
-granted dependency with its declared rights (see resource-dependencies), adding them to an entry already there for the
-same target.
+granted explicit entry with its covered rights (see resource-dependencies), adding them to an entry already there for
+the same target. For any called application, declaring or not, a covered star SHALL be carried as `initiatorAccess`,
+`{"access": [...], "coveredBy": "user"|"admin"}`, written only when set, and never in `perRequestSharedResources`.
 
 #### Scenario: Granted dependency in the key
 - **WHEN** a user calls an approved application declaring `prompts/{current-user}/dep-smoke/` with `write`
 - **THEN** the key the application receives can write under `prompts/<user bucket>/dep-smoke/` and nowhere else in the
   user's bucket
+
+#### Scenario: Star in the key
+- **WHEN** a user calls an application that declares the star, which the user consented to with `read`
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}` and no
+  `perRequestSharedResources` entry for the star
+
+#### Scenario: Star approved by an administrator
+- **WHEN** a user who did not consent calls an application whose list with the star an administrator approved
+- **THEN** the stored key data has `initiatorAccess` with `"coveredBy": "admin"`
+
+#### Scenario: Star of an application without a list in the key
+- **WHEN** a user who consented to the star of an application without `resource_dependencies` with `read` calls it
+- **THEN** the stored key data has `initiatorAccess` `{"access": ["READ"], "coveredBy": "user"}`
+
+#### Scenario: Key without a covered star
+- **WHEN** a user who gave no consent calls an application without `resource_dependencies`
+- **THEN** the stored key data has no `initiatorAccess`
 
 ### Requirement: Authentication by a per-request key
 Core SHALL accept a per-request key in `API-KEY` alone or with any `Authorization` header, taking the identity from
@@ -230,9 +269,10 @@ alone still refuses it `429` when the initiator's day, week or month cost limit 
 
 ### Requirement: Deployment closed to per-request keys
 Core SHALL answer `403` `Deployment <id> is not accessible by <sourceDeployment>` to a deployments-POST,
-`/openai/v1/chat/completions`, `/openai/v1/responses` or `/anthropic/v1/messages` request with a per-request key
-for a deployment whose features resolved for the interface have `accessibleByPerRequestKey: false`. The last
-interceptor's call and a translator's call back carry such a key, so they are refused; an alias's target pass is not.
+`/openai/v1/chat/completions`, `/openai/v1/responses`, a decision API, `/anthropic/v1/messages` or `count_tokens`
+request with a per-request key for a deployment whose features resolved for the
+interface have `accessibleByPerRequestKey: false`. The last interceptor's call and a translator's call back carry such
+a key, so they are refused; an alias's target pass is not.
 
 #### Scenario: Application call refused
 - **WHEN** `gpt-4` declares `features.accessibleByPerRequestKey: false` and `app` calls it with its key
@@ -241,6 +281,18 @@ interceptor's call and a translator's call back carry such a key, so they are re
 #### Scenario: Alias call accepted
 - **WHEN** `gpt-4` declares `features.accessibleByPerRequestKey: false` and a caller calls an alias that targets it
 - **THEN** Core answers `200` with the model's answer
+
+#### Scenario: Token counting behind an interceptor refused
+- **WHEN** model `m` declares `features.accessibleByPerRequestKey: false` and `interceptors: ["i1"]`, `i1` serves
+  `anthropicMessages` and calls Core back on the path it received with its key, and a client sends
+  `POST /anthropic/v1/messages/count_tokens` with body `model: m`
+- **THEN** Core answers `i1`'s call back `403` `Deployment m is not accessible by i1`, and `m`'s origin receives
+  nothing
+
+#### Scenario: Decisions call refused
+- **WHEN** `m` declares `features.accessibleByPerRequestKey: false` and `interfaces.openaiDecisions`, and `app` calls
+  `POST /openai/v1/decisions` with body `model: m` and its key
+- **THEN** Core answers `403` with body `Deployment m is not accessible by app`, and `m`'s origin receives nothing
 
 ### Requirement: Consent along the call tree
 For a deployment whose resolved features have `consentRequired: true`, Core SHALL read the consent stored under the
@@ -451,7 +503,8 @@ target's origin and an analytics row for the target, each kept and written as fo
 ### Requirement: Accepting consent refuses per-request keys
 Core SHALL answer `POST /v1/consent/{id}` from a per-request-key caller with `403` and body `User consent is not allowed
 for per-request keys`, before reading the body, and SHALL store nothing. A caller with a user's JWT or a project API
-key SHALL be served as before.
+key SHALL be served as before for a deployment consent; a resource decision from a project API key SHALL be answered
+`403` (resource-dependencies "Who may give a resource consent").
 
 #### Scenario: Application accepts consent with its key
 - **WHEN** an application called by user `u1` sends `POST /v1/consent/secured-app` with a valid consent body and the
@@ -462,6 +515,10 @@ key SHALL be served as before.
 #### Scenario: User accepts consent
 - **WHEN** user `u1` sends the same `POST /v1/consent/secured-app` with the user's JWT
 - **THEN** Core answers `200` and the call by `u1` to `secured-app` passes the consent check
+
+#### Scenario: Project key accepts a deployment consent
+- **WHEN** `proxyKey1` sends `POST /v1/consent/secured-app` with a valid consent body
+- **THEN** Core answers `200`
 
 ### Requirement: Error rows for answers Core gives itself
 With `analytics.collectFailedRequests` on, Core SHALL write one analytics row for every error answer it gives itself on
@@ -696,10 +753,10 @@ the incoming key's value. A key without a root SHALL leave the field out.
 - **THEN** the key Core sends to `i1` has `rootDeployment: "m"`
 
 ### Requirement: Key of another chain on the Anthropic Messages route
-When an interceptor key's `initialDeploymentApi` is not `anthropicMessages`, Core SHALL treat the call as a call to
-the deployment its body `model` names: it SHALL start that deployment's Anthropic chain at the first interceptor, or
-call the deployment when the list is empty. The key SHALL still supply the caller's permissions and accounting
-identity.
+On `POST /anthropic/v1/messages` and `POST /anthropic/v1/messages/count_tokens`, when an interceptor key's
+`initialDeploymentApi` is not `anthropicMessages`, Core SHALL treat the call as a call to the deployment its body
+`model` names: it SHALL start that deployment's Anthropic chain at the first interceptor, or call the deployment when
+the list is empty. The key SHALL still supply the caller's permissions and accounting identity.
 
 #### Scenario: Chat key with remaining interceptors and no Anthropic chain
 - **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and no Anthropic interceptors, and `chat-a` calls
@@ -721,6 +778,12 @@ identity.
   `POST /anthropic/v1/messages` with its key and body `model: m`
 - **THEN** Core calls `m`'s Anthropic origin once and starts no interceptor chain
 
+#### Scenario: Chat key on token counting starts the Anthropic chain
+- **WHEN** `m` selects `["chat-a", "chat-b"]` for chat and `["messages-a", "messages-b"]` for Anthropic, and `chat-a`
+  calls `POST /anthropic/v1/messages/count_tokens` with its key and body `model: m`
+- **THEN** the call runs `messages-a`, then `messages-b`, then `m`'s origin on `/anthropic/v1/messages/count_tokens`,
+  each once
+
 ### Requirement: Decoded chain target on the Anthropic Messages route
 Core SHALL store the target deployment of an Anthropic interceptor chain in decoded form, so the chain of an
 application whose URL has escaped characters goes on along the chain like any other.
@@ -730,3 +793,151 @@ application whose URL has escaped characters goes on along the chain like any ot
   `["i1", "i2"]`, and the client calls it directly or a router selects it
 - **THEN** both interceptors receive `X-DIAL-DEPLOYMENT-ID: applications/public/guarded app`, their keys store that
   decoded `initialDeployment`, and forwarding callbacks reach `i1`, `i2` and the application once each
+
+### Requirement: Cache writes per TTL in the analytics row
+When the usage of a `Model` pass that answered 200 splits its cache writes by TTL, its analytics row SHALL carry `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl`, an object of raw TTL label to tokens, after `cache_write_tokens`. It SHALL be the split pricing applies to `cacheWrite`: longest TTL first, each bucket cut to the remaining cache-write total, with empty buckets omitted. The row SHALL omit the split when no bucket survives.
+
+#### Scenario: Two TTLs
+- **WHEN** a Messages call to model `m` answers 200 with `usage` `{"input_tokens": 10, "output_tokens": 5,
+  "cache_creation_input_tokens": 500, "cache_creation": {"ephemeral_5m_input_tokens": 200,
+  "ephemeral_1h_input_tokens": 300}}`
+- **THEN** the row has `token_usage.prompt_tokens_details` `{"cached_tokens": 0, "cache_write_tokens": 500,
+  "cache_write_tokens_by_ttl": {"1h": 300, "5m": 200}}`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testTwoTtlsOnModelWithoutPricing`
+
+#### Scenario: Streamed call
+- **WHEN** a streamed Messages call to model `m` reports `cache_creation_input_tokens: 200` and
+  `cache_creation: {"ephemeral_5m_input_tokens": 200}` in `message_start`
+- **THEN** the row has `cache_write_tokens_by_ttl` `{"5m": 200}`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testStreamedCall`
+
+#### Scenario: Buckets above the total
+- **WHEN** a Messages call reports `cache_creation_input_tokens: 400` and `cache_creation` with
+  `ephemeral_1h_input_tokens: 300` and `ephemeral_5m_input_tokens: 300`
+- **THEN** the row has `cache_write_tokens_by_ttl` `{"1h": 300, "5m": 100}`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testBucketsAboveTotal`
+
+#### Scenario: Model without pricing
+- **WHEN** model `m` has no `pricing` and a Messages call to it reports `cache_creation_input_tokens: 500` and
+  `cache_creation` with `ephemeral_1h_input_tokens: 300` and `ephemeral_5m_input_tokens: 200`
+- **THEN** the row has `cache_write_tokens_by_ttl` `{"1h": 300, "5m": 200}`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testTwoTtlsOnModelWithoutPricing`
+
+#### Scenario: No split reported
+- **WHEN** a chat completion to model `m` answers 200 with `usage.prompt_tokens_details` `{"cached_tokens": 0,
+  "cache_write_tokens": 100}` and no `custom_fields.upstream_usage`
+- **THEN** the row has `cache_write_tokens: 100` and no `cache_write_tokens_by_ttl`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testChatWithoutSplit`
+
+### Requirement: Cache-write TTL discovery
+Core SHALL discover `ephemeral_<ttl>_input_tokens` in Anthropic Messages `usage.cache_creation` and `ttl_<ttl>_tokens` in OpenAI Responses `usage.input_tokens_details.cache_write_tokens_details`. Native Chat Completions SHALL have no TTL split. If `custom_fields.upstream_usage` is present, its interface and usage SHALL be authoritative; Core SHALL NOT fall back to native buckets.
+
+#### Scenario: Responses prices two lifetimes
+- **WHEN** a Responses model has prompt rate `1`, cache-write rate `2.5` for `ttl == "12h"` and `1.25` otherwise,
+  and answers 200 with `input_tokens: 7000`, `input_tokens_details.cache_write_tokens: 7000` and
+  `cache_write_tokens_details: {"ttl_30m_tokens": 3000, "ttl_12h_tokens": 4000}`
+- **THEN** its analytics row has split `{"12h": 4000, "30m": 3000}` and cost `13750`, and the same cost is charged
+  to the applicable spending counters
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testResponsesTwoTtlsPriceAndAnalytics`
+
+#### Scenario: Streamed Responses split
+- **WHEN** a streamed Responses call's `response.completed` reports the same usage as Responses prices two lifetimes
+- **THEN** the model row has the same split and cost as that scenario, and spending counters are charged `13750`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testStreamedResponsesTwoTtls`
+
+#### Scenario: New Anthropic lifetime
+- **WHEN** a Messages call reports `cache_creation_input_tokens: 300` and `cache_creation` with
+  `ephemeral_24h_input_tokens: 200` and `ephemeral_5m_input_tokens: 100`
+- **THEN** the row has split `{"24h": 200, "5m": 100}` and each bucket is charged at the rate its own raw TTL selects
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testNewAnthropicTtl`
+
+#### Scenario: Translated usage is authoritative
+- **WHEN** a chat completion to a model answers with native `cache_write_tokens: 300` and
+  `custom_fields.upstream_usage` naming `openaiResponses`, whose `usage.input_tokens_details` has
+  `cache_write_tokens: 300` and `cache_write_tokens_details: {"ttl_12h_tokens": 200, "ttl_30m_tokens": 100}`
+- **THEN** the row has split `{"12h": 200, "30m": 100}` and pricing uses that same split
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testTranslatedResponsesUsage`
+
+#### Scenario: Streamed Messages translated upstream
+- **WHEN** a streamed Messages call carries `custom_fields.upstream_usage` on `message_start.message`, naming
+  `openaiResponses` and reporting `cache_write_tokens: 300` with `ttl_12h_tokens: 300`
+- **THEN** the row and pricing use the `12h` bucket of `300`, even if native Messages usage has no cache-write split
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testStreamedMessagesTranslatedResponses`
+
+### Requirement: Cache-write bucket counts
+Core SHALL truncate numeric bucket counts toward zero, cap them at the signed 64-bit maximum and ignore nonpositive results, nonnumeric counts, unrelated fields and non-object split containers.
+
+#### Scenario: Oversized bucket is trimmed to the total
+- **WHEN** a Responses call has a cache-write total of `100` and `ttl_12h_tokens` is
+  `9223372036854775808` or `18446744073709551617`
+- **THEN** the row has split `{"12h": 100}` and all 100 writes are charged at the `12h` rate
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testOversizedBucketIsTrimmedBeforePricing`
+
+#### Scenario: Uncovered writes and ignored fields
+- **WHEN** a Responses call reports cache-write total `500`, a `ttl_30m_tokens` bucket of `200`, a zero bucket,
+  a nonnumeric bucket and an unrelated field
+- **THEN** the row has split `{"30m": 200}` and the other `300` writes are priced with unresolved `ttl`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testUncoveredWritesAndIgnoredFields`
+
+### Requirement: Cache-write TTL ordering and pricing
+Buckets with ASCII digits followed by lowercase `s`, `m`, `h` or `d` SHALL be ordered by duration descending, then by raw label ascending for equal durations. Other labels SHALL follow in raw-label order. Core SHALL use raw labels for rate selection and analytics, without normalization. Writes not covered by the buckets SHALL be priced with unresolved `ttl`.
+
+#### Scenario: Duration ordering determines trimming
+- **WHEN** a Responses call has a cache-write total of `250` and buckets `ttl_30m_tokens: 100`,
+  `ttl_12h_tokens: 100`, `ttl_2d_tokens: 100`, and `ttl_bad_tokens: 100`
+- **THEN** the row has split `{"2d": 100, "12h": 100, "30m": 50}` and pricing uses those same counts
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testDurationOrderAndTrimming`
+
+#### Scenario: Raw equal and malformed labels
+- **WHEN** a Responses call has a cache-write total of `400` and buckets `ttl_1h_tokens: 100`,
+  `ttl_60m_tokens: 100`, `ttl_bad_tokens: 100` and `ttl_z_tokens: 100`, and its pricing tests `ttl == "1h"`
+- **THEN** the row orders its split `{"1h": 100, "60m": 100, "bad": 100, "z": 100}` and only `1h` selects
+  the matching branch
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testRawLabelsAndMalformedDurations`
+
+### Requirement: Cache-write total in analytics
+The cache-write total used for pricing SHALL be the active usage's numeric counter, or the parsed answer's `cache_write_tokens` otherwise. If parsed prompt-token details exist or the total is positive, the analytics row SHALL carry that total even when parsed usage differs. If parsed details are absent and the total is positive, the row SHALL include them with `cached_tokens: 0`. This SHALL NOT change client statistics or prompt/completion total selection.
+
+#### Scenario: Translated usage without a split
+- **WHEN** a Responses answer has a native TTL split and `custom_fields.upstream_usage` naming an interface whose
+  usage has no split
+- **THEN** the row has no TTL split and all cache writes are priced with unresolved `ttl`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testTranslatedUsageWithoutSplit`
+
+#### Scenario: Translated writes absent from parsed usage
+- **WHEN** a chat completion answers with `custom_fields.upstream_usage` naming `openaiResponses`, with upstream
+  `cache_write_tokens: 300` and `ttl_12h_tokens: 300`, followed by top-level usage with no prompt-token details
+- **THEN** pricing uses the 300-token `12h` bucket, and the row has `cached_tokens: 0`, `cache_write_tokens: 300` and
+  `cache_write_tokens_by_ttl: {"12h": 300}`
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testTranslatedWritesMissingFromNativeUsage`
+
+### Requirement: Background Responses cache-write accounting
+For a background Responses `Model` job with nonempty parsed usage, Core SHALL report cache writes as for a foreground call and, when configured, apply pricing, whether completion is detected by polling or a client operation. If parsed usage is absent or empty, Core SHALL neither charge the job nor derive a TTL split solely from upstream usage.
+
+#### Scenario: Background Responses terminal row
+- **WHEN** a background Responses model job completes by polling or client operation and its terminal body reports
+  the usage in Responses prices two lifetimes
+- **THEN** its terminal model row has split `{"12h": 4000, "30m": 3000}` and cost `13750`, and the same cost is
+  charged to the applicable spending counters
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testBackgroundResponsesTwoTtls` (polling),
+  `CacheWriteTtlClientCompletionApiTest.testClientCompletion` (client operation)
+
+#### Scenario: Background model without pricing
+- **WHEN** a background Responses model without pricing completes with a cache-write total of `300` and a
+  `ttl_30m_tokens` bucket of `300`
+- **THEN** its terminal row has split `{"30m": 300}` and no cost
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testBackgroundWithoutPricing`
+
+#### Scenario: Background model without parsed usage
+- **WHEN** a background Responses model job completes with absent or empty native usage and an upstream usage that
+  reports a cache-write split
+- **THEN** its terminal row has no TTL split or cost, and Core does not charge the job
+- **Test:** `CacheWriteTtlAnalyticsLogApiTest.testBackgroundWithoutParsedUsage`
+
+### Requirement: Cache writes per TTL stay out of the client's statistics
+A client's `statistics.usage_per_model` SHALL carry no `cache_write_tokens_by_ttl`.
+
+#### Scenario: Not in the client's statistics
+- **WHEN** application `app` calls model `m` with a Messages request that reports `cache_creation` with
+  `ephemeral_5m_input_tokens: 200`, and `app` answers the client
+- **THEN** the client's `statistics.usage_per_model` entry for `m` has no `cache_write_tokens_by_ttl`

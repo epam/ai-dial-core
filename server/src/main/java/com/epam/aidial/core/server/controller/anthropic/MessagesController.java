@@ -50,6 +50,7 @@ import io.vertx.core.http.HttpServerResponse;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 
 /**
@@ -83,7 +84,7 @@ public class MessagesController extends MessagesBaseController {
                 new ResolveEncryptedContentAffinityFn(proxy, context),
                 new BuildUpstreamCacheFn(proxy, context, InterfaceType.ANTHROPIC_MESSAGES),
                 new CollectDeploymentsFn(proxy, context),
-                new ResolveResourceDependenciesFn<>(proxy, context));
+                new ResolveResourceDependenciesFn<>(proxy, context, InterfaceType.ANTHROPIC_MESSAGES));
     }
 
     /**
@@ -137,7 +138,7 @@ public class MessagesController extends MessagesBaseController {
                                     + "`x-should-retry: false` and no `retry-after`; with an interceptor in front of the model, "
                                     + "global interceptors included, the client gets what the interceptor answers",
                                     body = @ApiSchema(implementation = AnthropicErrorData.class)),
-                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_REQUIRED),
                             @ApiResponse(code = 404),
                             @ApiResponse(code = 415),
                             @ApiResponse(code = 429, description = "DIAL limit reached, with an Anthropic-format error body "
@@ -266,6 +267,12 @@ public class MessagesController extends MessagesBaseController {
                 });
     }
 
+    @Override
+    protected Supplier<Future<?>> noBudgetAnswer(String message) {
+        return () -> context.respond(AnthropicLimitResponses.PAYMENT_REQUIRED,
+                AnthropicLimitResponses.putNoBudget(context.getResponse().headers(), message));
+    }
+
     /**
      * Answers the client as a direct call of the target does: the 429's message as the 402, and none of the target pass's
      * other headers.
@@ -334,10 +341,5 @@ public class MessagesController extends MessagesBaseController {
     @Override
     protected InterfaceType interfaceType() {
         return InterfaceType.ANTHROPIC_MESSAGES;
-    }
-
-    @Override
-    protected boolean isIntercepted() {
-        return true;
     }
 }

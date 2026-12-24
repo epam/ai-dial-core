@@ -134,12 +134,23 @@ public class AdminConsentService {
         return consent;
     }
 
-    /** One record per application in the public bucket. A config name is decoded already; an application url is not. */
+    /** One record per application in the public bucket. */
     public static ResourceDescriptor adminConsentDescriptor(String applicationName) {
-        String path = applicationName.contains(ResourceDescriptor.PATH_SEPARATOR)
-                ? applicationName : UrlUtil.encodePathSegment(applicationName);
         return ResourceDescriptorFactory.fromEntityPath(ResourceTypes.ADMIN_CONSENT,
-                ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION, path);
+                ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION, recordPath(applicationName));
+    }
+
+    /**
+     * The path of an application's consent record: a config name is decoded already and is encoded, an application url
+     * is kept. The inverse is {@link #applicationNameOf}.
+     */
+    public static String recordPath(String applicationName) {
+        return applicationName.contains(ResourceDescriptor.PATH_SEPARATOR)
+                ? applicationName : UrlUtil.encodePathSegment(applicationName);
+    }
+
+    public static String applicationNameOf(String recordPath) {
+        return recordPath.contains(ResourceDescriptor.PATH_SEPARATOR) ? recordPath : UrlUtil.decodePath(recordPath);
     }
 
     /** Null when the name builds no valid record path (too long, say): such an application can never be approved. */

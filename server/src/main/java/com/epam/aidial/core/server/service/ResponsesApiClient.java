@@ -71,9 +71,9 @@ public class ResponsesApiClient {
         JsonNode usageNode = tree.path("usage");
         TokenUsage usage = usageNode.isObject()
                 ? ProxyUtil.MAPPER.treeToValue(usageNode, TokenUsage.class) : null;
-        return new TerminalResult(body, usage);
+        return new TerminalResult(body, usage, tree);
     }
 
-    public record TerminalResult(Buffer body, TokenUsage usage) {
+    public record TerminalResult(Buffer body, TokenUsage usage, JsonNode usageRoot) {
     }
 }

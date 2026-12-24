@@ -16,6 +16,7 @@ import org.apache.commons.lang3.tuple.Pair;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +34,10 @@ public class ApplicationDeploymentExtractor implements DeploymentService.Deploym
     // getBatchedPermissions()) never has to re-derive write access (and re-hit Redis for
     // rules/shared-with-me state) for an item that's already been resolved.
     private final Map<ResourceDescriptor, Set<ResourceAccessType>> batchPermissions = new HashMap<>();
+
+    // Many applications of one listing may fail for the same reason, e.g. a schema the deployment does not have,
+    // so only the first of them is logged at WARN with its stack trace.
+    private final Set<String> reportedErrors = new HashSet<>();
 
     public ApplicationDeploymentExtractor(AccessService accessService, ApplicationService applicationService, ApplicationSchemaService applicationSchemaService) {
         this.accessService = accessService;
@@ -64,7 +69,12 @@ public class ApplicationDeploymentExtractor implements DeploymentService.Deploym
             try {
                 result.add((T) extractOne(item.getValue(), item.getKey(), context));
             } catch (Exception e) {
-                log.warn("Can't extract application {} due to the error", item.getKey().getUrl(), e);
+                String url = item.getKey().getUrl();
+                if (reportedErrors.add(e.getClass().getName() + ": " + e.getMessage())) {
+                    log.warn("Can't extract application {} due to the error. Other applications that fail for the same reason are logged at DEBUG", url, e);
+                } else {
+                    log.debug("Can't extract application {} due to the error", url, e);
+                }
             }
         }
         return result;

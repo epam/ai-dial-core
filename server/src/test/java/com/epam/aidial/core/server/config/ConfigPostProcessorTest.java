@@ -8,6 +8,7 @@ import com.epam.aidial.core.config.Condition;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.DeploymentInterface;
 import com.epam.aidial.core.config.Interceptor;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceMode;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Operator;
@@ -30,6 +31,7 @@ import com.epam.aidial.core.config.UpstreamAuthType;
 import com.epam.aidial.core.config.UpstreamInterface;
 import com.epam.aidial.core.plugin.PluginProvider;
 import com.epam.aidial.core.server.plugin.PluginRegistry;
+import com.epam.aidial.core.server.plugin.TestPlugins;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -70,7 +72,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class ConfigPostProcessorTest {
 
     // test-echo, from the test classpath
-    private static final PluginRegistry PLUGINS = PluginRegistry.load(new JsonObject().put("dir", "no-plugins-dir"));
+    private static final PluginRegistry PLUGINS = TestPlugins.load(new JsonObject().put("dir", "no-plugins-dir"));
 
     @Test
     void testOrgUnitRolesCoreCannotEvaluateFailTheLoad() {
@@ -494,6 +496,40 @@ public class ConfigPostProcessorTest {
     }
 
     @Test
+    void testSemanticRejectsTranslatorUnderAnInterfaceDefinitionKey() {
+        // a translator converts only the built-in interfaces, and mode 'translator' would exempt the entry from limits
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            Config config = newMutableConfig();
+            Model model = new Model();
+            model.setBaseUrl("http://model");
+            model.setInterfaces(Map.of(definition.getValue(), translated(TranslatorRef.inline(
+                    new Translator(null, OPENAI_CHAT_COMPLETIONS, "http://translator")))));
+            config.getModels().put("model", model);
+
+            InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                    () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+            assertTrue(error.getMessage().contains("Interface '" + definition.getValue() + "' cannot be served by a translator"), error.getMessage());
+        }
+    }
+
+    @Test
+    void testApplicationRejectsTranslatorUnderAnInterfaceDefinitionKey() {
+        // an application goes through validateInterfaces, not validateDeploymentInterfaces: the same rule must hold there
+        for (InterfaceDefinition definition : InterfaceDefinition.values()) {
+            Application application = new Application();
+            application.setName("app");
+            application.setInterfaces(Map.of(definition.getValue(), translated(TranslatorRef.inline(
+                    new Translator(null, OPENAI_CHAT_COMPLETIONS, "http://translator")))));
+            List<ValidationWarning> warnings = new ArrayList<>();
+
+            ConfigPostProcessor.validateInterfaces(application, warnings);
+
+            assertWarning(warnings, "Interface '" + definition.getValue() + "' cannot be served by a translator");
+        }
+    }
+
+    @Test
     void testSemanticAbortThrowsOnTranslatorWithoutTranslatorMode() {
         Config config = newMutableConfig();
         Model model = new Model();
@@ -737,6 +773,41 @@ public class ConfigPostProcessorTest {
         assertEquals(ResourceTypes.APPLICATION, capturedType.get());
         assertEquals("app", capturedKey.get());
         assertFalse(config.getApplications().containsKey("app"));
+    }
+
+    @Test
+    void testSemanticAbortThrowsOnIdInDecisionsOverridePath() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiDecisions", Map.of("postOpenaiDecisions", "/v1/{id}/decisions")));
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+        assertTrue(error.getMessage().contains("The operation carries no id: {id} cannot render"), error.getMessage());
+    }
+
+    @Test
+    void testSemanticAllowsDecisionsOverridePathWithOverrideName() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiDecisions", Map.of("postOpenaiDecisions", "/v1/{overrideName}/decisions")));
+
+        ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null);
+
+        assertTrue(config.getApplications().containsKey("app"));
+    }
+
+    @Test
+    void testSemanticRejectsDecisionsKeyUnderAnotherInterface() {
+        Config config = newMutableConfig();
+        config.getApplications().put("app",
+                applicationWithOverridePaths("openaiResponses", Map.of("postOpenaiDecisions", "/v1/decisions")));
+
+        InvalidEntityException error = assertThrows(InvalidEntityException.class,
+                () -> ConfigPostProcessor.processSemantic(config, null, Map.of(), Map.of(), null));
+
+        assertTrue(error.getMessage().contains("Override path key 'postOpenaiDecisions' belongs to interface 'openaiDecisions'"), error.getMessage());
     }
 
     @Test

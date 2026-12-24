@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.mcp.McpClientUtils;
 import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
 import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
@@ -25,6 +26,7 @@ import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceConsentRequiredException;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.upstream.UpstreamRouteProvider;
@@ -184,6 +186,7 @@ public class McpProxyController implements Controller {
                 if (tree.has("method")) {
                     mcpMethodName = tree.get("method").asText();
                 }
+                keepMcpCall(tree);
                 if (!isToolCallAllowed(tree)) {
                     respond(HttpStatus.FORBIDDEN, "Tool is not allowed");
                     return;
@@ -192,6 +195,11 @@ public class McpProxyController implements Controller {
                     context.setRequestBody(Buffer.buffer(ProxyUtil.MAPPER.writeValueAsBytes(tree)));
                 }
             } catch (Throwable e) {
+                if (e instanceof ResourceConsentRequiredException refusal) {
+                    respond(refusal);
+                    refusal.logRefusal(deploymentId);
+                    return;
+                }
                 if (e instanceof HttpException httpException) {
                     respond(httpException.getStatus(), httpException.getMessage());
                 } else {
@@ -205,6 +213,19 @@ public class McpProxyController implements Controller {
             apiKeyStore.assignPerRequestApiKey(context.getProxyApiKeyData());
         }
         sendRequest();
+    }
+
+    /**
+     * Keeps the JSON-RPC method and the tools/call tool name for the {@code mcp} field of the analytics row.
+     */
+    private void keepMcpCall(JsonNode tree) {
+        JsonNode method = tree.get("method");
+        if (method == null || !method.isTextual()) {
+            return;
+        }
+        JsonNode tool = tree.path("params").get("name");
+        boolean toolCall = "tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual();
+        context.setMcpCall(new McpCall(method.textValue(), toolCall ? tool.textValue() : null));
     }
 
     protected List<BaseRequestFunction<ObjectNode>> getRequestEnhancementFunctions() {
@@ -492,7 +513,7 @@ public class McpProxyController implements Controller {
         }
 
         respond(httpException);
-        log.warn("Rate limit error {}", result.errorMessage());
+        log.info("Rate limit error {}", result.errorMessage());
     }
 
     private void handleError(Throwable error) {
@@ -554,7 +575,7 @@ public class McpProxyController implements Controller {
      * Called when proxy failed to send response to the client.
      */
     private void handleResponseError(Throwable error) {
-        log.warn("Can't send response to client: {}", error.getMessage());
+        log.warn("Can't send response to client: {}", error.toString());
         context.getProxyRequest().reset(); // drop connection to stop origin response
         context.getResponse().reset();     // drop connection, so that partial client response won't seem complete
         finalizeRequest();

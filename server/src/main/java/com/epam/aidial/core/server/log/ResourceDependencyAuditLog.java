@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.log;
 
+import com.epam.aidial.core.config.ResourceDependency;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.consent.Consent;
 import org.slf4j.Logger;
@@ -8,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
+import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.actorEvidence;
 import static com.epam.aidial.core.server.log.AuditLogSanitizer.outcomeOf;
@@ -34,11 +36,24 @@ public final class ResourceDependencyAuditLog {
      */
     public static void consent(ProxyContext context, String applicationId, String action,
                                List<Consent.ResourceEntry> declaration, Throwable error) {
-        String targets = declaration == null ? "" : targetsOf(declaration);
-        String accessTypes = declaration == null ? "" : accessTypesOf(declaration);
-        AUDIT.info("event=resource_dependency_consent action={} outcome={} actor={} admin_user_id={} "
-                        + "application_id={} targets={} access_types={} trace_id={}{}",
-                sanitizeToken(action), outcomeOf(error), actorEvidence(context),
+        logDecision("resource_dependency_consent", "admin_user_id", context, applicationId, action, declaration, error);
+    }
+
+    /**
+     * One event per user decision on an application's resource entries: the entries decided on a decision, the
+     * entries removed on a revocation.
+     */
+    public static void userConsent(ProxyContext context, String applicationId, String action,
+                                   List<Consent.ResourceEntry> entries, Throwable error) {
+        logDecision("resource_dependency_user_consent", "user_id", context, applicationId, action, entries, error);
+    }
+
+    private static void logDecision(String event, String deciderField, ProxyContext context, String applicationId, String action,
+                                    List<Consent.ResourceEntry> entries, Throwable error) {
+        String targets = entries == null ? "" : targetsOf(entries);
+        String accessTypes = entries == null ? "" : accessTypesOf(entries);
+        AUDIT.info("event={} action={} outcome={} actor={} {}={} application_id={} targets={} access_types={} trace_id={}{}",
+                event, sanitizeToken(action), outcomeOf(error), actorEvidence(context), deciderField,
                 sanitizeToken(context.getInitiatorId()), sanitizeToken(applicationId),
                 targets, accessTypes, context.getTraceId(), reasonOf(error));
     }
@@ -46,6 +61,14 @@ public final class ResourceDependencyAuditLog {
     /** One event per run whose declared dependencies resolved into grants, listing what was granted. */
     public static void grant(ProxyContext context, String applicationId, List<Consent.ResourceEntry> granted) {
         logRun("resource_dependency_grant", "SUCCESS", context, applicationId, granted);
+    }
+
+    /**
+     * One event per request in which a star decided on use gave its rights to a check: a star the user's consent covers, or
+     * nothing covers, when the key was issued. The key may also have a grant line from the issue.
+     */
+    public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
+        logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));
     }
 
     /**
@@ -76,6 +99,19 @@ public final class ResourceDependencyAuditLog {
                 requiredFailures.stream().map(AuditLogSanitizer::sanitizeToken)
                         .collect(Collectors.joining(",")),
                 context.getTraceId(), reason);
+    }
+
+    /**
+     * One event when a call is refused for want of the user's consent to these applications: the user's own call before the
+     * start, or a key's access to {@code resource} during the call, which the application may ask for.
+     */
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications, @Nullable String resource) {
+        AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
+                        + "application_id={} source_deployment={} applications={}{} trace_id={}",
+                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context),
+                applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
+                resource == null ? "" : " resource=" + sanitizeToken(resource), context.getTraceId());
     }
 
     private static String targetsOf(List<Consent.ResourceEntry> entries) {
