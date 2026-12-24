@@ -31,7 +31,7 @@ carries its own stamp, so Core can judge each of them alone (D4).
 **Rejected: a keyed hash of the upstream id** (an id can name a cloud project, so a hash keeps it from clients) - the
 reasoning stamps of Responses carry the plain id, and one installation would hide it in one stamp and show it in the
 other. Hiding the id in both kinds of stamp together would need a read of the old `u` stamps for as long as such
-conversations live; it is not planned (#2569 was closed).
+conversations live; it is not planned.
 **Rejected: the id encrypted with `EncryptionService`** - longer, and with its fixed IV the same id always gives the
 same value, so it hides nothing more than a hash would.
 

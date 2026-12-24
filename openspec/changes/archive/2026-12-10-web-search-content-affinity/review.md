@@ -7,7 +7,7 @@
 - Stamping for such models, on the Messages API and on chat completions, streaming and not: each
   `web_search_result.encrypted_content` and each citation `encrypted_index` becomes
   `dialenc:<base64url({"u","d"})>;<original>`. `u` is the upstream id, as in the Responses stamps; a keyed hash was
-  tried and taken out again; hiding the id in all stamps is not planned (#2569 was closed).
+  tried and taken out again; hiding the id in all stamps is not planned.
 - Restoring for every model: stamps are removed before the request leaves Core. Content that the chosen upstream
   cannot read (stamp of another model, of an upstream no longer configured, or of another upstream) is dropped with
   its `server_tool_use` and its stamped citations, with one warning per request. Unstamped content is kept.
