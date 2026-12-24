@@ -92,6 +92,18 @@ class UsageEvalContextTest {
         UsageEvalContext ctx = UsageEvalContext.build(InterfaceType.OPENAI_CHAT_COMPLETIONS, root);
 
         assertTrue(ctx.resolve("promptTokens").isEmpty());
+        assertTrue(ctx.cacheWriteBuckets().isEmpty());
+    }
+
+    @Test
+    void responsesBucketsUseAuthoritativeTranslatedUsage() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {"usage":{"input_tokens_details":{"cache_write_tokens_details":{"ttl_1h_tokens":999}}},
+                "custom_fields":{"upstream_usage":{"interface":"openaiResponses","usage":{
+                "input_tokens_details":{"cache_write_tokens_details":{"ttl_12h_tokens":300,"ttl_30m_tokens":200}}}}}}
+                """);
+        UsageEvalContext ctx = UsageEvalContext.build(InterfaceType.OPENAI_RESPONSES, root);
+        assertEquals(List.of(new CacheWriteBucket("12h", 300), new CacheWriteBucket("30m", 200)), ctx.cacheWriteBuckets());
     }
 
     @Test

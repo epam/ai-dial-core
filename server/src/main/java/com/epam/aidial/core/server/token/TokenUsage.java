@@ -30,6 +30,8 @@ public class TokenUsage {
      */
     @JsonIgnore
     private Map<String, Long> cacheWriteTokensByTtl;
+    @JsonIgnore
+    private Long cacheWriteTokensForAnalytics;
 
     public boolean isEmpty() {
         return completionTokens == 0 && promptTokens == 0 && totalTokens == 0
@@ -71,6 +73,7 @@ public class TokenUsage {
         promptTokensDetails = other.promptTokensDetails;
         completionTokensDetails = other.completionTokensDetails;
         cacheWriteTokensByTtl = other.cacheWriteTokensByTtl;
+        cacheWriteTokensForAnalytics = other.cacheWriteTokensForAnalytics;
         cost = other.cost;
         increaseAggCost(other.aggCost);
     }

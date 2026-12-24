@@ -12,8 +12,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
 class CollectMessagesTokenUsageFnTest {
@@ -101,6 +104,52 @@ class CollectMessagesTokenUsageFnTest {
         assertEquals(100, usage.path("cache_creation").path("ephemeral_1h_input_tokens").asLong());
         assertEquals("standard", usage.path("service_tier").asText());
         assertEquals(8, usage.path("output_tokens").asLong());
+    }
+
+    @Test
+    public void testRepeatedCustomFieldsReplaceValuesAndPreservePartialUpdates() throws JsonProcessingException {
+        doCallRealMethod().when(context).setTokenUsage(any());
+        doCallRealMethod().when(context).getTokenUsage();
+        doCallRealMethod().when(context).setPricingUsageNode(any());
+        doCallRealMethod().when(context).getPricingUsageNode();
+        CollectMessagesTokenUsageFn fn = new CollectMessagesTokenUsageFn(null, context);
+        fn.apply(tree("""
+                {"type":"message_start","message":{"usage":{"input_tokens":300},
+                  "custom_fields":{"metadata":["first"],"secret":"not-for-logs","upstream_usage":{
+                    "interface":"openaiResponses","usage":{"input_tokens_details":{"cache_write_tokens":300,
+                    "cache_write_tokens_details":{"ttl_12h_tokens":300}}}}}}}
+                """));
+        fn.apply(tree("{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}"));
+        JsonNode retained = context.getPricingUsageNode().path("custom_fields").path("upstream_usage");
+        assertEquals("openaiResponses", retained.path("interface").asText());
+        assertEquals(300, retained.path("usage").path("input_tokens_details")
+                .path("cache_write_tokens_details").path("ttl_12h_tokens").asLong());
+        fn.apply(tree("""
+                {"type":"message_delta","usage":{"output_tokens":7},
+                  "custom_fields":{"metadata":["second"],"secret":1,"upstream_usage":{
+                    "interface":"openaiResponses","usage":{"output_tokens":7}}}}
+                """));
+
+        JsonNode fields = context.getPricingUsageNode().path("custom_fields");
+        JsonNode upstream = fields.path("upstream_usage");
+        assertEquals("openaiResponses", upstream.path("interface").asText());
+        assertEquals(300, upstream.path("usage").path("input_tokens_details")
+                .path("cache_write_tokens_details").path("ttl_12h_tokens").asLong());
+        assertEquals(7, upstream.path("usage").path("output_tokens").asLong());
+        assertTrue(fields.path("metadata").isMissingNode());
+        assertTrue(fields.path("secret").isMissingNode());
+        assertEquals(7, context.getTokenUsage().getCompletionTokens());
+    }
+
+    @Test
+    public void testContentEventsDoNotRebuildPricingNode() throws JsonProcessingException {
+        doCallRealMethod().when(context).setPricingUsageNode(any());
+        CollectMessagesTokenUsageFn fn = new CollectMessagesTokenUsageFn(null, context);
+        fn.apply(tree("{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}"));
+        fn.apply(tree("{\"type\":\"content_block_delta\",\"delta\":{\"text\":\"a\"}}"));
+        fn.apply(tree("{\"type\":\"content_block_delta\",\"custom_fields\":{\"other\":1}}"));
+        fn.apply(tree("{\"type\":\"message_stop\"}"));
+        verify(context, times(1)).setPricingUsageNode(any());
     }
 
     private static JsonNode tree(String json) throws JsonProcessingException {
