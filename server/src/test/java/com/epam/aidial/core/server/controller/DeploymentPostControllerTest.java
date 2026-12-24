@@ -36,9 +36,11 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.api.trace.Span;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
 import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -70,7 +72,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_API_KEY;
@@ -84,8 +90,11 @@ import static com.epam.aidial.core.storage.http.HttpStatus.NOT_FOUND;
 import static com.epam.aidial.core.storage.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE;
 import static io.vertx.core.http.HttpHeaders.AUTHORIZATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -94,6 +103,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -1211,6 +1221,64 @@ public class DeploymentPostControllerTest {
         verify(bufferingReadStream).end(response);
     }
 
+    @Test
+    public void testStreamingAssemblyRunsOnceOffEventLoop() throws Exception {
+        Vertx vertx = Vertx.vertx();
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        AtomicBoolean onWorkerThread = new AtomicBoolean();
+        try {
+            when(proxy.getVertx()).thenReturn(vertx);
+            Buffer body = mock(Buffer.class);
+            Buffer actualBody = Buffer.buffer("data: " + ProxyUtil.MAPPER.createObjectNode().put("id", "one") + "\n\ndata: [DONE]\n\n");
+            doAnswer(invocation -> {
+                onWorkerThread.set(Context.isOnWorkerThread());
+                workerStarted.countDown();
+                if (!releaseWorker.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker was not released");
+                }
+                return actualBody.getByteBuf();
+            }).when(body).getByteBuf();
+            when(context.getResponseBody()).thenReturn(body);
+
+            CompletableFuture<Future<String>> submitted = new CompletableFuture<>();
+            CompletableFuture<Boolean> eventLoopProgress = new CompletableFuture<>();
+            vertx.runOnContext(ignore -> {
+                Future<String> first = controller.assembledChatCompletionsResponse();
+                Future<String> second = controller.assembledChatCompletionsResponse();
+                submitted.complete(first == second ? first : null);
+                vertx.runOnContext(ignored -> eventLoopProgress.complete(true));
+            });
+
+            Future<String> future = submitted.get(10, TimeUnit.SECONDS);
+            assertNotNull(future, "the pending result must be shared");
+            assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
+            assertTrue(onWorkerThread.get());
+            assertTrue(eventLoopProgress.get(10, TimeUnit.SECONDS));
+            assertFalse(future.isComplete());
+            releaseWorker.countDown();
+            String assembled = future.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertEquals("one", ProxyUtil.MAPPER.readTree(assembled).get("id").asText());
+            assertSame(future, controller.assembledChatCompletionsResponse());
+            verify(body).getByteBuf();
+            verify(context).setAssembledStreamingResponse(assembled);
+        } finally {
+            releaseWorker.countDown();
+            vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    public void testStreamingAssemblySchedulingFailureIsShared() {
+        when(proxy.getVertx()).thenThrow(new IllegalStateException("worker unavailable"));
+        when(context.getResponseBody()).thenReturn(Buffer.buffer("data: [DONE]"));
+
+        Future<String> first = controller.assembledChatCompletionsResponse();
+        assertTrue(first.failed());
+        assertSame(first, controller.assembledChatCompletionsResponse());
+        verify(proxy).getVertx();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     public void testStreamingAssemblyFinishesBeforeAnalyticsAndFinalization(boolean succeeds) {
@@ -1238,12 +1306,14 @@ public class DeploymentPostControllerTest {
         BufferingReadStream stream = mock(BufferingReadStream.class);
         when(stream.getContent()).thenReturn(body);
         Promise<String> assembly = Promise.promise();
-        when(context.assembledChatCompletionsResponse()).thenReturn(assembly.future());
+        Vertx vertx = mock(Vertx.class);
+        when(proxy.getVertx()).thenReturn(vertx);
+        doReturn(assembly.future()).when(vertx).executeBlocking(any(Callable.class), eq(false));
 
         controller.handleResponse(stream);
 
         verify(stream).end(response);
-        verify(context).assembledChatCompletionsResponse();
+        verify(vertx).executeBlocking(any(Callable.class), eq(false));
         verify(logStore, never()).save(any());
         verify(tokenStatsTracker, never()).endSpan(context);
 

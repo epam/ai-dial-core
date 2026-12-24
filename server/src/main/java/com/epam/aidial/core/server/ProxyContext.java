@@ -14,7 +14,6 @@ import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
-import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
@@ -166,9 +165,6 @@ public class ProxyContext {
     private final Map<String, Object> tracingAttributes = new ConcurrentHashMap<>();
     // the merged chat completions body, or the terminal Responses frame - whichever surface streamed
     private String assembledStreamingResponse;
-    @Getter(AccessLevel.NONE)
-    @Setter(AccessLevel.NONE)
-    private Future<String> assembledChatCompletionsFuture;
     // the body of the in-process call this child pass serves: an origin plugin's call, or an alias pass's to its target
     private ObjectNode callTree;
     /**
@@ -578,32 +574,6 @@ public class ProxyContext {
 
     public boolean isOriginalRequest() {
         return apiKeyData.getPerRequestKey() == null;
-    }
-
-    /** Assemble the completed stream once per request, off the event loop. */
-    public synchronized Future<String> assembledChatCompletionsResponse() {
-        if (assembledChatCompletionsFuture != null) {
-            return assembledChatCompletionsFuture;
-        }
-        if (assembledStreamingResponse != null) {
-            return Future.succeededFuture(assembledStreamingResponse);
-        }
-        if (responseBody == null) {
-            return Future.succeededFuture();
-        }
-
-        Buffer completedBody = responseBody;
-        try {
-            assembledChatCompletionsFuture = proxy.getVertx()
-                    .executeBlocking(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody), false)
-                    .map(assembled -> {
-                        assembledStreamingResponse = assembled;
-                        return assembled;
-                    });
-        } catch (Throwable error) {
-            assembledChatCompletionsFuture = Future.failedFuture(error);
-        }
-        return assembledChatCompletionsFuture;
     }
 
     /**

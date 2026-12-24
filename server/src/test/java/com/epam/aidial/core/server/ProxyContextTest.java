@@ -16,8 +16,6 @@ import com.epam.aidial.core.server.security.ExtractedClaims;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.vertx.core.Context;
-import io.vertx.core.Future;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerRequest;
@@ -26,9 +24,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,80 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class ProxyContextTest {
-
-    @Test
-    public void testStreamingAssemblyRunsOnceOffEventLoop() throws Exception {
-        Vertx vertx = Vertx.vertx();
-        CountDownLatch workerStarted = new CountDownLatch(1);
-        CountDownLatch releaseWorker = new CountDownLatch(1);
-        AtomicBoolean onWorkerThread = new AtomicBoolean();
-        try {
-            Proxy proxy = mock(Proxy.class);
-            when(proxy.getVertx()).thenReturn(vertx);
-            ApiKeyData apiKeyData = new ApiKeyData();
-            apiKeyData.setOriginalKey(new Key());
-            ProxyContext context = new ProxyContext(proxy, mock(HttpServerRequest.class, RETURNS_DEEP_STUBS),
-                    apiKeyData, null, "trace-id", "span-id", "01");
-            Buffer body = mock(Buffer.class);
-            Buffer actualBody = Buffer.buffer("data: " + ProxyUtil.MAPPER.createObjectNode().put("id", "one") + "\n\ndata: [DONE]\n\n");
-            doAnswer(invocation -> {
-                onWorkerThread.set(Context.isOnWorkerThread());
-                workerStarted.countDown();
-                if (!releaseWorker.await(10, TimeUnit.SECONDS)) {
-                    throw new IllegalStateException("worker was not released");
-                }
-                return actualBody.getByteBuf();
-            }).when(body).getByteBuf();
-            context.setResponseBody(body);
-
-            CompletableFuture<Future<String>> submitted = new CompletableFuture<>();
-            CompletableFuture<Boolean> eventLoopProgress = new CompletableFuture<>();
-            vertx.runOnContext(ignore -> {
-                Future<String> first = context.assembledChatCompletionsResponse();
-                Future<String> second = context.assembledChatCompletionsResponse();
-                submitted.complete(first == second ? first : null);
-                vertx.runOnContext(ignored -> eventLoopProgress.complete(true));
-            });
-
-            Future<String> future = submitted.get(10, TimeUnit.SECONDS);
-            assertTrue(future != null, "the pending result must be shared");
-            assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
-            assertTrue(onWorkerThread.get());
-            assertTrue(eventLoopProgress.get(10, TimeUnit.SECONDS));
-            assertFalse(future.isComplete());
-            releaseWorker.countDown();
-            String assembled = future.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
-            assertEquals("one", ProxyUtil.MAPPER.readTree(assembled).get("id").asText());
-            assertSame(future, context.assembledChatCompletionsResponse());
-            verify(body).getByteBuf();
-        } finally {
-            releaseWorker.countDown();
-            vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
-        }
-    }
-
-    @Test
-    public void testStreamingAssemblySchedulingFailureIsShared() {
-        Proxy proxy = mock(Proxy.class);
-        when(proxy.getVertx()).thenThrow(new IllegalStateException("worker unavailable"));
-        ApiKeyData apiKeyData = new ApiKeyData();
-        apiKeyData.setOriginalKey(new Key());
-        ProxyContext context = new ProxyContext(proxy, mock(HttpServerRequest.class, RETURNS_DEEP_STUBS),
-                apiKeyData, null, "trace-id", "span-id", "01");
-        context.setResponseBody(Buffer.buffer("data: [DONE]"));
-
-        Future<String> first = context.assembledChatCompletionsResponse();
-        assertTrue(first.failed());
-        assertSame(first, context.assembledChatCompletionsResponse());
-        verify(proxy).getVertx();
-    }
 
     @Test
     public void testOperationDuration() {
