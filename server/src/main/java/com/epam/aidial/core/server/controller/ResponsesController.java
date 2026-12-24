@@ -19,20 +19,22 @@ import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.encryption.EncryptedContentAffinityUtil;
+import com.epam.aidial.core.server.encryption.EncryptedContentWrapFn;
+import com.epam.aidial.core.server.encryption.EncryptedToolParameters;
+import com.epam.aidial.core.server.encryption.ResolveEncryptedContentAffinityFn;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.BuildUpstreamCacheFn;
 import com.epam.aidial.core.server.function.CollectDeploymentsFn;
 import com.epam.aidial.core.server.function.CollectRequestApplicationFilesFn;
 import com.epam.aidial.core.server.function.CollectRequestStandardAttachmentsFn;
 import com.epam.aidial.core.server.function.CollectResponsesApiOutputAttachmentsFn;
-import com.epam.aidial.core.server.function.EncryptedContentWrapFn;
 import com.epam.aidial.core.server.function.ExtractTerminalResponseFn;
 import com.epam.aidial.core.server.function.ReplaceResponseIdFn;
 import com.epam.aidial.core.server.function.ResolveResourceDependenciesFn;
 import com.epam.aidial.core.server.function.RouterModelFn;
 import com.epam.aidial.core.server.function.enhancement.ApplyDefaultDeploymentSettingsFn;
 import com.epam.aidial.core.server.function.enhancement.EnhanceDeploymentRequestFn;
-import com.epam.aidial.core.server.function.enhancement.ResolveEncryptedContentAffinityFn;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
 import com.epam.aidial.core.server.limiter.NoBudgetException;
@@ -50,7 +52,6 @@ import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
-import com.epam.aidial.core.server.util.EncryptedContentAffinityUtil;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
@@ -117,6 +118,11 @@ public class ResponsesController extends BaseDeploymentPostController {
      */
     @Nullable
     private SpendCaps spendCaps;
+
+    /**
+     * The encrypted parameters of the request's tools, stamped in the answer's function calls and kept in its mapping.
+     */
+    private EncryptedToolParameters encryptedToolParameters = EncryptedToolParameters.EMPTY;
 
     public ResponsesController(Proxy proxy, ProxyContext context) {
         super(proxy, context);
@@ -429,7 +435,7 @@ public class ResponsesController extends BaseDeploymentPostController {
     }
 
     @SneakyThrows
-    private Void handleRequestBody(RequestObject request) {
+    private Void handleRequestBody(ResponsesApiRequest request) {
         ApiKeyData proxyApiKeyData = new ApiKeyData();
         context.setProxyApiKeyData(proxyApiKeyData);
         ApiKeyData.initFromContext(proxyApiKeyData, context);
@@ -439,6 +445,9 @@ public class ResponsesController extends BaseDeploymentPostController {
         context.setStreamingRequest(request.isStreaming());
         context.setStoreResponse(request.isStore());
         ProxyUtil.processChain(request, enhancementFunctions);
+        if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
+            encryptedToolParameters = EncryptedToolParameters.from(request.getTree().get("tools"));
+        }
         // Enhancement functions update the api key, and it should be saved after that
         if (request.isBackground()) {
             Duration jobTtl = Duration.ofMillis(proxy.getBackgroundJobService().getJobTtlMs());
@@ -535,8 +544,8 @@ public class ResponsesController extends BaseDeploymentPostController {
         }
 
         ExtractTerminalResponseFn extractFn = new ExtractTerminalResponseFn(proxy, context);
-        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context);
-        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context);
+        ReplaceResponseIdFn replaceIdFn = new ReplaceResponseIdFn(proxy, context, encryptedToolParameters);
+        EncryptedContentWrapFn wrapFn = new EncryptedContentWrapFn(proxy, context, encryptedToolParameters);
         BufferingReadStream responseStream = createResponseStream(proxyResponse, () -> {
             CollectResponsesApiOutputAttachmentsFn attachmentsFn = new CollectResponsesApiOutputAttachmentsFn(proxy, context);
             return new ResponsesSseListener(RouterModelFn.withRouterModel(proxy, context, List.of(wrapFn, attachmentsFn, replaceIdFn, extractFn)));
@@ -626,7 +635,8 @@ public class ResponsesController extends BaseDeploymentPostController {
         }
         Upstream upstream = context.getUpstreamRoute().get();
         if (EncryptedContentAffinityUtil.hasConfiguredUpstreams(context.getDeployment())) {
-            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), upstream.getId(), context.getDeployment().getName());
+            EncryptedContentAffinityUtil.wrapOutputArray(object.path("output"), upstream.getId(), context.getDeployment().getName(),
+                    encryptedToolParameters.merge(EncryptedToolParameters.from(object.get("tools"))));
         }
         if (!context.isStoreResponse()) {
             String dialId = ResponseIdUtil.createResponseId(context.getDeployment().getName(), proxy.getGenerator().get());
@@ -639,6 +649,7 @@ public class ResponsesController extends BaseDeploymentPostController {
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
                 .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
+                .encryptedToolParameters(encryptedToolParameters.isEmpty() ? null : encryptedToolParameters)
                 .build();
         return proxy.getTaskExecutor()
                 .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
