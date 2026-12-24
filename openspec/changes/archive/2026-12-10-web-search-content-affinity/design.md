@@ -38,7 +38,7 @@ of them alone (D4).
 **Rejected: the upstream id in plain form** (as reasoning stamps carry it today) - a client that decodes the stamp
 sees ids that may name cloud projects. The reasoning stamps of Responses (`{"u", "d", "o"}`) still carry the plain
 `id`, so one installation hides it in one stamp and shows it in the other. This change does not touch them: moving them
-to `h` needs a read of the old `u` stamps for as long as such conversations live (Open Questions).
+to `h` needs a read of the old `u` stamps for as long as such conversations live; it is tracked in #2569.
 **Rejected: a hash without a key** - ids follow patterns, so a client could find an id by hashing likely names.
 **Rejected: the id encrypted with `EncryptionService`** - longer, and with its fixed IV the same id always gives the
 same value, so it hides no more than the keyed hash; the hash also needs no decryption.
@@ -92,7 +92,8 @@ cache there, but the body changes after the first dropped block anyway.
 **Rejected: the model's retries for a pinned request** - a retry goes to another upstream, which answers the `400` of
 today.
 **Rejected: `X-UPSTREAM-ID` wins but foreign content is forwarded** (as Responses does for reasoning) - the request
-then fails with the provider's `400`.
+then fails with the provider's `400`. Responses keeps forwarding foreign reasoning; aligning it is not part of this
+change.
 
 ### D4. Content that the chosen upstream cannot read is dropped, with what belongs to it
 
@@ -106,17 +107,19 @@ request with the count, like `drop-conflicting-reasoning`. The turn goes on with
 The removal takes more than the provider forces: only `encrypted_content` and `encrypted_index` are unreadable, but the
 `url`, `title` and `page_age` of a result and the `url`, `title` and `cited_text` of a citation go with the block, so a
 later "open the second source" cannot be answered from the history. Keeping them needs a block of another shape (the
-text note below), which changes what the client sent, so it stays out of this change. The signal of a removal is the
-warning in the log only: the answer, the response headers and the analytics row do not say that a turn ran with less
-context. Both are in the Open Questions.
+text note below), which changes what the client sent, so it stays out of this change (#2567). The signal of a removal is
+the warning in the log only: the answer, the response headers and the analytics row do not say that a turn ran with
+less context (#2566).
 
 **Rejected: an error answer (`400` or `409`)** - the chat UI and the coding harnesses cannot remove the blocks, so every
 later turn of the conversation would fail. `drop-conflicting-reasoning` removed the `409` for reasoning for this reason.
+A workload that prefers an error to a degraded answer (evaluations, answers that must keep their citations) could get
+it as an opt-in per model; no consumer asks for it yet (#2568).
 **Rejected: dropping the whole state of a chat message** - it also drops the thinking blocks of that turn, which the
 API needs in the last assistant turn of a tool loop with thinking on.
 **Rejected: a text note in place of the dropped results** - Core would add content to the conversation. A note that
 lists only the `url` and `title` of the removed results repeats what the history held, but it still changes the block
-structure of the client's message; see the Open Questions.
+structure of the client's message; see #2567.
 
 ### D5. An upstream that cools down or has weight 0 is skipped before the request; a failed pinned attempt is not moved
 
@@ -132,7 +135,7 @@ cool-down.
 recovers, which repeats today's retry loop; for an upstream drained with weight 0, forever.
 **Rejected: moving within the same request after the pinned attempt failed** - Core would remove the blocks after the
 first attempt, serialize the body again, compute the cache prefix hashes again (the block indexes shift) and switch the
-route in the middle of the retry loop of three controllers. It saves the client one retry. See Open Questions.
+route in the middle of the retry loop of three controllers. It saves the client one retry.
 
 ### D6. Stamping is turned on per model by `webSearchAffinity`, default `false`; restoring always runs
 
@@ -219,22 +222,6 @@ older Core fails to load a model that sets the field, and an older Core forwards
 same reason, remove the field before a rollback. Conversations that already hold stamped values fail with the
 provider's `400` on an older version, so treat setting the field as a step that is not rolled back below this version.
 Content made before the field was set has no stamp and is forwarded as today.
-
-## Open Questions
-
-- D3: with `X-UPSTREAM-ID`, this change drops foreign web search content, while Responses forwards foreign reasoning.
-  Align Responses in a later change?
-- D1: the Responses reasoning stamps carry the plain upstream `id`. Move them to the keyed hash with the same
-  `EncryptedContentAffinityUtil.upstreamHasher`, still reading the old `u` stamps so earlier conversations keep routing?
-  The parameter name `encryptedUpstreamId` of the reasoning code would then also change; it holds the raw
-  `Upstream.getId()` today.
-- D4: a removal is visible only in a log warning. Add a metric, a field of the analytics row (count of removed blocks
-  and the reason: cool-down or drain, `X-UPSTREAM-ID`, another model), or a response header that a client could show?
-  The analytics row and a header are changes of their own specs.
-- D4: keep the sources of removed results, as a text note with their `url` and `title`, so a follow-up question about a
-  source can still be answered?
-- D4: an opt-in strict mode per model that answers with an error instead of removing, for evaluations and answers that
-  must keep their citations. Build it when a consumer asks for it.
 
 ## Code map
 
