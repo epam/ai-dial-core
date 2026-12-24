@@ -322,6 +322,7 @@ public class ResponsesControllerTest {
         PromptTokensDetails promptTokensDetails = new PromptTokensDetails();
         promptTokensDetails.setCachedTokens(0);
         tokenUsage.setPromptTokensDetails(promptTokensDetails);
+        tokenUsage.setCacheWriteTokensForAnalytics(0L);
         CompletionTokensDetails completionTokensDetails = new CompletionTokensDetails();
         completionTokensDetails.setReasoningTokens(0);
         tokenUsage.setCompletionTokensDetails(completionTokensDetails);

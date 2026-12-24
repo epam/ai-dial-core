@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   run_tests:
-    uses: epam/ai-dial-ci/.github/workflows/java_pr.yml@6.0.1
+    uses: epam/ai-dial-ci/.github/workflows/java_pr.yml@6.1.0
     secrets: inherit
     with:
       platforms: "linux/amd64,linux/arm64"
@@ -46,7 +46,7 @@ jobs:
         with:
           lfs: true
           ref: ${{ github.head_ref }}
-      - uses: epam/ai-dial-ci/actions/java_prepare@6.0.1
+      - uses: epam/ai-dial-ci/actions/java_prepare@6.1.0
         with:
           java-version: 25
           java-distribution: temurin

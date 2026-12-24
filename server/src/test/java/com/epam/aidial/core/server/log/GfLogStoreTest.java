@@ -1517,6 +1517,32 @@ public class GfLogStoreTest {
     }
 
     @Test
+    public void testEffectiveCacheWriteTotalWithMissingNativeDetails() {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCacheWriteTokensForAnalytics(300L);
+        tokenUsage.setCacheWriteTokensByTtl(Map.of("12h", 300L));
+
+        assertEquals("""
+                {"completion_tokens":0,"prompt_tokens":0,"total_tokens":0,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":300,"cache_write_tokens_by_ttl":{"12h":300}}}""",
+                logTokenUsage(tokenUsage));
+        assertNull(tokenUsage.getPromptTokensDetails());
+    }
+
+    @Test
+    public void testEffectiveCacheWriteTotalWithoutTtlSplit() {
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCacheWriteTokens(100);
+        TokenUsage usage = new TokenUsage();
+        usage.setPromptTokensDetails(details);
+        usage.setCacheWriteTokensForAnalytics(300L);
+        assertEquals("""
+                {"completion_tokens":0,"prompt_tokens":0,"total_tokens":0,\
+                "prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":300}}""", logTokenUsage(usage));
+        assertEquals(100, details.getCacheWriteTokens());
+    }
+
+    @Test
     public void testApiKeyIsWrittenAfterCostObject() {
         JsonNode log = logOf(row("m", "{}").costObject("projA").costObjectSource(CostObject.Source.KEY)
                 .apiKeyId("keys/platform/k1").build());
@@ -1667,7 +1693,7 @@ public class GfLogStoreTest {
                 .requestTimestamp(System.currentTimeMillis() - 600_000)
                 .requestBody("{}")
                 .build();
-        ResponsesApiClient.TerminalResult result = new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null);
+        ResponsesApiClient.TerminalResult result = new ResponsesApiClient.TerminalResult(Buffer.buffer("{}"), null, ProxyUtil.MAPPER.createObjectNode());
 
         assertTrue(AnalyticsLogContext.from(record, result, null, false).getOperationDurationMs() >= 600_000);
     }

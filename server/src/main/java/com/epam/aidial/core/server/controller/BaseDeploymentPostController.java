@@ -441,12 +441,10 @@ public class BaseDeploymentPostController {
             // a streamed answer's usage was accumulated live; a buffered one is parsed here only for a split, and pricing
             // then reads the same node instead of parsing the body again
             JsonNode usageNode = context.getPricingUsageNode();
-            if (CacheWriteSplit.hasCacheWrites(tokenUsage)) {
-                if (usageNode == null) {
-                    usageNode = responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
-                }
-                tokenUsage.setCacheWriteTokensByTtl(CacheWriteSplit.forCall(interfaceType(), tokenUsage, usageNode));
+            if (usageNode == null) {
+                usageNode = responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
             }
+            CacheWriteSplit.setForCall(interfaceType(), tokenUsage, usageNode);
             context.setTokenUsage(tokenUsage);
             GenAiTraceAttributes.setUsageAttributes(context, tokenUsage);
             TokenUsage usage = context.getTokenUsage();

@@ -941,6 +941,24 @@ public class ModelCostCalculatorTest {
         assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(cost));
     }
 
+    @Test
+    public void testCalculate_ResponsesCacheWritesArePricedPerTtl() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("1"));
+        pricing.setCacheWrite(node("ttl", Operator.EQ, "12h", flatRate("2.5"), flatRate("1.25")));
+        model.setPricing(pricing);
+        String response = """
+                {"usage":{"input_tokens":7000,"input_tokens_details":{"cache_write_tokens":7000,
+                  "cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}}}}
+                """;
+
+        BigDecimal cost = calculateCost(model, tokenUsage(7000, 0), null,
+                Buffer.buffer(response), InterfaceType.OPENAI_RESPONSES, null);
+        assertEquals(0, new BigDecimal("13750").compareTo(cost));
+    }
+
     private static Pricing gpt56TerraStylePricing() {
         Pricing pricing = new Pricing();
         pricing.setUnit("token");

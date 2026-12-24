@@ -67,6 +67,18 @@ class PricingRateEvaluatorTest {
     }
 
     @Test
+    void ttlComparisonKeepsRawAndNumericConditionValues() throws JsonProcessingException {
+        UsageEvalContext ctx = contextFor("{}");
+        PricingRate mistyped = node("ttl", Operator.EQ, "1hr", leaf("1"), leaf("2"));
+        PricingRate numeric = node("ttl", Operator.EQ, 5, leaf("1"), leaf("2"));
+
+        assertEquals(Optional.of("2"), PricingRateEvaluator.evaluate(mistyped, ctx.forBucket(new CacheWriteBucket("1h", 1))));
+        assertEquals(Optional.of("1"), PricingRateEvaluator.evaluate(mistyped, ctx.forBucket(new CacheWriteBucket("1hr", 1))));
+        assertEquals(Optional.of("1"), PricingRateEvaluator.evaluate(numeric, ctx.forBucket(new CacheWriteBucket("5", 1))));
+        assertEquals(Optional.of("2"), PricingRateEvaluator.evaluate(numeric, ctx.forBucket(new CacheWriteBucket("5m", 1))));
+    }
+
+    @Test
     void missingFieldIsNonMatchAndFallsThroughToIfFalse() throws JsonProcessingException {
         PricingRate tree = node("serviceTier", Operator.EQ, "flex", leaf("0.1"), leaf("0.2"));
         UsageEvalContext ctx = contextFor("{ \"usage\": {} }");

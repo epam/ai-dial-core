@@ -241,10 +241,13 @@ entries carry none.
 
 A model's entry carries `token_usage.prompt_tokens_details.cache_write_tokens_by_ttl`, an object of cache TTL to
 tokens (`{"1h": 300, "5m": 200}`), when the upstream reports its cache writes split by TTL: Anthropic Messages
-`usage.cache_creation`, or the same in `custom_fields.upstream_usage` of a translated answer. It is the split `pricing`
-applies to `cacheWrite` (see [models](dynamic-settings/models.md)): longest TTL first, each bucket cut to what is left
-of `cache_write_tokens`. Tokens no bucket covers were priced without a TTL. The split is in the analytics log only; a
-client's `statistics.usage_per_model` does not carry it.
+`usage.cache_creation` or OpenAI Responses `usage.input_tokens_details.cache_write_tokens_details`, native or in
+`custom_fields.upstream_usage` of a translated answer. Background Responses jobs with parsed usage report the split
+in their terminal row. Jobs whose parsed usage is missing or empty keep the existing no-charge behavior and report no split.
+It is the split `pricing` applies to `cacheWrite` (see [models](dynamic-settings/models.md)): longest duration first,
+each bucket cut to what is left of the effective `cache_write_tokens` total used by pricing. Labels are preserved;
+unknown formats follow parsed durations. Tokens no bucket covers were priced without a TTL. The split and effective
+total are in the analytics log only; a client's `statistics.usage_per_model` is unchanged.
 
 ## Rates in analytics
 
@@ -267,9 +270,8 @@ kind of token was priced at, as the decision trees of `pricing` resolved for tha
 - Each is the rate in effect: a cache rate is the `prompt` rate when `cacheRead` or `cacheWrite` is unset, or when its
   decision tree ends at a branch left out.
 - The rates are JSON numbers in plain notation. Each rate times the tokens it priced, summed, is `deployment_price`.
-  Those tokens are the entry's counts, except that an answer with `custom_fields.upstream_usage` is priced on the cache
-  counts reported there: when its own `usage` leaves them out, the entry's counts do not add up to the price. The entry
-  of a background Responses job does not carry `cache_write_tokens_by_ttl`.
+  Those tokens are the entry's counts, except that an answer with `custom_fields.upstream_usage` is priced on the
+  cache-read count reported there: when its own `usage` leaves it out, the entry's counts do not add up to the price.
 
 The rates are those of the config that priced the call, so a config change shows as new rates on later entries. An entry
 has no `rates` when DIAL Core did not price it per token at a positive cost: a model without `pricing`, a model priced
