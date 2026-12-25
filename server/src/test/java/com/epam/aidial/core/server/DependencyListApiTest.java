@@ -6,6 +6,7 @@ import com.epam.aidial.core.server.config.MergedConfigStore;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.service.dependency.DependencyRequestParser;
+import com.epam.aidial.core.server.service.dependency.RouterTestBodies;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -52,6 +53,11 @@ public class DependencyListApiTest extends ResourceBaseTest {
 
     private void store(String blobPath, String json) {
         DependencyListApiSupport.storeJson(dial, blobPath, json);
+    }
+
+    /** A blob stored as it is reaches the merged configuration, which finds a short name and the target of a link, at the next rebuild. */
+    private void rebuildConfig() {
+        ((MergedConfigStore) dial.getProxy().getConfigStore()).rebuildNow();
     }
 
     @Test
@@ -403,6 +409,160 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRouterOfThePlatformIsRootForAnAdmin() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/routers/r", RouterTestBodies.routerBody("models/platform/m"));
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"router\",\"url\":\"routers/platform/r\",\"name\":\"r\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testRouterLinkedToFileModelAndToAliasListsBoth() throws Exception {
+        store("public/aliases/a", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"}}");
+        store("platform/routers/r", RouterTestBodies.routerBody("models/platform/chat-gpt-35-turbo", "aliases/public/a"));
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("model:chat-gpt-35-turbo:file", "aliases/public/a"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/resource_dependencies/0/target/url]", "0->2 [/resource_dependencies/1/target/url]", "2->1 [/target/path]"),
+                DependencyListApiSupport.edgeLines(graph), "the alias reaches the Model that the Router links, so the Model is one node");
+    }
+
+    @Test
+    void testAliasOfThePlatformIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/aliases/fast", "{\"target\":{\"path\":\"models/m\"}}");
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"fast\"]}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("{\"id\":1,\"type\":\"alias\",\"url\":\"aliases/platform/fast\",\"name\":\"fast\",\"origin\":\"platform\"}", graph.get("nodes").get(1).toString());
+        assertEquals(List.of("aliases/platform/fast", "models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasIsListedByUrlWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("public/aliases/b", "{\"target\":{\"path\":\"models/m\"}}");
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"aliases/public/b\"]}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("public", graph.get("nodes").get(1).get("origin").asText());
+        assertEquals(List.of("aliases/public/b", "models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]", "1->2 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPlatformAliasAsRootIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("platform/aliases/fast", "{\"target\":{\"path\":\"models/m\"}}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/fast"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("[0]", graph.get("roots").toString());
+        assertEquals("{\"id\":0,\"type\":\"alias\",\"url\":\"aliases/platform/fast\",\"name\":\"fast\",\"origin\":\"platform\"}", graph.get("nodes").get(0).toString());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testPublicAliasAsRootIsListedWithItsTarget() throws Exception {
+        store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
+        store("public/aliases/b", "{\"target\":{\"path\":\"models/m\"}}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/b"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals("public", graph.get("nodes").get(0).get("origin").asText());
+        assertEquals(List.of("models/platform/m"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
+    void testAliasThatDoesNotExistAsRootIsNotFound() throws Exception {
+        rebuildConfig();
+
+        Response platformAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/platform/gone"));
+        Response publicAlias = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/gone"));
+
+        assertEquals(404, platformAlias.status());
+        assertEquals(404, publicAlias.status());
+    }
+
+    @Test
+    void testPublicAliasThatTheRuntimeIgnoresAsRootIsNotFound() throws Exception {
+        store("platform/routers/r", RouterTestBodies.routerBody());
+        store("public/aliases/bad", "{\"target\":{\"path\":\"routers/r\"}}");
+        rebuildConfig();
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/bad"));
+
+        assertEquals(404, response.status());
+    }
+
+    @Test
+    void testAliasInFolderAsRootIsRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "aliases/public/team/x"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[1] is in a location that does not hold its type", response.body());
+    }
+
+    @Test
+    void testRouterInPublicIsRefusedForAnAdminWithTheMessageOfTheLocation() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/public/r"));
+
+        assertEquals(400, response.status());
+        assertEquals("resources[0] is in a location that does not hold its type", response.body());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void testRouterThatOnlyTheFileDefinesCannotBeRoot() {
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r1"));
+
+        assertEquals(404, response.status(), "the Router is defined by aidial.config.json only, so no stored resource lies at the URL");
+        assertEquals("A selected resource does not exist", response.body());
+    }
+
+    @Test
+    @DialConfigLocation("dial-config/router-decision.json")
+    void testRouterOfTheFileConfigurationIsListedByItsShortName() throws Exception {
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"r1\"]}");
+
+        Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("router:r1:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/dependencies/0]"), DependencyListApiSupport.edgeLines(graph));
+    }
+
+    @Test
     void testToolSetIsRootForAnAdmin() throws Exception {
         store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\",\"icon_url\":\"files/public/a/t.png\"}");
         verify(upload(HttpMethod.PUT, "/v1/files/public/a/t.png", null, "x", "authorization", "admin"), 200);
@@ -421,17 +581,18 @@ public class DependencyListApiTest extends ResourceBaseTest {
         store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\"}");
         store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/interceptors/i", "{\"endpoint\":\"http://i.invalid\"}");
+        store("platform/routers/r", RouterTestBodies.routerBody());
         store("public/toolsets/t", "{\"endpoint\":\"http://t.invalid/mcp\"}");
 
         Response response = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a", "models/platform/m",
-                "interceptors/platform/i", "toolsets/public/t"));
+                "interceptors/platform/i", "routers/platform/r", "toolsets/public/t"));
 
         verify(response, 200);
         JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
-        assertEquals("[0,1,2,3]", graph.get("roots").toString());
+        assertEquals("[0,1,2,3,4]", graph.get("roots").toString());
         List<String> types = new ArrayList<>();
         graph.get("nodes").forEach(node -> types.add(node.get("type").asText()));
-        assertEquals(List.of("application", "model", "interceptor", "toolset"), types);
+        assertEquals(List.of("application", "model", "interceptor", "router", "toolset"), types);
     }
 
     @Test
@@ -469,7 +630,7 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("prompts/public/p"));
 
         assertEquals(400, response.status());
-        assertEquals("resources[0] must be an Application, a Model, an Interceptor or a ToolSet", response.body());
+        assertEquals("resources[0] must be an Application, a Model, an Interceptor, a Router, an Alias or a ToolSet", response.body());
     }
 
     @Test

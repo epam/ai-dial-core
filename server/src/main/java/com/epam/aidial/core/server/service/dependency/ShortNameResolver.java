@@ -47,6 +47,11 @@ final class ShortNameResolver {
         return resolveAmong(DEPLOYMENT_TYPES, name);
     }
 
+    /** Looks the name up among the entities of one type, whatever another type holds under it. */
+    ShortNameResolution resolve(ResourceTypes type, String name) {
+        return resolveAmong(List.of(type), name);
+    }
+
     /**
      * Looks the name up among the interceptors only.
      */

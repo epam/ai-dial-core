@@ -17,7 +17,7 @@ import javax.annotation.Nullable;
 
 /**
  * The policy of a caller who is not an explicit admin. Stored resources (public, own and shared buckets) are listed by the right to read on the
- * caller's own standing; a Model, an Application or a ToolSet of the configuration is listed by its roles; an Interceptor and a schema of
+ * caller's own standing; a Model, an Application, a Router, an Alias or a ToolSet of the configuration is listed by its roles; an Interceptor and a schema of
  * the configuration are listed. A global-reader or administrator standing and the grants of a calling key do not widen the list: the right to
  * read is the caller's own, as {@code AccessService.lookupInitiatorPermissions} answers it, so a caller with such a standing is served here too.
  * {@link AdminAccessPolicy} asks this policy for the resources in a user bucket, so an explicit admin is served here for them as well.
@@ -30,7 +30,8 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
     private static final Set<ResourceTypes> USER_BUCKET_TYPES = Set.of(ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET, ResourceTypes.FILE,
             ResourceTypes.PROMPT, ResourceTypes.SKILL);
     /** The types that have roles of their own: a short name or a platform URL resolves to them whatever the roles are. */
-    private static final Set<ResourceTypes> ROLE_CHECKED_TYPES = Set.of(ResourceTypes.MODEL, ResourceTypes.APPLICATION, ResourceTypes.TOOL_SET);
+    private static final Set<ResourceTypes> ROLE_CHECKED_TYPES = Set.of(ResourceTypes.MODEL, ResourceTypes.APPLICATION, ResourceTypes.ROUTER,
+            ResourceTypes.ALIAS, ResourceTypes.TOOL_SET);
 
     private final Function<Set<ResourceDescriptor>, Map<ResourceDescriptor, Set<ResourceAccessType>>> initiatorPermissions;
     private final List<String> userRoles;
@@ -103,12 +104,17 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
         return location.startsWith(USER_BUCKET_PREFIX) || location.startsWith(API_KEY_BUCKET_PREFIX);
     }
 
+    /** Whether a user bucket holds resources of this type: a Model, an Interceptor, a Router and an Alias are configuration entities and are in none. */
+    static boolean isUserBucketType(ResourceTypes type) {
+        return USER_BUCKET_TYPES.contains(type);
+    }
+
     /**
      * A file, a prompt, a skill or an Application in a user bucket or in the bucket of a project key, or a folder of them; the root folder of a
      * bucket is none of these, as it has no name, and neither is a folder in a review bucket, as no right to read is asked for a folder.
      */
     private static boolean isUserBucketResource(ResourceDescriptor target) {
-        return isInUserBucket(target) && !target.isRootFolder() && USER_BUCKET_TYPES.contains(DependencyTypePolicy.resolveType(target))
+        return isInUserBucket(target) && !target.isRootFolder() && isUserBucketType(DependencyTypePolicy.resolveType(target))
                 && !(target.isFolder() && PublicationService.isReviewBucket(target));
     }
 
@@ -124,7 +130,7 @@ public final class UserAccessPolicy implements DependencyAccessPolicy {
     }
 
     /**
-     * A Model, an Application or a ToolSet of the configuration needs a role that admits the caller; an Interceptor and a schema are listed. The
+     * A Model, an Application, a Router, an Alias or a ToolSet of the configuration needs a role that admits the caller; an Interceptor and a schema are listed. The
      * roles are those of the entity that the merged configuration holds under the short name, so a platform blob whose short name more than one
      * blob holds is not admitted: which of them that entity is, is not established, and the roles of another blob must not admit this one.
      */

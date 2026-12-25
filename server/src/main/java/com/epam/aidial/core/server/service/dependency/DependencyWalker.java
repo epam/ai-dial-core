@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.service.dependency;
 
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.server.alias.StoredAliases;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.InvalidEntityRecord;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -183,7 +185,7 @@ public final class DependencyWalker {
             }
         }
 
-        private static int countEntries(@Nullable List<String> list) {
+        private static int countEntries(@Nullable List<?> list) {
             return list == null ? 0 : list.size();
         }
 
@@ -255,13 +257,22 @@ public final class DependencyWalker {
                 return FileConfigEntities.findDeployment(configuration.fileConfig(), descriptor);
             }
             String text = resourceService.getResource(descriptor);
-            return text == null ? null : bindStored(descriptor, text);
+            if (text == null) {
+                return null;
+            }
+            if (DependencyTypePolicy.resolveType(descriptor) == ResourceTypes.ALIAS && ResourceDescriptor.PUBLIC_LOCATION.equals(descriptor.getBucketLocation())) {
+                // a public alias that breaks the rules of a stored alias is ignored at run time, so it does not exist for the walk; a platform
+                // alias is read like any entity of the configuration, which accepts what a stored alias may not (a target in a user bucket)
+                return StoredAliases.parse(text, true).alias();
+            }
+            return bindStored(descriptor, text);
         }
 
         /** The targets that the references name, in the order they were found, each with the pointers of the references that name it. */
         private Map<ResourceDescriptor, List<String>> listTargets(ResourceDescriptor descriptor, Deployment entity) {
             // the declared lists are counted before a reference is classified, so a body with a huge list costs no more than reading it
-            checkReferences(countEntries(entity.getInterceptors()) + countEntries(entity.getDependencies()));
+            checkReferences(countEntries(entity.getInterceptors()) + countEntries(entity.getDependencies())
+                    + (entity instanceof Router router ? countEntries(router.getResourceDependencies()) : 0));
             DiscoveryResult found = discovery.discover(entity);
             referenceCount += found.edges().size();
             checkReferences(0);

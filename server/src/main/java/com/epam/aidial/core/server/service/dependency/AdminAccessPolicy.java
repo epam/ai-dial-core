@@ -46,7 +46,8 @@ public final class AdminAccessPolicy implements DependencyAccessPolicy {
     public static String describeRefusedRoot(int index, ResourceDescriptor root) {
         String location = root.getBucketLocation();
         boolean isEligibleLocation = ResourceDescriptor.PUBLIC_LOCATION.equals(location) || ResourceDescriptor.PLATFORM_LOCATION.equals(location);
-        return "resources[" + index + (isEligibleLocation ? "] is in a location that does not hold its type"
+        boolean isTypeKeptInNoUserBucket = UserAccessPolicy.isInUserBucket(root) && !UserAccessPolicy.isUserBucketType(DependencyTypePolicy.resolveType(root));
+        return "resources[" + index + (isEligibleLocation || isTypeKeptInNoUserBucket ? "] is in a location that does not hold its type"
                 : "] must be in public/, platform/ or a bucket you may read");
     }
 
