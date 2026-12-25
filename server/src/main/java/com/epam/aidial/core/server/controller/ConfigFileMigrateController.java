@@ -224,7 +224,7 @@ public class ConfigFileMigrateController {
                 manifests.add(pending.manifest());
                 pendingByCanonicalId.put(pending.manifest().name(), pending);
             }
-            List<ConfigApplyService.EntityResult> appliedEntriesResults = applyService.applyEntries(manifests, scratch, false, author);
+            List<ConfigApplyService.EntityResult> appliedEntriesResults = applyService.applyEntries(manifests, scratch, false, false, author);
             for (ConfigApplyService.EntityResult result : appliedEntriesResults) {
                 results.add(toMigrateResult(result, pendingByCanonicalId.get(result.entityId())));
             }

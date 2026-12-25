@@ -4,6 +4,7 @@ import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.OnInvalidEntity;
 import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Origin;
 import com.epam.aidial.core.server.service.dependency.ShortNameResolution.Outcome;
@@ -60,7 +61,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testFileOnlyEntityIsFileOrigin() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "m");
 
@@ -73,7 +74,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testPlatformOnlyEntityIsPlatformOrigin() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "m");
 
@@ -85,7 +86,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testPlatformBlobIsPlatformOriginWhileTheStoreHasNoFileConfiguration() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolveWithoutFileConfiguration(store, "m");
 
@@ -96,7 +97,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testEntityWithoutPlatformBlobIsOriginUnknownWhileTheStoreHasNoFileConfiguration() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         assertOriginUnknown(resolveWithoutFileConfiguration(store, "m"));
     }
@@ -105,7 +106,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testPlatformModelInFolderIsPlatformOrigin() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "team/m", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         assertTrue(store.get().getModels().containsKey("m"), "precondition: the model is effective under its short name");
 
         assertFound(resolve(store, "m"), ResourceTypes.MODEL, Origin.PLATFORM);
@@ -130,7 +131,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         String body = "{\"type\":\"chat\",\"endpoint\":\"" + BLOB_ENDPOINT + "\",\"interceptors\":[\"missing\"]}";
         stubBlobs(blob(ResourceTypes.MODEL, "team/m", body));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         assertEquals(Outcome.SKIPPED, resolve(store, "m").outcome(), "the skipped record of the blob in the folder is found");
     }
@@ -145,7 +146,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         fileConfigIs(file);
         stubBlobs(blob(ResourceTypes.APPLICATION, "an-app", "{\"endpoint\": \"" + BLOB_ENDPOINT + "\"}"),
                 blob(ResourceTypes.INTERCEPTOR, "an-interceptor", "{\"endpoint\": \"" + BLOB_ENDPOINT + "\"}"));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         for (Object[] expected : new Object[][] {{"an-app", ResourceTypes.APPLICATION},
                 {"an-interceptor", ResourceTypes.INTERCEPTOR}}) {
@@ -159,7 +160,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testUnparsableBlobOverFileEntityStillResolvesAsFile() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
         stubBlobs(blob(ResourceTypes.MODEL, "m", "{ this is not json "));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "m");
 
@@ -170,7 +171,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testSkippedApplicationOfTheSameNameDoesNotHideTheFileModel() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "shared"));
         stubBlobs(blob(ResourceTypes.APPLICATION, "shared", applicationBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "shared");
 
@@ -181,7 +182,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testFileInstanceWithValidBlobAndNoSkippedRecordIsPlatformOrigin() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, scanningPathsOver(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT))), "m");
 
@@ -192,7 +193,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testPlatformEntityWhoseBlobIsGoneIsOriginUnknown() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         assertOriginUnknown(resolve(store, scanningPathsOver(), "m"));
     }
@@ -202,7 +203,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         Config first = fileConfig(model(FILE_ENDPOINT), "m");
         fileConfigIs(first);
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         fileConfigIs(fileConfig(model("http://file.example/v2"), "m"));
 
         assertOriginUnknown(resolve(store, "m"));
@@ -213,7 +214,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         String body = "{\"type\":\"chat\",\"endpoint\":\"" + BLOB_ENDPOINT + "\",\"interceptors\":[\"missing\"]}";
         stubBlobs(blob(ResourceTypes.MODEL, "m", body));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "m");
 
@@ -224,7 +225,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testNameThatNothingHoldsAndNothingSkippedIsNotFound() {
         fileConfigIs(fileConfig(model(FILE_ENDPOINT), "m"));
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         ShortNameResolution result = resolve(store, "nobody");
 
@@ -236,7 +237,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
     public void testValidPlatformBlobAbsentFromTheMergedMapIsOriginUnknown() {
         fileConfigIs(new Config());
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         assertOriginUnknown(resolve(store, scanningPathsOver(blob(ResourceTypes.APPLICATION, "late", applicationBody(BLOB_ENDPOINT))), "late"));
     }
@@ -250,7 +251,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         file.setInterceptors(new LinkedHashMap<>(Map.of("only-interceptor", interceptor)));
         fileConfigIs(file);
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         assertFound(resolveInterceptor(store, "only-interceptor"), ResourceTypes.INTERCEPTOR, Origin.FILE);
         assertEquals(Outcome.NOT_FOUND, resolveInterceptor(store, "only-model").outcome(),
@@ -292,7 +293,7 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "shared", "{ this is not json "),
                 blob(ResourceTypes.APPLICATION, "shared", applicationBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         assertTrue(store.get().getApplications().containsKey("shared"), "precondition: the application is effective");
         assertTrue(store.getInvalidEntities().get(ResourceTypes.MODEL).containsKey("models/platform/shared"),
                 "precondition: the model is recorded as skipped");

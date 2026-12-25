@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.server.config.FileConfigStore;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.OnInvalidEntity;
 import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.server.config.PlatformEntityLocationStrategy;
@@ -168,14 +169,14 @@ abstract class MergedConfigStoreTestSupport {
                 && name.equals(descriptor.getName())))).thenReturn(body);
     }
 
-    protected MergedConfigStore newStore(String mode) {
+    protected MergedConfigStore newStore(OnInvalidEntity mode) {
         MergedConfigStore store = newUninitializedStore(mode);
         store.init(fileConfigStore);
         return store;
     }
 
     /** A store that has not rebuilt anything yet: before {@code init}. */
-    protected MergedConfigStore newUninitializedStore(String mode) {
+    protected MergedConfigStore newUninitializedStore(OnInvalidEntity mode) {
         return new MergedConfigStore(
                 vertx, taskExecutor, resourceService, apiKeyStore, new PlatformEntityLocationStrategy(),
                 secretFieldProcessor, lockService, mode,

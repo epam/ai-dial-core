@@ -79,7 +79,6 @@ public class ConfigApplyService {
     private final MergedConfigStore mergedConfigStore;
     private final ResourceService resourceService;
     private final SecretFieldProcessor secretFieldProcessor;
-    private final boolean softValidation;
     private final ApiKeyStore apiKeyStore;
     private final ApplicationService applicationService;
     private final ToolSetService toolSetService;
@@ -90,7 +89,6 @@ public class ConfigApplyService {
     public ConfigApplyService(MergedConfigStore mergedConfigStore,
                               ResourceService resourceService,
                               SecretFieldProcessor secretFieldProcessor,
-                              boolean softValidation,
                               ApiKeyStore apiKeyStore,
                               ApplicationService applicationService,
                               ToolSetService toolSetService,
@@ -99,7 +97,6 @@ public class ConfigApplyService {
         this.mergedConfigStore = mergedConfigStore;
         this.resourceService = resourceService;
         this.secretFieldProcessor = secretFieldProcessor;
-        this.softValidation = softValidation;
         this.apiKeyStore = apiKeyStore;
         this.applicationService = applicationService;
         this.toolSetService = toolSetService;
@@ -116,16 +113,16 @@ public class ConfigApplyService {
      * shadowed file entries already removed) before calling this. {@code author} is the calling admin's display
      * name: the audit author of what the batch creates and the default {@code author} of an application or toolset.
      */
-    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, String author) {
-        return applyEntries(entries, scratch, true, author);
+    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, boolean softValidation, String author) {
+        return applyEntries(entries, scratch, softValidation, true, author);
     }
 
     /**
      * @param isBudgetRequiredByMode whether a key needs a budget while spending limits are on; a file migration moves
      *                               a key as it is, so it passes {@code false}
      */
-    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, boolean isBudgetRequiredByMode,
-                                           String author) {
+    public List<EntityResult> applyEntries(List<AdminManifest> entries, Config scratch, boolean softValidation,
+                                           boolean isBudgetRequiredByMode, String author) {
         List<EntityResult> results = new ArrayList<>();
         // Collect partial-update changes per applied entity; flush as one applyBatch
         // after the apply loop so the merged Config swap happens once, after all blobs are written.
@@ -137,7 +134,7 @@ public class ConfigApplyService {
             ConfigManifestSupport.ParsedManifest parsed = null;
             try {
                 parsed = ConfigManifestSupport.parseManifest(entry);
-                result = applySingle(parsed, scratch, pendingChanges, isBudgetRequiredByMode, author);
+                result = applySingle(parsed, scratch, pendingChanges, softValidation, isBudgetRequiredByMode, author);
             } catch (Exception ex) {
                 result = new EntityResult(entry.name(), AdminApplyStatus.FAILED, ex.getMessage());
             }
@@ -172,7 +169,7 @@ public class ConfigApplyService {
     }
 
     private EntityResult applySingle(ConfigManifestSupport.ParsedManifest parsed, Config scratch, List<EntityChange> pending,
-                                     boolean isBudgetRequiredByMode, String author) {
+                                     boolean softValidation, boolean isBudgetRequiredByMode, String author) {
         String id = parsed.manifest().name();
         return switch (parsed.manifest()) {
             case AdminSettingsManifest settings -> applySettings(settings.spec(), id, parsed.name(), author);
@@ -186,7 +183,7 @@ public class ConfigApplyService {
                     applyManagedEntity(router.spec(), id, parsed.name(), ResourceTypes.ROUTER, scratch, pending, author);
             case AdminTranslatorManifest translator ->
                     applyTranslator(translator.spec(), id, parsed.name(), pending, author);
-            case AdminPluginManifest plugin -> applyPlugin(plugin.spec(), id, parsed.name(), pending, author);
+            case AdminPluginManifest plugin -> applyPlugin(plugin.spec(), id, parsed.name(), pending, softValidation, author);
             case AdminRoleManifest role ->
                     applyManagedEntity(role.spec(), id, parsed.name(), ResourceTypes.ROLE, scratch, pending, author);
             case AdminRouteManifest route ->
@@ -194,7 +191,7 @@ public class ConfigApplyService {
             case AdminKeyManifest key ->
                     applyKey(key.spec(), id, parsed.name(), scratch, pending, isBudgetRequiredByMode, author);
             case AdminModelManifest model ->
-                    applyModel(model.spec(), id, parsed.name(), scratch, pending, author);
+                    applyModel(model.spec(), id, parsed.name(), scratch, pending, softValidation, author);
             case AdminToolSetManifest toolSet ->
                     applyToolSet(toolSet.spec(), id, parsed.name(), scratch, pending, author);
             case AdminApplicationManifest application ->
@@ -320,12 +317,13 @@ public class ConfigApplyService {
         return new EntityResult(id, AdminApplyStatus.APPLIED, null);
     }
 
-    private EntityResult applyPlugin(Plugin plugin, String id, ParsedName parsed, List<EntityChange> pending, String author) {
+    private EntityResult applyPlugin(Plugin plugin, String id, ParsedName parsed, List<EntityChange> pending,
+                                     boolean softValidation, String author) {
         List<ValidationWarning> warnings = new ArrayList<>();
-        ConfigPostProcessor.validatePlugin(id, plugin, mergedConfigStore.getPluginRegistry(), true, warnings);
-        // Without a provider the unknown id is the only warning: a dangling reference, soft-tolerable as a model's
-        boolean softFailure = mergedConfigStore.getPluginRegistry().get(plugin.getPluginId()) == null;
-        if (!warnings.isEmpty() && !(softFailure && softValidation)) {
+        ConfigPostProcessor.validatePluginSettings(id, plugin, mergedConfigStore.getPluginRegistry(), warnings);
+        boolean hardFailure = !warnings.isEmpty();
+        boolean softFailure = !ConfigPostProcessor.validatePluginType(id, plugin, mergedConfigStore.getPluginRegistry(), warnings);
+        if (hardFailure || (softFailure && !softValidation)) {
             return new EntityResult(id, AdminApplyStatus.FAILED, ConfigManifestSupport.joinWarnings(warnings));
         }
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
@@ -389,7 +387,8 @@ public class ConfigApplyService {
         return new EntityResult(id, AdminApplyStatus.APPLIED, null);
     }
 
-    private EntityResult applyModel(Model model, String id, ParsedName parsed, Config scratch, List<EntityChange> pending, String author) {
+    private EntityResult applyModel(Model model, String id, ParsedName parsed, Config scratch, List<EntityChange> pending,
+                                    boolean softValidation, String author) {
         List<ValidationWarning> warnings = new ArrayList<>();
         ConfigPostProcessor.validateModelInvariants(model, scratch.getTranslators(), warnings);
         catalogSchemaService.validate(model, warnings);

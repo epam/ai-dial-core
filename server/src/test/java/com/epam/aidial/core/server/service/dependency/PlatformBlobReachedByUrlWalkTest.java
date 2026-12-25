@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.service.dependency;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.OnInvalidEntity;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.CatalogSchemaService;
@@ -60,7 +61,7 @@ public class PlatformBlobReachedByUrlWalkTest extends MergedConfigStoreTestSuppo
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "team/m", SKIPPED_MODEL_BODY));
         stored.put(BLOB_URL, SKIPPED_MODEL_BODY);
-        return newStore(MergedConfigStore.MODE_SKIP);
+        return newStore(OnInvalidEntity.SKIP);
     }
 
     private DependencyWalker walkerOver(MergedConfigStore store) {
@@ -112,7 +113,7 @@ public class PlatformBlobReachedByUrlWalkTest extends MergedConfigStoreTestSuppo
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "restricted/m", restrictedBody), blob(ResourceTypes.MODEL, "open/m", openBody));
         stored.put("models/platform/restricted/m", restrictedBody);
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         assertEquals("http://open.example/v1", store.get().getModels().get("m").getEndpoint(),
                 "precondition: the merged configuration holds the open blob under the short name");
         stored.put("applications/public/root", "{\"endpoint\":\"http://root.invalid\",\"dependencies\":[\"models/platform/restricted/m\"]}");

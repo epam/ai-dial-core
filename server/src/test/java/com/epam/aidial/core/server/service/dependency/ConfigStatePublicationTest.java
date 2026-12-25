@@ -6,6 +6,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.config.ConfigState;
 import com.epam.aidial.core.server.config.EntityChange;
 import com.epam.aidial.core.server.config.MergedConfigStore;
+import com.epam.aidial.core.server.config.OnInvalidEntity;
 import com.epam.aidial.core.server.config.PlatformBlobPaths;
 import com.epam.aidial.core.server.config.PlatformBlobPathsTestSupport;
 import com.epam.aidial.core.storage.data.MetadataBase;
@@ -65,7 +66,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "team/m", modelBody(BLOB_ENDPOINT)),
                 blob(ResourceTypes.APP_TYPE_SCHEMA, "arbitrary", "{\"$id\":\"" + SCHEMA_ID + "\"}"));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         PlatformBlobPaths paths = pathsOf(store);
 
         assertEquals(Map.of("m", List.of("team/m")), paths.listBlobPaths(ResourceTypes.MODEL));
@@ -79,7 +80,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "broken", "{ this is not json "),
                 blob(ResourceTypes.APP_TYPE_SCHEMA, "broken-schema", "{ this is not json "));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         PlatformBlobPaths paths = pathsOf(store);
 
         assertEquals(Map.of("broken", List.of("broken")), paths.listBlobPaths(ResourceTypes.MODEL));
@@ -91,7 +92,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)),
                 blob(ResourceTypes.APP_TYPE_SCHEMA, "s", "{\"$id\":\"" + SCHEMA_ID + "\"}"));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         ConfigState before = store.getState();
         lenient().when(resourceService.getFolderMetadata(any(), any(), anyInt(), eq(true))).thenAnswer(invocation -> {
             ResourceDescriptor folder = invocation.getArgument(0);
@@ -118,7 +119,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
     public void testDeleteOfEntityOfTypeThatIsNotIndexedKeepsThePaths() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
 
         store.applyEntityDelete(ResourceTypes.ROLE, "nobody");
 
@@ -130,7 +131,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
     public void testPublicationOfSettingsKeepsTheSkippedEntitiesAndThePaths() {
         fileConfigIs(new Config());
         stubBlobs(blob(ResourceTypes.MODEL, "m", MODEL_WITH_MISSING_INTERCEPTOR));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         ConfigState rebuilt = store.getState();
         assertTrue(rebuilt.invalidEntities().get(ResourceTypes.MODEL).containsKey("models/platform/m"), "precondition: the model is skipped");
 
@@ -165,7 +166,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
     public void testSnapshotDoesNotWaitForPublicationThatHoldsTheLock() throws Exception {
         fileConfigIs(new Config());
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         Thread publication = new Thread(() -> {
@@ -201,7 +202,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
     public void testSnapshotNeverPairsConfigurationOfOnePublicationWithSkippedEntitiesOfAnother() throws Exception {
         fileConfigIs(new Config());
         stubBlobs();
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         int rounds = 300;
         AtomicBoolean writing = new AtomicBoolean(true);
         AtomicInteger torn = new AtomicInteger();
@@ -247,7 +248,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
 
     @Test
     public void testStateBeforeTheFirstRebuildHasNoConfigurationAndKnowsNoBlob() {
-        MergedConfigStore store = newUninitializedStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newUninitializedStore(OnInvalidEntity.SKIP);
 
         ConfigState state = store.getState();
 
@@ -265,7 +266,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         Config before = fileConfig(model(FILE_ENDPOINT), "m");
         Config reloaded = fileConfig(model("http://reloaded.example/v1"), "m");
         fileConfigIs(before);
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         assertSame(before, store.getState().fileConfig(), "the rebuild has merged this file configuration");
 
         fileConfigIs(reloaded); // the file store has reloaded and the debounced rebuild has not run yet
@@ -287,7 +288,7 @@ public class ConfigStatePublicationTest extends MergedConfigStoreTestSupport {
         Config file = fileConfig(model(FILE_ENDPOINT), "m");
         fileConfigIs(file);
         stubBlobs(blob(ResourceTypes.MODEL, "n", modelBody(BLOB_ENDPOINT)));
-        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+        MergedConfigStore store = newStore(OnInvalidEntity.SKIP);
         fileConfigIs(fileConfig(model("http://reloaded.example/v1"), "m")); // a reload that no rebuild has followed
 
         store.applyEntityWrite(ResourceTypes.MODEL, "n", model(BLOB_ENDPOINT));
