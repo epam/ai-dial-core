@@ -38,8 +38,11 @@ import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.opentelemetry.api.trace.Span;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
@@ -71,7 +74,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -86,9 +93,11 @@ import static com.epam.aidial.core.storage.http.HttpStatus.NOT_FOUND;
 import static com.epam.aidial.core.storage.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE;
 import static io.vertx.core.http.HttpHeaders.AUTHORIZATION;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -99,6 +108,7 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -1276,6 +1286,114 @@ public class DeploymentPostControllerTest {
         verify(logStore).save(any(AnalyticsLogContext.class));
         verify(tokenStatsTracker).endSpan(eq(context));
         verify(bufferingReadStream).end(response);
+    }
+
+    @Test
+    public void testStreamingAssemblyRunsOnceOffEventLoop() throws Exception {
+        Vertx vertx = Vertx.vertx();
+        CountDownLatch workerStarted = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        AtomicBoolean onWorkerThread = new AtomicBoolean();
+        try {
+            when(proxy.getVertx()).thenReturn(vertx);
+            Buffer body = mock(Buffer.class);
+            Buffer actualBody = Buffer.buffer("data: " + ProxyUtil.MAPPER.createObjectNode().put("id", "one") + "\n\ndata: [DONE]\n\n");
+            doAnswer(invocation -> {
+                onWorkerThread.set(Context.isOnWorkerThread());
+                workerStarted.countDown();
+                if (!releaseWorker.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker was not released");
+                }
+                return actualBody.getByteBuf();
+            }).when(body).getByteBuf();
+            when(context.getResponseBody()).thenReturn(body);
+
+            CompletableFuture<Future<String>> submitted = new CompletableFuture<>();
+            CompletableFuture<Boolean> eventLoopProgress = new CompletableFuture<>();
+            vertx.runOnContext(ignore -> {
+                Future<String> first = controller.assembledChatCompletionsResponse();
+                Future<String> second = controller.assembledChatCompletionsResponse();
+                submitted.complete(first == second ? first : null);
+                vertx.runOnContext(ignored -> eventLoopProgress.complete(true));
+            });
+
+            Future<String> future = submitted.get(10, TimeUnit.SECONDS);
+            assertNotNull(future, "the pending result must be shared");
+            assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
+            assertTrue(onWorkerThread.get());
+            assertTrue(eventLoopProgress.get(10, TimeUnit.SECONDS));
+            assertFalse(future.isComplete());
+            releaseWorker.countDown();
+            String assembled = future.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+            assertEquals("one", ProxyUtil.MAPPER.readTree(assembled).get("id").asText());
+            assertSame(future, controller.assembledChatCompletionsResponse());
+            verify(body).getByteBuf();
+            verify(context).setAssembledStreamingResponse(assembled);
+        } finally {
+            releaseWorker.countDown();
+            vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    public void testStreamingAssemblySchedulingFailureIsShared() {
+        when(proxy.getVertx()).thenThrow(new IllegalStateException("worker unavailable"));
+        when(context.getResponseBody()).thenReturn(Buffer.buffer("data: [DONE]"));
+
+        Future<String> first = controller.assembledChatCompletionsResponse();
+        assertTrue(first.failed());
+        assertSame(first, controller.assembledChatCompletionsResponse());
+        verify(proxy).getVertx();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testStreamingAssemblyFinishesBeforeAnalyticsAndFinalization(boolean succeeds) {
+        Application app = new Application();
+        when(context.getDeployment()).thenReturn(app);
+        when(proxy.getLogStore()).thenReturn(logStore);
+        when(context.getUpstreamRoute()).thenReturn(mock(UpstreamRoute.class, RETURNS_DEEP_STUBS));
+        HttpServerResponse response = mock(HttpServerResponse.class);
+        when(context.getResponse()).thenReturn(response);
+        when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
+        Buffer body = Buffer.buffer("data: [DONE]\n\n");
+        when(context.getResponseBody()).thenReturn(body);
+        when(proxy.getTokenStatsTracker()).thenReturn(tokenStatsTracker);
+        when(tokenStatsTracker.getUsageStats(eq(context)))
+                .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
+        when(context.getRequest()).thenReturn(request);
+        when(request.version()).thenReturn(HttpVersion.HTTP_1_1);
+        when(request.method()).thenReturn(HttpMethod.POST);
+        when(request.uri()).thenReturn("/openai/deployments/app/chat/completions");
+        when(request.headers()).thenReturn(new HeadersMultiMap());
+        ProxyResponse proxyResponse = mock(ProxyResponse.class);
+        when(proxyResponse.getHeader(HttpHeaders.CONTENT_TYPE)).thenReturn("text/event-stream");
+        when(context.getProxyResponse()).thenReturn(proxyResponse);
+        when(context.isStreamingRequest()).thenReturn(true);
+        BufferingReadStream stream = mock(BufferingReadStream.class);
+        when(stream.getContent()).thenReturn(body);
+        Promise<String> assembly = Promise.promise();
+        Vertx vertx = mock(Vertx.class);
+        when(proxy.getVertx()).thenReturn(vertx);
+        doReturn(assembly.future()).when(vertx).executeBlocking(any(Callable.class), eq(false));
+
+        controller.handleResponse(stream);
+
+        verify(stream).end(response);
+        verify(vertx).executeBlocking(any(Callable.class), eq(false));
+        verify(logStore, never()).save(any());
+        verify(tokenStatsTracker, never()).endSpan(context);
+
+        if (succeeds) {
+            assembly.complete("assembled");
+        } else {
+            assembly.fail("worker unavailable");
+        }
+
+        ArgumentCaptor<AnalyticsLogContext> row = ArgumentCaptor.forClass(AnalyticsLogContext.class);
+        verify(logStore).save(row.capture());
+        assertEquals(succeeds ? "assembled" : null, row.getValue().getAssembledStreamingResponse());
+        verify(tokenStatsTracker).endSpan(context);
     }
 
     /**

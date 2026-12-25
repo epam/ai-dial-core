@@ -58,6 +58,8 @@ import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
 @Slf4j
 public class BaseChatCompletionController extends BaseDeploymentPostController {
 
+    private Future<String> assembledChatCompletionsFuture;
+
     public BaseChatCompletionController(Proxy proxy, ProxyContext context) {
         super(proxy, context);
     }
@@ -287,12 +289,45 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         }
         responseStream.end(response);
 
-        String assembledStreamingResponse = null;
         // an alias pass's row drops it, so it is not built
         if (isEventStreamResponse(context.getProxyResponse()) && !(context.getDeployment() instanceof AliasPass)) {
-            assembledStreamingResponse = context.assembledChatCompletionsResponse();
+            assembledChatCompletionsResponse().onComplete(result -> {
+                if (result.failed()) {
+                    log.warn("Can't assemble streaming response", result.cause());
+                }
+                finishAndLog(result.result());
+            });
+        } else {
+            finishAndLog(null);
         }
-        finishAndLog(assembledStreamingResponse);
+    }
+
+    /** Assemble the completed stream once per request, off the event loop. */
+    @VisibleForTesting
+    synchronized Future<String> assembledChatCompletionsResponse() {
+        if (assembledChatCompletionsFuture != null) {
+            return assembledChatCompletionsFuture;
+        }
+        String assembled = context.getAssembledStreamingResponse();
+        if (assembled != null) {
+            return Future.succeededFuture(assembled);
+        }
+        Buffer completedBody = context.getResponseBody();
+        if (completedBody == null) {
+            return Future.succeededFuture();
+        }
+
+        try {
+            assembledChatCompletionsFuture = proxy.getVertx()
+                    .executeBlocking(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody), false)
+                    .map(result -> {
+                        context.setAssembledStreamingResponse(result);
+                        return result;
+                    });
+        } catch (Throwable error) {
+            assembledChatCompletionsFuture = Future.failedFuture(error);
+        }
+        return assembledChatCompletionsFuture;
     }
 
     private void finishAndLog(String assembledStreamingResponse) {
