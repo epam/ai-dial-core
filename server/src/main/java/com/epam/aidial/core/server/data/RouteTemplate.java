@@ -95,16 +95,16 @@ public enum RouteTemplate {
 
     // V1 API routes
     FILES(
-            "^/v1/files/(?<bucket>[a-zA-Z0-9]+)/(?<path>.*)$",
+            "^/v1/files/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.*)$",
             "/v1/files/{bucket}/{path}"
     ),
     FILES_METADATA(
-            "^/v1/metadata/files/(?<bucket>[a-zA-Z0-9]+)/(?<path>.*)$",
+            "^/v1/metadata/files/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.*)$",
             "/v1/metadata/files/{bucket}/{path}"
     ),
 
     RESOURCE(
-            "^/v1/(conversations|prompts|applications|toolsets)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.*)$",
+            "^/v1/(conversations|prompts|applications|toolsets)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.*)$",
             "/v1/{resourceType}/{bucket}/{path}"
     ),
 
@@ -133,11 +133,11 @@ public enum RouteTemplate {
     ),
 
     UNIVERSAL_RESOURCE_FILE(
-            "^/v1/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files/(?<filePath>.*)$",
+            "^/v1/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.+?)/files/(?<filePath>.*)$",
             "/v1/{group}/{bucket}/{path}/files/{filePath}"
     ),
     UNIVERSAL_RESOURCE_FILE_METADATA(
-            "^/v1/metadata/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files(?:/(?<filePath>.*))?$",
+            "^/v1/metadata/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.+?)/files(?:/(?<filePath>.*))?$",
             "/v1/metadata/{group}/{bucket}/{path}/files/{filePath}"
     ),
 
@@ -147,47 +147,54 @@ public enum RouteTemplate {
     // folder listing), and reserves "/files/" as the single-file delimiter by refusing to cross it; this
     // keeps COMPLEX_RESOURCE and COMPLEX_RESOURCE_FILE mutually exclusive regardless of route order.
     COMPLEX_RESOURCE(
-            "^/v2/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>[^/](?:[^/]|/(?=[^/])(?!files/))*)$",
+            "^/v2/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>[^/](?:[^/]|/(?=[^/])(?!files/))*)$",
             "/v2/{group}/{bucket}/{path}"
     ),
     // Single-file operations inside a resource. The {path} segment is the resource name (may contain slashes),
     // split from {filePath} at the first "/files/"; {filePath} is the relative file path inside the resource
     // and may itself contain slashes.
     COMPLEX_RESOURCE_FILE(
-            "^/v2/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files/(?<filePath>.+)$",
+            "^/v2/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.+?)/files/(?<filePath>.+)$",
             "/v2/{group}/{bucket}/{path}/files/{filePath}"
     ),
     // A DIAL grouping folder, addressed with a trailing slash: create (PUT) / delete (DELETE) / GET -> 400.
     RESOURCE_FOLDER(
-            "^/v2/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>[^/](?:[^/]|/(?=[^/]))*)/$",
+            "^/v2/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>[^/](?:[^/]|/(?=[^/]))*)/$",
             "/v2/{group}/{bucket}/{path}/"
     ),
     // Metadata: files inside a skill's current version. More specific than the children route, so it must
     // be registered first. {filePath} is an optional subfolder to scope the listing.
     COMPLEX_RESOURCE_FILE_METADATA(
-            "^/v2/metadata/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+?)/files(?:/(?<filePath>.*))?$",
+            "^/v2/metadata/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.+?)/files(?:/(?<filePath>.*))?$",
             "/v2/metadata/{group}/{bucket}/{path}/files/{filePath}"
     ),
     // Metadata: classified, enriched children at a grouping level (empty path lists the bucket root).
     COMPLEX_RESOURCE_METADATA(
-            "^/v2/metadata/(?<group>skills|projects)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.*)$",
+            "^/v2/metadata/(?<group>skills|projects)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.*)$",
             "/v2/metadata/{group}/{bucket}/{path}"
     ),
     RESOURCE_METADATA(
-            "^/v1/metadata/(conversations|prompts|applications|toolsets)/(?<bucket>[a-zA-Z0-9]+)/(?<path>.*)$",
+            "^/v1/metadata/(conversations|prompts|applications|toolsets)/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.*)$",
             "/v1/metadata/{resourceType}/{bucket}/{path}"
     ),
 
     CONFIG_RESOURCE(
-            "^/v1/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments|packages)"
+            "^/v1/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments|service_accounts|packages)"
                     + "/(?<bucket>[a-zA-Z0-9_-]+)/(?<path>.*)$",
             "/v1/{resourceType}/{bucket}/{path}"
     ),
 
     CONFIG_RESOURCE_METADATA(
-            "^/v1/metadata/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies|policy_assignments|packages)"
+            "^/v1/metadata/(models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings|policies"
+                    + "|policy_assignments|service_accounts|packages)"
                     + "/(?<bucket>[a-zA-Z0-9_-]+)/(?<path>.*)$",
             "/v1/metadata/{resourceType}/{bucket}/{path}"
+    ),
+
+    // POST on the collection creates a service account; the form with a trailing slash is CONFIG_RESOURCE with an empty path
+    SERVICE_ACCOUNT_COLLECTION(
+            "^/v1/service_accounts/(?<bucket>[a-zA-Z0-9_-]+)$",
+            "/v1/service_accounts/{bucket}"
     ),
 
     CONFIG_HEALTH(
@@ -345,7 +352,7 @@ public enum RouteTemplate {
     ),
 
     TOOL_SET_REPAIR(
-        "^/v1/ops/toolset/(?<bucket>[a-zA-Z0-9]+)/(?<path>.+)/repair$",
+        "^/v1/ops/toolset/(?<bucket>" + RouteSegments.USER_OR_SERVICE_ACCOUNT_BUCKET + ")/(?<path>.+)/repair$",
         "/v1/ops/toolset/{bucket}/{path}/repair"
     ),
 

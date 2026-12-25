@@ -434,6 +434,26 @@ public class MergedConfigStoreApiTest extends ResourceBaseTest {
                 () -> "proxyKey1 auth must survive the reload: " + after.status());
     }
 
+    @Test
+    void testServiceAccountBlobWithWrongIdIsInvalid() {
+        String wrong = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+        String valid = "sa-3f2c9e1a-0000-4000-8000-000000000003";
+        putBlob(ResourceTypes.SERVICE_ACCOUNT, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                wrong, "{\"id\": \"sa-3f2c9e1a-0000-4000-8000-000000000002\"}");
+        putBlob(ResourceTypes.SERVICE_ACCOUNT, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                valid, "{\"displayName\": \"ok\", \"roles\": [\"r\"]}");
+
+        verify(operationRequest("/v1/ops/config/reload", null, "Authorization", "admin"), 200);
+
+        Config merged = dial.getProxy().getConfigStore().get();
+        assertNull(merged.getServiceAccounts().get(wrong));
+        assertEquals(valid, merged.getServiceAccounts().get(valid).getId());
+        Response health = send(HttpMethod.GET, "/v1/admin/health/config", null, "", "authorization", "admin");
+        verify(health, 200);
+        assertTrue(health.body().contains("service_accounts/platform/" + wrong), health.body());
+        assertFalse(health.body().contains("service_accounts/platform/" + valid), health.body());
+    }
+
     private void putBlob(ResourceTypes type, String bucket, String location, String name, String body) {
         ResourceService resourceService = dial.getProxy().getResourceService();
         ResourceDescriptor descriptor = fromDecoded(type, bucket, location, name);

@@ -94,6 +94,7 @@ public final class FileConfigStore implements ConfigStore {
                 file = jsonMapper.readerForUpdating(jsonMapper.createObjectNode()).readTree(stream);
             }
             renamePluginTypeAlias(file);
+            rejectServiceAccounts(file, path);
             tree = jsonMapper.readerForUpdating(tree).readValue(file);
         }
 
@@ -104,6 +105,17 @@ public final class FileConfigStore implements ConfigStore {
             throw new IllegalArgumentException(keyIdError);
         }
         return config;
+    }
+
+    // Service accounts are written through /v1/service_accounts, with a generated id. Config ignores a field it does not know,
+    // so a file that declares them would look as if it had defined accounts that do not exist.
+    private static void rejectServiceAccounts(JsonNode file, String path) {
+        for (String field : List.of("serviceAccounts", "service_accounts")) {
+            if (file.has(field)) {
+                throw new IllegalArgumentException("File config '" + path + "' declares '" + field + "', which a file cannot define: "
+                        + "service accounts are written through /v1/service_accounts");
+            }
+        }
     }
 
     // The deprecated alias of pluginId, renamed in each file before the merge: a base file's type and an overlay's

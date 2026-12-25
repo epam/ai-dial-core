@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.AuthBucket;
 import com.epam.aidial.core.server.security.EncryptionService;
@@ -14,6 +15,16 @@ public class BucketBuilder {
     public static final String APPDATA_PATTERN = "appdata/%s";
     public static final String USER_BUCKET_PATTERN = "Users/%s/";
     public static final String API_KEY_BUCKET_PATTERN = "Keys/%s/";
+    public static final String SERVICE_ACCOUNT_BUCKET_PREFIX = "ServiceAccounts/";
+    public static final String SERVICE_ACCOUNT_BUCKET_PATTERN = SERVICE_ACCOUNT_BUCKET_PREFIX + "%s/";
+
+    /**
+     * The physical bucket of a bucket segment of the config API: {@code platform/}, or {@code ServiceAccounts/<sa-id>/}
+     * for the segment of a service account.
+     */
+    public static String configBucketLocation(String bucket) {
+        return ServiceAccount.isId(bucket) ? SERVICE_ACCOUNT_BUCKET_PATTERN.formatted(bucket) : bucket + "/";
+    }
 
     public String buildUserBucket(ProxyContext context) {
         if (context.getApiKeyData().getPerRequestKey() == null) {

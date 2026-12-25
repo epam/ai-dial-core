@@ -76,6 +76,7 @@ public class AccessService {
     private final List<PermissionRule> permissionRulesBesidesUnitRoles = List.of(
             AccessService::getOwnResourcesAccess,
             this::getAdminAccess,
+            this::getServiceAccountAdminAccess,
             this::getGlobalReaderAccess,
             (resources, context) -> getAutoSharedAccess(resources, context.getApiKeyData()),
             (resources, context) -> getPerRequestPermissions(resources, context.getApiKeyData()),
@@ -641,6 +642,21 @@ public class AccessService {
     Map<ResourceDescriptor, Set<ResourceAccessType>> getAdminAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
         return hasAdminAccess(context) ? adminResourcesAccess(resources, ResourceAccessType.ALL) : Map.of();
+    }
+
+    /**
+     * What an admin may do in the space of a service account: read and write, never share, since a share names its
+     * owner bucket by an encrypted segment that a service account does not have.
+     */
+    @VisibleForTesting
+    Map<ResourceDescriptor, Set<ResourceAccessType>> getServiceAccountAdminAccess(
+            Set<ResourceDescriptor> resources, ProxyContext context) {
+        if (!hasAdminAccess(context)) {
+            return Map.of();
+        }
+        return resources.stream()
+                .filter(resource -> resource.getBucketLocation().startsWith(BucketBuilder.SERVICE_ACCOUNT_BUCKET_PREFIX))
+                .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.READ_WRITE));
     }
 
     /**

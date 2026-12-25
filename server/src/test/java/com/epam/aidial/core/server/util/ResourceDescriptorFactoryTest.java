@@ -431,4 +431,63 @@ public class ResourceDescriptorFactoryTest {
         assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
                 ResourceTypes.LIMIT, "b", "location/", "x".repeat(1000) + "/tokens"));
     }
+
+    private static final String ACCOUNT_ID = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+
+    @Test
+    public void testFromAnyUrl_ServiceAccountBucket() {
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("files/" + ACCOUNT_ID + "/folder/a.txt", null);
+
+        assertEquals(ResourceTypes.FILE, descriptor.getType());
+        assertEquals(ACCOUNT_ID, descriptor.getBucketName());
+        assertEquals("ServiceAccounts/" + ACCOUNT_ID + "/", descriptor.getBucketLocation());
+        assertEquals("ServiceAccounts/" + ACCOUNT_ID + "/files/folder/a.txt", descriptor.getAbsoluteFilePath());
+        assertEquals("files/" + ACCOUNT_ID + "/folder/a.txt", descriptor.getUrl());
+        assertFalse(descriptor.isPublic());
+        assertEquals(descriptor, ResourceDescriptorFactory.fromAnyUrl(descriptor.getUrl(), null));
+    }
+
+    @Test
+    public void testFromAnyUrl_ServiceAccountKeysFolder() {
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("keys/" + ACCOUNT_ID + "/imf-ci", null);
+
+        assertEquals(ResourceTypes.PROJECT_KEY, descriptor.getType());
+        assertEquals("ServiceAccounts/" + ACCOUNT_ID + "/project_keys/imf-ci", descriptor.getAbsoluteFilePath());
+    }
+
+    @Test
+    public void testSegmentThatResemblesAccountId() {
+        for (String segment : List.of("sa-3F2C9E1A-0000-4000-8000-000000000001", "sa-1234", ACCOUNT_ID + "0", "x" + ACCOUNT_ID,
+                "SA-3f2c9e1a-0000-4000-8000-000000000001")) {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> ResourceDescriptorFactory.fromAnyUrl("files/" + segment + "/a.txt", null), segment);
+            assertTrue(error.getMessage().contains("invalid bucket"), error.getMessage());
+        }
+    }
+
+    @Test
+    public void testServiceAccountSegmentDoesNotMatchAnotherExpectedBucket() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ResourceDescriptorFactory.fromPublicUrl("files/" + ACCOUNT_ID + "/a.txt"));
+    }
+
+    @Test
+    public void testEncryptedBucketNeverResemblesAccountId() {
+        EncryptionService service = new EncryptionService(new JsonObject().put("secret", "secret").put("key", "key"));
+        for (int i = 0; i < 500; i++) {
+            String bucketName = service.encrypt("Users/user-" + i + "/");
+            assertFalse(com.epam.aidial.core.config.ServiceAccount.isId(bucketName), bucketName);
+            assertFalse(bucketName.contains("-"), bucketName);
+        }
+    }
+
+    @Test
+    public void testEncryptedBucketStillDecryptsNextToServiceAccountSegments() {
+        EncryptionService service = new EncryptionService(new JsonObject().put("secret", "secret").put("key", "key"));
+        String bucketName = service.encrypt("Users/user1/");
+
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("files/" + bucketName + "/a.txt", service);
+
+        assertEquals("Users/user1/", descriptor.getBucketLocation());
+    }
 }

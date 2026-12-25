@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.security;
 
+import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -23,6 +24,10 @@ public class AdminRoleAuthorizationService implements ConfigAuthorizationService
                                 String bucket, Operation operation) {
         // an alias grants its callers its target, so even reading its definition is for admins only
         if (EntityBucketBinding.PLATFORM_BUCKET.equals(bucket) || ResourceTypes.ALIAS.group().equals(entityType)) {
+            return accessService.hasExplicitAdminAccess(context);
+        }
+        // the space of a service account, and its keys, are for admins
+        if (ServiceAccount.isId(bucket)) {
             return accessService.hasExplicitAdminAccess(context);
         }
         if (ResourceDescriptor.PUBLIC_BUCKET.equals(bucket)) {

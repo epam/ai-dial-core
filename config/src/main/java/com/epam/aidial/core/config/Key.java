@@ -20,6 +20,13 @@ public class Key {
      */
     public static final String ID_PREFIX = "keys/platform/";
 
+    /**
+     * The prefix of the key ids of one bucket: {@code keys/platform/} or {@code keys/<sa-id>/}.
+     */
+    public static String idPrefix(String bucket) {
+        return "keys/" + bucket + "/";
+    }
+
     @ToString.Exclude
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @EncryptedField

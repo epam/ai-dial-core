@@ -12,6 +12,7 @@ import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.config.SpendingLimits;
 import com.epam.aidial.core.config.ToolSet;
@@ -124,6 +125,7 @@ public final class MergedConfigStore implements ConfigStore {
             ResourceTypes.PACKAGE,
             ResourceTypes.POLICY,
             ResourceTypes.POLICY_ASSIGNMENT,
+            ResourceTypes.SERVICE_ACCOUNT,
             ResourceTypes.ALIAS);
 
     private static final Set<String> MANAGED_URL_SEGMENTS = managedUrlSegments();
@@ -534,6 +536,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> BLOB_MAPPER.treeToValue(node, ToolSet.class);
             case POLICY -> BLOB_MAPPER.treeToValue(node, Policy.class);
             case POLICY_ASSIGNMENT -> BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
+            case SERVICE_ACCOUNT -> BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
             case PACKAGE -> BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
             case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> node.toString();
             default -> throw new IllegalArgumentException("Unsupported replica type: " + type);
@@ -560,7 +563,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> resourceAuthSettingsEncryptionService.decrypt(descriptor.getUrl(),
                     new BucketInfo(descriptor.getBucketName(), descriptor.getBucketLocation()),
                     ((ToolSet) entity).getAuthSettings());
-            case POLICY, POLICY_ASSIGNMENT, PLUGIN -> { /* carry no secrets */ }
+            case POLICY, POLICY_ASSIGNMENT, PLUGIN, SERVICE_ACCOUNT -> { /* carry no secrets */ }
             default -> secretFieldProcessor.decryptFields(entity, descriptor);
         }
     }
@@ -860,7 +863,7 @@ public final class MergedConfigStore implements ConfigStore {
                 case ROLE -> ConfigPostProcessor.setRoleNameAsMapKey(next.getRoles(), mapKey);
                 case APPLICATION -> ConfigPostProcessor.validateSingleApplication(next, mapKey, onSkip);
                 case TOOL_SET -> ConfigPostProcessor.setNameAsMapKey(next.getToolsets(), mapKey);
-                case PROJECT_KEY, APP_TYPE_SCHEMA, CATALOG_SCHEMA -> { /* no post-processing */ }
+                case PROJECT_KEY, APP_TYPE_SCHEMA, CATALOG_SCHEMA, SERVICE_ACCOUNT -> { /* no post-processing */ }
                 case ROUTE -> {
                     ConfigPostProcessor.sortRoutesInPlace(next);
                     ConfigPostProcessor.validateSingleRoute(next, mapKey, onSkip);
@@ -1195,6 +1198,7 @@ public final class MergedConfigStore implements ConfigStore {
         next.setPlugins(base.getPlugins());
         next.setPolicies(base.getPolicies());
         next.setPolicyAssignments(base.getPolicyAssignments());
+        next.setServiceAccounts(base.getServiceAccounts());
         next.setPackages(base.getPackages());
         next.setCostObjectIndex(base.getCostObjectIndex());
         next.setOrgUnitRoles(base.getOrgUnitRoles());
@@ -1245,6 +1249,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.setToolsets(new LinkedHashMap<>(config.getToolsets()));
             case POLICY -> config.setPolicies(new HashMap<>(config.getPolicies()));
             case POLICY_ASSIGNMENT -> config.setPolicyAssignments(new HashMap<>(config.getPolicyAssignments()));
+            case SERVICE_ACCOUNT -> config.setServiceAccounts(new HashMap<>(config.getServiceAccounts()));
             case PACKAGE -> config.setPackages(new HashMap<>(config.getPackages()));
             case ALIAS -> config.setAliases(new LinkedHashMap<>(config.getAliases()));
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
@@ -1267,6 +1272,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().get(mapKey);
             case POLICY -> config.getPolicies().get(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().get(mapKey);
+            case SERVICE_ACCOUNT -> config.getServiceAccounts().get(mapKey);
             case PACKAGE -> config.getPackages().get(mapKey);
             case ALIAS -> config.getAliases().get(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
@@ -1294,6 +1300,12 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().put(mapKey, (ToolSet) entity);
             case POLICY -> config.getPolicies().put(mapKey, (Policy) entity);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().put(mapKey, (PolicyAssignment) entity);
+            case SERVICE_ACCOUNT -> {
+                // a stored account's id is its path, whatever its body says
+                ServiceAccount account = (ServiceAccount) entity;
+                account.setId(mapKey);
+                config.getServiceAccounts().put(mapKey, account);
+            }
             case PACKAGE -> config.getPackages().put(mapKey, (PolicyPackage) entity);
             case ALIAS -> config.getAliases().put(mapKey, (Alias) entity);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
@@ -1316,6 +1328,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> config.getToolsets().remove(mapKey);
             case POLICY -> config.getPolicies().remove(mapKey);
             case POLICY_ASSIGNMENT -> config.getPolicyAssignments().remove(mapKey);
+            case SERVICE_ACCOUNT -> config.getServiceAccounts().remove(mapKey);
             case PACKAGE -> config.getPackages().remove(mapKey);
             case ALIAS -> config.getAliases().remove(mapKey);
             default -> throw new IllegalArgumentException("Unsupported type for partial update: " + type);
@@ -1416,6 +1429,7 @@ public final class MergedConfigStore implements ConfigStore {
         Map<String, Policy> policies = new HashMap<>();
         Map<String, PolicyAssignment> policyAssignments = new HashMap<>();
         Map<String, PolicyPackage> packages = new HashMap<>();
+        Map<String, ServiceAccount> serviceAccounts = new HashMap<>();
         merged.setRetriableErrorCodes(base.getRetriableErrorCodes());
         merged.setGlobalInterceptors(base.getGlobalInterceptors());
         merged.setRateLimitSchedule(base.getRateLimitSchedule());
@@ -1441,6 +1455,7 @@ public final class MergedConfigStore implements ConfigStore {
         merged.setAliases(aliases);
         merged.setPolicies(policies);
         merged.setPolicyAssignments(policyAssignments);
+        merged.setServiceAccounts(serviceAccounts);
         merged.setPackages(packages);
 
         Map<String, JsonNode> blobBodies = new HashMap<>();
@@ -1818,7 +1833,7 @@ public final class MergedConfigStore implements ConfigStore {
 
     public static boolean isShortNameKeyed(ResourceTypes type) {
         return switch (type) {
-            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE -> true;
+            case MODEL, INTERCEPTOR, ROUTER, TRANSLATOR, PLUGIN, ROLE, APPLICATION, TOOL_SET, ALIAS, PACKAGE, SERVICE_ACCOUNT -> true;
             default -> false;
         };
     }
@@ -1914,6 +1929,16 @@ public final class MergedConfigStore implements ConfigStore {
                 warnIfReplaced(type, mapKey, previous);
                 return new BlobPutResult(entity, previous);
             }
+            case SERVICE_ACCOUNT -> {
+                ServiceAccount entity = BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
+                if (entity.getId() != null && !entity.getId().equals(mapKey)) {
+                    throw new IllegalArgumentException("The id '" + entity.getId() + "' differs from the id of the path '" + mapKey + "'");
+                }
+                entity.setId(mapKey);
+                Object previous = config.getServiceAccounts().put(mapKey, entity);
+                warnIfReplaced(type, mapKey, previous);
+                return new BlobPutResult(entity, previous);
+            }
             case PACKAGE -> {
                 PolicyPackage entity = BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
                 Object previous = config.getPackages().put(mapKey, entity);
@@ -1967,6 +1992,7 @@ public final class MergedConfigStore implements ConfigStore {
             case ROUTER -> restore(config.getRouters(), mapKey, (Router) previous);
             case POLICY -> restore(config.getPolicies(), mapKey, (Policy) previous);
             case POLICY_ASSIGNMENT -> restore(config.getPolicyAssignments(), mapKey, (PolicyAssignment) previous);
+            case SERVICE_ACCOUNT -> restore(config.getServiceAccounts(), mapKey, (ServiceAccount) previous);
             case PACKAGE -> restore(config.getPackages(), mapKey, (PolicyPackage) previous);
             case ALIAS -> restore(config.getAliases(), mapKey, (Alias) previous);
             default -> { /* no-op */ }
