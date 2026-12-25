@@ -391,8 +391,9 @@ class BackgroundJobServiceTest {
         when(apiKeyStore.invalidatePerRequestApiKey(any())).thenReturn(Future.succeededFuture(true));
         AtomicReference<BigDecimal> calculated = new AtomicReference<>();
         when(rateLimiter.increase(any(), any(), any(), any(), any(), any(), any())).thenAnswer(invocation -> {
-            calculated.set(ModelCostCalculator.calculate(invocation.getArgument(0), invocation.getArgument(2),
-                    invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5), invocation.getArgument(6)));
+            ModelCostCalculator.CallCost callCost = ModelCostCalculator.calculate(invocation.getArgument(0), invocation.getArgument(2),
+                    invocation.getArgument(3), invocation.getArgument(4), invocation.getArgument(5), invocation.getArgument(6));
+            calculated.set(callCost == null ? null : callCost.cost());
             return Future.succeededFuture();
         });
         String body = "{\"status\":\"completed\",\"usage\":{\"input_tokens\":2,\"total_tokens\":2,"

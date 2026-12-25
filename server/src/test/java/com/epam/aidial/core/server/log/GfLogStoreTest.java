@@ -18,6 +18,7 @@ import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
 import com.epam.aidial.core.server.service.ResponsesApiClient;
+import com.epam.aidial.core.server.token.AppliedRates;
 import com.epam.aidial.core.server.token.CompletionTokensDetails;
 import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
@@ -1464,6 +1465,57 @@ public class GfLogStoreTest {
                 logTokenUsage(tokenUsage));
     }
 
+    // app-to-model-accounting "Rates in the analytics row"
+
+    @Test
+    public void testRatesAreWrittenAfterDeploymentPrice() {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(250000);
+        tokenUsage.setCompletionTokens(1000);
+        tokenUsage.setTotalTokens(251000);
+        tokenUsage.setCost(new BigDecimal("1.5225"));
+        tokenUsage.setAggCost(new BigDecimal("1.5225"));
+        tokenUsage.setRates(new AppliedRates(new BigDecimal("0.000006"), new BigDecimal("0.0000225"), new BigDecimal("0.0000003"), null, Map.of()));
+
+        assertTrue(rawRow(tokenUsage).contains("""
+                "deployment_price":1.5225,"rates":{"prompt":0.000006,"completion":0.0000225,"cache_read":0.0000003},"price":1.5225}"""));
+    }
+
+    @Test
+    public void testRatesOfCacheWritesKeepTheTtlOrder() {
+        Map<String, BigDecimal> rateByTtl = new LinkedHashMap<>();
+        rateByTtl.put("1h", new BigDecimal("0.000006"));
+        rateByTtl.put("5m", new BigDecimal("0.00000375"));
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCost(new BigDecimal("0.0019"));
+        tokenUsage.setRates(new AppliedRates(new BigDecimal("0.000003"), new BigDecimal("0.000015"), new BigDecimal("0.0000003"),
+                new BigDecimal("0.00000375"), rateByTtl));
+
+        assertTrue(rawRow(tokenUsage).contains("""
+                "rates":{"prompt":0.000003,"completion":0.000015,"cache_read":0.0000003,"cache_write":0.00000375,\
+                "cache_write_by_ttl":{"1h":0.000006,"5m":0.00000375}}"""));
+    }
+
+    @Test
+    public void testRatesAreOmittedWhenNull() {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCost(new BigDecimal("0.01"));
+        tokenUsage.setAggCost(new BigDecimal("0.01"));
+
+        assertEquals("""
+                {"completion_tokens":0,"prompt_tokens":0,"total_tokens":0,"deployment_price":0.01,"price":0.01}""",
+                logTokenUsage(tokenUsage));
+    }
+
+    @Test
+    public void testRatesUsePlainNotation() {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCost(new BigDecimal("0.01"));
+        tokenUsage.setRates(new AppliedRates(new BigDecimal("1E-7"), null, null, null, Map.of()));
+
+        assertTrue(rawRow(tokenUsage).contains("\"rates\":{\"prompt\":0.0000001}"));
+    }
+
     @Test
     public void testEffectiveCacheWriteTotalWithMissingNativeDetails() {
         TokenUsage tokenUsage = new TokenUsage();
@@ -1683,13 +1735,20 @@ public class GfLogStoreTest {
      */
     @SneakyThrows
     private static String logTokenUsage(TokenUsage tokenUsage) {
+        return ProxyUtil.MAPPER.readTree(rawRow(tokenUsage)).get("token_usage").toString();
+    }
+
+    /**
+     * The row as Core writes it, before a JSON parser could change how a number is spelled.
+     */
+    @SneakyThrows
+    private static String rawRow(TokenUsage tokenUsage) {
         AnalyticsLogContext context = mock(AnalyticsLogContext.class);
         when(context.getTokenUsage()).thenReturn(tokenUsage);
 
         StringBuilder buffer = new StringBuilder();
         new GfLogStore(settings(false)).append(context, capturingEntry(buffer));
-
-        return ProxyUtil.MAPPER.readTree(buffer.toString()).get("token_usage").toString();
+        return buffer.toString();
     }
 
     private static Config config(Rule... securedSubject) {

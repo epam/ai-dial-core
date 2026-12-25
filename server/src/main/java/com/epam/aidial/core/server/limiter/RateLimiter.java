@@ -106,13 +106,15 @@ public class RateLimiter {
             }
 
             RateLimitSchedule schedule = configStore.get().getRateLimitSchedule();
-            BigDecimal cost = ModelCostCalculator.calculate(
+            ModelCostCalculator.CallCost callCost = ModelCostCalculator.calculate(
                     roleBasedEntity, usage, requestBody, responseBody, interfaceType, liveUsageNode);
             Future<Void> costFuture;
-            if (cost != null && cost.compareTo(BigDecimal.ZERO) > 0) {
+            if (callCost != null && callCost.cost().signum() > 0) {
+                BigDecimal cost = callCost.cost();
                 if (usage != null) {
                     usage.setCost(cost);
                     usage.setAggCost(cost);
+                    usage.setRates(callCost.rates());
                 }
 
                 costFuture = updateCostLimits(roleBasedEntity, bucket, cost, schedule);

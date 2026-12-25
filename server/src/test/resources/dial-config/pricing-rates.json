@@ -1,0 +1,103 @@
+{
+  "models": {
+    "m": {
+      "type": "chat",
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {
+        "openaiChatCompletions": {},
+        "openaiResponses": {}
+      },
+      "pricing": {
+        "unit": "token",
+        "prompt": {
+          "test": {"field": "promptTokens", "operator": ">", "value": 200000},
+          "ifTrue": "0.000006",
+          "ifFalse": "0.000003"
+        },
+        "completion": {
+          "test": {"field": "promptTokens", "operator": ">", "value": 200000},
+          "ifTrue": "0.0000225",
+          "ifFalse": "0.000015"
+        },
+        "cacheRead": "0.0000003"
+      }
+    },
+    "m2": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m2/chat/completions",
+      "pricing": {
+        "unit": "token",
+        "prompt": "0.000001",
+        "completion": "0.000002"
+      }
+    },
+    "c": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {
+          "base_url": "http://localhost:4848"
+        }
+      },
+      "pricing": {
+        "unit": "token",
+        "prompt": "0.000003",
+        "completion": "0.000015",
+        "cacheRead": "0.0000003",
+        "cacheWrite": {
+          "test": {"field": "ttl", "operator": "==", "value": "1h"},
+          "ifTrue": "0.000006",
+          "ifFalse": "0.00000375"
+        }
+      }
+    },
+    "m3": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m3/chat/completions"
+    },
+    "m4": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/m4/chat/completions",
+      "pricing": {
+        "unit": "token",
+        "prompt": "0.000003",
+        "cacheRead": {
+          "test": {"field": "promptTokens", "operator": ">", "value": 200000},
+          "ifTrue": "0.0000006"
+        }
+      }
+    },
+    "pc": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/pc/chat/completions",
+      "pricing": {
+        "unit": "char_without_whitespace",
+        "prompt": "0.0001",
+        "completion": "0.0002"
+      }
+    }
+  },
+  "applications": {
+    "app": {
+      "endpoint": "http://localhost:4848/openai/deployments/app/chat/completions"
+    }
+  },
+  "roles": {
+    "default": {
+      "limits": {
+        "m": {},
+        "m2": {},
+        "c": {},
+        "m3": {},
+        "m4": {},
+        "pc": {},
+        "app": {}
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "test",
+      "role": "default"
+    }
+  }
+}

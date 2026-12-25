@@ -550,6 +550,9 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
   all.
 
+The analytics log entry of a call priced per token carries the rates that call was billed at, as the decision trees
+resolved them, in `token_usage.rates` (see [tracing](../tracing.md)).
+
 **Example**
 
 ```json

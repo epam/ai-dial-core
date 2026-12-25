@@ -249,6 +249,37 @@ each bucket cut to what is left of the effective `cache_write_tokens` total used
 unknown formats follow parsed durations. Tokens no bucket covers were priced without a TTL. The split and effective
 total are in the analytics log only; a client's `statistics.usage_per_model` is unchanged.
 
+## Rates in analytics
+
+When DIAL Core prices a model's call per token (`pricing.unit` `token`, see [models](dynamic-settings/models.md)) at a
+positive cost, the model's entry carries `token_usage.rates` right after `deployment_price`: the rate per token each
+kind of token was priced at, as the decision trees of `pricing` resolved for that call.
+
+```json
+"token_usage": {"completion_tokens": 1000, "prompt_tokens": 250000, "total_tokens": 251000,
+  "deployment_price": 1.5225,
+  "rates": {"prompt": 0.000006, "completion": 0.0000225, "cache_read": 0.0000003},
+  "price": 1.5225}
+```
+
+- `prompt` is the rate of the prompt tokens with no cache read or write, `completion` of the completion tokens and
+  `cache_read` of `prompt_tokens_details.cached_tokens`. They are present whenever `pricing` has a rate for them, even
+  for zero tokens.
+- `cache_write_by_ttl` is an object of cache TTL to rate, one per TTL bucket (see above). `cache_write` is the rate of
+  the cache-write tokens no TTL bucket covers. Each is present only for tokens it priced.
+- Each is the rate in effect: a cache rate is the `prompt` rate when `cacheRead` or `cacheWrite` is unset, or when its
+  decision tree ends at a branch left out.
+- The rates are JSON numbers in plain notation. Each rate times the tokens it priced, summed, is `deployment_price`.
+  Those tokens are the entry's counts, except that an answer with `custom_fields.upstream_usage` is priced on the
+  cache-read count reported there: when its own `usage` leaves it out, the entry's counts do not add up to the price.
+
+The rates are those of the config that priced the call, so a config change shows as new rates on later entries. An entry
+has no `rates` when DIAL Core did not price it per token at a positive cost: a model without `pricing`, a model priced
+per character, a zero cost, a cost the upstream reports in its `usage`, a model's request served through a translator
+(the call the translator makes back to DIAL Core is the one priced), and the entries of applications, aliases and
+routers, whose `price` rolls up the calls below them. A background Responses job's entry carries the rates of the job's call. The
+rates are in the analytics log only; a client's `statistics.usage_per_model` does not carry them.
+
 ## Storage and rate-limit spans
 
 Core adds child spans for the storage, Redis, identity and key-management work a request does. They are emitted
