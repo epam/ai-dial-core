@@ -281,12 +281,12 @@ public class PolicyController implements Controller {
                 if (type == ResourceTypes.POLICY) {
                     Policy policy = PolicyRecordCodec.parsePolicy(request);
                     ResourceItemMetadata meta = policyService.putPolicy(path, policy, etag, author);
-                    applyStoredWrite(mapKey, policy);
+                    applyStoredWrite(mapKey, policy, meta);
                     return meta;
                 }
                 PolicyAssignment assignment = PolicyRecordCodec.parseAssignment(request);
                 ResourceItemMetadata meta = policyService.putAssignment(path, assignment, etag, author);
-                applyStoredWrite(mapKey, assignment);
+                applyStoredWrite(mapKey, assignment, meta);
                 return meta;
             }));
         }).onSuccess(meta -> {
@@ -303,9 +303,9 @@ public class PolicyController implements Controller {
      * not arrived yet, and then the write is rejected. The stored record wins: the request still succeeds and
      * the pod catches up with a full rebuild, since it ignores the replica event of its own write.
      */
-    private void applyStoredWrite(String mapKey, Object record) {
+    private void applyStoredWrite(String mapKey, Object record, ResourceItemMetadata meta) {
         try {
-            mergedConfigStore.applyEntityWrite(type, mapKey, record);
+            mergedConfigStore.applyEntityWrite(type, mapKey, record, meta.getUpdatedAt());
         } catch (InvalidEntityException e) {
             log.warn("Stored {} '{}', but the merged config of this pod rejected it, requesting a full rebuild: {}",
                     type.urlSegment(), mapKey, e.getMessage());

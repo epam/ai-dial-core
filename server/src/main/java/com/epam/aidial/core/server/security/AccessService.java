@@ -62,6 +62,7 @@ public class AccessService {
     private final OrgUnitGrants orgUnitGrants;
     private final List<Rule> adminRules;
     private final List<Rule> globalReaderRules;
+    private final List<Rule> budgetReaderRules;
     private final boolean adminRulesConfigured;
     private final boolean globalReaderRulesConfigured;
 
@@ -117,8 +118,9 @@ public class AccessService {
         this.orgUnitApprovals = orgUnitApprovals;
         this.orgUnitGrants = orgUnitGrants;
         this.applicationSchemaService = applicationSchemaService;
-        this.adminRules = adminRules(settings);
-        this.globalReaderRules = globalReaderRules(settings);
+        this.adminRules = readRules(settings, "admin");
+        this.globalReaderRules = readRules(settings, "globalReader");
+        this.budgetReaderRules = readRules(settings, "budgetReader");
         this.adminRulesConfigured = !this.adminRules.isEmpty();
         this.globalReaderRulesConfigured = !this.globalReaderRules.isEmpty();
         this.createCodeAppRoles = getCreateCodeAppRoles(settings);
@@ -952,6 +954,15 @@ public class AccessService {
     }
 
     /**
+     * Whether the caller may read the snapshot of all budgets without being an admin: nobody unless {@code access.budgetReader.rules} is set.
+     */
+    public boolean hasBudgetReaderAccess(ProxyContext context) {
+        return !budgetReaderRules.isEmpty()
+                && context.isOriginalRequest()
+                && RuleMatcher.match(context, budgetReaderRules);
+    }
+
+    /**
      * Fail-closed admin check for the Configuration/Admin API surface. Unlike {@link #hasAdminAccess}
      * — whose empty rule set is treated by {@link RuleMatcher} as allow-all — this returns
      * {@code false} when {@code access.admin.rules} is unconfigured or empty, so an operator who
@@ -1047,25 +1058,12 @@ public class AccessService {
         return failed;
     }
 
-    private static List<Rule> adminRules(JsonObject settings) {
-        JsonObject admin = settings.getJsonObject("admin");
-        if (admin == null) {
+    private static List<Rule> readRules(JsonObject settings, String section) {
+        JsonObject access = settings.getJsonObject(section);
+        if (access == null) {
             return List.of();
         }
-        JsonArray rules = admin.getJsonArray("rules");
-        if (rules == null) {
-            return List.of();
-        }
-        List<Rule> list = ProxyUtil.convertToObject(rules.toString(), Rule.LIST_TYPE);
-        return (list == null) ? List.of() : list;
-    }
-
-    private static List<Rule> globalReaderRules(JsonObject settings) {
-        JsonObject globalReader = settings.getJsonObject("globalReader");
-        if (globalReader == null) {
-            return List.of();
-        }
-        JsonArray rules = globalReader.getJsonArray("rules");
+        JsonArray rules = access.getJsonArray("rules");
         if (rules == null) {
             return List.of();
         }

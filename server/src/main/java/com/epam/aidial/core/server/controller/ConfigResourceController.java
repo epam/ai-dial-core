@@ -2158,7 +2158,7 @@ public class ConfigResourceController implements Controller {
                         ? putEventMetadata.get("$id")
                         : MergedConfigStore.resolveMapKeyFor(descriptor);
                 Config written = mergedConfigStore.applyEntityWrite(writeType, mapKey,
-                        entity != null ? entity : requestNode);
+                        entity != null ? entity : requestNode, meta.getUpdatedAt());
                 if (keyEntity != null && isCounterCopyRequested()) {
                     copyKeyCounters(keyEntity, written);
                 }

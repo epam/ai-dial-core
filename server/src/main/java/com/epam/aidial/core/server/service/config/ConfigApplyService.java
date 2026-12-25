@@ -209,16 +209,17 @@ public class ConfigApplyService {
                         : applyManagedEntity(policyPackage.spec(), id, parsed.name(), ResourceTypes.PACKAGE, scratch, pending, author);
             }
             case AdminPolicyManifest policy -> {
-                policyService.putPolicy(parsed.name().name(), policy.spec(), EtagHeader.ANY, author);
+                ResourceItemMetadata meta = policyService.putPolicy(parsed.name().name(), policy.spec(), EtagHeader.ANY, author);
                 pending.add(new EntityChange(ResourceTypes.POLICY,
-                        MergedConfigStore.resolveMapKeyFor(PolicyService.describe(ResourceTypes.POLICY, parsed.name().name())), policy.spec()));
+                        MergedConfigStore.resolveMapKeyFor(PolicyService.describe(ResourceTypes.POLICY, parsed.name().name())), policy.spec(),
+                        meta.getUpdatedAt()));
                 yield new EntityResult(id, AdminApplyStatus.APPLIED, null);
             }
             case AdminPolicyAssignmentManifest assignment -> {
-                policyService.putAssignment(parsed.name().name(), assignment.spec(), EtagHeader.ANY, author);
+                ResourceItemMetadata meta = policyService.putAssignment(parsed.name().name(), assignment.spec(), EtagHeader.ANY, author);
                 pending.add(new EntityChange(ResourceTypes.POLICY_ASSIGNMENT,
                         MergedConfigStore.resolveMapKeyFor(PolicyService.describe(ResourceTypes.POLICY_ASSIGNMENT, parsed.name().name())),
-                        assignment.spec()));
+                        assignment.spec(), meta.getUpdatedAt()));
                 yield new EntityResult(id, AdminApplyStatus.APPLIED, null);
             }
         };
@@ -299,10 +300,10 @@ public class ConfigApplyService {
         }
         secretFieldProcessor.encryptFields(entity, descriptor);
         String blobBody = ConfigEntityCodec.serializeForBlob(entity);
-        resourceService.putResource(descriptor, blobBody, EtagHeader.ANY, author);
+        ResourceItemMetadata meta = resourceService.putResource(descriptor, blobBody, EtagHeader.ANY, author);
         // decrypt-in-place so partial-update receives plaintext upstream secrets.
         secretFieldProcessor.decryptFields(entity, descriptor);
-        pending.add(new EntityChange(type, MergedConfigStore.resolveMapKeyFor(descriptor), entity));
+        pending.add(new EntityChange(type, MergedConfigStore.resolveMapKeyFor(descriptor), entity, meta.getUpdatedAt()));
         return new EntityResult(id, AdminApplyStatus.APPLIED, null);
     }
 
@@ -385,7 +386,7 @@ public class ConfigApplyService {
         // decrypt-in-place after blob put so the partial-update path receives a
         // fully-plaintext Key. decryptValue is idempotent on plaintext fields.
         secretFieldProcessor.decryptFields(key, descriptor);
-        pending.add(new EntityChange(ResourceTypes.PROJECT_KEY, canonicalId, key));
+        pending.add(new EntityChange(ResourceTypes.PROJECT_KEY, canonicalId, key, meta.getUpdatedAt()));
         return new EntityResult(id, AdminApplyStatus.APPLIED, null);
     }
 

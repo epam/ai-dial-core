@@ -15,6 +15,7 @@ import com.epam.aidial.core.server.controller.ApplicationController;
 import com.epam.aidial.core.server.controller.ApplicationMcpProxyController;
 import com.epam.aidial.core.server.controller.ApplicationTypeSchemaController;
 import com.epam.aidial.core.server.controller.BucketController;
+import com.epam.aidial.core.server.controller.BudgetSnapshotController;
 import com.epam.aidial.core.server.controller.CatalogSchemaController;
 import com.epam.aidial.core.server.controller.ChatCompletionsController;
 import com.epam.aidial.core.server.controller.ClientChannelController;
@@ -93,6 +94,7 @@ public final class AnnotationEndpointCollector {
             McpResourceController.class,
             ApplicationTypeSchemaController.class,
             BucketController.class,
+            BudgetSnapshotController.class,
             CatalogSchemaController.class,
             ChatCompletionsController.class,
             ClientChannelController.class,

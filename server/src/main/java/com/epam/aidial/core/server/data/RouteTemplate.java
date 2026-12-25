@@ -200,6 +200,11 @@ public enum RouteTemplate {
             "/v1/admin/plugin-providers"
     ),
 
+    ADMIN_SPENDING_LIMITS(
+            "^/v1/admin/spending-limits$",
+            "/v1/admin/spending-limits"
+    ),
+
     ADMIN_FILE_CONFIG(
             "^/v1/admin/config/file/(?<type>models|interceptors|translators|routers|plugins|roles|keys|routes|schemas|catalog_schemas|settings"
                     + "|applications|toolsets|aliases)(?:/(?<name>.+))?$",

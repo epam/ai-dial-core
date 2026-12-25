@@ -13,6 +13,13 @@ import javax.annotation.Nullable;
  * <p>{@code mapKey} is the key used in {@code Config}'s in-memory type-map — the short name
  * for models/interceptors/roles/applications/toolsets, the {@code $id} for schema types,
  * and the canonical id for all other types (keys, routes).
+ *
+ * <p>{@code updatedAt} is the edit time that the write returned; {@code null} for a delete and for the types whose edit
+ * times {@link ConfigState#editTimes} does not keep.
  */
-public record EntityChange(ResourceTypes type, String mapKey, @Nullable Object decryptedEntity) {
+public record EntityChange(ResourceTypes type, String mapKey, @Nullable Object decryptedEntity, @Nullable Long updatedAt) {
+
+    public EntityChange(ResourceTypes type, String mapKey, @Nullable Object decryptedEntity) {
+        this(type, mapKey, decryptedEntity, null);
+    }
 }

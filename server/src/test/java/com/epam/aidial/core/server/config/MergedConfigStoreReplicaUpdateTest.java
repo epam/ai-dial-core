@@ -21,6 +21,7 @@ import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.data.ResourceEvent;
 import com.epam.aidial.core.storage.data.ResourceItemMetadata;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
@@ -46,6 +47,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -269,6 +271,29 @@ public class MergedConfigStoreReplicaUpdateTest {
         assertFalse(MergedConfigStore.isManagedEventUrl(""));
         assertFalse(MergedConfigStore.isManagedEventUrl("noslash"));
         assertFalse(MergedConfigStore.isManagedEventUrl("/models/x"));
+    }
+
+    @Test
+    public void replicaHoldsTheSameEditTimeAsTheWriter() {
+        MergedConfigStore writer = initStore(newConfig(), MergedConfigStore.MODE_ABORT);
+        MergedConfigStore replica = initStore(newConfig(), MergedConfigStore.MODE_ABORT);
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl(KEY_ID, null);
+        Pair<ResourceItemMetadata, String> stored = stored(descriptor, KEY_JSON);
+        stored.getLeft().setUpdatedAt(1_700_000_000_123L);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY)).thenReturn(stored);
+        Key key = new Key();
+        key.setKey("secret-A");
+        key.setProject("p");
+
+        writer.applyEntityWrite(ResourceTypes.PROJECT_KEY, KEY_ID, key, stored.getLeft().getUpdatedAt());
+        replica.applyReplicaEvent(descriptor, ResourceEvent.Action.UPDATE, null);
+
+        assertEquals(1_700_000_000_123L, replica.getState().findEditTime(ResourceTypes.PROJECT_KEY, KEY_ID));
+        assertEquals(writer.getState().editTimes(), replica.getState().editTimes());
+
+        replica.applyReplicaEvent(descriptor, ResourceEvent.Action.DELETE, null);
+
+        assertNull(replica.getState().findEditTime(ResourceTypes.PROJECT_KEY, KEY_ID));
     }
 
     @Test

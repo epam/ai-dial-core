@@ -182,6 +182,15 @@ public final class CostObjectIndex {
         return unscopedCaps;
     }
 
+    /**
+     * Every budget and cap: those of each cost object, and the caps that pin none. In no particular order.
+     */
+    public List<BudgetInstance> listInstances() {
+        List<BudgetInstance> instances = new ArrayList<>(unscopedCaps);
+        instancesByCostObject.values().forEach(instances::addAll);
+        return instances;
+    }
+
     private static void add(Map<String, List<BudgetInstance>> instancesByCostObject, String costObject, BudgetInstance instance) {
         instancesByCostObject.computeIfAbsent(costObject, key -> new ArrayList<>()).add(instance);
     }

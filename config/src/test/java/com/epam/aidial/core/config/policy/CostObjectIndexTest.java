@@ -248,6 +248,24 @@ class CostObjectIndexTest {
     }
 
     @Test
+    void testListInstancesHasEveryBudgetAndCapOnce() {
+        PolicyAssignment attached = assignment("opus-cap", ALICE, "IMF");
+        attached.setAttachedTo("IMF/host");
+
+        CostObjectIndex index = CostObjectIndex.build(Map.of(
+                "pool", costBudget(null, null),
+                "opus-cap", cap(null, null),
+                "EDU/ceiling", cap(EVERYONE, "EDU"),
+                "company", cap(EVERYONE, null)),
+                Map.of("IMF/host", assignment("pool", ALICE, "IMF"), "IMF/opus", attached), Map.of(),
+                List.of(boundKey("keys/platform/imf-app", "pool", "IMF")));
+
+        assertEquals(List.of("EDU/ceiling", "IMF/host", "IMF/key:imf-app", "IMF/opus", "company"),
+                index.listInstances().stream().map(BudgetInstance::id).sorted().toList());
+        assertTrue(CostObjectIndex.EMPTY.listInstances().isEmpty());
+    }
+
+    @Test
     void testBudgetOfNoFolderIsNotAnInstance() {
         Policy budget = policy(EVERYONE, "IMF");
 

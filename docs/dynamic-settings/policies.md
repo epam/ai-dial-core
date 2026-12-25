@@ -206,6 +206,63 @@ older Core rejects a key with `budget` or `id`. Then add an `id` to each file ke
 `copyCounters=true` to keep this period's spend), and switch to `enforce` once the `shadow` rebuild warning lists no
 unbound key. To roll back, switch to `off`, remove `budget` and `id` from the keys, then downgrade.
 
+## Reading every budget
+
+`GET /v1/admin/spending-limits` answers with every budget, cap and package in effect, as the instance that takes the
+call holds them in memory. It is for a job that joins budgets with the analytics log. It is read by admins and by the
+callers that `access.budgetReader.rules` matches (see the [README](../../README.md)); anyone else gets 403.
+
+```json
+{
+  "formatVersion": 1,
+  "configBuiltAt": "2026-12-23T10:15:00.123Z",
+  "spendingLimits": { "mode": "enforce", "defaultCostObject": "ORG" },
+  "resetSchedule": { "timezone": "UTC", "weekStartDay": "Mon", "resetTime": "00:00" },
+  "counts": { "budgets": 1, "caps": 0, "packages": 1, "fileKeysWithoutId": 0, "skippedRecords": 0 },
+  "budgets": [
+    {
+      "id": "projA/eng-alice",
+      "kind": "budget",
+      "origin": "assignment",
+      "costObject": "projA",
+      "policy": "project",
+      "keyId": null,
+      "displayName": "projA/eng-alice",
+      "priority": 10,
+      "quantity": "cost",
+      "objects": ["@engineering"],
+      "per": ["subject"],
+      "limits": { "day": 10, "month": 200 },
+      "subject": [ { "source": "sub", "function": "EQUAL", "targets": ["alice"] } ],
+      "attachedTo": null,
+      "expiresAt": null,
+      "updatedAt": "2026-12-20T08:00:00.456Z"
+    }
+  ],
+  "packages": [
+    { "name": "engineering", "deployments": ["strong", "weak"], "updatedAt": "2026-12-01T09:00:00.789Z" }
+  ],
+  "windows": [
+    { "period": "day", "name": "2025-12-01", "start": "2025-12-01T00:00:00Z", "end": "2025-12-02T00:00:00Z" }
+  ]
+}
+```
+
+* **Every field is present**, `null` when it has no value. `budgets` are sorted by `id`, `packages` by `name`.
+* **`id`** is the assignment path, as in the analytics log, or the policy path for a policy that applies by itself.
+  `origin` tells which: `assignment`, `policy`, or `key` for the budget of an API key, whose id is in `keyId`.
+* **`costObject`** is `null` only for a cap that counts every cost object.
+* **What is listed.** The mode does not matter: with `off` the budgets are listed too. Expired budgets are listed with their
+  `expiresAt`; withdrawn ones are not. `objects` names a package without expanding it.
+* **`updatedAt`** of a budget is the last edit of its policy and its assignment or key. An edit of a package moves only the
+  package's. It is `null` for a key of a config file. A system import restores the times in the archive, so it can go back.
+* **`configBuiltAt`** is when the instance started its last successful full rebuild. An edit shows at once and does not move
+  it; if it stops moving, rebuilds fail and the budgets may be stale.
+* **`windows`** are the day and month windows from 12 months before the current month to the end of the next one, each ending
+  where the next starts, by the reset schedule of today: a window before a change of the schedule is not as it was.
+* **`counts.fileKeysWithoutId`** are config file keys that no budget can be bound to; **`counts.skippedRecords`** are policies,
+  assignments, packages and keys left out as invalid. A key's secret is never in the answer.
+
 # Packages in a policy's object
 
 A policy's `object` says what its budgets cover: `"*"` for every deployment, or a list of deployment names. It can
