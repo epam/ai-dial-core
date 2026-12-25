@@ -1,6 +1,6 @@
 ---
 name: validate-config-on-every-write
-description: Make a rule that the config rebuild enforces on an entity also run before the blob is written, on PUT, /v1/admin/validate and /v1/admin/apply. Use when adding a validation to ConfigPostProcessor or auditing an entity type whose rule runs only at reload.
+description: Make a rule that the config rebuild enforces on an entity also run before the blob is written, on every supported write path (e.g. PUT, /v1/admin/validate and /v1/admin/apply). Use when adding a validation to ConfigPostProcessor or auditing an entity type whose rule runs only at reload.
 argument-hint: "[<entity-type>] [<rule>]"
 allowed-tools: Read, Grep, Glob
 ---
@@ -18,11 +18,17 @@ says `APPLIED`), the blob stays, and under `onInvalidEntity: abort` the pod will
 
 ## Steps
 
-1. Find the entity's rebuild rules (`processSemantic`, `validateSingle<Entity>`). A rule that reads only the entity is an
-   invariant: hard at every gate. A rule that reads another entity (interceptor names) follows `softValidation`.
+1. Find all rebuild rules affecting the entity, including shared checks in `processSemantic` (such as deployment ID
+   uniqueness), not only `validateSingle<Entity>`. Entity invariants and namespace collisions are hard at every gate;
+   reference checks (such as interceptor names) follow their own `softValidation` policy.
 2. Put the invariants in one `validate<Entity>Invariants(entity, ..., warnings)` and call it from the rebuild too, so the
-   gate cannot drift (see `validateModelInvariants`, `validateRouteInvariants`).
+   gate cannot drift (see `validateModelInvariants`, `validateRouteInvariants`). For a shared namespace, use a shared
+   check against the appropriate config snapshot; do not treat a cross-entity collision as an entity-only invariant.
 3. Call it before the write on every path. An empty `-> { }` arm or a missing `instanceof` branch is the gap.
+   Enumerate all entity kinds sharing a namespace and test collisions in both directions. Check each kind's actual
+   entry points, including dedicated handlers and service writes, and distinguish platform entities from public
+   resources with full-path names. A manifest kind may be unsupported; verify this rather than assuming a gate exists.
+   Namespace checks must use the current merged or batch scratch config under the write's existing locks.
 
    | Path | Place | Failure |
    |---|---|---|
@@ -33,7 +39,10 @@ says `APPLIED`), the blob stays, and under `onInvalidEntity: abort` the pod will
    Applications and toolsets: hook in `ApplicationService` / `ToolSetService`.
 4. Tests in the existing API classes: `PUT` gives `422`, `GET` gives `404`, a retry with `If-None-Match: *` gives `200`
    (nothing was written); an update omitting a secret passes; validate and apply with `precheck: false` give `FAILED`.
-5. Add the requirement to `openspec/specs/config-store/spec.md` and any operator docs.
+   For a namespace conflict, use its documented status (normally `409`), verify no blob was written and reload succeeds;
+   test same-type updates and non-conflicting namespaces as well as both directions of each collision.
+5. Use the OpenSpec flow for a behavior change, updating `config-store` and any other affected capability; update
+   operator docs when needed.
 
 ## Traps
 

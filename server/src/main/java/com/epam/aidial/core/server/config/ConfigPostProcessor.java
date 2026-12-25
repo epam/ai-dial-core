@@ -56,7 +56,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -140,17 +140,17 @@ public final class ConfigPostProcessor {
     public static void processSemantic(Config config, @Nullable ApiKeyStore apiKeyStore,
                                        Map<String, Key> fileKeysBySecret, Map<String, Key> apiKeysByCanonicalId,
                                        @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
-        Set<String> deploymentIds = new HashSet<>();
+        Map<String, ResourceTypes> deploymentTypesById = new HashMap<>();
         sortRoutes(config);
         processRoutes(config, onSkip);
         processTranslators(config, onSkip);
-        processModels(config, deploymentIds, onSkip);
-        processApplications(config, deploymentIds, onSkip);
+        processModels(config, deploymentTypesById, onSkip);
+        processApplications(config, deploymentTypesById, onSkip);
         processRoles(config);
-        processInterceptors(config, deploymentIds, onSkip);
-        processToolSets(config, deploymentIds, onSkip);
-        processRouters(config, deploymentIds, onSkip);
-        processAliases(config, deploymentIds, onSkip);
+        processInterceptors(config, deploymentTypesById, onSkip);
+        processToolSets(config, deploymentTypesById, onSkip);
+        processRouters(config, deploymentTypesById, onSkip);
+        processAliases(config, deploymentTypesById, onSkip);
         OrgUnitRoles.validate(config.getOrgUnitRoles());
         List<String> beyondAdmin = OrgUnitRoles.of(config).beyondAdmin();
         if (!beyondAdmin.isEmpty()) {
@@ -683,13 +683,13 @@ public final class ConfigPostProcessor {
         }
     }
 
-    private static void processModels(Config config, Set<String> deploymentIds,
+    private static void processModels(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                       @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, Model>> iterator = config.getModels().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Model> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.MODEL, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.MODEL, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             Model model = entry.getValue();
@@ -1122,13 +1122,13 @@ public final class ConfigPostProcessor {
         }
     }
 
-    private static void processApplications(Config config, Set<String> deploymentIds,
+    private static void processApplications(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                             @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, Application>> iterator = config.getApplications().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Application> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.APPLICATION, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.APPLICATION, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             Application application = entry.getValue();
@@ -1210,13 +1210,13 @@ public final class ConfigPostProcessor {
         }
     }
 
-    private static void processInterceptors(Config config, Set<String> deploymentIds,
+    private static void processInterceptors(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                             @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, Interceptor>> iterator = config.getInterceptors().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Interceptor> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.INTERCEPTOR, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.INTERCEPTOR, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             Interceptor interceptor = entry.getValue();
@@ -1320,13 +1320,13 @@ public final class ConfigPostProcessor {
         onSkip.accept(ResourceTypes.ROUTER, new InvalidEntityException(ResourceTypes.ROUTER, mapKey, warnings));
     }
 
-    private static void processRouters(Config config, Set<String> deploymentIds,
+    private static void processRouters(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                        @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, Router>> iterator = config.getRouters().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Router> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.ROUTER, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.ROUTER, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             Router router = entry.getValue();
@@ -1344,13 +1344,13 @@ public final class ConfigPostProcessor {
         }
     }
 
-    private static void processToolSets(Config config, Set<String> deploymentIds,
+    private static void processToolSets(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                         @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, ToolSet>> iterator = config.getToolsets().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, ToolSet> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.TOOL_SET, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.TOOL_SET, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             if (isValidToolSetKey(name)) {
@@ -1383,13 +1383,13 @@ public final class ConfigPostProcessor {
      * already cleared of invalid entries. A target the config does not have is only a warning: one broken alias must
      * not stop the config from loading, and calls of it answer 503.
      */
-    private static void processAliases(Config config, Set<String> deploymentIds,
+    private static void processAliases(Config config, Map<String, ResourceTypes> deploymentTypesById,
                                        @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip) {
         Iterator<Map.Entry<String, Alias>> iterator = config.getAliases().entrySet().iterator();
         while (iterator.hasNext()) {
             Map.Entry<String, Alias> entry = iterator.next();
             String name = entry.getKey();
-            if (skipOnDuplicate(name, ResourceTypes.ALIAS, deploymentIds, onSkip, iterator)) {
+            if (skipOnDuplicate(name, ResourceTypes.ALIAS, deploymentTypesById, onSkip, iterator)) {
                 continue;
             }
             if (applyAliasEntry(config, name, entry.getValue(), onSkip, iterator)) {
@@ -1459,18 +1459,19 @@ public final class ConfigPostProcessor {
      * Abort mode ({@code onSkip == null}) preserves {@link FileConfigStore}'s today-behavior:
      * throw {@link IllegalStateException} and roll back the load.
      */
-    private static boolean skipOnDuplicate(String name, ResourceTypes type, Set<String> deploymentIds,
+    private static boolean skipOnDuplicate(String name, ResourceTypes type, Map<String, ResourceTypes> deploymentTypesById,
                                            @Nullable BiConsumer<ResourceTypes, InvalidEntityException> onSkip,
                                            Iterator<?> iterator) {
-        if (deploymentIds.add(name)) {
+        ResourceTypes existingType = deploymentTypesById.putIfAbsent(name, type);
+        if (existingType == null) {
             return false;
         }
+        String message = "Deployment uniqueness is violated: %s '%s' conflicts with %s '%s'".formatted(type, name, existingType, name);
         if (onSkip == null) {
-            throw new IllegalStateException("Deployment uniqueness is violated: duplicate is found " + name);
+            throw new IllegalStateException(message);
         }
-        log.warn("Skipping {} '{}' due to duplicate deployment ID", type, name);
-        onSkip.accept(type, new InvalidEntityException(type, name,
-                List.of(new ValidationWarning("name", "Duplicate deployment ID: " + name))));
+        log.warn("Skipping duplicate deployment: {}", message);
+        onSkip.accept(type, new InvalidEntityException(type, name, List.of(new ValidationWarning("name", message))));
         iterator.remove();
         return true;
     }
