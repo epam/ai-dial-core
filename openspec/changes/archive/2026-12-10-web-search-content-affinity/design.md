@@ -108,7 +108,7 @@ less context (#2566).
 **Rejected: an error answer (`400` or `409`)** - the chat UI and the coding harnesses cannot remove the blocks, so every
 later turn of the conversation would fail. `drop-conflicting-reasoning` removed the `409` for reasoning for this reason.
 A workload that prefers an error to a degraded answer (evaluations, answers that must keep their citations) could get
-it as an opt-in per model; no consumer asks for it yet (#2568).
+it as an opt-in per model; no consumer asks for it, and it is not planned.
 **Rejected: dropping the whole state of a chat message** - it also drops the thinking blocks of that turn, which the
 API needs in the last assistant turn of a tool loop with thinking on.
 **Rejected: a text note in place of the dropped results** - Core would add content to the conversation. A note that
