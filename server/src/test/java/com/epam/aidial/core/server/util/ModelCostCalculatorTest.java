@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Condition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
@@ -17,9 +18,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import javax.annotation.Nullable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @SuppressWarnings("checkstyle:LineLength")
@@ -455,6 +459,77 @@ public class ModelCostCalculatorTest {
         pricingRate.setIfTrue(ifTrue);
         pricingRate.setIfFalse(ifFalse);
         return pricingRate;
+    }
+
+    private static Model model(@Nullable String unit, @Nullable PricingRate prompt, @Nullable PricingRate completion) {
+        Pricing pricing = new Pricing();
+        pricing.setUnit(unit);
+        pricing.setPrompt(prompt);
+        pricing.setCompletion(completion);
+        Model model = new Model();
+        model.setPricing(pricing);
+        return model;
+    }
+
+    @Test
+    public void testIsUnpriced_NotModel() {
+        assertFalse(ModelCostCalculator.isUnpriced(new Application()));
+    }
+
+    @Test
+    public void testIsUnpriced_NoPricing() {
+        assertTrue(ModelCostCalculator.isUnpriced(new Model()));
+    }
+
+    @Test
+    public void testIsUnpriced_NoUnit() {
+        assertTrue(ModelCostCalculator.isUnpriced(model(null, flatRate("0.1"), flatRate("0.1"))));
+    }
+
+    @Test
+    public void testIsUnpriced_UnitNotPriced() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("image", flatRate("0.04"), null)));
+    }
+
+    @Test
+    public void testIsUnpriced_ZeroFlatRates() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("token", flatRate("0"), flatRate("0.000"))));
+        assertTrue(ModelCostCalculator.isUnpriced(model("char_without_whitespace", flatRate("0"), null)));
+    }
+
+    @Test
+    public void testIsUnpriced_NoRates() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("token", null, null)));
+    }
+
+    @Test
+    public void testIsUnpriced_ZeroDecisionTree() {
+        Model model = model("token", node("promptTokens", Operator.GT, 1000, flatRate("0"), flatRate("0")), flatRate("0"));
+        model.getPricing().setCacheWrite(node("ttl", Operator.EQ, "1h", flatRate("0"), null));
+        assertTrue(ModelCostCalculator.isUnpriced(model));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedTreeLeaf() {
+        assertFalse(ModelCostCalculator.isUnpriced(
+                model("token", node("promptTokens", Operator.GT, 1000, flatRate("0"), flatRate("0.00001")), flatRate("0"))));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedCacheRate() {
+        Model model = model("token", flatRate("0"), flatRate("0"));
+        model.getPricing().setCacheRead(flatRate("0.000001"));
+        assertFalse(ModelCostCalculator.isUnpriced(model));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedCompletion() {
+        assertFalse(ModelCostCalculator.isUnpriced(model("token", flatRate("0"), flatRate("0.5"))));
+    }
+
+    @Test
+    public void testIsUnpriced_RateNotNumeric() {
+        assertFalse(ModelCostCalculator.isUnpriced(model("token", flatRate("NaN"), null)));
     }
 
     /** Design doc §3: Anthropic claude-sonnet-4-5-style TTL x context-tier matrix, passthrough mode. */

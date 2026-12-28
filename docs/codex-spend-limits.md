@@ -47,6 +47,10 @@ A user can have several cost caps (day, week, month). Codex shows two windows, p
 Unlimited windows (total is 0 or at least 2^53) are skipped. A user with no cap gets no headers. The per-minute cost
 limit is never reported.
 
+A call to an [unpriced model](dynamic-settings/models.md#modelsmodel_namepricing) (no `pricing`, or every rate `0`)
+gets no caps, in every `spendingLimits.mode` and in translated mode too: no `x-codex-*` headers, and no 429 for a
+reached cap. Its token and request limits still apply.
+
 ## Budgets (`enforce` mode)
 
 When `spendingLimits.mode` is `enforce`, a user signed in with a JWT is limited by budgets on calls to models,

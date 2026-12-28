@@ -550,6 +550,15 @@ Parameters defining the pricing for the model. Use to enables real-time cost est
   Left unset, cache tokens are billed at the `prompt` rate, exactly as if caching weren't split out at
   all.
 
+A model is **unpriced** when it has no `pricing`, a `unit` other than `token` and `char_without_whitespace`, or every
+rate it gives (`prompt`, `completion`, `cacheRead`, `cacheWrite`, each rate of a decision tree included) equal to `0`.
+A call to an unpriced model costs nothing, so a spent cost limit never refuses it: the role
+[`costLimit`](roles.md#rolesrole_namecostlimit) is not checked for it, a used-up budget or cap does not refuse it
+(budget coverage still does, see [policies](policies.md#which-budget-pays-a-call)), and the Messages and Responses
+routes report no spend caps for it. Its token and request limits still apply. Use this for models on your own
+servers that callers should keep using once the money for paid models is spent. A model that does cost money but
+has no `pricing` in DIAL is therefore not cost-limited at all.
+
 **Example**
 
 ```json

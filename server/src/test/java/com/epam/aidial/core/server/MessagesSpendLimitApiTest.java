@@ -199,6 +199,40 @@ class MessagesSpendLimitApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void testUnpricedModelWithTheDayCostLimitReached() {
+        seedSpend("spend", "10");
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> TestWebServer.createResponse(200, NON_STREAM_RESPONSE,
+                    "Content-Type", "application/json"));
+
+            Response response = postMessages(requestBody("claude-free", false), "proxyKey1");
+
+            assertEquals(200, response.status(), response.body());
+            assertFalse(hasHeaderWithPrefix(response, UNIFIED), response.headers().toString());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testTranslatedUnpricedModelWithTheCostLimitReached() {
+        seedSpend("spend", "10");
+        AtomicInteger translatorCalls = new AtomicInteger();
+        try (TestWebServer server = new TestWebServer(4848)) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> {
+                translatorCalls.incrementAndGet();
+                return TestWebServer.createResponse(200, NON_STREAM_RESPONSE, "Content-Type", "application/json");
+            });
+
+            Response response = postMessages(requestBody("claude-free-translated", false), "proxyKey1");
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, translatorCalls.get());
+            assertFalse(hasHeaderWithPrefix(response, UNIFIED), response.headers().toString());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void testTranslatedModelIsNotChargedOrLimitedByTheOuterRequest() throws InterruptedException {
         try (TestWebServer server = new TestWebServer(4848)) {
             server.map(HttpMethod.POST, MESSAGES_PATH, request -> TestWebServer.createResponse(200, NON_STREAM_RESPONSE,

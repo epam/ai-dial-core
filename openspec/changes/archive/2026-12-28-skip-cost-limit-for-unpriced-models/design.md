@@ -99,10 +99,11 @@ None. No config or stored record changes; the next call after the deploy follows
   `EffectiveBudgets.resolveMatchedObject` and no caps), set `BudgetCheck.paidBy` with `resolveLimitPackage`, and
   return `RateLimitResult.SUCCESS` (with `SpendCaps.EMPTY` when `isWithSpendCaps`) instead of `pickAndReport`.
 - `limiter/RateLimiter.java:increase` - unchanged: charges nothing at cost null or zero.
-- Tests to extend: `util/ModelCostCalculatorTest`, `limiter/RateLimiterTest`, `limiter/budget/BudgetEnforcerTest`,
-  `controller/anthropic/MessagesControllerLimitTest`, and the API tests `ApiKeyBudgetApiTest` (`api-key-budgets.json`:
-  key budgets and the role cost limit of a key), `BudgetSpendCapsApiTest`, `ResponsesSpendLimitApiTest` and
-  `MessagesSpendLimitApiTest` (`codex-spend-limits.json`, `anthropic-spend-limits.json`: role caps, translated
-  deployments). Each config gains a model without `pricing`.
+- Tests: `util/ModelCostCalculatorTest`, `limiter/RateLimiterTest`, `limiter/budget/BudgetEnforcerTest` (their default
+  test model is now priced), the new `UnpricedModelCostLimitApiTest` (`unpriced-model-cost-limit.json`: the role cost
+  limit in `off`), and `ApiKeyBudgetApiTest` (`api-key-budgets.json`), `BudgetSpendCapsApiTest`
+  (`budget-spend-caps.json`) and `MessagesSpendLimitApiTest` (`anthropic-spend-limits.json`), whose configs gain a
+  model without `pricing`. The cost-limited models of `codex-spend-limits.json`, `anthropic-spend-limits.json` and
+  `mcp-cost-limit.json` had no `pricing`, so they gain a small one to stay limited.
 - Docs: `docs/dynamic-settings/roles.md` (`costLimit`), `docs/dynamic-settings/models.md` (`pricing`),
   `docs/dynamic-settings/policies.md`, `docs/anthropic-spend-limits.md`, `docs/codex-spend-limits.md`.

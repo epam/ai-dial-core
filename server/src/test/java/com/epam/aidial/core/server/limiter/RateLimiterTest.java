@@ -1491,6 +1491,48 @@ public class RateLimiterTest {
     }
 
     @Test
+    public void testLimit_UnpricedModelPassesSpentCostLimitWithoutReadingCosts() {
+        ProxyContext proxyContext = spendCapContext("10");
+        seedCost(proxyContext, "10");
+        ResourceService countingService = Mockito.spy(resourceService);
+        ConfigStore configStore = mock(ConfigStore.class);
+        lenient().when(configStore.get()).thenReturn(new Config());
+        RateLimiter countingLimiter = new RateLimiter(taskExecutor, countingService, configStore, BlockingCallTracer.NOOP);
+
+        RateLimitResult limited = countingLimiter.limit(proxyContext, unpricedModel("model")).result();
+        RateLimitResult withSpendCaps = countingLimiter.limitWithSpendCaps(proxyContext, unpricedModel("model")).result();
+
+        assertEquals(HttpStatus.OK, limited.status());
+        assertEquals(HttpStatus.OK, withSpendCaps.status());
+        assertNull(withSpendCaps.spendCaps());
+        // the token record of each call; the cost record is never read
+        assertEquals(2, countRecordReads(countingService));
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, rateLimiter.limit(proxyContext, model("model")).result().status());
+    }
+
+    @Test
+    public void testLimit_UnpricedModelKeepsTokenLimit() {
+        ProxyContext proxyContext = spendCapContext("10");
+        seedRecord(proxyContext, "model/tokens", tokensOver(1000));
+
+        RateLimitResult result = rateLimiter.limitWithSpendCaps(proxyContext, unpricedModel("model")).result();
+
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS, result.status());
+        assertEquals(LimitBreach.Kind.TOKENS, result.breach().kind());
+    }
+
+    @Test
+    public void testReadSpendCaps_UnpricedDeploymentHasNone() {
+        ProxyContext proxyContext = spendCapContext("10");
+        seedCost(proxyContext, "10");
+        proxyContext.setDeployment(model("model"));
+        assertTrue(rateLimiter.readSpendCaps(proxyContext).result().reported().isExceeded());
+
+        proxyContext.setDeployment(unpricedModel("model"));
+        assertEquals(SpendCaps.EMPTY, rateLimiter.readSpendCaps(proxyContext).result());
+    }
+
+    @Test
     public void testReadSpendCaps_MatchesCheckPathWithoutWriting() {
         ProxyContext proxyContext = spendCapContext("10");
         seedCost(proxyContext, "8.2");
@@ -2104,7 +2146,17 @@ public class RateLimiterTest {
         return new ProxyContext(mockProxy(config), request, new ApiKeyData(), claims, "trace-id", "span-id", "01");
     }
 
+    // priced, so the cost limit applies to it
     private static Model model(String name) {
+        Model model = unpricedModel(name);
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(PricingRate.flat("0.001"));
+        model.setPricing(pricing);
+        return model;
+    }
+
+    private static Model unpricedModel(String name) {
         Model model = new Model();
         model.setName(name);
         return model;

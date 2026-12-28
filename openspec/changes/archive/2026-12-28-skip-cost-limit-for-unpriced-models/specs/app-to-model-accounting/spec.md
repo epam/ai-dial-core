@@ -34,7 +34,7 @@ initiator's role `costLimit`, in any window. Its token and request limits SHALL 
 - **THEN** Core answers `429`
 
 #### Scenario: Application calling an unpriced model
-- **WHEN** user `u1` has spent their role's whole day `costLimit`, and `app`, called by `u1`, calls `free` with its
+- **WHEN** `k1` has spent its role's whole month `costLimit`, and `app`, called by `k1`, calls `free` with its
   per-request key
 - **THEN** Core answers `app`'s call to `free` with `200`
 
@@ -85,4 +85,4 @@ deployment is an unpriced model.
 #### Scenario: Translated unpriced model with the cost limit reached
 - **WHEN** user `u1` has spent their role's whole day `costLimit`, model `free` has no `pricing` and serves
   `anthropicMessages` in `translator` mode, and `u1` sends `POST /anthropic/v1/messages` for `free`
-- **THEN** Core forwards the request to the translator, and the translator's call back to Core is answered `200`
+- **THEN** Core forwards the request to the translator rather than answering `429`

@@ -27,6 +27,7 @@ import com.epam.aidial.core.server.limiter.SpendCaps;
 import com.epam.aidial.core.server.limiter.SpendReadException;
 import com.epam.aidial.core.server.limiter.SpendingRefusal;
 import com.epam.aidial.core.server.security.ExtractedClaims;
+import com.epam.aidial.core.server.util.ModelCostCalculator;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -125,6 +126,7 @@ public class BudgetEnforcer {
     /**
      * The resolution ladder: the indicated budget, else the caller's default budget when it is on the effective cost
      * object, else the priority walk when {@code autoBudgetSelection} allows it. A declared payer is the only candidate.
+     * A call to an unpriced model reads no cap or counter: the first candidate pays it.
      */
     private Future<RateLimitResult> checkBudgets(ProxyContext context, Model model, long timestamp, RateLimitSchedule schedule,
                                                  boolean isWithSpendCaps) {
@@ -138,8 +140,9 @@ public class BudgetEnforcer {
         List<String> chain = resolveCoverageChain(context);
         // read with the chain, before a counter is loaded, so the package is looked up in the packages the check started with
         Map<String, PolicyPackage> packages = context.getConfig().getPackages();
-        List<EffectiveCap> standaloneCaps = EffectiveBudgets.resolveStandaloneCaps(context.getConfig().getCostObjectIndex(), costObject, caller,
-                chain, Instant.ofEpochMilli(timestamp));
+        boolean isUnpriced = ModelCostCalculator.isUnpriced(model);
+        List<EffectiveCap> standaloneCaps = isUnpriced ? List.of() : EffectiveBudgets.resolveStandaloneCaps(context.getConfig().getCostObjectIndex(),
+                costObject, caller, chain, Instant.ofEpochMilli(timestamp));
         return checkStandaloneCaps(standaloneCaps, caller.resolveSubjectId(), timestamp, schedule, isWithSpendCaps).compose(capRefusal -> {
             if (capRefusal != null) {
                 RateLimitResult refused = reject(settings, SpendingRefusal.CAP_EXHAUSTED, caller.resolveLogName(), costObject, model,
@@ -164,6 +167,10 @@ public class BudgetEnforcer {
                 if (candidates.refusal() != null) {
                     context.setBudgetCheck(started.noBudget());
                     return Future.succeededFuture(rejectForbidden(settings, candidates.refusal(), candidates.message(), caller, costObject, model,
+                            isWithSpendCaps));
+                }
+                if (isUnpriced) {
+                    return Future.succeededFuture(payWithFirst(context, caller, candidates.budgets(), chain, packages, costObject, started,
                             isWithSpendCaps));
                 }
                 return pickAndReport(context, caller, model, candidates.budgets(), standaloneCaps, costObject, started, timestamp, schedule,
@@ -307,6 +314,18 @@ public class BudgetEnforcer {
             }
             return reject(settings, SpendingRefusal.BUDGET_EXHAUSTED, caller.resolveLogName(), costObject, model, exhausted);
         });
+    }
+
+    /**
+     * The first candidate pays a call that can cost nothing, whether it has room or not, and no counter is read for it.
+     */
+    private static RateLimitResult payWithFirst(ProxyContext context, BudgetCaller caller, List<BudgetInstance> candidates, List<String> chain,
+                                                Map<String, PolicyPackage> packages, String costObject, BudgetCheck started,
+                                                boolean isWithSpendCaps) {
+        BudgetInstance first = candidates.get(0);
+        BudgetPayer payer = new BudgetPayer(costObject, first, caller.resolveSubjectId(), EffectiveBudgets.resolveMatchedObject(first, chain));
+        context.setBudgetCheck(started.paidBy(payer, resolveLimitPackage(packages, chain, first)));
+        return isWithSpendCaps ? RateLimitResult.SUCCESS.withSpendCaps(SpendCaps.EMPTY) : RateLimitResult.SUCCESS;
     }
 
     /**
