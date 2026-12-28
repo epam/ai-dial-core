@@ -8,6 +8,8 @@ import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.vertx.core.http.HttpMethod;
 import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
@@ -304,6 +306,66 @@ class ApiKeyBudgetApiTest extends ResourceBaseTest {
         }
     }
 
+    // --- budget-resolution: spent money does not refuse an unpriced model --------------------------------------------
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testUnpricedModelIsPaidByTheUsedUpBinding() {
+        policy("IMF/apps", "\"*\"", "[\"subject\"]", "0.5");
+        try (TestWebServer server = upstreams()) {
+            verify(chat("m", IMF_KEY), 200);
+            awaitCondition(() -> hasRow("IMF/budgets/key:imf-app/key:imf-app/m/costs"));
+            // the priced model with the same budget: see testBoundBudgetUsedUp
+            assertRefused(chat("m", IMF_KEY), 429, "budget_exhausted");
+
+            verify(chat("free", IMF_KEY), 200);
+
+            assertEquals(BOUND, payerOf("free").instance().id());
+            assertEquals("IMF", modelRow("free").getCostObject());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testBoundBudgetNotCoveringTheUnpricedModel() {
+        policy("IMF/apps", "[\"m\"]", "[\"subject\"]", "10");
+        try (TestWebServer server = upstreams()) {
+            assertRefused(chat("free", IMF_KEY), 403, "budget_not_applicable");
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testShadowLogsNoWouldBeRejectionForTheUnpricedModel() {
+        policy("IMF/apps", "\"*\"", "[\"subject\"]", "0.5");
+        setMode("shadow");
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        try (TestWebServer server = upstreams()) {
+            verify(chat("m", IMF_KEY), 200);
+            awaitCondition(() -> hasRow("IMF/budgets/key:imf-app/key:imf-app/m/costs"));
+            // the test settings turn metrics off, so the global registry records nothing without a registry of its own
+            Metrics.addRegistry(registry);
+
+            verify(chat("free", IMF_KEY), 200);
+
+            assertEquals(0, registry.counter("dial_budget_rejections_total", "reason", "budget_exhausted", "mode", "shadow").count());
+        } finally {
+            Metrics.removeRegistry(registry);
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testRoleCostLimitSkipsTheUnpricedModelInShadow() {
+        policy("IMF/apps", "\"*\"", "[\"subject\"]", "100");
+        setMode("shadow");
+        roleSpend("Keys/platform-team/", "100");
+        try (TestWebServer server = upstreams()) {
+            assertEquals(429, chat("m", IMF_KEY).status());
+            verify(chat("free", IMF_KEY), 200);
+        }
+    }
+
     // --- helpers -----------------------------------------------------------------------------------------------------
 
     private Response chat(String deployment, String apiKey, String... headers) {
@@ -325,7 +387,7 @@ class ApiKeyBudgetApiTest extends ResourceBaseTest {
 
     private TestWebServer upstreams(AtomicInteger calls) {
         TestWebServer server = new TestWebServer(4848, null);
-        for (String model : List.of("m", "m2")) {
+        for (String model : List.of("m", "m2", "free")) {
             server.map(HttpMethod.POST, "/openai/deployments/" + model + "/chat/completions", request -> {
                 if (calls != null) {
                     calls.incrementAndGet();

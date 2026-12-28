@@ -3,6 +3,22 @@
     "mode": "enforce"
   },
   "models": {
+    "claude-free": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {
+          "base_url": "http://localhost:4848"
+        }
+      }
+    },
+    "gpt-free": {
+      "type": "chat",
+      "interfaces": {
+        "openaiResponses": {
+          "base_url": "http://localhost:4848"
+        }
+      }
+    },
     "claude-spend": {
       "type": "chat",
       "interfaces": {
@@ -202,6 +218,8 @@
   "roles": {
     "user": {
       "limits": {
+        "claude-free": {},
+        "gpt-free": {},
         "claude-spend": {},
         "claude-other": {},
         "claude-burst": {

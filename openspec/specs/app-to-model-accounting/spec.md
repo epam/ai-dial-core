@@ -215,7 +215,7 @@ project from the key's claims, or the roles and project of its `originalKey` whe
 Core SHALL check and charge the token, request and cost limits of a `Model`, called by a client or with a
 per-request key, against the initiator's bucket (`Users/<sub>/` for a JWT, `Keys/<project>/` for a project key) and
 the initiator's roles; the calling deployment's own bucket is never charged. Only a `Model`'s answer is charged
-token and cost usage.
+token and cost usage. The cost limit SHALL NOT be checked for an unpriced model (see "Unpriced model").
 
 #### Scenario: Initiator over quota
 - **WHEN** user `u1` has used the `gpt-4` per-minute token limit of its role, and `app`, called by `u1`, calls `gpt-4`
@@ -247,7 +247,8 @@ kind, except a router, which is never checked or charged on any API (see router-
 ### Requirement: Translated interface not limit-checked
 A request for an interface the deployment serves in `translator` mode SHALL be neither checked nor charged (bar a
 background Responses job's finish, responses-api): the translator's call back to Core is. `/anthropic/v1/messages`
-alone still refuses it `429` when the initiator's day, week or month cost limit is already reached.
+alone still refuses it `429` when the initiator's day, week or month cost limit is already reached, unless the
+deployment is an unpriced model.
 
 #### Scenario: Translated interface not charged
 - **WHEN** user `u1` has used the `m` per-minute token limit of its role, and `m` serves `anthropicMessages` in
@@ -266,6 +267,11 @@ alone still refuses it `429` when the initiator's day, week or month cost limit 
 - **WHEN** user `u1` has used the `m` per-minute token limit of its role and sends `POST /anthropic/v1/messages` for
   that model
 - **THEN** `p1` receives the request, and its call to `POST /openai/deployments/m/chat/completions` is answered `429`
+
+#### Scenario: Translated unpriced model with the cost limit reached
+- **WHEN** user `u1` has spent their role's whole day `costLimit`, model `free` has no `pricing` and serves
+  `anthropicMessages` in `translator` mode, and `u1` sends `POST /anthropic/v1/messages` for `free`
+- **THEN** Core forwards the request to the translator rather than answering `429`
 
 ### Requirement: Deployment closed to per-request keys
 Core SHALL answer `403` `Deployment <id> is not accessible by <sourceDeployment>` to a deployments-POST,
@@ -941,3 +947,41 @@ A client's `statistics.usage_per_model` SHALL carry no `cache_write_tokens_by_tt
 - **WHEN** application `app` calls model `m` with a Messages request that reports `cache_creation` with
   `ephemeral_5m_input_tokens: 200`, and `app` answers the client
 - **THEN** the client's `statistics.usage_per_model` entry for `m` has no `cache_write_tokens_by_ttl`
+
+### Requirement: Unpriced model
+A `Model` SHALL be unpriced when it has no `pricing`, when its `pricing.unit` is neither `token` nor
+`char_without_whitespace`, or when every rate it gives in `prompt`, `completion`, `cacheRead` and `cacheWrite`,
+each rate of a decision tree included, is `0`. A call to an unpriced model SHALL NOT be checked against the
+initiator's role `costLimit`, in any window. Its token and request limits SHALL still be checked and charged.
+
+#### Scenario: Model without pricing over the cost limit
+- **WHEN** API key `k1` has spent its role's whole month `costLimit`, model `free` has no `pricing`, and `k1` sends
+  `POST /openai/deployments/free/chat/completions`
+- **THEN** Core forwards the request to `free` and answers `200`
+
+#### Scenario: Priced model over the cost limit
+- **WHEN** the same key sends `POST /openai/deployments/gpt-4/chat/completions` and `gpt-4` has token `pricing` with
+  a prompt rate above `0`
+- **THEN** Core answers `429` and nothing is sent to `gpt-4`
+
+#### Scenario: Zero rates
+- **WHEN** model `zero` has `pricing` `{"unit": "token", "prompt": "0", "completion": "0"}` and `k1` calls it
+- **THEN** Core answers `200`
+
+#### Scenario: Decision tree with a priced branch
+- **WHEN** model `tiered` has a `prompt` decision tree whose `ifTrue` rate is `0` and whose `ifFalse` rate is
+  `0.00001`, and `k1` calls it
+- **THEN** Core answers `429`
+
+#### Scenario: Unit Core does not price
+- **WHEN** model `img` has `pricing` `{"unit": "image", "prompt": "0.04"}` and `k1` calls it
+- **THEN** Core answers `200`
+
+#### Scenario: Token limit still applies
+- **WHEN** `k1` has used its role's per-minute token limit for `free` and calls `free`
+- **THEN** Core answers `429`
+
+#### Scenario: Application calling an unpriced model
+- **WHEN** `k1` has spent its role's whole month `costLimit`, and `app`, called by `k1`, calls `free` with its
+  per-request key
+- **THEN** Core answers `app`'s call to `free` with `200`

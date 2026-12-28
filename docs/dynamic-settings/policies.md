@@ -175,6 +175,12 @@ for an `X-DIAL-COST-OBJECT` that is not one name, `cost_object_mismatch`, `budge
 the user's request to any deployment, in every `spendingLimits.mode`, `off` included. In `shadow` mode the 403s and
 429s are logged and counted but do not refuse the call.
 
+**A call to an [unpriced model](models.md#modelsmodel_namepricing)** (no `pricing`, or every rate `0`) costs nothing,
+so money already spent never refuses it. Core resolves the payer as above, so `no_budget`, `budget_not_applicable` and
+a withdrawn key binding still refuse it, but checks no cap and reads no counter: the first budget the steps above
+reach pays, whether it has room or not, and is charged nothing. In `shadow` mode no would-be rejection is logged for
+it.
+
 ## Rollout
 
 Existing policies require no migration and use the policy path as their label. Deploy supporting Core versions

@@ -3,6 +3,10 @@
     "mode": "enforce"
   },
   "models": {
+    "free": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/free/chat/completions"
+    },
     "m": {
       "type": "chat",
       "endpoint": "http://localhost:4848/openai/deployments/m/chat/completions",
@@ -37,6 +41,7 @@
     },
     "apps": {
       "limits": {
+        "free": {},
         "m": {},
         "m2": {},
         "app": {}
