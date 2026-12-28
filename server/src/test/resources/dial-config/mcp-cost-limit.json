@@ -1,6 +1,7 @@
 {
   "models": {
     "gpt-cost": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
       "type": "chat",
       "endpoint": "http://localhost:4848/openai/deployments/gpt-cost/chat/completions"
     }

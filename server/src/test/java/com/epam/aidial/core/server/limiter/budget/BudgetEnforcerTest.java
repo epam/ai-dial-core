@@ -6,6 +6,8 @@ import com.epam.aidial.core.config.Interceptor;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.config.KeyBudget;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Pricing;
+import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.config.RateLimitSchedule;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.SpendingLimitMode;
@@ -88,6 +90,11 @@ class BudgetEnforcerTest {
         when(context.getExtractedClaims()).thenReturn(claims());
         model = new Model();
         model.setName("gpt");
+        // priced, so a used-up budget refuses it
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(PricingRate.flat("0.001"));
+        model.setPricing(pricing);
         when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         when(context.getDeployment()).thenReturn(model);
     }
@@ -848,6 +855,73 @@ class BudgetEnforcerTest {
         when(context.getKeyId()).thenReturn(null);
         assertFalse(BudgetEnforcer.isApplicable(context, model));
         assertFalse(BudgetEnforcer.isRoleCostLimitSkipped(context));
+    }
+
+    @Test
+    void testUnpricedModelIsPaidByUsedUpBindingWithoutReadingIt() {
+        Key key = keyCaller("IMF/apps");
+        bindingIndex(key, Map.of());
+        model.setPricing(null);
+
+        RateLimitResult result = enforcer.check(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(RateLimitResult.SUCCESS, result);
+        ArgumentCaptorHolder.verifyPayer(context, "IMF/key:imf-app", "IMF", "key:imf-app");
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void testUnpricedModelWithSpendCapsReportsNone() {
+        index(Map.of("p", policy(1, "1", null)), Map.of("ORG/a", assignment("p")));
+        model.setPricing(null);
+
+        RateLimitResult result = enforcer.checkWithSpendCaps(context, model, NOW, SCHEDULE).result();
+
+        assertEquals(HttpStatus.OK, result.status());
+        assertEquals(SpendCaps.EMPTY, result.spendCaps());
+        verify(store, never()).load(any(), any(), any(), any(), anyLong(), any());
+    }
+
+    @Test
+    void testUnpricedModelIsPaidByTheFirstCandidate() {
+        index(Map.of("first", policy(1, "1", null), "second", policy(2, "5", null)),
+                Map.of("ORG/a", assignment("first"), "ORG/b", assignment("second")));
+        model.setPricing(null);
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+        ArgumentCaptorHolder.verifyPayer(context, "ORG/a", "ORG", "alice");
+    }
+
+    @Test
+    void testUnpricedModelStillHasNoBudget() {
+        Policy other = policy(1, "1", null);
+        other.setObject(PolicyObjectSet.of(List.of("claude")));
+        index(Map.of("p", other), Map.of("ORG/a", assignment("p")));
+        model.setPricing(null);
+
+        assertEquals(SpendingRefusal.NO_BUDGET, enforcer.check(context, model, NOW, SCHEDULE).result().refusal());
+    }
+
+    @Test
+    void testUnpricedModelStillNeedsCoverageByTheBinding() {
+        Key key = keyCaller("IMF/apps");
+        Policy apps = policy(1, "1", null);
+        apps.setObject(PolicyObjectSet.of(List.of("claude")));
+        config.setKeys(Map.of(key.getId(), key));
+        config.setCostObjectIndex(CostObjectIndex.build(Map.of("IMF/apps", apps), Map.of(), Map.of(), List.of(key)));
+        model.setPricing(null);
+
+        assertEquals(SpendingRefusal.BUDGET_NOT_APPLICABLE, enforcer.check(context, model, NOW, SCHEDULE).result().refusal());
+    }
+
+    @Test
+    void testUnpricedModelSkipsStandaloneCaps() {
+        index(Map.of("p", policy(1, "10", null), "company", capPolicy("5", null, everyone(), null)), Map.of("ORG/a", assignment("p")));
+        model.setPricing(null);
+
+        assertEquals(HttpStatus.OK, enforcer.check(context, model, NOW, SCHEDULE).result().status());
+        assertTrue(payer().caps().isEmpty());
+        verify(store, never()).loadCap(any(), any(), any(), anyLong(), any());
     }
 
     /**

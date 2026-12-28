@@ -1,14 +1,17 @@
 {
   "models": {
     "gpt-spend": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
       "type": "chat",
       "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}}
     },
     "gpt-burst": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
       "type": "chat",
       "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}}
     },
     "gpt-translated": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
       "type": "chat",
       "interfaces": {
         "openaiChatCompletions": {"base_url": "http://localhost:4848"},

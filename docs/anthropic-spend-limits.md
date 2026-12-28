@@ -47,6 +47,11 @@ A user can have several cost caps (day, week, month). Exactly one is reported:
 Unlimited windows (total is 0 or at least 2^53) are skipped. A user with no cap gets no headers, and the
 usage endpoint returns `{"limits":[]}`. The per-minute cost limit is never reported as a cap.
 
+A call to an [unpriced model](dynamic-settings/models.md#modelsmodel_namepricing) (no `pricing`, or every rate `0`)
+gets no caps, in every `spendingLimits.mode` and in translated mode too: no `anthropic-ratelimit-unified-*` headers,
+and no 429 for a reached cap. Its token and request limits still apply. The usage endpoint is not about one model and
+reports the caps as before.
+
 A model served in translated mode (`"mode": "translator"` on its `anthropicMessages` interface) gets the same
 headers. Its limits are checked and charged by the call the translator makes back to Core, so the outer
 request only reads the spend caps. It rejects with the spend-cap 429 below once a cap is already reached,

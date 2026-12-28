@@ -30,6 +30,37 @@ import javax.annotation.Nullable;
 @UtilityClass
 public class ModelCostCalculator {
 
+    /**
+     * Whether a call to the entity can never cost anything: a {@link Model} without pricing, with a unit
+     * {@link #calculate} does not price, or with every rate it gives, each leaf of a decision tree included, equal to 0.
+     * A rate that is not a number counts as priced.
+     */
+    public static boolean isUnpriced(RoleBasedEntity roleBasedEntity) {
+        if (!(roleBasedEntity instanceof Model model)) {
+            return false;
+        }
+        Pricing pricing = model.getPricing();
+        if (pricing == null || !"token".equals(pricing.getUnit()) && !"char_without_whitespace".equals(pricing.getUnit())) {
+            return true;
+        }
+        return isZero(pricing.getPrompt()) && isZero(pricing.getCompletion())
+                && isZero(pricing.getCacheRead()) && isZero(pricing.getCacheWrite());
+    }
+
+    private static boolean isZero(@Nullable PricingRate pricingRate) {
+        if (pricingRate == null) {
+            return true;
+        }
+        if (pricingRate.isLeaf()) {
+            try {
+                return new BigDecimal(pricingRate.getRate()).signum() == 0;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return isZero(pricingRate.getIfTrue()) && isZero(pricingRate.getIfFalse());
+    }
+
     public static BigDecimal calculate(
             RoleBasedEntity roleBasedEntity, TokenUsage tokenUsage, Buffer requestBody, Buffer responseBody,
             KnownInterface interfaceType, JsonNode liveUsageNode) {

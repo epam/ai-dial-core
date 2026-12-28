@@ -122,6 +122,8 @@ Available values:
 
 Use to define cost limits for a role applied across all models. Cost limits work additively with existing token/request limits. Use to implement cost-conscious resource allocation policies.
 
+A cost limit is not checked for a call to an [unpriced model](models.md#modelsmodel_namepricing) (no `pricing`, or every rate `0`), which costs nothing: a caller who has spent their limit can still call it. Token and request limits still apply to it.
+
 **Default logic:** In case limits are not defined for a specific role, limits defined for the `default` role apply. If limits are not defined for the `default` role, the value is **unlimited**.
 
 Available values:
