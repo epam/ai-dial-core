@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import com.epam.aidial.core.server.proxy.ProxyClient;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
@@ -78,6 +79,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -141,6 +143,9 @@ public class DeploymentPostControllerTest {
 
     @Mock
     private AsyncTaskExecutor taskExecutor;
+
+    @Mock
+    private StreamAssemblyExecutor streamAssemblyExecutor;
 
     @Mock
     private ApplicationSchemaService applicationSchemaService;
@@ -1289,20 +1294,21 @@ public class DeploymentPostControllerTest {
         verify(bufferingReadStream).end(response);
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    public void testStreamingAssemblyRunsOnceOffEventLoop(boolean useVirtualThreads) throws Exception {
+    @Test
+    public void testStreamingAssemblyRunsOnceOffEventLoop() throws Exception {
         Vertx vertx = Vertx.vertx();
+        StreamAssemblyExecutor executor = new StreamAssemblyExecutor(vertx, new JsonObject());
         CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch releaseWorker = new CountDownLatch(1);
         AtomicBoolean onEventLoopThread = new AtomicBoolean(true);
+        AtomicBoolean virtualThread = new AtomicBoolean(true);
         try {
-            when(proxy.getTaskExecutor()).thenReturn(new AsyncTaskExecutor(vertx,
-                    new JsonObject().put("useVirtualThreads", useVirtualThreads)));
+            when(proxy.getStreamAssemblyExecutor()).thenReturn(executor);
             Buffer body = mock(Buffer.class);
             Buffer actualBody = Buffer.buffer("data: " + ProxyUtil.MAPPER.createObjectNode().put("id", "one") + "\n\ndata: [DONE]\n\n");
             doAnswer(invocation -> {
                 onEventLoopThread.set(Context.isOnEventLoopThread());
+                virtualThread.set(Thread.currentThread().isVirtual());
                 workerStarted.countDown();
                 if (!releaseWorker.await(10, TimeUnit.SECONDS)) {
                     throw new IllegalStateException("worker was not released");
@@ -1324,8 +1330,11 @@ public class DeploymentPostControllerTest {
             assertNotNull(future, "the pending result must be shared");
             assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
             assertFalse(onEventLoopThread.get());
+            assertFalse(virtualThread.get());
             assertTrue(eventLoopProgress.get(10, TimeUnit.SECONDS));
             assertFalse(future.isComplete());
+            assertTrue(new AsyncTaskExecutor(vertx, new JsonObject()).submit(() -> Thread.currentThread().isVirtual())
+                    .toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS));
             releaseWorker.countDown();
             String assembled = future.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
             assertEquals("one", ProxyUtil.MAPPER.readTree(assembled).get("id").asText());
@@ -1336,25 +1345,26 @@ public class DeploymentPostControllerTest {
             verify(context).setAssembledStreamingResponse(assembled);
         } finally {
             releaseWorker.countDown();
+            executor.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
             vertx.close().toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
         }
     }
 
     @Test
     public void testStreamingAssemblySchedulingFailureIsShared() {
-        when(proxy.getTaskExecutor()).thenReturn(taskExecutor);
-        when(taskExecutor.submit(any(Callable.class))).thenThrow(new IllegalStateException("worker unavailable"));
+        when(proxy.getStreamAssemblyExecutor()).thenReturn(streamAssemblyExecutor);
+        when(streamAssemblyExecutor.submit(any(Buffer.class))).thenThrow(new IllegalStateException("worker unavailable"));
         when(context.getResponseBody()).thenReturn(Buffer.buffer("data: [DONE]"));
 
         Future<String> first = controller.assembledChatCompletionsResponse();
         assertTrue(first.failed());
         assertSame(first, controller.assembledChatCompletionsResponse());
-        verify(taskExecutor).submit(any(Callable.class));
+        verify(streamAssemblyExecutor).submit(any(Buffer.class));
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    public void testStreamingFinalizesBeforeAssemblyAndSavesAnalyticsAfter(boolean succeeds) {
+    @ValueSource(strings = {"success", "failure", "rejected"})
+    public void testStreamingFinalizesBeforeAssemblyAndSavesAnalyticsAfter(String outcome) {
         Application app = new Application();
         when(context.getDeployment()).thenReturn(app);
         when(proxy.getLogStore()).thenReturn(logStore);
@@ -1386,13 +1396,13 @@ public class DeploymentPostControllerTest {
         BufferingReadStream stream = mock(BufferingReadStream.class);
         when(stream.getContent()).thenReturn(body);
         Promise<String> assembly = Promise.promise();
-        when(proxy.getTaskExecutor()).thenReturn(taskExecutor);
-        doReturn(assembly.future()).when(taskExecutor).submit(any(Callable.class));
+        when(proxy.getStreamAssemblyExecutor()).thenReturn(streamAssemblyExecutor);
+        doReturn(assembly.future()).when(streamAssemblyExecutor).submit(any(Buffer.class));
 
         controller.handleResponse(stream);
 
         verify(stream).end(response);
-        verify(taskExecutor).submit(any(Callable.class));
+        verify(streamAssemblyExecutor).submit(any(Buffer.class));
         verify(logStore, never()).save(any());
         verify(context).closeHostDelegates();
         verify(proxy.getApiKeyStore()).invalidatePerRequestApiKey(proxyKey);
@@ -1401,15 +1411,17 @@ public class DeploymentPostControllerTest {
         secured.set(false);
         duration.set(456L);
 
-        if (succeeds) {
+        if ("success".equals(outcome)) {
             assembly.complete("assembled");
+        } else if ("rejected".equals(outcome)) {
+            assembly.fail(new RejectedExecutionException("capacity exceeded"));
         } else {
             assembly.fail("worker unavailable");
         }
 
         ArgumentCaptor<AnalyticsLogContext> row = ArgumentCaptor.forClass(AnalyticsLogContext.class);
         verify(logStore).save(row.capture());
-        assertEquals(succeeds ? "assembled" : null, row.getValue().getAssembledStreamingResponse());
+        assertEquals("success".equals(outcome) ? "assembled" : null, row.getValue().getAssembledStreamingResponse());
         assertTrue(row.getValue().isSecuredDeployment());
         assertEquals(123L, row.getValue().getOperationDurationMs());
     }

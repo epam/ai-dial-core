@@ -167,6 +167,17 @@ A consumer that counts requests from the rows now counts the failed ones too. Du
 request. Refusals carry no bodies, and `analytics.maxPendingBodyHeapPercent` (10% of the heap by default) bounds the
 bodies waiting to be written.
 
+Completed chat-completion streams are assembled for analytics on a separate platform-thread pool, not the event loops
+or the shared virtual-thread executor. Static `streamAssembly` settings control it:
+
+- `workerPoolSize`: concurrent assemblies, default 2.
+- `maxPendingTasks`: running and queued assemblies, default 32.
+- `maxPendingBodyHeapPercent`: their combined response-body bytes as a percentage of maximum heap, default 10.
+
+All three must be positive. One response larger than the byte limit can be admitted when the pool is empty. When a limit
+is reached, the analytics row is still written but without `assembled_response`; the response to the client and request
+finalization do not wait for assembly. These limits are separate from the analytics log writer's pending-body limit.
+
 ## Upstream in analytics
 
 The analytics log entry names the model upstream Core chose for the request in its `response` object:
@@ -302,6 +313,11 @@ stays at 0 while `analytics.maxPendingBodyHeapPercent` is 0 or below.
 | `dial_async_tasks_queued`             | gauge | `AsyncTaskExecutor` tasks submitted and not started yet, plugins' `executeBlocking` tasks included            |
 | `dial_async_task_start_delay`         | timer | Time from `AsyncTaskExecutor.submit()`, or a plugin's `executeBlocking`, until the task starts running        |
 | `dial_async_task_duration`            | timer | Time an `AsyncTaskExecutor` or plugin `executeBlocking` task runs, from its start until it returns or throws  |
+| `dial_stream_assembly_pending_tasks` | gauge | Assemblies running or waiting to run |
+| `dial_stream_assembly_pending_body_bytes` | gauge | Response-body bytes held by running or queued assemblies |
+| `dial_stream_assembly_rejected_total` | counter | Assemblies skipped because the executor is full or closed |
+| `dial_stream_assembly_start_delay` | timer | Time from submission until assembly starts |
+| `dial_stream_assembly_duration` | timer | Time spent assembling a streaming response |
 | `netty_eventexecutor_tasks_pending`   | gauge | Tasks queued on each event loop, tagged with the loop thread `name` (Micrometer `NettyEventExecutorMetrics`)   |
 | `netty_eventexecutor_workers`         | gauge | Number of event loops (Micrometer `NettyEventExecutorMetrics`)                                                 |
 | `dial_analytics_log_pending_body_bytes` | gauge | Bytes of request and response bodies held by analytics log rows that wait to be written, with or without `analytics.maxPendingBodyHeapPercent` |

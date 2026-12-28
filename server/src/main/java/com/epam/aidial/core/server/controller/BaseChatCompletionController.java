@@ -45,6 +45,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.Strings;
 
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
@@ -295,7 +296,9 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
             Future<String> assembly = assembledChatCompletionsResponse();
             finishRequest();
             assembly.onComplete(result -> {
-                if (result.failed()) {
+                if (result.cause() instanceof RejectedExecutionException) {
+                    log.warn("Can't assemble streaming response: {}", result.cause().getMessage());
+                } else if (result.failed()) {
                     log.warn("Can't assemble streaming response", result.cause());
                 }
                 proxy.getLogStore().save(row.toBuilder().assembledStreamingResponse(result.result()).build());
@@ -321,8 +324,8 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         }
 
         try {
-            assembledChatCompletionsFuture = proxy.getTaskExecutor()
-                    .submit(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody))
+            assembledChatCompletionsFuture = proxy.getStreamAssemblyExecutor()
+                    .submit(completedBody)
                     .map(result -> {
                         context.setAssembledStreamingResponse(result);
                         return result;

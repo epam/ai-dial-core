@@ -47,6 +47,7 @@ import com.epam.aidial.core.server.log.AnalyticsSettings;
 import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.log.RequestLogRecordProcessor;
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import com.epam.aidial.core.server.mcp.McpAuthorizationChallengeProvider;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.plugin.PluginManager;
@@ -192,6 +193,7 @@ public class AiDial {
     private HttpClient client;
     private WebSocketClient webSocketClient;
     private PluginManager pluginManager;
+    private StreamAssemblyExecutor streamAssemblyExecutor;
 
     private RedissonClient redis;
     private Proxy proxy;
@@ -257,6 +259,7 @@ public class AiDial {
             webSocketClient = vertx.createWebSocketClient(webSocketClientOptions);
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
+            streamAssemblyExecutor = new StreamAssemblyExecutor(vertx, settings("streamAssembly"));
 
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
@@ -484,7 +487,7 @@ public class AiDial {
                     catalogSchemaService, authorizationHeaderProvider,
                     resourceAuthSettingsService, resourceCredentialsService,
                     perRequestPermissionService, resourceAuthSettingsEncryptionService,
-                    authSettingsResolver, clientChannelService, taskExecutor, version(),
+                    authSettingsResolver, clientChannelService, taskExecutor, streamAssemblyExecutor, version(),
                     printAuthorizationHeader,
                     responseMappingService, complexResourceService, backgroundJobService, responsesApiClient, generator,
                     configAuthService, configApplyService, configValidationService,
@@ -618,6 +621,11 @@ public class AiDial {
             close(systemImportStagingCleanupTimer);
             close(mcpHttpClientBuilder);
             close(discoveryMcpHttpClientBuilder);
+            try {
+                close(streamAssemblyExecutor, StreamAssemblyExecutor::close);
+            } catch (TimeoutException e) {
+                log.warn("Stream assemblies did not finish in time");
+            }
             // Unhook from the global composite before vertx.close() so its shutdown metrics
             // stop flowing here; close the registries only after vertx has flushed its own.
             if (prometheusRegistry != null) {

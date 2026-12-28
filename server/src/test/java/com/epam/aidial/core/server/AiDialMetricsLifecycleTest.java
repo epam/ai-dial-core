@@ -1,8 +1,11 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +59,19 @@ class AiDialMetricsLifecycleTest {
                     "stop should remove the registry added by setupMetrics from the global registry");
         }
         assertTrue(afterStop.containsAll(baseline), "stop must not remove pre-existing registries");
+    }
+
+    @Test
+    void stopClosesStreamAssemblyExecutor() throws Exception {
+        Vertx vertx = Vertx.vertx();
+        StreamAssemblyExecutor executor = new StreamAssemblyExecutor(vertx, new JsonObject());
+        AiDial aiDial = new AiDial();
+        aiDial.setVertx(vertx);
+        aiDial.setStreamAssemblyExecutor(executor);
+
+        aiDial.stop();
+
+        assertTrue(executor.submit(Buffer.buffer()).failed());
     }
 
     private JsonObject metricsSettings() {
