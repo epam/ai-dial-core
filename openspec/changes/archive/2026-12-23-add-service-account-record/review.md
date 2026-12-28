@@ -33,6 +33,22 @@
 - Requirements that grew past 500 characters were not modified in place: Admin access to service account buckets and
   Service account routes are added requirements next to the unchanged originals.
 
+## Review fixes (PR 2559, after archive)
+
+The spec edits below were made in `openspec/specs/service-accounts/spec.md` and in this delta alike.
+
+- Strict record body: a service account body is parsed without scalar coercion (`ConfigEntityCodec.STRICT_BLOB_MAPPER`)
+  on every path, API, GET, rebuild and replica, so `{"disabled": "true"}`, `{"displayName": 5}` and
+  `PUT {"disabled": null}` answer `400`. Added the scenario Scalar of another type.
+- Invalid stored record on rebuild: a blob whose name is not `sa-<UUID>` is skipped too, and an id problem is recorded
+  as a validation error, not a parse error (alias field validation, which throws the same exception, now reports
+  `validation_error` as well). Added the scenario Blob under a name Core did not generate. `GET` answers a record
+  whose body `id` differs from its path with `500`, as the rebuild skips it.
+- `POST /v1/ops/resource/share/discard` refuses a service account link with `400` again (it answered `500`).
+- The admin grant on service account buckets matches the admin rules only when such a bucket is named.
+- Not done: the in-memory update from a replica event does not check the id form; the API cannot write such a key,
+  and the next full rebuild drops one written to storage directly.
+
 ## Not done
 
 - Task 5.2, the full suite in CI (deferred).
