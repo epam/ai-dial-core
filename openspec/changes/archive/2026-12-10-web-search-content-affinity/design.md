@@ -101,7 +101,7 @@ user is not blocked, and a client that cannot edit the stored history can still 
 The removal takes more than the provider forces: only `encrypted_content` and `encrypted_index` are unreadable, but the
 `url`, `title` and `page_age` of a result and the `url`, `title` and `cited_text` of a citation go with the block, so a
 later "open the second source" cannot be answered from the history. Keeping them needs a block of another shape (the
-text note below), which changes what the client sent, so it stays out of this change (#2567). The signal of a removal is
+text note below), which changes what the client sent, so it stays out of this change, and it is not planned. The signal of a removal is
 the warning in the log only: the answer, the response headers and the analytics row do not say that a turn ran with
 less context (#2566).
 
@@ -113,7 +113,7 @@ it as an opt-in per model; no consumer asks for it, and it is not planned.
 API needs in the last assistant turn of a tool loop with thinking on.
 **Rejected: a text note in place of the dropped results** - Core would add content to the conversation. A note that
 lists only the `url` and `title` of the removed results repeats what the history held, but it still changes the block
-structure of the client's message; see #2567.
+structure of the client's message, and the sources stay lost.
 
 ### D5. An upstream that cools down or has weight 0 is skipped before the request; a failed pinned attempt is not moved
 

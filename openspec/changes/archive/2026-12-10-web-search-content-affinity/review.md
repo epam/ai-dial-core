@@ -46,8 +46,8 @@ hash that the first version had is a rejected option there.
   and, when it drops the nested search pair, keeps the code execution blocks; whether a provider accepts that is
   open. `docs/dynamic-settings/models.md` says so.
 - Left to follow-up issues after the PR review: a signal of a removal beyond the log warning, such as a metric, an
-  analytics field or a response header (#2566); keeping the `url` and `title` of removed results as a text note
-  (#2567). An opt-in strict mode that answers with an error is not planned. `models.md` now says that URLs and citations go with a removed block,
+  analytics field or a response header (#2566). Keeping the `url` and `title` of removed results as a text note, and an
+  opt-in strict mode that answers with an error, are not planned. `models.md` now says that URLs and citations go with a removed block,
   that the loss lasts for the rest of the conversation, and that only the log shows it.
 - The branch is merged with `development` (including #2529, which moved the affinity classes to the `encryption`
   package); CI must confirm the full suite.
