@@ -291,20 +291,23 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
         // an alias pass's row drops it, so it is not built
         if (isEventStreamResponse(context.getProxyResponse()) && !(context.getDeployment() instanceof AliasPass)) {
-            assembledChatCompletionsResponse().onComplete(result -> {
+            AnalyticsLogContext row = AnalyticsLogContext.from(context, null);
+            Future<String> assembly = assembledChatCompletionsResponse();
+            finishRequest();
+            assembly.onComplete(result -> {
                 if (result.failed()) {
                     log.warn("Can't assemble streaming response", result.cause());
                 }
-                finishAndLog(result.result());
+                proxy.getLogStore().save(row.toBuilder().assembledStreamingResponse(result.result()).build());
             });
         } else {
             finishAndLog(null);
         }
     }
 
-    /** Assemble the completed stream once per request, off the event loop. */
+    /** Assemble the completed stream once per request, called on the request's event loop. */
     @VisibleForTesting
-    synchronized Future<String> assembledChatCompletionsResponse() {
+    Future<String> assembledChatCompletionsResponse() {
         if (assembledChatCompletionsFuture != null) {
             return assembledChatCompletionsFuture;
         }
@@ -318,8 +321,8 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         }
 
         try {
-            assembledChatCompletionsFuture = proxy.getVertx()
-                    .executeBlocking(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody), false)
+            assembledChatCompletionsFuture = proxy.getTaskExecutor()
+                    .submit(() -> AnalyticsLogContext.assembleStreamingChatCompletionsResponse(completedBody))
                     .map(result -> {
                         context.setAssembledStreamingResponse(result);
                         return result;
@@ -332,6 +335,10 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
     private void finishAndLog(String assembledStreamingResponse) {
         proxy.getLogStore().save(AnalyticsLogContext.from(context, assembledStreamingResponse));
+        finishRequest();
+    }
+
+    private void finishRequest() {
         Upstream currentUpstream = context.getUpstreamRoute().get();
         log.info("Sent response to client. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}."
                         + " Timing: {} (body={}, connect={}, header={}, body={}). Tokens: {}. Upstream.extraData: {}",

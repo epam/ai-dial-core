@@ -53,6 +53,7 @@ import io.vertx.core.http.HttpServerResponse;
 import io.vertx.core.http.HttpVersion;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.http.impl.headers.HeadersMultiMap;
+import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -1288,18 +1289,20 @@ public class DeploymentPostControllerTest {
         verify(bufferingReadStream).end(response);
     }
 
-    @Test
-    public void testStreamingAssemblyRunsOnceOffEventLoop() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    public void testStreamingAssemblyRunsOnceOffEventLoop(boolean useVirtualThreads) throws Exception {
         Vertx vertx = Vertx.vertx();
         CountDownLatch workerStarted = new CountDownLatch(1);
         CountDownLatch releaseWorker = new CountDownLatch(1);
-        AtomicBoolean onWorkerThread = new AtomicBoolean();
+        AtomicBoolean onEventLoopThread = new AtomicBoolean(true);
         try {
-            when(proxy.getVertx()).thenReturn(vertx);
+            when(proxy.getTaskExecutor()).thenReturn(new AsyncTaskExecutor(vertx,
+                    new JsonObject().put("useVirtualThreads", useVirtualThreads)));
             Buffer body = mock(Buffer.class);
             Buffer actualBody = Buffer.buffer("data: " + ProxyUtil.MAPPER.createObjectNode().put("id", "one") + "\n\ndata: [DONE]\n\n");
             doAnswer(invocation -> {
-                onWorkerThread.set(Context.isOnWorkerThread());
+                onEventLoopThread.set(Context.isOnEventLoopThread());
                 workerStarted.countDown();
                 if (!releaseWorker.await(10, TimeUnit.SECONDS)) {
                     throw new IllegalStateException("worker was not released");
@@ -1320,13 +1323,15 @@ public class DeploymentPostControllerTest {
             Future<String> future = submitted.get(10, TimeUnit.SECONDS);
             assertNotNull(future, "the pending result must be shared");
             assertTrue(workerStarted.await(10, TimeUnit.SECONDS));
-            assertTrue(onWorkerThread.get());
+            assertFalse(onEventLoopThread.get());
             assertTrue(eventLoopProgress.get(10, TimeUnit.SECONDS));
             assertFalse(future.isComplete());
             releaseWorker.countDown();
             String assembled = future.toCompletionStage().toCompletableFuture().get(10, TimeUnit.SECONDS);
             assertEquals("one", ProxyUtil.MAPPER.readTree(assembled).get("id").asText());
-            assertSame(future, controller.assembledChatCompletionsResponse());
+            CompletableFuture<Future<String>> cached = new CompletableFuture<>();
+            vertx.runOnContext(ignore -> cached.complete(controller.assembledChatCompletionsResponse()));
+            assertSame(future, cached.get(10, TimeUnit.SECONDS));
             verify(body).getByteBuf();
             verify(context).setAssembledStreamingResponse(assembled);
         } finally {
@@ -1337,18 +1342,19 @@ public class DeploymentPostControllerTest {
 
     @Test
     public void testStreamingAssemblySchedulingFailureIsShared() {
-        when(proxy.getVertx()).thenThrow(new IllegalStateException("worker unavailable"));
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor);
+        when(taskExecutor.submit(any(Callable.class))).thenThrow(new IllegalStateException("worker unavailable"));
         when(context.getResponseBody()).thenReturn(Buffer.buffer("data: [DONE]"));
 
         Future<String> first = controller.assembledChatCompletionsResponse();
         assertTrue(first.failed());
         assertSame(first, controller.assembledChatCompletionsResponse());
-        verify(proxy).getVertx();
+        verify(taskExecutor).submit(any(Callable.class));
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    public void testStreamingAssemblyFinishesBeforeAnalyticsAndFinalization(boolean succeeds) {
+    public void testStreamingFinalizesBeforeAssemblyAndSavesAnalyticsAfter(boolean succeeds) {
         Application app = new Application();
         when(context.getDeployment()).thenReturn(app);
         when(proxy.getLogStore()).thenReturn(logStore);
@@ -1358,6 +1364,13 @@ public class DeploymentPostControllerTest {
         when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
         Buffer body = Buffer.buffer("data: [DONE]\n\n");
         when(context.getResponseBody()).thenReturn(body);
+        AtomicBoolean secured = new AtomicBoolean(true);
+        AtomicLong duration = new AtomicLong(123L);
+        when(context.isAnalyticsSecured()).thenAnswer(ignored -> secured.get());
+        when(context.calculateOperationDurationMs()).thenAnswer(ignored -> duration.get());
+        ApiKeyData proxyKey = new ApiKeyData();
+        when(context.getProxyApiKeyData()).thenReturn(proxyKey);
+        when(proxy.getApiKeyStore().invalidatePerRequestApiKey(proxyKey)).thenReturn(Future.succeededFuture(true));
         when(proxy.getTokenStatsTracker()).thenReturn(tokenStatsTracker);
         when(tokenStatsTracker.getUsageStats(eq(context)))
                 .thenReturn(Future.succeededFuture(new TokenStatsTracker.UsageStats(new TokenUsage(), List.of(), List.of())));
@@ -1373,16 +1386,20 @@ public class DeploymentPostControllerTest {
         BufferingReadStream stream = mock(BufferingReadStream.class);
         when(stream.getContent()).thenReturn(body);
         Promise<String> assembly = Promise.promise();
-        Vertx vertx = mock(Vertx.class);
-        when(proxy.getVertx()).thenReturn(vertx);
-        doReturn(assembly.future()).when(vertx).executeBlocking(any(Callable.class), eq(false));
+        when(proxy.getTaskExecutor()).thenReturn(taskExecutor);
+        doReturn(assembly.future()).when(taskExecutor).submit(any(Callable.class));
 
         controller.handleResponse(stream);
 
         verify(stream).end(response);
-        verify(vertx).executeBlocking(any(Callable.class), eq(false));
+        verify(taskExecutor).submit(any(Callable.class));
         verify(logStore, never()).save(any());
-        verify(tokenStatsTracker, never()).endSpan(context);
+        verify(context).closeHostDelegates();
+        verify(proxy.getApiKeyStore()).invalidatePerRequestApiKey(proxyKey);
+        verify(tokenStatsTracker).endSpan(context);
+
+        secured.set(false);
+        duration.set(456L);
 
         if (succeeds) {
             assembly.complete("assembled");
@@ -1393,7 +1410,8 @@ public class DeploymentPostControllerTest {
         ArgumentCaptor<AnalyticsLogContext> row = ArgumentCaptor.forClass(AnalyticsLogContext.class);
         verify(logStore).save(row.capture());
         assertEquals(succeeds ? "assembled" : null, row.getValue().getAssembledStreamingResponse());
-        verify(tokenStatsTracker).endSpan(context);
+        assertTrue(row.getValue().isSecuredDeployment());
+        assertEquals(123L, row.getValue().getOperationDurationMs());
     }
 
     /**
