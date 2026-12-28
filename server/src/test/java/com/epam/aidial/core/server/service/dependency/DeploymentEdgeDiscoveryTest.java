@@ -1031,13 +1031,14 @@ public class DeploymentEdgeDiscoveryTest {
     }
 
     @Test
-    public void testLinkWithoutTargetOrWithExternalUrlOrShortNameIsNotFollowed() {
-        Router router = routerLinking("https://example.com/x", "models/platform/m", "m");
+    public void testLinkWithoutTargetOrWithExternalUrlShortNameOrMalformedUrlIsNotFollowed() {
+        Router router = routerLinking("https://example.com/x", "models/platform/m", "m", "models/platform/%ZZ", "");
         router.getResourceDependencies().get(1).setTarget(null);
 
         List<DiscoveredEdge> edges = newDiscovery().discover(router).edges();
 
-        assertEquals(List.of(EdgeStatus.EXTERNAL, EdgeStatus.MISSING, EdgeStatus.MISSING), edges.stream().map(DiscoveredEdge::status).toList());
+        assertEquals(List.of(EdgeStatus.EXTERNAL, EdgeStatus.MISSING, EdgeStatus.UNSUPPORTED, EdgeStatus.UNSUPPORTED, EdgeStatus.MISSING),
+                edges.stream().map(DiscoveredEdge::status).toList());
     }
 
     @Test

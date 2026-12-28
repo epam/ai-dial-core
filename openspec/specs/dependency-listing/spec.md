@@ -162,7 +162,7 @@ For an application type schema, a catalog schema, a File, a Skill and a Prompt, 
 - **THEN** the answer is `200` and holds no element for it
 
 ### Requirement: A stored body that cannot be bound to its type
-A stored Deployment whose body is not a JSON object, or does not bind to the entity of its type, SHALL end the walk with `500` when it is a root, and SHALL be listed with no references followed when it is a dependency. A log record SHALL name the resource and nothing of the body, and the answer to a root SHALL hold neither the resource nor any part of the body. Core SHALL keep no exception cause, because the message of the parser can quote a value of the body.
+Except for a public Alias, a stored Deployment whose body is not a JSON object or cannot bind to its type SHALL fail a root with `500`, or be listed without references as a dependency. Core SHALL log only its key, return no body value and keep no exception cause. An invalid public Alias SHALL instead be missing: `404` as a root, or omitted as a dependency with a `missing` record under its referrer and pointer. This rule wins even for a non-JSON or unbound public Alias body.
 
 #### Scenario: Root with an unreadable body
 - **WHEN** a root's stored body is `{ sk-abc123 not json`
@@ -179,6 +179,14 @@ A stored Deployment whose body is not a JSON object, or does not bind to the ent
 #### Scenario: Unreadable body in a user bucket
 - **WHEN** the root is in a user bucket and its stored body cannot be bound
 - **THEN** the response is `500`, the log record is at DEBUG and no WARN record is written for it
+
+#### Scenario: Public Alias with an unreadable body as a root
+- **WHEN** a caller who may read it names `aliases/public/x` as a root, and its stored body is not JSON, is not a JSON object or cannot be bound to an Alias
+- **THEN** the response is `404` with `A selected resource does not exist`, and neither the response nor the dependency-list log holds any part of the body
+
+#### Scenario: Public Alias with an unreadable body as a dependency
+- **WHEN** an Application names `aliases/public/x` by URL, and its stored body is not JSON, is not a JSON object or cannot be bound to an Alias
+- **THEN** the answer is `200`, the Alias is not listed, no edge ends in it, and the log holds one record with the reason `missing` under the Application and its reference pointer, with nothing of the Alias body
 
 ### Requirement: Any other failure is answered with 500 and logged by its class
 A failure of the request that is not an HTTP error SHALL be answered with `500` and SHALL be logged at ERROR with the class of the error only, because the message of an error can quote a value.
@@ -920,6 +928,10 @@ Core SHALL follow each delegated link of `resource_dependencies` of a Router by 
 - **WHEN** a link names `models/platform/team/gpt`, a path below a folder, or `toolsets/platform/t`, or `models/public/m`
 - **THEN** no node and no edge is produced, the answer is `200`, and the log holds one record with the reason `unsupported` for each
 
+#### Scenario: Link with a short name or a malformed URL
+- **WHEN** a delegated link has `target.url` `gpt` or `models/platform/%ZZ`
+- **THEN** no node and no edge is produced, the answer is `200`, and the log holds one record with the reason `unsupported` for each
+
 #### Scenario: Link to a deployment that nothing holds
 - **WHEN** a link names `models/platform/gone` and no entity of that name exists
 - **THEN** no node and no edge is produced, and the log holds one record with the reason `missing`
@@ -951,7 +963,7 @@ Core SHALL treat an entry of `resource_dependencies` of a Router as a reference 
 - **THEN** no node and no edge is produced for them, the answer is `200`, and the log holds no record about them
 
 ### Requirement: An Alias is followed to its target
-Core SHALL follow the `target.path` of an Alias and its `icon_url`, and no other reference of it. A path `<models|applications|toolsets|routers>/<name>` names a deployment of the configuration and is found by its type and name, so one that only `aidial.config.json` defines is a node with `url` null; a path `<applications|toolsets>/<bucket>/<path>` names a stored resource, as a URL does. A path of another form, or that names nothing, SHALL NOT be followed.
+Core SHALL follow only an Alias's `target.path` and `icon_url` and count only those fields toward `dependencyList.maxReferences`, not its `interceptors` or `dependencies`. A path `<models|applications|toolsets|routers>/<name>` SHALL resolve by type and name, including a file-only target with `url` null. A path `<applications|toolsets>/<bucket>/<path>` SHALL name a stored resource by URL. A path of another form, or that names nothing, SHALL NOT be followed.
 
 #### Scenario: Target found by name
 - **WHEN** a platform Alias `fast` has the target path `models/m` and the platform blob of `m` exists
@@ -976,6 +988,10 @@ Core SHALL follow the `target.path` of an Alias and its `icon_url`, and no other
 #### Scenario: Fields of a Deployment that do not apply to an Alias
 - **WHEN** the body of an Alias also holds `interceptors` and `dependencies` that name resources
 - **THEN** no element is produced from them, and only `/target/path` and `/icon_url` give edges
+
+#### Scenario: Alias fields that are not references do not count toward the limit
+- **WHEN** the reference limit is 4 and a platform Alias with one target also holds 5 `interceptors` and 5 `dependencies`
+- **THEN** the response is `200`, the target is followed, and the ignored lists count as no references
 
 ### Requirement: A platform Alias and a public Alias are reached and seen differently
 A platform Alias SHALL be found by its short name or its URL `aliases/platform/<name>`, and a caller who is not an admin SHALL see it when its own `user_roles` admit them, the roles of its target being decided on the target. A public Alias lies directly in `aliases/public/` and SHALL be reached by its URL only, as the merged configuration does not hold it; a caller who is not an admin SHALL see it when they may read it, whatever its `userRoles`.

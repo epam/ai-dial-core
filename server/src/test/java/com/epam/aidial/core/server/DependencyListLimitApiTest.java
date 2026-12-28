@@ -8,6 +8,7 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -52,6 +53,20 @@ public class DependencyListLimitApiTest extends ResourceBaseTest {
     private Response list(String root) {
         return send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("applications/platform/" + root),
                 "authorization", "admin");
+    }
+
+    @Test
+    void testAliasFieldsThatAreNotReferencesDoNotCountTowardTheLimit() throws Exception {
+        DependencyListApiSupport.storeJson(dial, "platform/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"},"
+                + "\"dependencies\":[\"d1\",\"d2\",\"d3\",\"d4\",\"d5\"],\"interceptors\":[\"i1\",\"i2\",\"i3\",\"i4\",\"i5\"]}");
+
+        Response response = send(HttpMethod.POST, DependencyListApiSupport.PATH, null,
+                DependencyListApiSupport.rootsRequest("aliases/platform/fast"), "authorization", "admin");
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
     }
 
     @Test

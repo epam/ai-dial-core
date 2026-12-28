@@ -251,11 +251,14 @@ final class DeploymentEdgeDiscovery {
      */
     private DiscoveredEdge classifyLink(String pointer, ResourceDependency link) {
         String url = link.getTarget() == null ? null : link.getTarget().getUrl();
+        if (url == null || url.isBlank()) {
+            return new DiscoveredEdge(pointer, EdgeStatus.MISSING, null);
+        }
         ClassifiedReference reference = ReferenceClassifier.classify(url, encryptionService);
         return switch (reference.form()) {
             case EXTERNAL_URL -> new DiscoveredEdge(pointer, EdgeStatus.EXTERNAL, null);
             case RESOURCE_URL -> classifyLinkTarget(pointer, reference.descriptor());
-            case SHORT_NAME, MALFORMED -> new DiscoveredEdge(pointer, EdgeStatus.MISSING, null);
+            case SHORT_NAME, MALFORMED -> new DiscoveredEdge(pointer, EdgeStatus.UNSUPPORTED, null);
         };
     }
 

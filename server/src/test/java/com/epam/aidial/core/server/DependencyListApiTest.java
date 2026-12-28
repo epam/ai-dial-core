@@ -440,6 +440,26 @@ public class DependencyListApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRouterLinkWithShortNameOrMalformedUrlIsLoggedAsUnsupported() throws Exception {
+        store("platform/routers/r", RouterTestBodies.routerBody("gpt", "models/platform/%ZZ"));
+        Response response;
+        List<String> warnings;
+        try (Logs logs = new Logs()) {
+            response = list("admin", DependencyListApiSupport.rootsRequest("routers/platform/r"));
+            warnings = logs.lines(Level.WARN, "Dependency list: a reference is not followed");
+        }
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph));
+        assertEquals(2, warnings.size(), warnings.toString());
+        for (int i = 0; i < warnings.size(); i++) {
+            assertTrue(warnings.get(i).contains("pointer=/resource_dependencies/" + i + "/target/url reason=unsupported"), warnings.toString());
+        }
+    }
+
+    @Test
     void testAliasOfThePlatformIsListedWithItsTarget() throws Exception {
         store("platform/models/m", "{\"type\":\"chat\",\"endpoint\":\"http://model.invalid/v1\"}");
         store("platform/aliases/fast", "{\"target\":{\"path\":\"models/m\"}}");
@@ -522,6 +542,34 @@ public class DependencyListApiTest extends ResourceBaseTest {
         Response response = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/bad"));
 
         assertEquals(404, response.status());
+    }
+
+    @Test
+    void testPublicAliasWithAnUnboundBodyIsMissingAsDependencyAndRoot() throws Exception {
+        store("platform/applications/a", "{\"endpoint\":\"http://a.invalid\",\"dependencies\":[\"aliases/public/bad\"]}");
+        for (String body : List.of("{ sk-private-marker not json", "[]", "{\"target\":true}")) {
+            store("public/aliases/bad", body);
+            Response dependency;
+            Response root;
+            String log;
+            List<String> warnings;
+            try (Logs logs = new Logs()) {
+                dependency = list("admin", DependencyListApiSupport.rootsRequest("applications/platform/a"));
+                root = list("admin", DependencyListApiSupport.rootsRequest("aliases/public/bad"));
+                warnings = logs.lines(Level.WARN, "Dependency list: a reference is not followed");
+                log = logs.text();
+            }
+
+            verify(dependency, 200);
+            JsonNode graph = ProxyUtil.MAPPER.readTree(dependency.body());
+            assertEquals(List.of(), DependencyListApiSupport.describeDependencies(graph));
+            assertEquals(List.of(), DependencyListApiSupport.edgeLines(graph));
+            assertEquals(1, warnings.size(), warnings.toString());
+            assertTrue(warnings.get(0).contains("pointer=/dependencies/0 reason=missing"), warnings.toString());
+            assertEquals(404, root.status());
+            assertEquals("A selected resource does not exist", root.body());
+            assertFalse(log.contains("sk-private-marker"), "the dependency-list log holds nothing of the Alias body");
+        }
     }
 
     @Test

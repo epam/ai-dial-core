@@ -887,6 +887,72 @@ public class DependencyWalkerTest {
     }
 
     @Test
+    void testPublicAliasWithAnUnboundBodyIsMissingAsDependencyAndRoot() {
+        app("a", "aliases/public/x");
+        for (String body : List.of("{ sk-private-marker not json", "[]", "{\"target\":true}")) {
+            stored.put("aliases/public/x", body);
+            logs.list.clear();
+
+            DependencyGraphResponse response = walk("a");
+
+            assertEquals(List.of("application:a"), nodesOf(response));
+            assertEquals(List.of(), response.edges());
+            assertEquals(1, warnings().size(), warnings().toString());
+            assertTrue(warnings().get(0).contains("pointer=/dependencies/0 reason=missing"), warnings().toString());
+
+            HttpException refused = assertThrows(HttpException.class, () -> walker().walk(List.of(publicAlias("x")), ADMIN));
+
+            assertEquals(HttpStatus.NOT_FOUND, refused.getStatus());
+            assertEquals("A selected resource does not exist", refused.getMessage());
+            assertTrue(logs.list.stream().noneMatch(event -> event.getFormattedMessage().contains("sk-private-marker")));
+        }
+    }
+
+    @Test
+    void testAliasFieldsThatAreNotReferencesDoNotCountTowardTheLimit() {
+        stored.put("aliases/platform/fast", "{\"target\":{\"path\":\"models/m\"},"
+                + "\"dependencies\":[\"https://example.com/1\",\"https://example.com/2\",\"https://example.com/3\"],"
+                + "\"interceptors\":[\"i1\",\"i2\",\"i3\"]}");
+        model("m");
+        Config config = new Config();
+        config.setAliases(new HashMap<>(Map.of("fast", new Alias())));
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+        DependencyWalker limited = walker(() -> config, () -> null, Map.of(),
+                new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, 2));
+
+        DependencyGraphResponse response = limited.walk(List.of(platformAlias("fast")), ADMIN);
+
+        assertEquals(List.of("alias:fast -> model:m [/target/path]"), edgesOf(response));
+        assertEquals(List.of(), warnings());
+        assertTrue(eventsAt(Level.INFO).stream().noneMatch(message -> message.contains("reason=external")),
+                "ignored dependencies are not classified as external references");
+
+        app("a", "aliases/platform/fast");
+        assertEquals(List.of("application:a -> alias:fast [/dependencies/0]", "alias:fast -> model:m [/target/path]"),
+                edgesOf(walk(limited, ADMIN, "a")), "ignored fields do not count after an earlier resource's references either");
+    }
+
+    @Test
+    void testAliasTargetAndIconCountTowardTheReferenceLimit() {
+        stored.put("aliases/platform/fast", "{\"target\":{\"path\":\"models/m\"},\"icon_url\":\"files/public/icon.png\"}");
+        model("m");
+        file("icon.png");
+        Config config = new Config();
+        config.setModels(new HashMap<>(Map.of("m", new Model())));
+        DependencyWalker atLimit = walker(() -> config, () -> null, Map.of(),
+                new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, 2));
+
+        DependencyGraphResponse response = atLimit.walk(List.of(platformAlias("fast")), ADMIN);
+
+        assertEquals(List.of("alias:fast -> model:m [/target/path]", "alias:fast -> file:icon.png [/icon_url]"), edgesOf(response));
+        DependencyWalker overLimit = walker(() -> config, () -> null, Map.of(),
+                new DependencyListSettings(DependencyListSettings.DEFAULT_MAX_RESOURCES, 1));
+        HttpException refused = assertThrows(HttpException.class, () -> overLimit.walk(List.of(platformAlias("fast")), ADMIN));
+        assertEquals(HttpStatus.BAD_REQUEST, refused.getStatus());
+        assertEquals("The request holds more than 1 references", refused.getMessage());
+    }
+
+    @Test
     void testPlatformAliasAsRootListsItsTarget() {
         alias("fast", "models/m");
         model("m");
