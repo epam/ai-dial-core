@@ -23,6 +23,7 @@ import java.util.function.Predicate;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class EncryptedContentAffinityUtilTest {
@@ -670,6 +671,37 @@ public class EncryptedContentAffinityUtilTest {
 
         assertEquals(1, content.get(0).path("citations").size());
         assertEquals("idx-2", content.get(0).path("citations").get(0).path("encrypted_index").asText());
+    }
+
+    @Test
+    void webSearchRemovalReportsAnEmptiedRoot() {
+        ArrayNode onlySearch = (ArrayNode) json("[{\"type\":\"server_tool_use\",\"id\":\"srv_1\",\"name\":\"web_search\"},"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":["
+                + "{\"type\":\"web_search_result\",\"url\":\"u\",\"encrypted_content\":\"cipher-1\"}]}]");
+        ArrayNode withText = searchTurn("2");
+        EncryptedContentAffinityUtil.stampWebSearch(onlySearch, "up-a", "m");
+        EncryptedContentAffinityUtil.stampWebSearch(withText, "up-a", "m");
+
+        WebSearchResolution resolution = resolve(List.of(onlySearch, withText), "up-b", id -> true);
+
+        assertEquals(1, resolution.emptiedRoots().size());
+        assertSame(onlySearch, resolution.emptiedRoots().get(0));
+        assertTrue(onlySearch.isEmpty());
+        assertEquals(1, withText.size());
+    }
+
+    @Test
+    void webSearchRemovalDropsAnEmptiedListInState() {
+        ObjectNode state = (ObjectNode) json("{\"claude_message_content\":" + json("[{\"type\":\"server_tool_use\",\"id\":\"srv_1\"},"
+                + "{\"type\":\"web_search_tool_result\",\"tool_use_id\":\"srv_1\",\"content\":["
+                + "{\"type\":\"web_search_result\",\"encrypted_content\":\"cipher-1\"}]}]") + ",\"other\":1}");
+        EncryptedContentAffinityUtil.stampWebSearch(state, "up-a", "m");
+
+        WebSearchResolution resolution = resolve(List.of(state), "up-b", id -> true);
+
+        assertFalse(state.has("claude_message_content"));
+        assertEquals(1, state.path("other").asInt());
+        assertTrue(resolution.emptiedRoots().isEmpty());
     }
 
     @Test

@@ -438,7 +438,9 @@ public class EncryptedContentAffinityUtil {
      * <p>A stamp is unreadable when it names another model, an upstream that the model does not have, or an upstream
      * other than the chosen one (any upstream when none is chosen). A {@code web_search_tool_result} with such a result
      * is removed with each {@code server_tool_use} of its {@code tool_use_id}; such a citation is removed alone, and
-     * a {@code citations} list left empty with it. Unstamped values and stamps of this model without an upstream are
+     * a list left empty by a removal ({@code citations}, or the content blocks of a chat state) with it. A root array
+     * that a removal leaves empty is returned in {@link WebSearchResolution#emptiedRoots()}, for the caller to drop
+     * its message, because the provider rejects a message without content. Unstamped values and stamps of this model without an upstream are
      * kept. One warning is logged per request that removed content.
      */
     public WebSearchResolution resolveWebSearch(List<? extends JsonNode> roots, Model model, @Nullable String preferredUpstreamId,
@@ -446,7 +448,7 @@ public class EncryptedContentAffinityUtil {
         List<WebSearchStamp> stamps = new ArrayList<>();
         roots.forEach(root -> collectWebSearchStamps(root, stamps));
         if (stamps.isEmpty()) {
-            return new WebSearchResolution(preferredUpstreamId, false);
+            return new WebSearchResolution(preferredUpstreamId, false, List.of());
         }
         Set<String> configuredUpstreams = model.getUpstreams().stream()
                 .map(Upstream::getId)
@@ -468,13 +470,18 @@ public class EncryptedContentAffinityUtil {
         }
         WebSearchPruner pruner = new WebSearchPruner(model.getName(), configuredUpstreams, stampByNode, chosen);
         roots.forEach(pruner::collectDroppedToolUses);
+        List<JsonNode> emptiedRoots = new ArrayList<>();
         for (JsonNode root : roots) {
+            boolean wasEmpty = root.isEmpty();
             pruner.prune(root);
+            if (root instanceof ArrayNode && root.isEmpty() && !wasEmpty) {
+                emptiedRoots.add(root);
+            }
         }
         if (pruner.removed > 0) {
             log.warn("Removed {} web search block(s) that upstream '{}' of model '{}' cannot read", pruner.removed, chosen, model.getName());
         }
-        return new WebSearchResolution(chosen, pruner.changed);
+        return new WebSearchResolution(chosen, pruner.changed, emptiedRoots);
     }
 
     private void collectWebSearchStamps(JsonNode node, List<WebSearchStamp> out) {
@@ -511,7 +518,12 @@ public class EncryptedContentAffinityUtil {
         return new WebSearchStamp(object, field, stamp.payload().path("u").asText(null), stamp.payload().path("d").asText(), stamp.original());
     }
 
-    public record WebSearchResolution(@Nullable String upstreamId, boolean changed) {
+    /**
+     * @param upstreamId   the chosen upstream, or {@code null} when none
+     * @param changed      whether a value was restored or a block removed
+     * @param emptiedRoots the root arrays that a removal left empty
+     */
+    public record WebSearchResolution(@Nullable String upstreamId, boolean changed, List<JsonNode> emptiedRoots) {
     }
 
     private record WebSearchValue(JsonNode payload, String original) {
@@ -605,7 +617,7 @@ public class EncryptedContentAffinityUtil {
                 if (entry.getValue() instanceof ArrayNode array) {
                     int before = removed;
                     pruneArray(array);
-                    if (removed > before && array.isEmpty() && "citations".equals(entry.getKey())) {
+                    if (removed > before && array.isEmpty()) {
                         emptied.add(entry.getKey());
                     }
                 } else {

@@ -10,7 +10,8 @@
   tried and taken out again; hiding the id in all stamps is not planned.
 - Restoring for every model: stamps are removed before the request leaves Core. Content that the chosen upstream
   cannot read (stamp of another model, of an upstream no longer configured, or of another upstream) is dropped with
-  its `server_tool_use` and its stamped citations, with one warning per request. Unstamped content is kept.
+  its `server_tool_use` and its stamped citations, with one warning per request. A Messages message that a removal
+  leaves without content is removed too, since the API rejects empty content. Unstamped content is kept.
 - Upstream choice: `X-UPSTREAM-ID`, else the latest stamp whose upstream is available (weight above 0, not cooling
   down), with one attempt. A failed pinned attempt is not retried elsewhere: it answers 502 "No route" and the next
   request moves on.

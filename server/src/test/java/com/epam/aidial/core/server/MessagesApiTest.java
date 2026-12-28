@@ -24,6 +24,7 @@ import java.lang.reflect.Field;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -690,6 +691,46 @@ public class MessagesApiTest extends ResourceBaseTest {
             assertEquals(200, second.status());
             assertEquals("keyB", last.get().getHeader("X-UPSTREAM-KEY"));
             assertEquals(1, originBody(last.get()).at("/messages/1/content").size());
+        }
+    }
+
+    @Test
+    public void testWebSearchMessageLeftEmptyIsDropped() throws IOException {
+        AtomicReference<RecordedRequest> last = new AtomicReference<>();
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, searchOriginAndRecord(last));
+            JsonNode answer = ProxyUtil.MAPPER.readTree(firstTurn(client, "claude-web-search", "up-a"));
+            // an assistant turn that stopped right after the search: the search call and its result, no text
+            ObjectNode body = (ObjectNode) ProxyUtil.MAPPER.readTree(requestBody("claude-web-search", false));
+            ArrayNode messages = body.putArray("messages");
+            messages.addObject().put("role", "user").put("content", "Search");
+            ArrayNode searchOnly = messages.addObject().put("role", "assistant").putArray("content");
+            searchOnly.add(answer.at("/content/0"));
+            searchOnly.add(answer.at("/content/1"));
+            messages.addObject().put("role", "user").put("content", "Next");
+
+            Response second = post(client, MESSAGES_PATH, body.toString(), "api-key", "proxyKey1", "X-UPSTREAM-ID", "up-b");
+
+            assertEquals(200, second.status());
+            JsonNode forwarded = originBody(last.get()).get("messages");
+            assertEquals(2, forwarded.size());
+            assertEquals("user", forwarded.get(0).path("role").asText());
+            assertEquals("user", forwarded.get(1).path("role").asText());
+        }
+    }
+
+    @Test
+    public void testWebSearchStampNamesTheUpstreamThatAnsweredAfterRetry() throws IOException {
+        try (TestWebServer server = new TestWebServer(4848); CloseableHttpClient client = newClient()) {
+            server.map(HttpMethod.POST, MESSAGES_PATH, request -> "keyA".equals(request.getHeader("X-UPSTREAM-KEY"))
+                    ? TestWebServer.createResponse(503, "{}") : searchOrigin(request));
+
+            Response first = post(client, MESSAGES_PATH, requestBody("claude-web-search", false), "api-key", "proxyKey1");
+
+            assertEquals(200, first.status());
+            String stamped = ProxyUtil.MAPPER.readTree(first.body()).at("/content/1/content/0/encrypted_content").asText();
+            JsonNode payload = ProxyUtil.MAPPER.readTree(Base64.getUrlDecoder().decode(stamped.substring("dialenc:".length(), stamped.indexOf(';'))));
+            assertEquals("up-b", payload.path("u").asText());
         }
     }
 

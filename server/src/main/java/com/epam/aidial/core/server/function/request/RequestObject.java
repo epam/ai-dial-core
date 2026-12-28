@@ -141,4 +141,11 @@ public interface RequestObject {
     default List<JsonNode> webSearchRoots() {
         return List.of();
     }
+
+    /**
+     * Removes the messages whose content is one of {@code emptiedRoots}, the roots that a removal of web search blocks
+     * left empty, because the provider rejects a message without content.
+     */
+    default void removeWebSearchRoots(List<JsonNode> emptiedRoots) {
+    }
 }

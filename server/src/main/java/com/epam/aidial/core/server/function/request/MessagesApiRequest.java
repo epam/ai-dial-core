@@ -195,4 +195,16 @@ public class MessagesApiRequest implements RequestObject {
         }
         return roots;
     }
+
+    @Override
+    public void removeWebSearchRoots(List<JsonNode> emptiedRoots) {
+        if (tree.get("messages") instanceof ArrayNode messages) {
+            for (int i = messages.size() - 1; i >= 0; i--) {
+                JsonNode content = messages.get(i).get(CONTENT_NODE);
+                if (emptiedRoots.stream().anyMatch(root -> root == content)) {
+                    messages.remove(i);
+                }
+            }
+        }
+    }
 }

@@ -14,9 +14,9 @@ upstream that answered. Core SHALL not change any other value of the answer.
 - **THEN** the client gets both events with other strings in place of `cipher-1` and `idx-1`, and every other value as
   `up-a` sent it
 
-#### Scenario: Stamp does not show the upstream id
-- **WHEN** the upstream that answered has `id` `region-1:project-x`
-- **THEN** neither the stamped value nor its base64url-decoded payload contains `region-1:project-x`
+#### Scenario: Stamp holds the model and the upstream id
+- **WHEN** the upstream that answered has `id` `region-1:project-x`, for model `m`
+- **THEN** the base64url-decoded payload of the stamped value has `u` `region-1:project-x` and `d` `m`
 
 #### Scenario: JSON answer stamped
 - **WHEN** the same model answers a non-streamed request from `up-a` with the same blocks in `content`
@@ -115,9 +115,9 @@ cache entry or a session pick SHALL apply only when no upstream is chosen this w
 ### Requirement: Web search content the chosen upstream cannot read is removed
 Before forwarding, Core SHALL remove a `web_search_tool_result` with a result stamped by another model, by an upstream
 not in the model's `upstreams`, or by an upstream other than the chosen one (any upstream when none is chosen), with
-each `server_tool_use` whose `id` is its `tool_use_id`, and a citation stamped that way. A `citations` list left empty
-SHALL be removed. Unstamped content SHALL be forwarded unchanged. Core SHALL log one warning per request that removed
-content.
+each `server_tool_use` whose `id` is its `tool_use_id`, and a citation stamped that way, and a list left empty by it
+(such as `citations`). Unstamped content SHALL be forwarded unchanged. Core SHALL log one warning per request that
+removed content.
 
 #### Scenario: Content from another deployment
 - **WHEN** model `n` has upstream `up-c` and gets a request that holds `S`, `R` and `T` stamped by `m` and `up-a`,
@@ -145,6 +145,15 @@ content.
   and `up-a`
 - **THEN** the origin body holds that message with the state `{"claude_message_content": [K, T']}`, where `T'` is `T`
   without `citations`
+
+### Requirement: A message left without content is removed
+When the removal of web search content leaves a message of `POST /anthropic/v1/messages` with empty `content`, Core
+SHALL remove that message before forwarding, because the provider rejects a message without content.
+
+#### Scenario: Assistant turn made only of a search
+- **WHEN** a request to model `m` holds an assistant message whose `content` is only `S` and `R`, stamped by `up-a`,
+  between two user messages, and the request is sent to `up-b`
+- **THEN** the origin body holds the two user messages and no assistant message between them
 
 ### Requirement: A failed pinned attempt is not retried
 A request sent to an upstream chosen by a stamp SHALL get one attempt. When that attempt gets a retriable answer, Core

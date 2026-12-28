@@ -145,6 +145,29 @@ public class UpstreamRouteProviderTest {
     }
 
     @Test
+    public void testGet_PinnedRequestWithCacheEntryOfAnotherUpstreamLogsNoWarning() {
+        Model model = new Model();
+        model.setName("model");
+        Upstream up1 = new Upstream();
+        up1.setId("up-1");
+        up1.setEndpoint("upstream1");
+        Upstream up2 = new Upstream();
+        up2.setId("up-2");
+        up2.setEndpoint("upstream2");
+        model.setUpstreams(List.of(up1, up2));
+
+        UpstreamRouteProvider provider = new UpstreamRouteProvider(vertx, taskExecutor, () -> generator, upstreamCacheService);
+        CacheBreakpointContext cacheBreakpointContext = new CacheBreakpointContext(List.of(), Map.of(), CachePolicy.AVAILABILITY_PRIORITY);
+        CachedUpstreamEntry entry = new CachedUpstreamEntry(null, "up-1", "prefix", null);
+        when(upstreamCacheService.getCacheEntry(eq(cacheBreakpointContext), eq(model))).thenReturn(entry);
+
+        List<ILoggingEvent> warnings = captureWarnings(() -> assertEquals(up2,
+                provider.get(model, cacheBreakpointContext, Deployment::getEndpoint, "up-2").next()));
+
+        assertTrue(warnings.isEmpty(), warnings::toString);
+    }
+
+    @Test
     public void testGet_IdOnlyPinOfRemovedUpstreamWarns() {
         Model model = new Model();
         model.setName("model");

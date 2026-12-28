@@ -93,8 +93,10 @@ change.
 Core drops content when its stamp names another model, an upstream not in the model's `upstreams`, or an upstream
 other than the chosen one (any upstream when none is chosen). It removes the whole `web_search_tool_result` and every
 `server_tool_use` whose `id` is its `tool_use_id`, in any message, because the API rejects a `server_tool_use` without
-its result in a finished turn. It removes a stamped citation by the same rule, and a `citations` list that ends empty;
-the text stays. Unstamped content, and stamps of the current model without `u`, are kept. Core logs one warning per
+its result in a finished turn. It removes a stamped citation by the same rule, and a list that ends empty (`citations`, or the content blocks of a
+chat state). An assistant message of the Messages API that ends without content (it stopped right after the search, with
+no text) is removed whole, because the API rejects a message with empty content; the user messages around it stay and
+the API combines consecutive user turns. The text stays. Unstamped content, and stamps of the current model without `u`, are kept. Core logs one warning per
 request with the count, like `drop-conflicting-reasoning`. The turn goes on with less context instead of failing: the
 user is not blocked, and a client that cannot edit the stored history can still continue the conversation.
 
@@ -109,6 +111,8 @@ less context (#2566).
 later turn of the conversation would fail. `drop-conflicting-reasoning` removed the `409` for reasoning for this reason.
 A workload that prefers an error to a degraded answer (evaluations, answers that must keep their citations) could get
 it as an opt-in per model; no consumer asks for it, and it is not planned.
+**Rejected: a placeholder text block in a message left empty** - Core would add content to the conversation, which the
+text note below is rejected for.
 **Rejected: dropping the whole state of a chat message** - it also drops the thinking blocks of that turn, which the
 API needs in the last assistant turn of a tool loop with thinking on.
 **Rejected: a text note in place of the dropped results** - Core would add content to the conversation. A note that
@@ -153,7 +157,9 @@ Streamed answers are already parsed event by event. On Messages, Core stamps onl
 `web_search_tool_result` (the provider sends the result block whole in that event) and a `content_block_delta` with a
 `citations_delta`. On chat completions, it walks only a chunk with `custom_content.state`. A JSON answer is parsed and
 serialized again only when the field is set and a search of the body as a string finds `"encrypted_content"` or `"encrypted_index"`. Requests are parsed already; the
-walk reads the block `type` of each Messages block, or each node of each chat state, and changes the tree in place.
+walk visits every node of the content array of each Messages message and of each chat state, whatever its type (tool
+inputs and documents included), reads the `type` of each object, and changes the tree in place. It runs for every model on
+every Messages and chat completions request that has such content.
 
 **Rejected: parsing every JSON Messages answer** - Core does not parse them today, and most of them hold no search.
 
@@ -175,7 +181,7 @@ walk reads the block `type` of each Messages block, or each node of each chat st
 
 | What | Today | After, no web search content | After, with web search content | How measured |
 | --- | --- | --- | --- | --- |
-| Request body | parsed once, serialized after the chain | the same, plus one walk that reads each stamp once | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
+| Request body | parsed once, serialized after the chain | the same, plus one walk over every node of the message content, which reads each stamp once | the same walk, then the restore and removal walks; values restored and blocks removed in place | inspection of the diff |
 | Streamed answer | each event parsed and serialized | the same, plus a type check per event | one more change per search result block and per citation event | inspection of the diff |
 | JSON Messages answer | not parsed (one parse with a router decision) | one copy of the body into a string for a search for `"encrypted_content"` or `"encrypted_index"`, only with the field set | one parse and one serialization | inspection of the diff |
 | JSON chat answer | parsed for usage and attachments | the same copy and search | one more parse and serialization | inspection of the diff |

@@ -52,6 +52,9 @@ public class ResolveEncryptedContentAffinityFn extends BaseRequestFunction<Reque
         if (resolution.upstreamId() != null) {
             request.setEncryptedUpstreamId(resolution.upstreamId());
         }
+        if (!resolution.emptiedRoots().isEmpty()) {
+            request.removeWebSearchRoots(resolution.emptiedRoots());
+        }
         return resolution.changed();
     }
 }

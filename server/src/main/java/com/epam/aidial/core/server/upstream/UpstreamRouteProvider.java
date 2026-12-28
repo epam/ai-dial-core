@@ -70,7 +70,8 @@ public class UpstreamRouteProvider {
                              Function<Deployment, String> endpointSupplier, String upstreamId) {
         String key = getKey(deployment);
         List<Upstream> upstreams = getUpstreams(deployment, endpointSupplier);
-        if (upstreamId != null && !upstreamId.isBlank()) {
+        boolean pinned = upstreamId != null && !upstreamId.isBlank();
+        if (pinned) {
             Upstream selected = findUpstream(upstreams, upstreamId);
             if (selected == null) {
                 throw new HttpException(HttpStatus.BAD_REQUEST, "Unknown upstream id " + upstreamId);
@@ -92,15 +93,15 @@ public class UpstreamRouteProvider {
             TieredBalancer balancer = new TieredBalancer(key, upstreams, generatorFactory.get());
             return new UpstreamRoute(taskExecutor, upstreamCacheService, balancer, 1, null);
         }
-        return get(key, upstreams, deployment.getMaxRetryAttempts(), context);
+        return get(key, upstreams, deployment.getMaxRetryAttempts(), context, pinned);
     }
 
     public UpstreamRoute get(Route route) {
         String key = getKey(route);
-        return get(key, route.getUpstreams(), route.getMaxRetryAttempts(), null);
+        return get(key, route.getUpstreams(), route.getMaxRetryAttempts(), null, false);
     }
 
-    private UpstreamRoute get(String key, List<Upstream> upstreams, int maxRetryAttempts, UpstreamCacheContext context) {
+    private UpstreamRoute get(String key, List<Upstream> upstreams, int maxRetryAttempts, UpstreamCacheContext context, boolean pinned) {
         BalancerWrapper wrapper = balancers.compute(key, (k, cur) -> {
             BalancerWrapper result;
             if (cur != null && isUpstreamsTheSame(cur.upstreams, upstreams)
@@ -140,6 +141,9 @@ public class UpstreamRouteProvider {
             }
             if (originalUpstream != null) {
                 context.setOriginalUpstream(originalUpstream);
+            } else if (pinned && (cachedId != null || cachedEndpoint != null)) {
+                // the request is pinned to one upstream (a header, a stamp), so a cache entry of another one is expected
+                log.debug("cached upstream is not the pinned upstream of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
             } else if (cachedId != null || cachedEndpoint != null) {
                 log.warn("cached upstream is not among the upstreams of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
             } else {
