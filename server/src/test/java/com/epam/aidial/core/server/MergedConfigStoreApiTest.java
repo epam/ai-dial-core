@@ -452,6 +452,24 @@ public class MergedConfigStoreApiTest extends ResourceBaseTest {
         verify(health, 200);
         assertTrue(health.body().contains("service_accounts/platform/" + wrong), health.body());
         assertFalse(health.body().contains("service_accounts/platform/" + valid), health.body());
+        // GET answers the record as the rebuild sees it: not a record of another id
+        verify(send(HttpMethod.GET, "/v1/service_accounts/platform/" + wrong, null, "", "authorization", "admin"), 500);
+    }
+
+    @Test
+    void testServiceAccountBlobUnderOtherNameIsInvalid() {
+        putBlob(ResourceTypes.SERVICE_ACCOUNT, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                "imf", "{\"displayName\": \"IMF\"}");
+
+        verify(operationRequest("/v1/ops/config/reload", null, "Authorization", "admin"), 200);
+
+        assertNull(dial.getProxy().getConfigStore().get().getServiceAccounts().get("imf"));
+        Response health = send(HttpMethod.GET, "/v1/admin/health/config", null, "", "authorization", "admin");
+        verify(health, 200);
+        assertTrue(health.body().contains("service_accounts/platform/imf"), health.body());
+        // recorded as a validation failure, not as a parse failure
+        assertTrue(health.body().contains("A service account id must be sa-<UUID>"), health.body());
+        assertFalse(health.body().contains("JSON parse failure"), health.body());
     }
 
     private void putBlob(ResourceTypes type, String bucket, String location, String name, String body) {

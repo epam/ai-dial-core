@@ -59,6 +59,26 @@ public class ServiceAccountBucketApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testAdminWritesPrompt() {
+        String id = createAccount();
+
+        verify(send(HttpMethod.PUT, "/v1/prompts/" + id + "/p", null, PROMPT_BODY, "authorization", "admin"), 200);
+
+        verify(send(HttpMethod.GET, "/v1/prompts/" + id + "/p", null, "", "authorization", "admin"), 200, PROMPT_BODY);
+        verify(send(HttpMethod.GET, "/v1/metadata/prompts/" + id + "/", null, "", "authorization", "admin"), 200);
+    }
+
+    @Test
+    void testDiscardOfServiceAccountLinkIsBadRequest() {
+        String url = "files/sa-3f2c9e1a-0000-4000-8000-000000000001/a.txt";
+
+        Response response = operationRequest("/v1/ops/resource/share/discard",
+                "{\"resources\": [{\"url\": \"" + url + "\"}]}", "Api-key", "proxyKey2");
+
+        verify(response, 400, "Url has invalid bucket: " + url);
+    }
+
+    @Test
     void testDisabledKeepsSpace() {
         String id = createAccount();
         verify(uploadAs("admin", id, "report.txt"), 200);

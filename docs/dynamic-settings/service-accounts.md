@@ -62,8 +62,9 @@ created for an account.
 * **Address.** In a resource URL the bucket is the plain account id, not an encrypted string:
   `/v1/files/sa-3f2c9e1a-0000-4000-8000-000000000001/report.txt`. Only the exact form `sa-` and a lowercase UUID names
   an account bucket; any other segment is read as an encrypted bucket as before.
-* **Access.** Admins may read and write everything in an account bucket. Nobody else has access; no one gets `SHARE`
-  there. Application buckets `Keys/<deployment>/` and every other bucket are unaffected.
+* **Access.** Admins may read and write everything in an account bucket. Nobody else has access, apart from `READ` for
+  a global reader; no one gets `SHARE` there. Application buckets `Keys/<deployment>/` and every other bucket are
+  unaffected.
 * **Closing.** `disabled: true` keeps the bucket and its content. Core never removes the data when an account is
   closed.
 

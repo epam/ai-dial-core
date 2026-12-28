@@ -668,6 +668,14 @@ public class AccessServiceTest {
     }
 
     @Test
+    public void testServiceAccountAdminAccess_AdminRulesNotMatchedWithoutServiceAccountBucket() {
+        ResourceDescriptor user = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "bucket", "Users/sub/", false);
+
+        assertTrue(adminRulesAccessService().getServiceAccountAdminAccess(Set.of(user), context).isEmpty());
+        verifyNoInteractions(context);
+    }
+
+    @Test
     public void testServiceAccountAdminAccess_NothingForPerRequestKey() {
         ResourceDescriptor file = new ResourceDescriptor(ResourceTypes.FILE, "a.txt", List.of(), "sa-3f2c9e1a-0000-4000-8000-000000000001",
                 "ServiceAccounts/sa-3f2c9e1a-0000-4000-8000-000000000001/", false);

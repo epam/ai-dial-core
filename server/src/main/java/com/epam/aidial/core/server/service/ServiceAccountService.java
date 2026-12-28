@@ -38,6 +38,8 @@ public class ServiceAccountService {
 
     /**
      * @return the record and its etag, or null when none is stored
+     * @throws IllegalStateException when the stored record is malformed or its id differs from {@code id}: the rebuild
+     *                               skips such a record too
      */
     @Nullable
     public Pair<ResourceItemMetadata, ServiceAccount> get(String id, EtagHeader etag) {
@@ -46,9 +48,10 @@ public class ServiceAccountService {
             return null;
         }
         ServiceAccount account = read(stored.getValue());
-        if (account.getId() == null) {
-            account.setId(id);
+        if (account.getId() != null && !account.getId().equals(id)) {
+            throw new IllegalStateException("Stored service account " + id + " is malformed: its id differs from the path");
         }
+        account.setId(id);
         return Pair.of(stored.getKey(), account);
     }
 
@@ -77,7 +80,7 @@ public class ServiceAccountService {
 
     private static ServiceAccount read(String body) {
         try {
-            return ConfigEntityCodec.treeToEntity(ConfigEntityCodec.readBlobBody(body), ServiceAccount.class);
+            return ConfigEntityCodec.treeToStrictEntity(ConfigEntityCodec.readBlobBody(body), ServiceAccount.class);
         } catch (JsonProcessingException | IllegalArgumentException e) {
             throw new IllegalStateException("Stored service account is malformed", e);
         }

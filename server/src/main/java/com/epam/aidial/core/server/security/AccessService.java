@@ -651,11 +651,13 @@ public class AccessService {
     @VisibleForTesting
     Map<ResourceDescriptor, Set<ResourceAccessType>> getServiceAccountAdminAccess(
             Set<ResourceDescriptor> resources, ProxyContext context) {
-        if (!hasAdminAccess(context)) {
+        Set<ResourceDescriptor> serviceAccountResources = resources.stream()
+                .filter(resource -> resource.getBucketLocation().startsWith(BucketBuilder.SERVICE_ACCOUNT_BUCKET_PREFIX))
+                .collect(Collectors.toUnmodifiableSet());
+        if (serviceAccountResources.isEmpty() || !hasAdminAccess(context)) {
             return Map.of();
         }
-        return resources.stream()
-                .filter(resource -> resource.getBucketLocation().startsWith(BucketBuilder.SERVICE_ACCOUNT_BUCKET_PREFIX))
+        return serviceAccountResources.stream()
                 .collect(Collectors.toUnmodifiableMap(Function.identity(), resource -> ResourceAccessType.READ_WRITE));
     }
 

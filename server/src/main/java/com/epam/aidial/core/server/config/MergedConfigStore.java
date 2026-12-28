@@ -71,6 +71,7 @@ import java.util.function.Function;
 import javax.annotation.Nullable;
 
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.BLOB_MAPPER;
+import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.STRICT_BLOB_MAPPER;
 import static com.epam.aidial.core.server.service.config.ConfigEntityCodec.readBlobBody;
 
 /**
@@ -536,7 +537,7 @@ public final class MergedConfigStore implements ConfigStore {
             case TOOL_SET -> BLOB_MAPPER.treeToValue(node, ToolSet.class);
             case POLICY -> BLOB_MAPPER.treeToValue(node, Policy.class);
             case POLICY_ASSIGNMENT -> BLOB_MAPPER.treeToValue(node, PolicyAssignment.class);
-            case SERVICE_ACCOUNT -> BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
+            case SERVICE_ACCOUNT -> STRICT_BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
             case PACKAGE -> BLOB_MAPPER.treeToValue(node, PolicyPackage.class);
             case APP_TYPE_SCHEMA, CATALOG_SCHEMA -> node.toString();
             default -> throw new IllegalArgumentException("Unsupported replica type: " + type);
@@ -1524,6 +1525,10 @@ public final class MergedConfigStore implements ConfigStore {
                     BlobPutResult putResult;
                     try {
                         putResult = addBlobEntity(merged, type, mapKey, node);
+                    } catch (InvalidEntityException validationError) {
+                        recordInvalid(pendingInvalid, type, canonicalId, name, validationError.getMessage(),
+                                validationError.getWarnings(), node, REASON_VALIDATION, "api");
+                        continue;
                     } catch (Exception parseError) {
                         recordInvalid(pendingInvalid, type, canonicalId, name,
                                 "JSON parse failure: " + parseError.getMessage(),
@@ -1930,9 +1935,14 @@ public final class MergedConfigStore implements ConfigStore {
                 return new BlobPutResult(entity, previous);
             }
             case SERVICE_ACCOUNT -> {
-                ServiceAccount entity = BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
+                ServiceAccount entity = STRICT_BLOB_MAPPER.treeToValue(node, ServiceAccount.class);
+                if (!ServiceAccount.isId(mapKey)) {
+                    throw new InvalidEntityException(type, mapKey,
+                            List.of(new ValidationWarning("id", "A service account id must be sa-<UUID> with a lowercase UUID: " + mapKey)));
+                }
                 if (entity.getId() != null && !entity.getId().equals(mapKey)) {
-                    throw new IllegalArgumentException("The id '" + entity.getId() + "' differs from the id of the path '" + mapKey + "'");
+                    throw new InvalidEntityException(type, mapKey,
+                            List.of(new ValidationWarning("id", "The id '" + entity.getId() + "' differs from the id of the path '" + mapKey + "'")));
                 }
                 entity.setId(mapKey);
                 Object previous = config.getServiceAccounts().put(mapKey, entity);

@@ -275,7 +275,7 @@ public class ServiceAccountController implements Controller {
         if (!node.isObject()) {
             throw new HttpException(HttpStatus.BAD_REQUEST, "Request body must be a JSON object");
         }
-        return ConfigEntityCodec.treeToEntity(node, ServiceAccount.class);
+        return ConfigEntityCodec.treeToStrictEntity(node, ServiceAccount.class);
     }
 
     private void handleError(Throwable error) {

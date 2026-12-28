@@ -28,6 +28,11 @@ A write of a service account whose body has a field the record does not have, or
 - **WHEN** an admin sends `POST /v1/service_accounts/platform` with `{"roles": "imf-api"}`
 - **THEN** Core answers `400` and no record is stored
 
+#### Scenario: Scalar of another type
+- **WHEN** an admin sends `POST /v1/service_accounts/platform` with `{"disabled": "true"}` or `{"displayName": 5}`, or
+  `PUT` with `{"disabled": null}`
+- **THEN** Core answers `400` and writes nothing
+
 ### Requirement: Creation generates the id
 `POST /v1/service_accounts/platform`, with or without a trailing slash and with a JSON object as body (`{}` is valid),
 SHALL generate the id `sa-<UUID>` (the UUID in lowercase), store the record and answer `201` with the record,
@@ -137,15 +142,21 @@ SHALL NOT start; on a periodic reload it SHALL keep the last good config.
 - **THEN** the load fails with an error that contains `serviceAccounts`
 
 ### Requirement: Invalid stored record on rebuild
-On a rebuild, Core SHALL skip a stored service account blob that fails to parse or whose `id` differs from its path,
-and SHALL record it as an invalid entity (config-store, Invalid entity policy), in every `config.onInvalidEntity`
-mode.
+On a rebuild, Core SHALL skip a stored service account blob that fails to parse, whose name is not of the form
+`sa-<UUID>`, or whose `id` differs from its path, and SHALL record it as an invalid entity (config-store, Invalid
+entity policy), in every `config.onInvalidEntity` mode.
 
 #### Scenario: Blob with a wrong id
 - **WHEN** the blob `service_accounts/platform/sa-3f2c9e1a-0000-4000-8000-000000000001` holds
   `{"id": "sa-3f2c9e1a-0000-4000-8000-000000000002"}` (written to storage directly) and the config reloads
 - **THEN** `GET /v1/admin/health/config` lists `service_accounts/platform/sa-3f2c9e1a-0000-4000-8000-000000000001`
   among the skipped entities, and the other entities load
+
+#### Scenario: Blob under a name Core did not generate
+- **WHEN** the blob `service_accounts/platform/imf` holds `{"displayName": "IMF"}` (written to storage directly) and
+  the config reloads
+- **THEN** the merged config has no account `imf`, and `GET /v1/admin/health/config` lists
+  `service_accounts/platform/imf` among the skipped entities
 
 ### Requirement: Service account bucket class
 A service account SHALL have its own physical bucket `ServiceAccounts/<sa-id>/`, holding the resource trees of the

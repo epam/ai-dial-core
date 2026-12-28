@@ -12,10 +12,13 @@ import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -130,6 +133,28 @@ public class ServiceAccountApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testScalarOfOtherTypeRefused() {
+        int before = listedCount();
+
+        verify(post(COLLECTION, "{\"disabled\": \"true\"}"), 400);
+        verify(post(COLLECTION, "{\"disabled\": 1}"), 400);
+        verify(post(COLLECTION, "{\"displayName\": 5}"), 400);
+        verify(post(COLLECTION, "{\"owner\": true}"), 400);
+        verify(post(COLLECTION, "{\"roles\": [5]}"), 400);
+
+        assertEquals(before, listedCount());
+    }
+
+    @Test
+    void testNullDisabledDoesNotReopen() {
+        String id = create("{\"disabled\": true}");
+
+        verify(put(COLLECTION + "/" + id, "{\"disabled\": null}"), 400);
+
+        assertTrue(json(get(COLLECTION + "/" + id)).get("disabled").asBoolean());
+    }
+
+    @Test
     void testEmptyBodyRefused() {
         verify(post(COLLECTION, ""), 400);
         verify(post(COLLECTION, "[]"), 400);
@@ -211,9 +236,28 @@ public class ServiceAccountApiTest extends ResourceBaseTest {
         JsonNode record = json(get(COLLECTION + "/" + id));
         assertTrue(record.get("disabled").asBoolean());
         assertEquals(id, record.get("id").asText());
+        // PUT replaces the record: the fields it leaves out are gone
+        assertNull(record.get("displayName"));
+        assertNull(record.get("roles"));
 
         verify(put(COLLECTION + "/" + id, "{\"disabled\": false}"), 200);
         assertFalse(json(get(COLLECTION + "/" + id)).get("disabled").asBoolean());
+    }
+
+    @Test
+    void testWritesReachMergedConfig() {
+        String first = create("{\"displayName\": \"one\", \"roles\": [\"imf-api\"]}");
+        String second = create("{\"displayName\": \"two\"}");
+        // a partial update of another type must keep the accounts of the merged config
+        verify(send(HttpMethod.PUT, "/v1/roles/platform/merged-role", null, "{\"limits\": {}}", "authorization", "admin"), 200);
+
+        verify(put(COLLECTION + "/" + first, "{\"disabled\": true}"), 200);
+
+        Map<String, ServiceAccount> merged = dial.getProxy().getConfigStore().get().getServiceAccounts();
+        assertTrue(merged.get(first).isDisabled());
+        assertNull(merged.get(first).getDisplayName());
+        assertEquals("two", merged.get(second).getDisplayName());
+        assertEquals(second, merged.get(second).getId());
     }
 
     @Test
@@ -252,6 +296,27 @@ public class ServiceAccountApiTest extends ResourceBaseTest {
             appender.list.clear();
             create("{\"roles\": [\"imf-api\"]}");
             assertTrue(appender.list.stream().noneMatch(event -> event.getLevel().toString().equals("WARN")));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void testUpdateWithoutRolesWarns() {
+        String id = create("{\"roles\": [\"imf-api\"]}");
+        Logger logger = (Logger) LoggerFactory.getLogger(ServiceAccountController.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            for (String body : new String[] {"{\"roles\": []}", "{\"displayName\": \"No roles\"}"}) {
+                appender.list.clear();
+
+                verify(put(COLLECTION + "/" + id, body), 200);
+
+                assertTrue(appender.list.stream().anyMatch(event -> event.getLevel().toString().equals("WARN")
+                        && event.getFormattedMessage().contains(id)), () -> body + ": " + appender.list);
+            }
         } finally {
             logger.detachAppender(appender);
         }
