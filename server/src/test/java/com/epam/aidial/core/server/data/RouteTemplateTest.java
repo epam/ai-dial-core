@@ -83,8 +83,6 @@ public class RouteTemplateTest {
         assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/" + id));
         assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/"));
         assertTrue(RouteTemplate.CONFIG_RESOURCE_METADATA.matches("/v1/metadata/service_accounts/platform/"));
-        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/keys/" + id + "/imf-ci"));
-        assertTrue(RouteTemplate.CONFIG_RESOURCE_METADATA.matches("/v1/metadata/keys/" + id + "/"));
     }
 
     @Test

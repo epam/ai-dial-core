@@ -3,7 +3,7 @@
 ## Purpose
 
 Describe the service Virtual User (VU): the stored record of a non-personal principal, how an admin creates and
-updates it, and the bucket class `ServiceAccounts/<sa-id>/` that is its space for keys and resources.
+updates it, and the bucket class `ServiceAccounts/<sa-id>/` that is its space for resources.
 
 ## ADDED Requirements
 
@@ -150,9 +150,12 @@ mode.
 
 ### Requirement: Service account bucket class
 A service account SHALL have its own physical bucket `ServiceAccounts/<sa-id>/`, holding the resource trees of the
-other bucket classes (`files`, `prompts`, `applications`, ...), the records of its keys (folder `project_keys/`, as in
-the `platform` bucket) and its `limits/`. Its bucket segment in a resource URL SHALL be the plain `<sa-id>`, not
+other bucket classes (`files`, `prompts`, `applications`, ...) and its `limits/`. Its bucket segment in a resource URL SHALL be the plain `<sa-id>`, not
 encrypted.
+
+#### Scenario: Config types do not bind the bucket
+- **WHEN** an admin sends `PUT /v1/keys/<sa-id>/imf-ci` with a valid key
+- **THEN** Core answers `404` with an empty body, writes nothing, and `GET /v1/keys/platform/imf-ci` answers `404`
 
 #### Scenario: Write and read a file
 - **WHEN** an admin sends `PUT /v1/files/<sa-id>/report.txt` with a file, then `GET /v1/files/<sa-id>/report.txt`
@@ -167,8 +170,7 @@ the record is closed, and an admin SHALL keep full access to it.
 - **THEN** the admin still reads the file with `GET /v1/files/<sa-id>/report.txt`
 
 ### Requirement: Access to a service account bucket
-Core SHALL grant an admin `READ` and `WRITE` on every resource in a `ServiceAccounts/<sa-id>/` bucket, and the admin
-role on the key API of that bucket. A caller that is not admin SHALL get no more there than on any private bucket it
+Core SHALL grant an admin `READ` and `WRITE` on every resource in a `ServiceAccounts/<sa-id>/` bucket. A caller that is not admin SHALL get no more there than on any private bucket it
 does not own: nothing, and `READ` for a global reader. No one, an admin included, SHALL get `SHARE`. An application
 with a per-request key SHALL get no admin grant. Another class of bucket SHALL give an admin no more than before.
 
@@ -188,27 +190,3 @@ with a per-request key SHALL get no admin grant. Another class of bucket SHALL g
 #### Scenario: Application bucket unchanged
 - **WHEN** an admin sends `GET /v1/files/<enc(Keys/app/)>/a.txt`, an application bucket that no one has shared
 - **THEN** Core answers `403`, as before this capability
-
-### Requirement: Keys in a service account bucket
-`PUT /v1/keys/<sa-id>/<name>` by an admin SHALL store a key body (unknown fields refused, as for a platform key) at
-`ServiceAccounts/<sa-id>/project_keys/<name>`; `GET` and `DELETE` on that URL SHALL read and remove it, and the metadata
-listing of `/v1/metadata/keys/<sa-id>/` SHALL list the keys of that account. A key stored there is not yet a
-credential: its secret SHALL NOT authenticate a request, and a rebuild SHALL NOT load it. A caller that is not admin
-SHALL get `403`.
-
-#### Scenario: Admin stores a key
-- **WHEN** an admin sends `PUT /v1/keys/<sa-id>/imf-ci` with a valid key
-- **THEN** Core answers `200` with `{"name": "imf-ci"}`, and `GET /v1/keys/<sa-id>/imf-ci` answers `200`
-
-#### Scenario: Key of a service account does not authenticate
-- **WHEN** an admin stored `PUT /v1/keys/<sa-id>/imf-ci` with the secret `s3cret-vu` and a client sends
-  `GET /v1/bucket` with `Api-Key: s3cret-vu`
-- **THEN** Core answers `401`
-
-#### Scenario: Non-admin key write
-- **WHEN** a user without the `admin` role sends `PUT /v1/keys/<sa-id>/imf-ci` with a valid key
-- **THEN** Core answers `403` and nothing is stored
-
-#### Scenario: Keys listing
-- **WHEN** an admin stored two keys under `<sa-id>` and sends `GET /v1/metadata/keys/<sa-id>/`
-- **THEN** Core answers `200` with an item for each key

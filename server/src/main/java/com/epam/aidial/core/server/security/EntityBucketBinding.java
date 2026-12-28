@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server.security;
 
-import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import lombok.experimental.UtilityClass;
@@ -24,9 +23,6 @@ public class EntityBucketBinding {
     /** Sentinel meaning "any non-platform bucket" — admin-shared in {@code public/}, user-owned in user buckets. */
     private static final String USER_BUCKET_WILDCARD = "*";
 
-    /** Sentinel meaning "the bucket of a service account": a segment of the form {@code sa-<UUID>}. */
-    private static final String SERVICE_ACCOUNT_BUCKET = "sa";
-
     private static final Map<String, Set<String>> ALLOWED_BUCKETS = Map.ofEntries(
             Map.entry("models", Set.of(PLATFORM_BUCKET)),
             Map.entry("applications", Set.of(ResourceDescriptor.PUBLIC_BUCKET, PLATFORM_BUCKET)),
@@ -41,7 +37,7 @@ public class EntityBucketBinding {
             Map.entry("plugins", Set.of(PLATFORM_BUCKET)),
             Map.entry("routers", Set.of(PLATFORM_BUCKET)),
             Map.entry("roles", Set.of(PLATFORM_BUCKET)),
-            Map.entry("keys", Set.of(PLATFORM_BUCKET, SERVICE_ACCOUNT_BUCKET)),
+            Map.entry("keys", Set.of(PLATFORM_BUCKET)),
             Map.entry("routes", Set.of(PLATFORM_BUCKET)),
             Map.entry(ResourceTypes.POLICY.group(), Set.of(PLATFORM_BUCKET)),
             Map.entry(ResourceTypes.POLICY_ASSIGNMENT.group(), Set.of(PLATFORM_BUCKET)),
@@ -57,9 +53,6 @@ public class EntityBucketBinding {
             return false;
         }
         if (allowed.contains(bucket)) {
-            return true;
-        }
-        if (allowed.contains(SERVICE_ACCOUNT_BUCKET) && ServiceAccount.isId(bucket)) {
             return true;
         }
         return allowed.contains(USER_BUCKET_WILDCARD) && !PLATFORM_BUCKET.equals(bucket);

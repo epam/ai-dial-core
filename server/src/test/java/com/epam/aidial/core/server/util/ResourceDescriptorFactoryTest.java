@@ -448,14 +448,6 @@ public class ResourceDescriptorFactoryTest {
     }
 
     @Test
-    public void testFromAnyUrl_ServiceAccountKeysFolder() {
-        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("keys/" + ACCOUNT_ID + "/imf-ci", null);
-
-        assertEquals(ResourceTypes.PROJECT_KEY, descriptor.getType());
-        assertEquals("ServiceAccounts/" + ACCOUNT_ID + "/project_keys/imf-ci", descriptor.getAbsoluteFilePath());
-    }
-
-    @Test
     public void testSegmentThatResemblesAccountId() {
         for (String segment : List.of("sa-3F2C9E1A-0000-4000-8000-000000000001", "sa-1234", ACCOUNT_ID + "0", "x" + ACCOUNT_ID,
                 "SA-3f2c9e1a-0000-4000-8000-000000000001")) {

@@ -12,7 +12,6 @@ import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EntityBucketBinding;
 import com.epam.aidial.core.server.security.Operation;
-import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
@@ -475,7 +474,7 @@ public class ConfigResourceMetadataController implements Controller {
         }
 
         ResourceDescriptor descriptor = ResourceDescriptorFactory.fromDecoded(
-                ResourceTypes.of(entityType), bucket, BucketBuilder.configBucketLocation(bucket), path);
+                ResourceTypes.of(entityType), bucket, bucket + ResourceDescriptor.PATH_SEPARATOR, path);
 
         taskExecutor.submit(() -> resourceService.getMetadata(descriptor, query.token(), query.limit(), query.recursive()))
                 .onSuccess(result -> {

@@ -76,11 +76,4 @@ class ServiceAccountTest {
     void testFieldOfAnotherTypeIsRefused() {
         assertThrows(JsonMappingException.class, () -> mapper.readValue("{\"roles\": \"imf-api\"}", ServiceAccount.class));
     }
-
-    @Test
-    void testKeyIdPrefixFollowsTheBucket() {
-        assertEquals("keys/platform/", Key.ID_PREFIX);
-        assertEquals("keys/platform/", Key.idPrefix("platform"));
-        assertEquals("keys/" + ID + "/", Key.idPrefix(ID));
-    }
 }

@@ -3,7 +3,6 @@ package com.epam.aidial.core.server.controller;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
 import com.epam.aidial.core.config.InterfaceDefinition;
-import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.config.MergedConfigStore;
@@ -835,9 +834,6 @@ public class ControllerSelector {
         }
         if (ResourceTypes.SERVICE_ACCOUNT.group().equals(entityType)) {
             return new ServiceAccountController(proxy, context, bucket, path);
-        }
-        if (ResourceTypes.PROJECT_KEY.urlSegment().equals(entityType) && ServiceAccount.isId(bucket)) {
-            return new ServiceAccountKeyController(proxy, context, bucket, path);
         }
         return new ConfigResourceController(proxy, context, entityType, bucket, path);
     }

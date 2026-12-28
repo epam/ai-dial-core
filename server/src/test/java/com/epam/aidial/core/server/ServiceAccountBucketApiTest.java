@@ -132,127 +132,16 @@ public class ServiceAccountBucketApiTest extends ResourceBaseTest {
         verify(copy, 400, "Url has invalid bucket: files/sa-1234/a.txt");
     }
 
-    private static final String KEY_BODY = "{\"key\": \"s3cret-vu\", \"project\": \"IMF\", \"role\": \"basic\"}";
-
-    private Response putKey(String authorization, String id, String name, String body) {
-        return send(HttpMethod.PUT, "/v1/keys/" + id + "/" + name, null, body, "authorization", authorization);
-    }
-
-    private Response getKey(String authorization, String id, String name) {
-        return send(HttpMethod.GET, "/v1/keys/" + id + "/" + name, null, "", "authorization", authorization);
-    }
-
     @Test
-    @SneakyThrows
-    void testAdminStoresKey() {
+    void testKeysAreNotBoundToServiceAccountBuckets() {
         String id = createAccount();
 
-        Response stored = putKey("admin", id, "imf-ci", KEY_BODY);
+        verify(send(HttpMethod.PUT, "/v1/keys/" + id + "/imf-ci", null, "{\"key\": \"s3cret-vu\", \"project\": \"IMF\", \"role\": \"basic\"}",
+                "authorization", "admin"), 404, "");
 
-        verify(stored, 200, "{\"name\":\"imf-ci\"}");
-        assertNotNull(stored.headers().get("etag"));
-        Response read = getKey("admin", id, "imf-ci");
-        verify(read, 200);
-        JsonNode key = ProxyUtil.MAPPER.readTree(read.body());
-        assertEquals("IMF", key.get("project").asText());
-        assertFalse(key.has("key"), read.body());
-        assertFalse(key.has("id"), read.body());
-        assertTrue(dial.getProxy().getStorage().exists("ServiceAccounts/" + id + "/project_keys/imf-ci"));
-        String blob = readStoredBlob("keys/" + id + "/imf-ci");
-        assertFalse(blob.contains("s3cret-vu"), "the secret is encrypted at rest: " + blob);
-    }
-
-    @Test
-    void testStoredKeyDoesNotAuthenticate() {
-        String id = createAccount();
-        verify(putKey("admin", id, "imf-ci", KEY_BODY), 200);
-
+        // nothing was written under the name in the platform bucket either
+        verify(send(HttpMethod.GET, "/v1/keys/platform/imf-ci", null, "", "authorization", "admin"), 404);
+        verify(send(HttpMethod.GET, "/v1/keys/" + id + "/imf-ci", null, "", "authorization", "admin"), 404, "");
         verify(send(HttpMethod.GET, "/v1/bucket", null, "", "api-key", "s3cret-vu"), 401);
-
-        verify(send(HttpMethod.POST, "/v1/ops/config/reload", null, "", "authorization", "admin"), 200);
-        verify(send(HttpMethod.GET, "/v1/bucket", null, "", "api-key", "s3cret-vu"), 401);
-        assertTrue(dial.getProxy().getConfigStore().get().getKeys().keySet().stream().noneMatch(key -> key.contains(id)));
-    }
-
-    @Test
-    void testNonAdminKeyWriteRefused() {
-        String id = createAccount();
-
-        verify(putKey("user", id, "imf-ci", KEY_BODY), 403);
-
-        verify(getKey("admin", id, "imf-ci"), 404);
-    }
-
-    @Test
-    void testKeyBucketBoundForNonAdmin() {
-        String id = createAccount();
-
-        verify(getKey("user", id, "foo"), 403);
-        verify(send(HttpMethod.DELETE, "/v1/keys/" + id + "/foo", null, "", "authorization", "user"), 403);
-        verify(send(HttpMethod.GET, "/v1/keys/public/foo", null, "", "authorization", "user"), 404, "");
-        verify(send(HttpMethod.GET, "/v1/models/" + id + "/foo", null, "", "authorization", "admin"), 404, "");
-    }
-
-    @Test
-    void testKeyBodyWithOtherId() {
-        String id = createAccount();
-
-        verify(putKey("admin", id, "imf-ci", "{\"id\": \"keys/platform/imf-ci\", \"project\": \"IMF\", \"role\": \"basic\"}"), 400);
-        verify(getKey("admin", id, "imf-ci"), 404);
-
-        verify(putKey("admin", id, "imf-ci", "{\"id\": \"keys/" + id + "/imf-ci\", \"project\": \"IMF\", \"role\": \"basic\"}"), 200);
-    }
-
-    @Test
-    void testKeyBodyWithUnknownFieldRefused() {
-        String id = createAccount();
-
-        verify(putKey("admin", id, "imf-ci", "{\"bogus\": 1}"), 400);
-        verify(putKey("admin", id, "imf-ci", ""), 400);
-        verify(putKey("admin", id, "bad%20name", "{}"), 400);
-    }
-
-    @Test
-    void testKeyDelete() {
-        String id = createAccount();
-        verify(putKey("admin", id, "imf-ci", KEY_BODY), 200);
-
-        verify(send(HttpMethod.DELETE, "/v1/keys/" + id + "/imf-ci", null, "", "authorization", "admin"), 204);
-
-        verify(getKey("admin", id, "imf-ci"), 404);
-        verify(send(HttpMethod.DELETE, "/v1/keys/" + id + "/imf-ci", null, "", "authorization", "admin"), 404);
-    }
-
-    @Test
-    void testKeyConditionalWrite() {
-        String id = createAccount();
-        Response first = putKey("admin", id, "imf-ci", KEY_BODY);
-
-        verify(send(HttpMethod.PUT, "/v1/keys/" + id + "/imf-ci", null, KEY_BODY, "authorization", "admin", "If-None-Match", "*"), 412);
-        verify(send(HttpMethod.PUT, "/v1/keys/" + id + "/imf-ci", null, KEY_BODY, "authorization", "admin",
-                "If-Match", first.headers().get("etag")), 200);
-    }
-
-    @Test
-    void testKeysListing() {
-        String id = createAccount();
-        verify(putKey("admin", id, "key-one", KEY_BODY), 200);
-        verify(putKey("admin", id, "key-two", KEY_BODY), 200);
-
-        Response listing = send(HttpMethod.GET, "/v1/metadata/keys/" + id + "/", null, "", "authorization", "admin");
-
-        verify(listing, 200);
-        assertTrue(listing.body().contains("key-one") && listing.body().contains("key-two"), listing.body());
-        verify(send(HttpMethod.GET, "/v1/metadata/keys/" + id + "/", null, "", "authorization", "user"), 403);
-    }
-
-    @Test
-    void testPostOnKeyRefused() {
-        String id = createAccount();
-
-        Response response = send(HttpMethod.POST, "/v1/keys/" + id + "/imf-ci", null, "{}", "authorization", "admin");
-
-        verify(response, 405);
-        assertEquals("GET, PUT, DELETE", response.headers().get("Allow"));
     }
 }

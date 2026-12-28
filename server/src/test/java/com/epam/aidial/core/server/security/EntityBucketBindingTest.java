@@ -143,12 +143,10 @@ class EntityBucketBindingTest {
     void testServiceAccountBucket() {
         String id = "sa-3f2c9e1a-0000-4000-8000-000000000001";
 
-        assertTrue(EntityBucketBinding.isAllowed("keys", id));
+        // no config type binds a service account bucket yet, keys included: they bind the platform bucket only
         assertTrue(EntityBucketBinding.isAllowed("keys", "platform"));
+        assertFalse(EntityBucketBinding.isAllowed("keys", id));
         assertFalse(EntityBucketBinding.isAllowed("keys", "public"));
-        assertFalse(EntityBucketBinding.isAllowed("keys", "sa-1234"));
-        assertFalse(EntityBucketBinding.isAllowed("keys", id.toUpperCase()));
-        // only keys bind a service account bucket
         assertFalse(EntityBucketBinding.isAllowed("models", id));
         assertFalse(EntityBucketBinding.isAllowed("policies", id));
         assertFalse(EntityBucketBinding.isAllowed("service_accounts", id));

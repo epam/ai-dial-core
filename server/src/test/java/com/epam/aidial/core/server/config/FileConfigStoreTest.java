@@ -125,18 +125,6 @@ public class FileConfigStoreTest {
     }
 
     @Test
-    public void testFileKeyWithServiceAccountIdRefused() {
-        JsonObject settings = new JsonObject();
-        settings.put("files", new JsonArray(List.of("com/epam/aidial/core/server/config/key-with-service-account-id.config.json")));
-        settings.put("reload", 1000);
-
-        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> new FileConfigStore(vertx, settings, apiKeyStore, PluginRegistry.EMPTY, List.of()));
-
-        assertTrue(error.getMessage().contains("keys/sa-3f2c9e1a-0000-4000-8000-000000000001/imf-ci"), error.getMessage());
-    }
-
-    @Test
     public void testInitialOnReloadCallbacksFiredOnInitialLoad() {
         AtomicReference<Config> seen = new AtomicReference<>();
         Consumer<Config> callback = seen::set;

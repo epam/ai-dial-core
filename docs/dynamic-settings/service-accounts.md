@@ -56,25 +56,16 @@ List the records with `GET /v1/metadata/service_accounts/platform/`.
 ## The space of a service account
 
 Every service account has a bucket `ServiceAccounts/<sa-id>/` in blob storage, next to `Users/<user-id>/`. It holds the
-resource trees (`files/`, `prompts/`, `applications/`, ...), the key records of the account (`project_keys/`) and `limits/`.
+resource trees (`files/`, `prompts/`, `applications/`, ...) and `limits/`. Its keys will live there too, once keys can be
+created for an account.
 
 * **Address.** In a resource URL the bucket is the plain account id, not an encrypted string:
   `/v1/files/sa-3f2c9e1a-0000-4000-8000-000000000001/report.txt`. Only the exact form `sa-` and a lowercase UUID names
   an account bucket; any other segment is read as an encrypted bucket as before.
-* **Access.** Admins may read and write everything in an account bucket and its keys. Nobody else has access; no one
-  gets `SHARE` there. Application buckets `Keys/<deployment>/` and every other bucket are unaffected.
+* **Access.** Admins may read and write everything in an account bucket. Nobody else has access; no one gets `SHARE`
+  there. Application buckets `Keys/<deployment>/` and every other bucket are unaffected.
 * **Closing.** `disabled: true` keeps the bucket and its content. Core never removes the data when an account is
   closed.
 
 The record itself is in the `platform` bucket (`service_accounts/<sa-id>`), outside the space, so nothing delegated
 over the space can change `roles` or `disabled`.
-
-## Keys of a service account
-
-An admin stores a key record in the space of an account with `PUT /v1/keys/<sa-id>/<name>`, reads it with `GET` and
-removes it with `DELETE`; `GET /v1/metadata/keys/<sa-id>/` lists the keys of the account. The key id is
-`keys/<sa-id>/<name>`, and a body that sets another `id` is refused with `400`. The body is a key as for a platform
-key, and its secret is encrypted at rest and never returned.
-
-Such a key is only stored for now. It does not authenticate a request, and a config reload does not load it. A key
-becomes a credential of its account in a later release.

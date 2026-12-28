@@ -38,7 +38,7 @@ does not already make.
 `ResourceDescriptorFactory.fromUrl` maps `public` and `platform` to their locations before it tries to decrypt. It
 gets a third case: a segment that matches `sa-` and a lowercase UUID maps to `ServiceAccounts/<segment>/`, with the
 bucket name left as the plain segment. The pattern lives in the `config` module on the record class, so the factory,
-the key API binding and the authorization read one definition. The access decision is not made here: the factory only
+the route templates and the descriptor factory read one definition. The access decision is not made here: the factory only
 says where the bucket is, and the permission rules say who may use it.
 A segment is not looked up in the stored records: that would put the merged config into a pure function and refuse a
 URL for a reason that is not about the URL.
@@ -50,8 +50,7 @@ config routes.
 ### D4. Admin access to the bucket class is a permission rule of its own, with `READ` and `WRITE`
 `AccessService` gets one more rule next to the admin rule: for an admin that is not a per-request key, a resource whose
 bucket location starts with `ServiceAccounts/` gets `READ` and `WRITE`. The old admin rule stays as it is, so no
-other bucket class changes. The config authorization service gets one branch for the same buckets, so the key API
-agrees with the resource API. The rule does not look at stored records, so a bucket of an id with no record is open
+other bucket class changes. The rule does not look at stored records, so a bucket of an id with no record is open
 to admins too; the epic states the grant as "full control over `ServiceAccounts/**`".
 `SHARE` is left out: a share looks up the owner bucket segment with the decryption, which a plain segment fails, and
 sharing from the space of a principal with no owner has no defined meaning yet.
@@ -70,19 +69,6 @@ reports; #2548 reads it at call time, which is why it is built now with the rest
 **Rejected: storage only, no merged config until #2548** - the type would then have a second plumbing path to move
 later, and the invalid-record report would not exist.
 
-### D6. Keys of a service account bucket are stored by a controller that registers nothing
-`ServiceAccountKeyController` serves `GET`, `PUT` and `DELETE` on `/v1/keys/<sa-id>/<name>`, for admins. It binds the
-body to `Key` (unknown fields refused), checks the body `id` against the canonical id `keys/<sa-id>/<name>`, encrypts
-the secret field like a platform key, and stores the blob at `ServiceAccounts/<sa-id>/project_keys/<name>`, the folder a key has in the
-`platform` bucket too. It does not touch
-the key store, the merged config or any rebuild: the key is a stored record, not a credential. A `PUT` replaces the
-record. The key record of a service account changes shape in #2545, #2546, #2547 and #2549 (expiry, hashed secret,
-scopes, pointer), and #2548 makes it a credential, so the less this controller shares with the platform key path the
-less those issues have to unpick.
-**Rejected: make the platform key path bucket-aware** - it registers the secret in the key store and the merged
-config, which would make a VU key a live credential with the platform key's rules before the VU is its authorization
-context.
-
 ## Differences from today
 
 | What | Today | After | Requirement |
@@ -90,8 +76,6 @@ context.
 | Bucket segment `sa-<UUID>` in a resource URL | `400 Url has invalid bucket` (does not decrypt) | names `ServiceAccounts/<id>/` | resource-access-control, Encrypted bucket names in resource URLs |
 | Admin rights | `public`, review buckets, `public/deployments/` | and `READ`, `WRITE` on `ServiceAccounts/**` | resource-access-control, Admin access to service account buckets |
 | Resource route (`files`, `prompts`, ...) with a `sa-<UUID>` bucket | `404 Route is not found` (the bucket segment has no dash) | routed to the resource API | resource-access-control, Encrypted bucket names in resource URLs |
-| `keys` bucket binding | `platform` | `platform` and `sa-<UUID>` | config-store, Config resource URLs |
-| Key id | `keys/platform/<name>` | also `keys/<sa-id>/<name>` for stored keys of a service account | config-store, Service account key id |
 | Config file with `serviceAccounts` | ignored (unknown field) | load fails | service-accounts, Not declarable in a config file |
 | `POST /v1/service_accounts/platform` | `404` | creates a record | service-accounts, Creation generates the id |
 
@@ -110,8 +94,6 @@ no cost effect is claimed beyond these.
   `400`; accepted, the generated id is always lowercase.
 - Admins can write into `ServiceAccounts/<id>/` for an id with no record (D4). The bucket is then reachable by no
   credential, and the record can never be created for that id, since ids are generated. Accepted as the epic's rule.
-- A key stored in a VU bucket today holds a secret in the platform key shape that #2546 replaces. It is encrypted at
-  rest and nothing reads it as a credential, so the exposure is the stored blob only; #2553 owns any rewrite.
 - `SERVICE_ACCOUNT` joins `ResourceTypes.EVENT_TYPES` in the release that first writes it. The usual rule is to list
   a type one release before a pod consumes it, so that every pod publishes it; here only this release writes the type,
   so every writer already publishes it, and a pod of an older release ignores the event.
@@ -128,8 +110,7 @@ ignored (a rebuild scans only the types it knows), the routes answer `404` again
 ## Code map
 
 - Record: new `config/.../config/ServiceAccount.java` (fields, the `sa-<UUID>` pattern and `isId`), a
-  `serviceAccounts` map with `@JsonIgnore` in `config/.../config/Config.java`, and a prefix helper next to
-  `Key.java:ID_PREFIX` for `keys/<bucket>/`.
+  `serviceAccounts` map with `@JsonIgnore` in `config/.../config/Config.java`.
 - Type: `storage/.../resource/ResourceTypes.java` (`SERVICE_ACCOUNT("service_accounts", ...)`, `of`, `EVENT_TYPES`),
   like `POLICY_ASSIGNMENT`.
 - Routes: `data/RouteTemplate.java:CONFIG_RESOURCE` and `CONFIG_RESOURCE_METADATA` (type list), a new template for the
@@ -140,12 +121,7 @@ ignored (a rebuild scans only the types it knows), the routes answer `404` again
 - Record API: new `controller/ServiceAccountController.java` (model: `PolicyController.java:handle`, `handlePut`,
   `applyStoredWrite`) and `service/ServiceAccountService.java` (model: `PolicyService.java` on `ResourceService`); the
   locks are `MergedConfigStore.ADMIN_BUCKET_LOCATIONS`.
-- Keys of a VU bucket: new `controller/ServiceAccountKeyController.java`; reuse `config/KeyValidator.java:validateBodyId`,
-  `service/config/ConfigEntityCodec.java:treeToEntity`, `config/SecretFieldProcessor.java:encryptFields`.
-- Binding and authorization: `security/EntityBucketBinding.java:isAllowed` (the `keys` entry and a new
-  `service_accounts` entry), `security/AdminRoleAuthorizationService.java:isAuthorized` (one branch before the
-  owner check), `controller/ConfigResourceMetadataController.java` (the bucket location for a listing, today
-  `bucket + "/"`).
+- Binding: `security/EntityBucketBinding.java:isAllowed` (a new `service_accounts` entry; `keys` stays on `platform`).
 - Bucket class: `util/BucketBuilder.java` (a `ServiceAccounts/%s/` pattern beside `USER_BUCKET_PATTERN`),
   `util/ResourceDescriptorFactory.java:fromUrl` (the decode site), `security/AccessService.java:getAdminAccess` and
   `permissionRulesBesidesUnitRoles` (the new rule), `config/ResourceAccessType.java` (a `READ_WRITE` set).
@@ -155,5 +131,5 @@ ignored (a rebuild scans only the types it knows), the routes answer `404` again
   check, so that a mismatch is a skipped entity in every mode), `config/FileConfigStore.java` (the refusal, beside
   `rejectCanonicalShapedKeys`); `openapi-generator/.../AnnotationEndpointCollector.java` lists the record controller.
 - Left alone and checked by tests: `service/config/ConfigValidationService.java` and the manifest kinds (no manifest
-  kind for this type), `ConfigResourceController.java` (platform keys), `util/BucketBuilder.java:buildInitiatorBucket`
+  kind for this type), `ConfigResourceController.java` (platform keys: its descriptor is fixed to the `platform` bucket), `util/BucketBuilder.java:buildInitiatorBucket`
   and every `Keys/` pattern site.
