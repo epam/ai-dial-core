@@ -49,4 +49,5 @@ hash that the first version had is a rejected option there.
   analytics field or a response header (#2566); keeping the `url` and `title` of removed results as a text note
   (#2567); an opt-in strict mode that answers with an error (#2568). `models.md` now says that URLs and citations go with a removed block,
   that the loss lasts for the rest of the conversation, and that only the log shows it.
-- The branch is behind `development`; CI must confirm the full suite after the merge.
+- The branch is merged with `development` (including #2529, which moved the affinity classes to the `encryption`
+  package); CI must confirm the full suite.

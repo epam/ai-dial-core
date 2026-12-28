@@ -75,6 +75,10 @@ every search made since the move when the first upstream recovers. The price is 
 move stays unreadable for the rest of the conversation: the client keeps it stamped and sends it again, and Core removes
 it on every later turn, also after the first upstream has recovered. `docs/dynamic-settings/models.md` says so.
 
+Other differences from the Responses stamps, kept on purpose: web search skips a stamped upstream that is cooling down or
+has weight 0 (D5), where Responses stays pinned to it and the request fails; and a stamp of another model is removed,
+where Responses only logs it. Aligning them is not part of this change.
+
 **Rejected: the first stamp wins** (as `drop-conflicting-reasoning` does for reasoning) - after the first upstream
 recovers, the next turn goes back to it and drops all the newer searches; the turns before the move keep their prompt
 cache there, but the body changes after the first dropped block anyway.
@@ -91,7 +95,8 @@ other than the chosen one (any upstream when none is chosen). It removes the who
 `server_tool_use` whose `id` is its `tool_use_id`, in any message, because the API rejects a `server_tool_use` without
 its result in a finished turn. It removes a stamped citation by the same rule, and a `citations` list that ends empty;
 the text stays. Unstamped content, and stamps of the current model without `u`, are kept. Core logs one warning per
-request with the count, like `drop-conflicting-reasoning`. The turn goes on with less context instead of failing.
+request with the count, like `drop-conflicting-reasoning`. The turn goes on with less context instead of failing: the
+user is not blocked, and a client that cannot edit the stored history can still continue the conversation.
 
 The removal takes more than the provider forces: only `encrypted_content` and `encrypted_index` are unreadable, but the
 `url`, `title` and `page_age` of a result and the `url`, `title` and `cited_text` of a citation go with the block, so a
@@ -214,9 +219,9 @@ Content made before the field was set has no stamp and is forwarded as today.
 ## Code map
 
 - `EncryptedContentAffinityUtil.java:wrapContent`, `EncryptedContentAffinityUtil.java:unwrapContent` - the shared stamp
-  format (D1) of the reasoning stamps, unchanged. Their encode and decode steps (`encodeContentStamp`,
-  `readContentStamp`) are shared with the web search stamps, which work for any field name (`encrypted_content`,
-  `encrypted_index`) and accept a payload with `u`, or without it.
+  format (D1) of the reasoning stamps, unchanged. Their encode step (`encodeContentStamp`) is shared with the web search
+  stamps, which work for any field name (`encrypted_content`, `encrypted_index`); the web search stamps are read by
+  `readWebSearchValue`, which accepts a payload with `u`, or without it, where `parseContentStamp` needs `u`.
 - `EncryptedContentAffinityUtil.java:resolveAndUnwrap` - the reasoning loop, unchanged; the model for the new web
   search walk: configured upstream ids, in-place removal, one warning (D3, D4); the reasoning loop keeps the first
   stamp, the web search walk the newest. New methods
