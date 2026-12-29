@@ -110,9 +110,6 @@ public class StreamAssemblyExecutor {
             }
             return Future.failedFuture(new RejectedExecutionException("Stream assembly capacity exceeded or executor closed"));
         }
-        if (overloaded.compareAndSet(true, false)) {
-            log.info("Stream assembly has capacity again; analytics rows can carry assembled responses");
-        }
         PENDING_TASKS.incrementAndGet();
         PENDING_BYTES.addAndGet(bodyBytes);
         Context currentContext;
@@ -205,10 +202,13 @@ public class StreamAssemblyExecutor {
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
+            if (rejected) {
+                REJECTED.increment();
+            }
+            PENDING_TASKS.decrementAndGet();
+            PENDING_BYTES.addAndGet(-bodyBytes);
+            release(bodyBytes);
             try {
-                if (rejected) {
-                    REJECTED.increment();
-                }
                 if (error == null) {
                     result.tryComplete(value);
                 } else {
@@ -216,26 +216,32 @@ public class StreamAssemblyExecutor {
                 }
             } finally {
                 assemblies.remove(this);
-                PENDING_TASKS.decrementAndGet();
-                PENDING_BYTES.addAndGet(-bodyBytes);
-                release(bodyBytes);
+                completeDrain();
             }
         }
     }
 
     private void release(long bytes) {
         Pending updated = pending.updateAndGet(current -> new Pending(current.tasks - 1, current.bytes - bytes, current.closed));
-        if (updated.closed && updated.tasks == 0) {
+        if (!updated.closed && 2L * updated.tasks < maxPendingTasks && updated.bytes <= (maxPendingBytes - 1) / 2
+                && overloaded.compareAndSet(true, false)) {
+            log.info("Stream assembly has capacity again; analytics rows can carry assembled responses");
+        }
+        completeDrain();
+    }
+
+    private void completeDrain() {
+        Pending current = pending.get();
+        // Capacity is released before result callbacks, but shutdown must wait until those callbacks save their rows.
+        if (current.closed && current.tasks == 0 && assemblies.isEmpty()) {
             drained.tryComplete();
         }
     }
 
     /** Reject new work and drain accepted assemblies before closing the pool. */
     public Future<Void> close() {
-        Pending updated = pending.updateAndGet(current -> new Pending(current.tasks, current.bytes, true));
-        if (updated.tasks == 0) {
-            drained.tryComplete();
-        }
+        pending.updateAndGet(current -> new Pending(current.tasks, current.bytes, true));
+        completeDrain();
         if (closeStarted.compareAndSet(false, true)) {
             drained.future().compose(ignored -> worker.close()).onComplete(result -> {
                 if (result.succeeded()) {

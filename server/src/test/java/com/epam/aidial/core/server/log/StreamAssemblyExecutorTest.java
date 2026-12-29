@@ -9,11 +9,14 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Vertx;
+import io.vertx.core.WorkerExecutor;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
@@ -23,13 +26,17 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class StreamAssemblyExecutorTest {
 
@@ -120,6 +127,39 @@ class StreamAssemblyExecutorTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void releasesCapacityBeforeResultCallbacks(boolean fail) throws Exception {
+        StreamAssemblyExecutor executor = new StreamAssemblyExecutor(vertx,
+                new JsonObject().put("workerPoolSize", 1).put("maxPendingTasks", 1), 1000);
+        CountDownLatch release = new CountDownLatch(1);
+        double tasksBefore = metrics.find("dial_stream_assembly_pending_tasks").gauge().value();
+        double bytesBefore = metrics.find("dial_stream_assembly_pending_body_bytes").gauge().value();
+        try {
+            Future<String> first = executor.submit(100, () -> {
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker was not released");
+                }
+                if (fail) {
+                    throw new IllegalStateException("assembly failed");
+                }
+                return "first";
+            });
+            Supplier<Future<String>> submitNext = () -> {
+                assertEquals(tasksBefore, metrics.find("dial_stream_assembly_pending_tasks").gauge().value());
+                assertEquals(bytesBefore, metrics.find("dial_stream_assembly_pending_body_bytes").gauge().value());
+                return executor.submit(100, () -> "next");
+            };
+            Future<String> chained = first.compose(ignored -> submitNext.get(), ignored -> submitNext.get());
+            release.countDown();
+            assertEquals("next", await(chained));
+            assertEquals(fail, first.failed());
+        } finally {
+            release.countDown();
+            await(executor.close());
+        }
+    }
+
     @Test
     void defaultSettingsAdmitFortyCompletedStreams() throws Exception {
         // The smallest automatic pool has two workers. Hold both so all 40 tasks stay pending.
@@ -192,7 +232,6 @@ class StreamAssemblyExecutorTest {
         CountDownLatch release = new CountDownLatch(1);
         AtomicInteger rowsSaved = new AtomicInteger();
         AtomicBoolean callbacksOnEventLoop = new AtomicBoolean(true);
-        AtomicBoolean queuedRan = new AtomicBoolean();
         try {
             Future<String> running = executor.submit(1, () -> {
                 started.countDown();
@@ -202,10 +241,7 @@ class StreamAssemblyExecutorTest {
                 return "running";
             });
             assertTrue(started.await(10, TimeUnit.SECONDS));
-            Future<String> queued = executor.submit(1, () -> {
-                queuedRan.set(true);
-                return "queued";
-            });
+            Future<String> queued = executor.submit(1, () -> "queued");
             for (Future<String> assembly : List.of(running, queued)) {
                 assembly.onComplete(result -> {
                     callbacksOnEventLoop.compareAndSet(true, Context.isOnEventLoopThread());
@@ -221,10 +257,49 @@ class StreamAssemblyExecutorTest {
             assertTrue(callbacksOnEventLoop.get());
             release.countDown();
             await(vertx.close());
-            assertFalse(queuedRan.get());
             assertTrue(draining.isComplete());
         } finally {
             release.countDown();
+        }
+    }
+
+    @Test
+    void abortedQueuedTaskSkipsAssemblyEvenIfPoolRemainsOpen() throws Exception {
+        WorkerExecutor realWorker = vertx.createSharedWorkerExecutor("test-stream-assembly", 1);
+        WorkerExecutor worker = spy(realWorker);
+        doReturn(Future.succeededFuture()).when(worker).close();
+        Vertx executorVertx = mock(Vertx.class);
+        when(executorVertx.createSharedWorkerExecutor("dial-stream-assembly", 1)).thenReturn(worker);
+        when(executorVertx.getOrCreateContext()).thenAnswer(ignored -> vertx.getOrCreateContext());
+        StreamAssemblyExecutor executor = new StreamAssemblyExecutor(executorVertx,
+                new JsonObject().put("workerPoolSize", 1), 1000);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicBoolean queuedRan = new AtomicBoolean();
+        try {
+            executor.submit(1, () -> {
+                started.countDown();
+                if (!release.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker was not released");
+                }
+                return "running";
+            });
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            Future<String> queued = executor.submit(1, () -> {
+                queuedRan.set(true);
+                return "queued";
+            });
+            await(executor.abort());
+            verify(worker).close();
+            assertTrue(queued.cause() instanceof RejectedExecutionException);
+            release.countDown();
+            // The pool remains open: this barrier runs after the aborted queued callable.
+            assertEquals("barrier", await(realWorker.executeBlocking(() -> "barrier", false)));
+            assertFalse(queuedRan.get());
+        } finally {
+            release.countDown();
+            await(executor.close());
+            await(realWorker.close());
         }
     }
 
@@ -239,7 +314,6 @@ class StreamAssemblyExecutorTest {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         double rejectedBefore = metrics.find("dial_stream_assembly_rejected").counter().count();
-        double tasksBefore = metrics.find("dial_stream_assembly_pending_tasks").gauge().value();
         try {
             Future<String> running = executor.submit(1, () -> {
                 started.countDown();
@@ -255,16 +329,70 @@ class StreamAssemblyExecutorTest {
             assertEquals(rejectedBefore + 3, metrics.find("dial_stream_assembly_rejected").counter().count());
             release.countDown();
             await(running);
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            while (metrics.find("dial_stream_assembly_pending_tasks").gauge().value() != tasksBefore && System.nanoTime() < deadline) {
-                Thread.sleep(10);
-            }
-            assertEquals(tasksBefore, metrics.find("dial_stream_assembly_pending_tasks").gauge().value());
             assertEquals("next", await(executor.submit(1, () -> "next")));
             assertEquals(1, appender.list.stream().filter(event -> event.getLevel() == Level.WARN).count());
             assertEquals(1, appender.list.stream().filter(event -> event.getLevel() == Level.INFO).count());
         } finally {
             release.countDown();
+            await(executor.close());
+            logger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    @Test
+    void keepsOverloadEpisodeUntilTaskCountDropsBelowHalf() throws Exception {
+        assertSustainedOverload(new JsonObject().put("maxPendingTasks", 2), 1, 1);
+    }
+
+    @Test
+    void keepsOverloadEpisodeUntilBodyBytesDropBelowHalf() throws Exception {
+        assertSustainedOverload(new JsonObject().put("maxPendingTasks", 64), 60, 40);
+    }
+
+    private void assertSustainedOverload(JsonObject settings, long baselineBytes, long rotatingBytes) throws Exception {
+        StreamAssemblyExecutor executor = new StreamAssemblyExecutor(vertx,
+                settings.put("workerPoolSize", 2).put("maxPendingBodyHeapPercent", 10.0), 1000);
+        Logger logger = (Logger) LoggerFactory.getLogger(StreamAssemblyExecutor.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch releaseBaseline = new CountDownLatch(1);
+        double rejectedBefore = metrics.find("dial_stream_assembly_rejected").counter().count();
+        try {
+            Future<String> baseline = executor.submit(baselineBytes, () -> {
+                started.countDown();
+                if (!releaseBaseline.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("worker was not released");
+                }
+                return "baseline";
+            });
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            for (int i = 0; i < 20; i++) {
+                CountDownLatch releaseRotating = new CountDownLatch(1);
+                try {
+                    Future<String> rotating = executor.submit(rotatingBytes, () -> {
+                        if (!releaseRotating.await(10, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("worker was not released");
+                        }
+                        return "rotating";
+                    });
+                    assertTrue(executor.submit(1, () -> "full").failed());
+                    releaseRotating.countDown();
+                    assertEquals("rotating", await(rotating));
+                } finally {
+                    releaseRotating.countDown();
+                }
+            }
+            assertEquals(1, appender.list.stream().filter(event -> event.getLevel() == Level.WARN).count());
+            assertEquals(0, appender.list.stream().filter(event -> event.getLevel() == Level.INFO).count());
+            assertEquals(rejectedBefore + 20, metrics.find("dial_stream_assembly_rejected").counter().count());
+            releaseBaseline.countDown();
+            assertEquals("baseline", await(baseline));
+            assertEquals(1, appender.list.stream().filter(event -> event.getLevel() == Level.INFO).count());
+        } finally {
+            releaseBaseline.countDown();
             await(executor.close());
             logger.detachAppender(appender);
             appender.stop();

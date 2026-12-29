@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import io.vertx.core.Future;
 import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
@@ -10,6 +11,7 @@ import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 
 import java.lang.reflect.Method;
 import java.util.HashSet;
@@ -20,7 +22,9 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -104,6 +108,43 @@ class AiDialMetricsLifecycleTest {
             assertFalse(stopped.isDone());
         } finally {
             draining.tryComplete();
+            stopped.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void stopAbortsStreamAssembliesAfterDrainTimeoutBeforeClosingVertx() throws Exception {
+        StreamAssemblyExecutor executor = mock(StreamAssemblyExecutor.class);
+        Promise<Void> draining = Promise.promise();
+        Promise<Void> aborting = Promise.promise();
+        when(executor.close()).thenReturn(draining.future());
+        when(executor.abort()).thenReturn(aborting.future());
+        Vertx vertx = mock(Vertx.class);
+        when(vertx.close()).thenReturn(Future.succeededFuture());
+        AiDial aiDial = new AiDial();
+        aiDial.setVertx(vertx);
+        aiDial.setStreamAssemblyExecutor(executor);
+        CompletableFuture<Void> stopped = CompletableFuture.runAsync(() -> {
+            try {
+                aiDial.stop(10);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        try {
+            verify(executor, timeout(10000)).abort();
+            assertFalse(stopped.isDone());
+            verify(vertx, never()).close();
+            aborting.complete();
+            stopped.get(10, TimeUnit.SECONDS);
+            InOrder shutdownOrder = inOrder(executor, vertx);
+            shutdownOrder.verify(executor).close();
+            shutdownOrder.verify(executor).abort();
+            shutdownOrder.verify(vertx).close();
+        } finally {
+            draining.tryComplete();
+            aborting.tryComplete();
             stopped.get(10, TimeUnit.SECONDS);
         }
     }

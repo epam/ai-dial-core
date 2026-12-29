@@ -602,6 +602,11 @@ public class AiDial {
 
     @VisibleForTesting
     void stop() throws Exception {
+        stop(15_000);
+    }
+
+    @VisibleForTesting
+    void stop(long streamAssemblyDrainTimeoutMillis) throws Exception {
         try {
             if (serverDeploymentId != null) {
                 // closes the server of every instance
@@ -622,7 +627,7 @@ public class AiDial {
             close(mcpHttpClientBuilder);
             close(discoveryMcpHttpClientBuilder);
             try {
-                close(streamAssemblyExecutor, StreamAssemblyExecutor::close);
+                close(streamAssemblyExecutor, StreamAssemblyExecutor::close, streamAssemblyDrainTimeoutMillis);
             } catch (TimeoutException e) {
                 log.warn("Stream assemblies did not finish in time; saving their rows without assembled responses");
                 try {
@@ -752,10 +757,14 @@ public class AiDial {
     }
 
     private static <R> void close(R resource, AsyncCloser<R> closer) throws Exception {
+        close(resource, closer, 15_000);
+    }
+
+    private static <R> void close(R resource, AsyncCloser<R> closer, long timeoutMillis) throws Exception {
         if (resource != null) {
             CompletableFuture<Void> shutdown = new CompletableFuture<>();
             closer.close(resource).onSuccess(shutdown::complete).onFailure(shutdown::completeExceptionally);
-            shutdown.get(15, TimeUnit.SECONDS);
+            shutdown.get(timeoutMillis, TimeUnit.MILLISECONDS);
         }
     }
 
