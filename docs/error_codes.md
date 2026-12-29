@@ -48,7 +48,7 @@ The status code indicates a request conflict with the current state of the targe
 
 #### 412 PRECONDITION FAILED
 
-The status code indicates that access to the target resource was denied. This happens with conditional requests on methods other than GET or HEAD when the condition defined by the If-Unmodified-Since or If-Match headers is not fulfilled.
+The status code indicates that access to the target resource was denied. This happens with conditional requests when the condition defined by the If-Unmodified-Since or If-Match headers is not fulfilled.
 In that case, the request (usually an upload or a modification of a resource) cannot be made and this error response is sent back.
 
 - Concurrent resource modification
