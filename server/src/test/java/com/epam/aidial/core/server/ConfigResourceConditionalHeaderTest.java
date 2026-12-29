@@ -64,7 +64,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGet304OnMatchingIfNoneMatch(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-304";
-        String etag = createGetEntity(type, bucket, body, "cond-304");
+        String etag = createEntity(type, bucket, body, "cond-304");
 
         Response notModified = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", etag);
@@ -78,7 +78,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGet200OnStaleIfNoneMatch(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-stale";
-        String etag = createGetEntity(type, bucket, body, "cond-stale");
+        String etag = createEntity(type, bucket, body, "cond-stale");
 
         Response stale = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", "\"stale-etag\"");
@@ -92,7 +92,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGet200OnMatchingIfMatch(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-get-ifmatch-ok";
-        String etag = createGetEntity(type, bucket, body, "cond-get-ifmatch-ok");
+        String etag = createEntity(type, bucket, body, "cond-get-ifmatch-ok");
 
         Response get = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-Match", etag);
@@ -104,7 +104,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGet412OnStaleIfMatch(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-get-ifmatch-fail";
-        createGetEntity(type, bucket, body, "cond-get-ifmatch-fail");
+        createEntity(type, bucket, body, "cond-get-ifmatch-fail");
 
         Response get = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-Match", "\"wrong-etag\"");
@@ -115,7 +115,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGet200IncludesEtagHeader(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-etag-get";
-        String etag = createGetEntity(type, bucket, body, "cond-etag-get");
+        String etag = createEntity(type, bucket, body, "cond-etag-get");
 
         Response get = send(HttpMethod.GET, url, null, "", "authorization", "admin");
         verify(get, 200);
@@ -126,7 +126,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @MethodSource("provideConfigEntities")
     void testGetIfMatchEvaluatedBeforeIfNoneMatch(String type, String bucket, String body) {
         String url = "/v1/" + type + "/" + bucket + "/cond-get-precedence";
-        String etag = createGetEntity(type, bucket, body, "cond-get-precedence");
+        String etag = createEntity(type, bucket, body, "cond-get-precedence");
 
         Response get = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-Match", "\"wrong-etag\"", "If-None-Match", etag);
@@ -142,7 +142,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
                 Arguments.of("schemas", "public", "{\"$id\": \"https://example.com/<name>\", \"type\": \"object\"}"));
     }
 
-    private String createGetEntity(String type, String bucket, String body, String name) {
+    private String createEntity(String type, String bucket, String body, String name) {
         Response put = send(HttpMethod.PUT, "/v1/" + type + "/" + bucket + "/" + name, null,
                 body.replace("<name>", name), "authorization", "admin", "If-None-Match", "*");
         verify(put, 200);
