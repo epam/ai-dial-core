@@ -24,6 +24,17 @@ After this change a storage, backup or export leak exposes one-way digests, not 
 - **Legacy records keep working.** A stored record that still holds an encrypted `key` is decrypted and digested when
   Core loads it, then authenticates as before. Its read shows the `secretPrefix` derived at load. Core does not rewrite
   it at load. Any write to it through the API stores it hash-only.
+- **BREAKING (rollback):** a hash-only record has no encrypted secret, and an older Core's blob reader refuses the
+  unknown `secretDigest` field. On a Core older than this change the record is an invalid entity and its key stops
+  authenticating. Rolling back loses every key created or updated after the upgrade, and every key #2553 rewrites.
+  Anything else that decrypts `key` from a key blob, such as a system-export archive imported into an older Core,
+  gets nothing for these records.
+- **BREAKING (rolling upgrade):** while old and new pods run side by side, a key created or updated on a new pod is
+  an invalid entity on old pods and authenticates only on new ones. Untouched legacy records work on every pod.
+- The HTTP API stays backward compatible: the answers gain fields (`key` on create, `secretPrefix` on read), and two
+  refusals become successes (a key create without `key`, a `Key` manifest update without `key`). One message
+  changes: a `Key` manifest create without `key` fails with `key is required to create a key` instead of
+  `Key.key must be provided explicitly`.
 
 Out of scope: rewriting legacy records in bulk (#2553). Secrets in `aidial.config.json`: file keys are operator files,
 not API-managed, and keep their plaintext map keys. PATs and their Redis digest index (#2551). Generating a new secret
@@ -55,6 +66,6 @@ None.
 - Code: `config` (`Key`) and `server` (`ApiKeyStore`, `MergedConfigStore`, `KeyValidator`, `ConfigResourceController`,
   `ConfigApplyService`, `ConfigValidationService`, `ConfigFileMigrateController`, `AppIdentityMatcher`). Docs:
   `docs/dynamic-settings/keys.md` and the OpenAPI document (the key `PUT` answer).
-- Operations: once a key record is written hash-only, a Core older than this change cannot authenticate it, so
-  rolling back loses those keys. During a rolling upgrade, keys created or rewritten on a new pod authenticate only on
-  new pods (design, Risks).
+- Operations: the two **BREAKING** points above. No setting keeps the old format: storing an encrypted copy so an older
+  Core could still read the record is exactly what requirement 8 forbids. Mitigations are in design.md (Risks,
+  Migration Plan), and `docs/dynamic-settings/keys.md` will carry them (task 3.5).
