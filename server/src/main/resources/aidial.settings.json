@@ -141,8 +141,8 @@
     "useVirtualThreads": true
   },
   "streamAssembly": {
-    "workerPoolSize": 2,
-    "maxPendingTasks": 32,
+    "workerPoolSize": null,
+    "maxPendingTasks": null,
     "maxPendingBodyHeapPercent": 10
   },
   "tracing": {

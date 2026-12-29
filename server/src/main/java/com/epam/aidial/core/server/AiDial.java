@@ -624,7 +624,12 @@ public class AiDial {
             try {
                 close(streamAssemblyExecutor, StreamAssemblyExecutor::close);
             } catch (TimeoutException e) {
-                log.warn("Stream assemblies did not finish in time");
+                log.warn("Stream assemblies did not finish in time; saving their rows without assembled responses");
+                try {
+                    close(streamAssemblyExecutor, StreamAssemblyExecutor::abort);
+                } catch (TimeoutException timeout) {
+                    log.warn("Stream assembly fallback did not complete before shutdown");
+                }
             }
             // Unhook from the global composite before vertx.close() so its shutdown metrics
             // stop flowing here; close the registries only after vertx has flushed its own.

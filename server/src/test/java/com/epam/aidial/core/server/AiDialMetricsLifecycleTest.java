@@ -3,6 +3,7 @@ package com.epam.aidial.core.server;
 import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import io.vertx.core.Promise;
 import io.vertx.core.Vertx;
 import io.vertx.core.VertxOptions;
 import io.vertx.core.buffer.Buffer;
@@ -13,9 +14,16 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Method;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Verifies that the Micrometer registries which {@link AiDial} registers into the static global
@@ -71,7 +79,33 @@ class AiDialMetricsLifecycleTest {
 
         aiDial.stop();
 
-        assertTrue(executor.submit(Buffer.buffer()).failed());
+        var rejected = executor.submit(Buffer.buffer());
+        assertTrue(rejected.failed());
+        assertEquals("Stream assembly capacity exceeded or executor closed", rejected.cause().getMessage());
+    }
+
+    @Test
+    void stopWaitsForStreamAssemblyDrain() throws Exception {
+        StreamAssemblyExecutor executor = mock(StreamAssemblyExecutor.class);
+        Promise<Void> draining = Promise.promise();
+        when(executor.close()).thenReturn(draining.future());
+        AiDial aiDial = new AiDial();
+        aiDial.setStreamAssemblyExecutor(executor);
+        CompletableFuture<Void> stopped = CompletableFuture.runAsync(() -> {
+            try {
+                aiDial.stop();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        try {
+            verify(executor, timeout(10000)).close();
+            assertFalse(stopped.isDone());
+        } finally {
+            draining.tryComplete();
+            stopped.get(10, TimeUnit.SECONDS);
+        }
     }
 
     private JsonObject metricsSettings() {

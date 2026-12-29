@@ -296,9 +296,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
             Future<String> assembly = assembledChatCompletionsResponse();
             finishRequest();
             assembly.onComplete(result -> {
-                if (result.cause() instanceof RejectedExecutionException) {
-                    log.warn("Can't assemble streaming response: {}", result.cause().getMessage());
-                } else if (result.failed()) {
+                if (result.failed() && !(result.cause() instanceof RejectedExecutionException)) {
                     log.warn("Can't assemble streaming response", result.cause());
                 }
                 proxy.getLogStore().save(row.toBuilder().assembledStreamingResponse(result.result()).build());
@@ -325,7 +323,7 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
 
         try {
             assembledChatCompletionsFuture = proxy.getStreamAssemblyExecutor()
-                    .submit(completedBody)
+                    .submit(completedBody, context.getRequestBody())
                     .map(result -> {
                         context.setAssembledStreamingResponse(result);
                         return result;

@@ -106,6 +106,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
@@ -1353,13 +1354,13 @@ public class DeploymentPostControllerTest {
     @Test
     public void testStreamingAssemblySchedulingFailureIsShared() {
         when(proxy.getStreamAssemblyExecutor()).thenReturn(streamAssemblyExecutor);
-        when(streamAssemblyExecutor.submit(any(Buffer.class))).thenThrow(new IllegalStateException("worker unavailable"));
+        when(streamAssemblyExecutor.submit(any(Buffer.class), nullable(Buffer.class))).thenThrow(new IllegalStateException("worker unavailable"));
         when(context.getResponseBody()).thenReturn(Buffer.buffer("data: [DONE]"));
 
         Future<String> first = controller.assembledChatCompletionsResponse();
         assertTrue(first.failed());
         assertSame(first, controller.assembledChatCompletionsResponse());
-        verify(streamAssemblyExecutor).submit(any(Buffer.class));
+        verify(streamAssemblyExecutor).submit(any(Buffer.class), nullable(Buffer.class));
     }
 
     @ParameterizedTest
@@ -1374,6 +1375,8 @@ public class DeploymentPostControllerTest {
         when(response.getStatusCode()).thenReturn(HttpStatus.OK.getCode());
         Buffer body = Buffer.buffer("data: [DONE]\n\n");
         when(context.getResponseBody()).thenReturn(body);
+        Buffer requestBody = Buffer.buffer("request");
+        when(context.getRequestBody()).thenReturn(requestBody);
         AtomicBoolean secured = new AtomicBoolean(true);
         AtomicLong duration = new AtomicLong(123L);
         when(context.isAnalyticsSecured()).thenAnswer(ignored -> secured.get());
@@ -1397,12 +1400,12 @@ public class DeploymentPostControllerTest {
         when(stream.getContent()).thenReturn(body);
         Promise<String> assembly = Promise.promise();
         when(proxy.getStreamAssemblyExecutor()).thenReturn(streamAssemblyExecutor);
-        doReturn(assembly.future()).when(streamAssemblyExecutor).submit(any(Buffer.class));
+        doReturn(assembly.future()).when(streamAssemblyExecutor).submit(any(Buffer.class), nullable(Buffer.class));
 
         controller.handleResponse(stream);
 
         verify(stream).end(response);
-        verify(streamAssemblyExecutor).submit(any(Buffer.class));
+        verify(streamAssemblyExecutor).submit(same(body), same(requestBody));
         verify(logStore, never()).save(any());
         verify(context).closeHostDelegates();
         verify(proxy.getApiKeyStore()).invalidatePerRequestApiKey(proxyKey);
