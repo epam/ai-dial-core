@@ -103,6 +103,7 @@ public class ModelWriteApiTest extends ResourceBaseTest {
         assertTrue(get.body().contains("\"status\":\"valid\""), () -> "Expected status=valid: " + get.body());
         assertTrue(get.body().contains("\"name\":\"test-model-create\""),
                 () -> "Expected name in body: " + get.body());
+        assertFalse(get.body().contains("webSearchAffinity"), () -> "A model without the field must not carry it: " + get.body());
     }
 
     @Test
@@ -699,5 +700,41 @@ public class ModelWriteApiTest extends ResourceBaseTest {
         Response put = send(HttpMethod.PUT, "/v1/models/platform/unregistered-translator", null, body,
                 "authorization", "admin", "If-None-Match", "*");
         verify(put, 200);
+    }
+
+    @Test
+    void testPutModelWithWebSearchAffinityAndUpstreamWithoutIdIsRejected() {
+        String body = """
+                {
+                  "type": "chat",
+                  "endpoint": "http://localhost:7001/openai/deployments/test-model/chat/completions",
+                  "webSearchAffinity": true,
+                  "upstreams": [{"endpoint": "http://localhost:7001/up", "key": "k"}]
+                }
+                """;
+        Response put = send(HttpMethod.PUT, "/v1/models/platform/web-search-no-id", null, body,
+                "authorization", "admin", "If-None-Match", "*");
+        verify(put, 422);
+        assertTrue(put.body().contains("\"field\":\"upstreams[0].id\""), () -> "Expected the id warning: " + put.body());
+        verify(send(HttpMethod.GET, "/v1/models/platform/web-search-no-id", null, "",
+                "authorization", "admin"), 404);
+    }
+
+    @Test
+    void testPutModelWithWebSearchAffinityKeepsTheField() {
+        String body = """
+                {
+                  "type": "chat",
+                  "endpoint": "http://localhost:7001/openai/deployments/test-model/chat/completions",
+                  "webSearchAffinity": true,
+                  "upstreams": [{"id": "up-a", "endpoint": "http://localhost:7001/up", "key": "k"}]
+                }
+                """;
+        verify(send(HttpMethod.PUT, "/v1/models/platform/web-search-affinity", null, body,
+                "authorization", "admin", "If-None-Match", "*"), 200);
+
+        Response get = send(HttpMethod.GET, "/v1/models/platform/web-search-affinity", null, "", "authorization", "admin");
+        verify(get, 200);
+        assertTrue(get.body().contains("\"webSearchAffinity\":true"), () -> "Expected the field on GET: " + get.body());
     }
 }

@@ -1,6 +1,7 @@
 package com.epam.aidial.core.server.function.request;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.List;
@@ -130,5 +131,21 @@ public interface RequestObject {
      * @param encryptedUpstreamId the upstream config id to set
      */
     default void setEncryptedUpstreamId(String encryptedUpstreamId) {
+    }
+
+    /**
+     * The parts of the request that can hold Anthropic web search blocks, in message order.
+     *
+     * @return the content arrays or state objects of the messages, or an empty list if this request shape holds none
+     */
+    default List<JsonNode> webSearchRoots() {
+        return List.of();
+    }
+
+    /**
+     * Removes the messages whose content is one of {@code emptiedRoots}, the roots that a removal of web search blocks
+     * left empty, because the provider rejects a message without content.
+     */
+    default void removeWebSearchRoots(List<JsonNode> emptiedRoots) {
     }
 }

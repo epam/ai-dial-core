@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -141,6 +142,29 @@ public class UpstreamRouteProviderTest {
         List<ILoggingEvent> warnings = captureWarnings(() -> assertEquals(upstream1, provider.get(model, cacheBreakpointContext).next()));
 
         assertEquals(1, warnings.size(), warnings::toString);
+    }
+
+    @Test
+    public void testGet_PinnedRequestWithCacheEntryOfAnotherUpstreamLogsNoWarning() {
+        Model model = new Model();
+        model.setName("model");
+        Upstream up1 = new Upstream();
+        up1.setId("up-1");
+        up1.setEndpoint("upstream1");
+        Upstream up2 = new Upstream();
+        up2.setId("up-2");
+        up2.setEndpoint("upstream2");
+        model.setUpstreams(List.of(up1, up2));
+
+        UpstreamRouteProvider provider = new UpstreamRouteProvider(vertx, taskExecutor, () -> generator, upstreamCacheService);
+        CacheBreakpointContext cacheBreakpointContext = new CacheBreakpointContext(List.of(), Map.of(), CachePolicy.AVAILABILITY_PRIORITY);
+        CachedUpstreamEntry entry = new CachedUpstreamEntry(null, "up-1", "prefix", null);
+        when(upstreamCacheService.getCacheEntry(eq(cacheBreakpointContext), eq(model))).thenReturn(entry);
+
+        List<ILoggingEvent> warnings = captureWarnings(() -> assertEquals(up2,
+                provider.get(model, cacheBreakpointContext, Deployment::getEndpoint, "up-2").next()));
+
+        assertTrue(warnings.isEmpty(), warnings::toString);
     }
 
     @Test
@@ -294,5 +318,34 @@ public class UpstreamRouteProviderTest {
             logger.setLevel(previous);
             logger.detachAppender(appender);
         }
+    }
+
+    @Test
+    public void testNarrowedRouteFailureMakesUpstreamUnavailable() {
+        Model model = new Model();
+        model.setName("model");
+        Upstream upstreamA = new Upstream();
+        upstreamA.setId("up-a");
+        upstreamA.setEndpoint("a");
+        Upstream upstreamB = new Upstream();
+        upstreamB.setId("up-b");
+        upstreamB.setEndpoint("b");
+        Upstream drained = new Upstream();
+        drained.setId("up-c");
+        drained.setEndpoint("c");
+        drained.setWeight(0);
+        model.setUpstreams(List.of(upstreamA, upstreamB, drained));
+        UpstreamRouteProvider provider = new UpstreamRouteProvider(vertx, taskExecutor, () -> generator, upstreamCacheService);
+
+        assertTrue(provider.isUpstreamAvailable(model, "up-a"));
+        assertFalse(provider.isUpstreamAvailable(model, "up-c"));
+        assertFalse(provider.isUpstreamAvailable(model, "unknown"));
+
+        UpstreamRoute route = provider.get(model, null, Deployment::getEndpoint, "up-a");
+        route.next();
+        route.fail(HttpStatus.SERVICE_UNAVAILABLE);
+
+        assertFalse(provider.isUpstreamAvailable(model, "up-a"));
+        assertTrue(provider.isUpstreamAvailable(model, "up-b"));
     }
 }
