@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -773,5 +774,10 @@ class DecisionsApiTest extends ResourceBaseTest {
     @SneakyThrows
     private static JsonNode parseTree(String json) {
         return ProxyUtil.MAPPER.readTree(json);
+    }
+
+    @SneakyThrows
+    private ApiKeyData readKey(String key) {
+        return apiKeyStore.getApiKeyData(key, null).toCompletionStage().toCompletableFuture().get(5, TimeUnit.SECONDS);
     }
 }

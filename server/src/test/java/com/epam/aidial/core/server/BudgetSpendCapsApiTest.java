@@ -6,7 +6,9 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.limiter.CostRateLimit;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -1893,6 +1895,25 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
             assertEquals(200, response.status(), response.body());
             assertFalse(hasHeaderWithPrefix(response, "x-codex-"), response.headers().toString());
         }
+    }
+
+    /**
+     * The check of the last row that has the outcome, once a row has it.
+     */
+    private BudgetCheck awaitBudgetCheck(BudgetCheck.Outcome outcome) {
+        awaitCondition(() -> lastCheck(outcome) != null);
+        return lastCheck(outcome);
+    }
+
+    private BudgetCheck lastCheck(BudgetCheck.Outcome outcome) {
+        BudgetCheck found = null;
+        for (AnalyticsLogContext row : List.copyOf(analyticsRows)) {
+            BudgetCheck check = row.getBudgetCheck();
+            if (check != null && check.outcome() == outcome) {
+                found = check;
+            }
+        }
+        return found;
     }
 
     // --- Caps ----------------------------------------------------------------------------------------------------------
