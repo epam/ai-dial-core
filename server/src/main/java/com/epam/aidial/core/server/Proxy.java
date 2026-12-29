@@ -16,6 +16,7 @@ import com.epam.aidial.core.server.data.RouteTemplate;
 import com.epam.aidial.core.server.limiter.RateLimiter;
 import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.proxy.ProxyClient;
 import com.epam.aidial.core.server.security.AccessService;
@@ -218,6 +219,7 @@ public class Proxy implements Handler<HttpServerRequest> {
     private final AuthSettingsResolver authSettingsResolver;
     private final ClientChannelService clientChannelService;
     private final AsyncTaskExecutor taskExecutor;
+    private final StreamAssemblyExecutor streamAssemblyExecutor;
     private final String version;
     private final Boolean printAuthorizationHeader;
     private final ResponseMappingService responseMappingService;

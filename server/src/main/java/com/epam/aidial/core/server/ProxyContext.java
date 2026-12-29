@@ -14,7 +14,6 @@ import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetPayer;
 import com.epam.aidial.core.server.limiter.budget.CostObject;
-import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.McpCall;
 import com.epam.aidial.core.server.proxy.ProxyRequest;
 import com.epam.aidial.core.server.proxy.ProxyResponse;
@@ -580,18 +579,6 @@ public class ProxyContext {
 
     public boolean isOriginalRequest() {
         return apiKeyData.getPerRequestKey() == null;
-    }
-
-    /**
-     * Merges the streamed chat completions body at most once per request, from {@code responseBody} - the one
-     * body there is. Both the analytics log and the GenAI trace attributes read it, and merging it twice
-     * doubles a full-body scan and merge.
-     */
-    public String assembledChatCompletionsResponse() {
-        if (assembledStreamingResponse == null && responseBody != null) {
-            assembledStreamingResponse = AnalyticsLogContext.assembleStreamingChatCompletionsResponse(responseBody);
-        }
-        return assembledStreamingResponse;
     }
 
     /**

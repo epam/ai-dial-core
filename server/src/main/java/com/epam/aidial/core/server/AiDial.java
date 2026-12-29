@@ -47,6 +47,7 @@ import com.epam.aidial.core.server.log.AnalyticsSettings;
 import com.epam.aidial.core.server.log.GfLogStore;
 import com.epam.aidial.core.server.log.LogStore;
 import com.epam.aidial.core.server.log.RequestLogRecordProcessor;
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
 import com.epam.aidial.core.server.mcp.McpAuthorizationChallengeProvider;
 import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.plugin.PluginManager;
@@ -192,6 +193,7 @@ public class AiDial {
     private HttpClient client;
     private WebSocketClient webSocketClient;
     private PluginManager pluginManager;
+    private StreamAssemblyExecutor streamAssemblyExecutor;
 
     private RedissonClient redis;
     private Proxy proxy;
@@ -257,6 +259,7 @@ public class AiDial {
             webSocketClient = vertx.createWebSocketClient(webSocketClientOptions);
 
             AsyncTaskExecutor taskExecutor = new AsyncTaskExecutor(vertx, settings("asyncTaskExecutor"));
+            streamAssemblyExecutor = new StreamAssemblyExecutor(vertx, settings("streamAssembly"));
 
             if (accessTokenValidator == null) {
                 String claimsLogLevel = settings.getString("claimsLogLevel", "DEBUG");
@@ -483,7 +486,7 @@ public class AiDial {
                     catalogSchemaService, authorizationHeaderProvider,
                     resourceAuthSettingsService, resourceCredentialsService,
                     perRequestPermissionService, resourceAuthSettingsEncryptionService,
-                    authSettingsResolver, clientChannelService, taskExecutor, version(),
+                    authSettingsResolver, clientChannelService, taskExecutor, streamAssemblyExecutor, version(),
                     printAuthorizationHeader,
                     responseMappingService, complexResourceService, backgroundJobService, responsesApiClient, generator,
                     configAuthService, configApplyService, configValidationService,
@@ -598,6 +601,11 @@ public class AiDial {
 
     @VisibleForTesting
     void stop() throws Exception {
+        stop(15_000);
+    }
+
+    @VisibleForTesting
+    void stop(long streamAssemblyDrainTimeoutMillis) throws Exception {
         try {
             if (serverDeploymentId != null) {
                 // closes the server of every instance
@@ -617,6 +625,16 @@ public class AiDial {
             close(systemImportStagingCleanupTimer);
             close(mcpHttpClientBuilder);
             close(discoveryMcpHttpClientBuilder);
+            try {
+                close(streamAssemblyExecutor, StreamAssemblyExecutor::close, streamAssemblyDrainTimeoutMillis);
+            } catch (TimeoutException e) {
+                log.warn("Stream assemblies did not finish in time; saving their rows without assembled responses");
+                try {
+                    close(streamAssemblyExecutor, StreamAssemblyExecutor::abort);
+                } catch (TimeoutException timeout) {
+                    log.warn("Stream assembly fallback did not complete before shutdown");
+                }
+            }
             // Unhook from the global composite before vertx.close() so its shutdown metrics
             // stop flowing here; close the registries only after vertx has flushed its own.
             if (prometheusRegistry != null) {
@@ -738,10 +756,14 @@ public class AiDial {
     }
 
     private static <R> void close(R resource, AsyncCloser<R> closer) throws Exception {
+        close(resource, closer, 15_000);
+    }
+
+    private static <R> void close(R resource, AsyncCloser<R> closer, long timeoutMillis) throws Exception {
         if (resource != null) {
             CompletableFuture<Void> shutdown = new CompletableFuture<>();
             closer.close(resource).onSuccess(shutdown::complete).onFailure(shutdown::completeExceptionally);
-            shutdown.get(15, TimeUnit.SECONDS);
+            shutdown.get(timeoutMillis, TimeUnit.MILLISECONDS);
         }
     }
 

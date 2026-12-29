@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
 import lombok.experimental.UtilityClass;
 
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Stack;
@@ -31,107 +33,181 @@ public class MergeChunks {
         if (chunks == null || chunks.isEmpty()) {
             return null;
         }
-        JsonNode res = chunks.get(0);
-        Stack<String> path = new Stack<>();
+        Merger merger = new Merger(chunks.get(0));
         for (int i = 1; i < chunks.size(); i++) {
-            res = merge(res, chunks.get(i), path);
+            merger.add(chunks.get(i));
         }
+        JsonNode res = merger.result();
         removeIndices(res, false);
         return res;
     }
 
     public JsonNode merge(JsonNode target, JsonNode source) {
-        return merge(target, source, new Stack<>());
+        Merger merger = new Merger(target);
+        merger.add(source);
+        return merger.result();
     }
 
-    private JsonNode merge(JsonNode target, JsonNode source, Stack<String> path) {
-        if (source == null || source.isNull()) {
-            return target;
+    /**
+     * Merges chunks one by one into a single value. Text of an object field is collected in a {@link StringBuilder} until
+     * {@link #result()} is called, so merging a long stream is linear. The value returned by {@link #result()} is the same
+     * as when each chunk is merged with {@link MergeChunks#merge(JsonNode, JsonNode)}.
+     */
+    public static final class Merger {
+
+        private final Stack<String> path = new Stack<>();
+        private JsonNode result;
+        private Map<ObjectNode, Map<String, StringBuilder>> texts;
+
+        public Merger() {
+            this(null);
         }
-        if (target == null || target.isNull()) {
-            if (source.isObject()) {
-                target = ProxyUtil.MAPPER.createObjectNode();
-            } else if (source.isArray()) {
-                target = ProxyUtil.MAPPER.createArrayNode();
-            } else {
-                return source;
+
+        public Merger(JsonNode initial) {
+            this.result = initial;
+        }
+
+        public void add(JsonNode source) {
+            result = merge(result, source);
+        }
+
+        public JsonNode result() {
+            flushTexts();
+            return result;
+        }
+
+        private JsonNode merge(JsonNode target, JsonNode source) {
+            if (source == null || source.isNull()) {
+                return target;
             }
-        }
-        if (target.isArray() && source.isArray()) {
-            return mergeArrays((ArrayNode) target, (ArrayNode) source, path);
-        } else if (target.isObject() && source.isObject()) {
-            return mergeObjects((ObjectNode) target, (ObjectNode) source, path);
-        } else if (target.isIntegralNumber() && source.isIntegralNumber()) {
-            return source;
-        } else if (target.isFloatingPointNumber() && source.isFloatingPointNumber()) {
-            return source;
-        } else if (target.isBoolean() && source.isBoolean()) {
-            return source;
-        } else if (target.getNodeType() == JsonNodeType.STRING && source.getNodeType() == JsonNodeType.STRING) {
-            String text = target.textValue() + source.textValue();
-            return new TextNode(text);
-        }
-
-        throw new IllegalArgumentException(String.format("Can't merge %s into %s at path %s", source.asText(), target.asText(), String.join(".", path)));
-    }
-
-    private JsonNode mergeObjects(ObjectNode target, ObjectNode source, Stack<String> path) {
-        for (Map.Entry<String, JsonNode> entry : source.properties()) {
-            String name = entry.getKey();
-            path.push(name);
-            target.set(name, merge(target.get(name), entry.getValue(), path));
-            path.pop();
-        }
-        return target;
-    }
-
-
-    private ArrayNode mergeArrays(ArrayNode target, ArrayNode source, Stack<String> path) {
-        if (source.isEmpty()) {
-            return target;
-        }
-        boolean isSourceIndexed = isIndexedArray(source);
-        if (target.isEmpty()) {
-            if (isSourceIndexed) {
-                return mergeIndexedArrays(target, source, path);
-            } else {
-                return source;
-            }
-        }
-        boolean isTargetIndexed = isIndexedArray(target);
-        if (!isTargetIndexed || !isSourceIndexed) {
-            throw new IllegalArgumentException(CANNOT_MERGE_NON_INDEXED_LIST_ERROR_MESSAGE);
-        }
-
-        return mergeIndexedArrays(target, source, path);
-
-    }
-
-    private ArrayNode mergeIndexedArrays(ArrayNode target, ArrayNode source, Stack<String> path) {
-        for (int i = 0; i < source.size(); i++) {
-            JsonNode elem = source.get(i);
-            if (!elem.isObject()) {
-                throw new IllegalArgumentException(LIST_OF_DICTS_ERROR_MESSAGE);
-            }
-            JsonNode indexNode = elem.get("index");
-            if (!indexNode.isInt()) {
-                throw new IllegalArgumentException(INDEX_ERROR_MESSAGE);
-            }
-            int index = indexNode.asInt();
-            if (index < target.size()) {
-                path.push("[" + i + "]");
-                merge(target.get(index), elem, path);
-                path.pop();
-            } else {
-                for (int j = target.size(); j < index; j++) {
-                    ObjectNode objectNode = ProxyUtil.MAPPER.createObjectNode();
-                    objectNode.put("index", j);
-                    target.add(objectNode);
+            if (target == null || target.isNull()) {
+                if (source.isObject()) {
+                    target = ProxyUtil.MAPPER.createObjectNode();
+                } else if (source.isArray()) {
+                    target = ProxyUtil.MAPPER.createArrayNode();
+                } else {
+                    return source;
                 }
-                target.add(elem);
+            }
+            if (target.isArray() && source.isArray()) {
+                return mergeArrays((ArrayNode) target, (ArrayNode) source);
+            } else if (target.isObject() && source.isObject()) {
+                return mergeObjects((ObjectNode) target, (ObjectNode) source);
+            } else if (target.isIntegralNumber() && source.isIntegralNumber()) {
+                return source;
+            } else if (target.isFloatingPointNumber() && source.isFloatingPointNumber()) {
+                return source;
+            } else if (target.isBoolean() && source.isBoolean()) {
+                return source;
+            } else if (isText(target) && isText(source)) {
+                return new TextNode(target.textValue() + source.textValue());
+            }
+
+            throw new IllegalArgumentException(String.format("Can't merge %s into %s at path %s", source.asText(), target.asText(), String.join(".", path)));
+        }
+
+        private JsonNode mergeObjects(ObjectNode target, ObjectNode source) {
+            for (Map.Entry<String, JsonNode> entry : source.properties()) {
+                String name = entry.getKey();
+                JsonNode value = entry.getValue();
+                JsonNode current = target.get(name);
+                if (current != null && isText(current)) {
+                    if (value == null || value.isNull()) {
+                        continue;
+                    }
+                    if (isText(value)) {
+                        appendText(target, name, current, value);
+                        continue;
+                    }
+                    flushText(target, name);
+                    current = target.get(name);
+                }
+                path.push(name);
+                target.set(name, merge(current, value));
+                path.pop();
+            }
+            return target;
+        }
+
+        private ArrayNode mergeArrays(ArrayNode target, ArrayNode source) {
+            if (source.isEmpty()) {
+                return target;
+            }
+            boolean isSourceIndexed = isIndexedArray(source);
+            if (target.isEmpty()) {
+                if (isSourceIndexed) {
+                    return mergeIndexedArrays(target, source);
+                } else {
+                    return source;
+                }
+            }
+            boolean isTargetIndexed = isIndexedArray(target);
+            if (!isTargetIndexed || !isSourceIndexed) {
+                throw new IllegalArgumentException(CANNOT_MERGE_NON_INDEXED_LIST_ERROR_MESSAGE);
+            }
+
+            return mergeIndexedArrays(target, source);
+        }
+
+        private ArrayNode mergeIndexedArrays(ArrayNode target, ArrayNode source) {
+            for (int i = 0; i < source.size(); i++) {
+                JsonNode elem = source.get(i);
+                if (!elem.isObject()) {
+                    throw new IllegalArgumentException(LIST_OF_DICTS_ERROR_MESSAGE);
+                }
+                JsonNode indexNode = elem.get("index");
+                if (!indexNode.isInt()) {
+                    throw new IllegalArgumentException(INDEX_ERROR_MESSAGE);
+                }
+                int index = indexNode.asInt();
+                if (index < target.size()) {
+                    path.push("[" + i + "]");
+                    merge(target.get(index), elem);
+                    path.pop();
+                } else {
+                    for (int j = target.size(); j < index; j++) {
+                        ObjectNode objectNode = ProxyUtil.MAPPER.createObjectNode();
+                        objectNode.put("index", j);
+                        target.add(objectNode);
+                    }
+                    target.add(elem);
+                }
+            }
+            return target;
+        }
+
+        private void appendText(ObjectNode target, String name, JsonNode current, JsonNode value) {
+            if (texts == null) {
+                texts = new IdentityHashMap<>();
+            }
+            Map<String, StringBuilder> fields = texts.computeIfAbsent(target, k -> new HashMap<>());
+            StringBuilder text = fields.get(name);
+            if (text == null) {
+                text = new StringBuilder(current.textValue());
+                fields.put(name, text);
+            }
+            text.append(value.textValue());
+        }
+
+        private void flushText(ObjectNode target, String name) {
+            Map<String, StringBuilder> fields = texts == null ? null : texts.get(target);
+            StringBuilder text = fields == null ? null : fields.remove(name);
+            if (text != null) {
+                target.set(name, new TextNode(text.toString()));
             }
         }
-        return target;
+
+        private void flushTexts() {
+            if (texts == null) {
+                return;
+            }
+            texts.forEach((object, fields) -> fields.forEach((name, text) -> object.set(name, new TextNode(text.toString()))));
+            texts.clear();
+        }
+
+        private static boolean isText(JsonNode node) {
+            return node.getNodeType() == JsonNodeType.STRING;
+        }
     }
 
     private boolean isIndexedArray(ArrayNode array) {

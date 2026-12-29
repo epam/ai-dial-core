@@ -47,6 +47,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.Strings;
 
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 
 import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
@@ -59,6 +60,8 @@ import static com.epam.aidial.core.server.Proxy.HEADER_UPSTREAM_ID;
  */
 @Slf4j
 public class BaseChatCompletionController extends BaseDeploymentPostController {
+
+    private Future<String> assembledChatCompletionsFuture;
 
     public BaseChatCompletionController(Proxy proxy, ProxyContext context) {
         super(proxy, context);
@@ -294,16 +297,56 @@ public class BaseChatCompletionController extends BaseDeploymentPostController {
         }
         responseStream.end(response);
 
-        String assembledStreamingResponse = null;
         // an alias pass's row drops it, so it is not built
         if (isEventStreamResponse(context.getProxyResponse()) && !(context.getDeployment() instanceof AliasPass)) {
-            assembledStreamingResponse = context.assembledChatCompletionsResponse();
+            AnalyticsLogContext row = AnalyticsLogContext.from(context, null);
+            Future<String> assembly = assembledChatCompletionsResponse();
+            finishRequest();
+            assembly.onComplete(result -> {
+                if (result.failed() && !(result.cause() instanceof RejectedExecutionException)) {
+                    log.warn("Can't assemble streaming response", result.cause());
+                }
+                proxy.getLogStore().save(row.toBuilder().assembledStreamingResponse(result.result()).build());
+            });
+        } else {
+            finishAndLog(null);
         }
-        finishAndLog(assembledStreamingResponse);
+    }
+
+    /** Assemble the completed stream once per request, called on the request's event loop. */
+    @VisibleForTesting
+    Future<String> assembledChatCompletionsResponse() {
+        if (assembledChatCompletionsFuture != null) {
+            return assembledChatCompletionsFuture;
+        }
+        String assembled = context.getAssembledStreamingResponse();
+        if (assembled != null) {
+            return Future.succeededFuture(assembled);
+        }
+        Buffer completedBody = context.getResponseBody();
+        if (completedBody == null) {
+            return Future.succeededFuture();
+        }
+
+        try {
+            assembledChatCompletionsFuture = proxy.getStreamAssemblyExecutor()
+                    .submit(completedBody, context.getRequestBody())
+                    .map(result -> {
+                        context.setAssembledStreamingResponse(result);
+                        return result;
+                    });
+        } catch (Throwable error) {
+            assembledChatCompletionsFuture = Future.failedFuture(error);
+        }
+        return assembledChatCompletionsFuture;
     }
 
     private void finishAndLog(String assembledStreamingResponse) {
         proxy.getLogStore().save(AnalyticsLogContext.from(context, assembledStreamingResponse));
+        finishRequest();
+    }
+
+    private void finishRequest() {
         Upstream currentUpstream = context.getUpstreamRoute().get();
         log.info("Sent response to client. Deployment: {}. Endpoint: {}. Upstream: {}. Length: {}."
                         + " Timing: {} (body={}, connect={}, header={}, body={}). Tokens: {}. Upstream.extraData: {}",

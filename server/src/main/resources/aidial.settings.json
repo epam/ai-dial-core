@@ -140,6 +140,11 @@
   "asyncTaskExecutor": {
     "useVirtualThreads": true
   },
+  "streamAssembly": {
+    "workerPoolSize": null,
+    "maxPendingTasks": null,
+    "maxPendingBodyHeapPercent": 10
+  },
   "tracing": {
     "genAiSpanAttributes": true,
     "responseTraceHeaders": true,
