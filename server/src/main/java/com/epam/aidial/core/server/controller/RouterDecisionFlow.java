@@ -1,7 +1,9 @@
 package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Alias;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
@@ -10,6 +12,7 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.RouterDecision;
 import com.epam.aidial.core.server.function.CollectRequestAttachmentsFn;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
+import com.epam.aidial.core.server.function.request.InterfaceDefinitionRequest;
 import com.epam.aidial.core.server.function.request.MessagesApiRequest;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.function.request.ResponsesApiRequest;
@@ -69,7 +72,7 @@ public class RouterDecisionFlow {
      * @param reenter serves the decision's current candidate from the start of the caller's flow, the resolve
      *                included: run for each candidate that replaces a failed one
      */
-    public Future<Boolean> decideIfRouter(InterfaceType type, Future<Buffer> body, @Nullable ObjectNode tree, Runnable reenter) {
+    public Future<Boolean> decideIfRouter(KnownInterface type, Future<Buffer> body, @Nullable ObjectNode tree, Runnable reenter) {
         if (!(context.getDeployment() instanceof Router router)) {
             return Future.succeededFuture(false);
         }
@@ -88,7 +91,7 @@ public class RouterDecisionFlow {
         });
     }
 
-    private Future<Boolean> decideWith(Router router, InterfaceType type, Future<Buffer> body, @Nullable ObjectNode tree, Runnable reenter) {
+    private Future<Boolean> decideWith(Router router, KnownInterface type, Future<Buffer> body, @Nullable ObjectNode tree, Runnable reenter) {
         // only a pass below this router's own decision has it in its path: a deployment it chose calls it back
         List<String> path = context.getApiKeyData().getExecutionPath();
         if (path != null && path.contains(router.getName())) {
@@ -117,7 +120,7 @@ public class RouterDecisionFlow {
      * body would be read only after a candidate failed.
      */
     @SneakyThrows
-    private Prepared prepare(Router router, InterfaceType type, @Nullable Buffer read, @Nullable ObjectNode tree) {
+    private Prepared prepare(Router router, KnownInterface type, @Nullable Buffer read, @Nullable ObjectNode tree) {
         boolean withBody = RouterDecisionClient.withBody(router);
         Buffer bytes = read;
         ObjectNode clientTree = null;
@@ -164,7 +167,7 @@ public class RouterDecisionFlow {
      *
      * @param tree the client's body when the router gets it, read for the attachments; null otherwise
      */
-    private ApiKeyData mintDecideKey(Router router, InterfaceType type, @Nullable ObjectNode tree) {
+    private ApiKeyData mintDecideKey(Router router, KnownInterface type, @Nullable ObjectNode tree) {
         ApiKeyData key = new ApiKeyData();
         ApiKeyData.initFromContext(key, context);
         if (tree != null) {
@@ -176,15 +179,16 @@ public class RouterDecisionFlow {
         return key;
     }
 
-    private static RequestObject requestObject(InterfaceType type, ObjectNode tree) {
+    private static RequestObject requestObject(KnownInterface type, ObjectNode tree) {
         return switch (type) {
-            case OPENAI_RESPONSES -> new ResponsesApiRequest(tree);
-            case ANTHROPIC_MESSAGES -> new MessagesApiRequest(tree);
-            case OPENAI_CHAT_COMPLETIONS, OPENAI_EMBEDDINGS -> new ChatCompletionRequest(tree);
+            case InterfaceType.OPENAI_RESPONSES -> new ResponsesApiRequest(tree);
+            case InterfaceType.ANTHROPIC_MESSAGES -> new MessagesApiRequest(tree);
+            case InterfaceType.OPENAI_CHAT_COMPLETIONS, InterfaceType.OPENAI_EMBEDDINGS -> new ChatCompletionRequest(tree);
+            case InterfaceDefinition definition -> new InterfaceDefinitionRequest(definition, tree);
         };
     }
 
-    private Future<Boolean> decide(Router router, InterfaceType type, Prepared prepared, Runnable reenter) {
+    private Future<Boolean> decide(Router router, KnownInterface type, Prepared prepared, Runnable reenter) {
         long start = System.currentTimeMillis();
         return askRouter(router, type, prepared.body(), prepared.tree(), prepared.key(), List.of())
                 .map(candidates -> {
@@ -238,7 +242,7 @@ public class RouterDecisionFlow {
      * One decide request with its own key, invalidated when the call ends; a router, or an alias over one, named as a
      * candidate fails it.
      */
-    private Future<List<String>> askRouter(Router router, InterfaceType type, @Nullable Buffer bytes, @Nullable ObjectNode tree,
+    private Future<List<String>> askRouter(Router router, KnownInterface type, @Nullable Buffer bytes, @Nullable ObjectNode tree,
                                            ApiKeyData key, List<RouterDecision.Attempt> attempts) {
         return RouterDecisionClient.decide(context, router, type, bytes, tree, key, attempts)
                 .onComplete(ignore -> proxy.getApiKeyStore().invalidatePerRequestApiKey(key)

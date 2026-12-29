@@ -1,0 +1,56 @@
+{
+  "models": {
+    "free": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/free/chat/completions"
+    },
+    "zero": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/zero/chat/completions",
+      "pricing": { "unit": "token", "prompt": "0", "completion": "0" }
+    },
+    "tiered": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/tiered/chat/completions",
+      "pricing": {
+        "unit": "token",
+        "prompt": {
+          "test": { "field": "promptTokens", "operator": ">", "value": 1000 },
+          "ifTrue": "0",
+          "ifFalse": "0.00001"
+        }
+      }
+    },
+    "img": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/img/chat/completions",
+      "pricing": { "unit": "image", "prompt": "0.04" }
+    },
+    "gpt-4": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/gpt-4/chat/completions",
+      "pricing": { "unit": "token", "prompt": "0.00001", "completion": "0.00001" }
+    }
+  },
+  "applications": {
+    "app": {
+      "endpoint": "http://localhost:4848/openai/deployments/app/chat/completions"
+    }
+  },
+  "keys": {
+    "proxyKey1": { "project": "spent", "role": "capped" }
+  },
+  "roles": {
+    "capped": {
+      "limits": {
+        "free": { "minute": "10" },
+        "zero": {},
+        "tiered": {},
+        "img": {},
+        "gpt-4": {},
+        "app": {}
+      },
+      "costLimit": { "day": "10", "month": "100" }
+    }
+  }
+}

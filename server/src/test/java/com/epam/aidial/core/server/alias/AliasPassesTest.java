@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.AuthenticationType;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.DeploymentInterface;
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Model;
@@ -58,6 +59,24 @@ class AliasPassesTest {
         assertEquals("http://localhost:8080/openai/deployments/gpt-4/chat/completions",
                 DeploymentEndpointUtil.resolveRequestUri(pass, InterfaceType.OPENAI_CHAT_COMPLETIONS, Map.of(),
                         "/openai/deployments/assistant/chat/completions", null));
+    }
+
+    @Test
+    void decisionsInterfaceOfTheTargetCallsCoreOwnRouteWithoutOverridePaths() {
+        Model target = new Model();
+        target.setName("m");
+        target.setType(ModelType.CHAT);
+        target.setBaseUrl("http://adapter");
+        target.setInterfaces(Map.of("openaiDecisions", new DeploymentInterface()));
+
+        Deployment pass = AliasPasses.build(alias(AliasPresentation.MODEL), AliasPresentation.MODEL, target, "m", false, List.of(), SELF);
+
+        assertEquals(Set.of("openaiDecisions"), pass.getInterfaces().keySet());
+        DeploymentInterface decisions = pass.getInterfaces().get("openaiDecisions");
+        assertEquals("http://localhost:8080", decisions.getBaseUrl());
+        assertEquals(Map.of(), decisions.getOverridePaths());
+        assertEquals("http://localhost:8080/openai/v1/decisions",
+                DeploymentEndpointUtil.resolveRequestUri(pass, InterfaceDefinition.OPENAI_DECISIONS, Map.of(), "/openai/v1/decisions", null));
     }
 
     @Test

@@ -6,7 +6,9 @@ import com.epam.aidial.core.config.policy.BudgetInstance;
 import com.epam.aidial.core.server.limiter.CalendarPeriod;
 import com.epam.aidial.core.server.limiter.CalendarWindowCalculator;
 import com.epam.aidial.core.server.limiter.CostRateLimit;
+import com.epam.aidial.core.server.limiter.budget.BudgetCheck;
 import com.epam.aidial.core.server.limiter.budget.BudgetCounterStore;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -1836,6 +1838,82 @@ class BudgetSpendCapsApiTest extends ResourceBaseTest {
     @SneakyThrows
     private static JsonNode parse(String body) {
         return ProxyUtil.MAPPER.readTree(body);
+    }
+
+    // --- Spent money does not refuse an unpriced model; no spend caps for it -------------------------------------------
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testStandaloneCapUsedUpUnpricedModel() {
+        budget("projA/a1", 10, "10", null);
+        putCap("projA/ceiling", null, "5", null);
+        capSpend("projA/ceiling", null, "5");
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = postMessages("claude-free", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertEquals(1, upstreamCalls.get());
+            assertFalse(hasHeaderWithPrefix(response, UNIFIED), response.headers().toString());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testNoBudgetCoversTheUnpricedModel() {
+        budgetFor("projA/a1", 10, "10", null, List.of("claude-other"));
+        AtomicInteger upstreamCalls = new AtomicInteger();
+        try (TestWebServer server = upstreams(upstreamCalls)) {
+            Response response = postMessages("claude-free", USER_A);
+
+            assertNoBudgetMessagesAnswer(response, "claude-free");
+            assertEquals(0, upstreamCalls.get());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testWalkTakesTheFirstCandidateForTheUnpricedModel() {
+        budget("projA/pool", 10, "10", null);
+        budget("projA/personal", 20, "10", null);
+        spend("projA/pool", "claude-free", "10");
+        try (TestWebServer server = upstreams(null)) {
+            verify(postMessages("claude-free", USER_A), 200);
+
+            assertEquals("projA/pool", awaitBudgetCheck(BudgetCheck.Outcome.PAID).payer().instance().id());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void testResponsesWithTheBudgetUsedUpUnpricedModel() {
+        budget("projA/a1", 10, "10", null);
+        spend("projA/a1", "gpt-free", "10");
+        try (TestWebServer server = upstreams(null)) {
+            Response response = postResponses("gpt-free", USER_A);
+
+            assertEquals(200, response.status(), response.body());
+            assertFalse(hasHeaderWithPrefix(response, "x-codex-"), response.headers().toString());
+        }
+    }
+
+    /**
+     * The check of the last row that has the outcome, once a row has it.
+     */
+    private BudgetCheck awaitBudgetCheck(BudgetCheck.Outcome outcome) {
+        awaitCondition(() -> lastCheck(outcome) != null);
+        return lastCheck(outcome);
+    }
+
+    private BudgetCheck lastCheck(BudgetCheck.Outcome outcome) {
+        BudgetCheck found = null;
+        for (AnalyticsLogContext row : List.copyOf(analyticsRows)) {
+            BudgetCheck check = row.getBudgetCheck();
+            if (check != null && check.outcome() == outcome) {
+                found = check;
+            }
+        }
+        return found;
     }
 
     // --- Caps ----------------------------------------------------------------------------------------------------------

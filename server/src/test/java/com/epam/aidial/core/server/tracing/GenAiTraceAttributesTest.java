@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.tracing;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.server.Proxy;
@@ -238,6 +239,21 @@ class GenAiTraceAttributesTest {
         assertEquals("chat", context.getTracingAttributes().get("gen_ai.operation.name"));
         assertEquals("anthropic_messages", context.getTracingAttributes().get("dial.api"));
         assertEquals(List.of("end_turn"), context.getTracingAttributes().get("gen_ai.request.stop_sequences"));
+    }
+
+    @Test
+    void setRequestAttributesCoversDecisionsWithTheCommonAttributesOnly() throws Exception {
+        ProxyContext context = context(proxy(enabledSettings()));
+        var tree = ProxyUtil.MAPPER.readTree("""
+                {"model":"gpt-6-luna","input":"hi","questions":[{"type":"predicate","name":"q","instructions":"ok?"}]}
+                """);
+
+        GenAiTraceAttributes.setRequestAttributes(context, InterfaceDefinition.OPENAI_DECISIONS, (ObjectNode) tree);
+
+        assertEquals("decisions", context.getTracingAttributes().get("gen_ai.operation.name"));
+        assertEquals("openai_decisions", context.getTracingAttributes().get("dial.api"));
+        assertEquals("gpt-6-luna", context.getTracingAttributes().get("gen_ai.request.model"));
+        assertFalse(context.getTracingAttributes().containsKey("gen_ai.request.max_tokens"));
     }
 
     @Test

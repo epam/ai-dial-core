@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.pricing;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.StandardField;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -29,6 +31,35 @@ class StandardFieldResolverTest {
         assertEquals(50, resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.CACHED_WRITE_TOKENS, root).asLong());
         assertEquals(150000, resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.PROMPT_TOKENS, root).asLong());
         assertEquals("flex", resolve(InterfaceType.OPENAI_CHAT_COMPLETIONS, StandardField.SERVICE_TIER, root).asText());
+    }
+
+    @Test
+    void resolvesDefinitionFieldsAndReadsMissingCounterAsZero() throws JsonProcessingException {
+        JsonNode root = tree("""
+                {
+                  "usage": {
+                    "input_tokens": 150000,
+                    "input_tokens_details": { "cached_tokens": 800, "cache_write_tokens": 50 }
+                  },
+                  "service_tier": "priority"
+                }
+                """);
+        assertEquals(800, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.CACHED_READ_TOKENS, root).asLong());
+        assertEquals(50, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.CACHED_WRITE_TOKENS, root).asLong());
+        assertEquals(150000, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.PROMPT_TOKENS, root).asLong());
+        assertTrue(resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.SERVICE_TIER, root).isMissingNode());
+
+        JsonNode bare = tree("{ \"usage\": { \"input_tokens\": 100 } }");
+        assertEquals(100, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.PROMPT_TOKENS, bare).asLong());
+        assertEquals(0, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.CACHED_READ_TOKENS, bare).asLong());
+        assertEquals(0, resolve(InterfaceDefinition.OPENAI_DECISIONS, StandardField.CACHED_WRITE_TOKENS, bare).asLong());
+        JsonNode gemini = tree("{ \"usage\": { \"total_input_tokens\": 300, \"total_cached_tokens\": 200 } }");
+        assertEquals(300, resolve(InterfaceDefinition.GEMINI_DECISIONS, StandardField.PROMPT_TOKENS, gemini).asLong());
+        assertEquals(200, resolve(InterfaceDefinition.GEMINI_DECISIONS, StandardField.CACHED_READ_TOKENS, gemini).asLong());
+        // Gemini reports no cache writes
+        assertEquals(0, resolve(InterfaceDefinition.GEMINI_DECISIONS, StandardField.CACHED_WRITE_TOKENS, gemini).asLong());
+        // a Responses answer keeps an absent counter unresolved
+        assertTrue(resolve(InterfaceType.OPENAI_RESPONSES, StandardField.CACHED_READ_TOKENS, bare).isMissingNode());
     }
 
     @Test
@@ -92,7 +123,7 @@ class StandardFieldResolverTest {
         assertTrue(resolve(null, StandardField.PROMPT_TOKENS, root).isMissingNode());
     }
 
-    private static JsonNode resolve(InterfaceType type, StandardField field, JsonNode root) {
+    private static JsonNode resolve(KnownInterface type, StandardField field, JsonNode root) {
         return StandardFieldResolver.resolve(type, field, root);
     }
 

@@ -3,8 +3,8 @@ package com.epam.aidial.core.server.limiter;
 import com.epam.aidial.core.config.Alias;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.CostLimit;
-import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Key;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Limit;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.RateLimitSchedule;
@@ -89,7 +89,7 @@ public class RateLimiter {
 
     public Future<Void> increase(
             RoleBasedEntity roleBasedEntity, String bucket, TokenUsage usage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode) {
+            KnownInterface interfaceType, JsonNode liveUsageNode) {
         return increase(roleBasedEntity, bucket, usage, requestBody, responseBody, interfaceType, liveUsageNode, null);
     }
 
@@ -98,7 +98,7 @@ public class RateLimiter {
      */
     public Future<Void> increase(
             RoleBasedEntity roleBasedEntity, String bucket, TokenUsage usage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode, @Nullable BudgetPayer budgetPayer) {
+            KnownInterface interfaceType, JsonNode liveUsageNode, @Nullable BudgetPayer budgetPayer) {
         try {
             // skip checking limits if redis is not available
             if (resourceService == null) {
@@ -210,7 +210,9 @@ public class RateLimiter {
             if (withSpendCaps && isEnforced) {
                 return checkBudgetsWithSpendCaps(context, (Model) roleBasedEntity, limit);
             }
-            boolean isRoleCostLimitSkipped = skipCostLimit || BudgetEnforcer.isRoleCostLimitSkipped(context);
+            // a call that can cost nothing is never refused for money already spent
+            boolean isRoleCostLimitSkipped = skipCostLimit || BudgetEnforcer.isRoleCostLimitSkipped(context)
+                    || ModelCostCalculator.isUnpriced(roleBasedEntity);
             // in shadow the budget is checked and its payer charged on every route, while the legacy cost limit,
             // and the spend caps read from it, still decide
             boolean isBudgetCheck = isBudgetApplicable && context.getConfig().getSpendingLimits().getMode() != SpendingLimitMode.OFF;
@@ -276,10 +278,11 @@ public class RateLimiter {
 
     /**
      * The caller's spend caps as the pre-request check sees them, read without checking or charging anything -
-     * for a request whose limits are enforced by another one, such as the call a translator makes back to Core.
+     * for a request whose limits are enforced by another one, such as the call a translator makes back to Core. None
+     * for an unpriced deployment, which no cap limits.
      */
     public Future<SpendCaps> readSpendCaps(ProxyContext context) {
-        if (resourceService == null) {
+        if (resourceService == null || ModelCostCalculator.isUnpriced(context.getDeployment())) {
             return Future.succeededFuture(SpendCaps.EMPTY);
         }
         try {

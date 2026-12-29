@@ -1,6 +1,6 @@
 package com.epam.aidial.core.server.util;
 
-import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.Pricing;
@@ -30,9 +30,40 @@ import javax.annotation.Nullable;
 @UtilityClass
 public class ModelCostCalculator {
 
+    /**
+     * Whether a call to the entity can never cost anything: a {@link Model} without pricing, with a unit
+     * {@link #calculate} does not price, or with every rate it gives, each leaf of a decision tree included, equal to 0.
+     * A rate that is not a number counts as priced.
+     */
+    public static boolean isUnpriced(RoleBasedEntity roleBasedEntity) {
+        if (!(roleBasedEntity instanceof Model model)) {
+            return false;
+        }
+        Pricing pricing = model.getPricing();
+        if (pricing == null || !"token".equals(pricing.getUnit()) && !"char_without_whitespace".equals(pricing.getUnit())) {
+            return true;
+        }
+        return isZero(pricing.getPrompt()) && isZero(pricing.getCompletion())
+                && isZero(pricing.getCacheRead()) && isZero(pricing.getCacheWrite());
+    }
+
+    private static boolean isZero(@Nullable PricingRate pricingRate) {
+        if (pricingRate == null) {
+            return true;
+        }
+        if (pricingRate.isLeaf()) {
+            try {
+                return new BigDecimal(pricingRate.getRate()).signum() == 0;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return isZero(pricingRate.getIfTrue()) && isZero(pricingRate.getIfFalse());
+    }
+
     public static BigDecimal calculate(
             RoleBasedEntity roleBasedEntity, TokenUsage tokenUsage, Buffer requestBody, Buffer responseBody,
-            InterfaceType interfaceType, JsonNode liveUsageNode) {
+            KnownInterface interfaceType, JsonNode liveUsageNode) {
         if (!(roleBasedEntity instanceof Model model)) {
             return null;
         }
@@ -50,7 +81,7 @@ public class ModelCostCalculator {
         };
     }
 
-    private static BigDecimal calculate(TokenUsage tokenUsage, Pricing pricing, InterfaceType interfaceType,
+    private static BigDecimal calculate(TokenUsage tokenUsage, Pricing pricing, KnownInterface interfaceType,
             Buffer responseBody, JsonNode liveUsageNode) {
         if (tokenUsage == null) {
             return null;
