@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.server.data.FileTarget;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -16,6 +17,47 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ResourceDescriptorFactoryTest {
+
+    @Test
+    public void testComplexFileTargetsUseFirstDelimiter() {
+        for (String group : List.of("skills", "projects")) {
+            FileTarget target = ResourceDescriptorFactory.fromFileUrl(group + "/public/team/my%20resource/files/refs/files/a%20b.md", null);
+            assertTrue(target.isComplexFile());
+            assertEquals(group + "/public/team/my%20resource", target.resource().getUrl());
+            assertEquals("refs/files/a b.md", target.filePath());
+            assertEquals(group + "/public/team/my%20resource/files/refs/files/a%20b.md", target.descriptor().getUrl());
+            assertEquals(target, ResourceDescriptorFactory.fromFileUrl(group + "/public/team/my%20resource/files/refs/files/a%20b%2Emd", null));
+            assertEquals(target.descriptor(), ResourceDescriptorFactory.fromAnyUrl(target.descriptor().getUrl(), null));
+        }
+    }
+
+    @Test
+    public void testFileTargetsPreserveWholeResourcesAndPlainFiles() {
+        for (String url : List.of("files/public/a.txt", "skills/public/resource", "projects/public/resource", "conversations/public/files/c",
+                "skills/public/files", "skills/public/files/resource", "projects/public/files/group/resource")) {
+            FileTarget target = ResourceDescriptorFactory.fromFileUrl(url, null);
+            assertFalse(target.isComplexFile());
+            assertNull(target.filePath());
+            assertEquals(target.descriptor(), target.resource());
+        }
+    }
+
+    @Test
+    public void testComplexFileFolderTargets() {
+        FileTarget root = ResourceDescriptorFactory.fromFileUrl("skills/public/s/files/", null);
+        assertEquals("", root.filePath());
+        assertTrue(root.descriptor().isFolder());
+        FileTarget folder = ResourceDescriptorFactory.fromFileUrl("skills/public/s/files/refs/", null);
+        assertEquals("refs/", folder.filePath());
+        assertTrue(folder.descriptor().isFolder());
+    }
+
+    @Test
+    public void testComplexFileTargetPathValidation() {
+        for (String path : List.of("refs/%2Fsecret", "refs/%2E%2E/secret", "refs//secret", "refs/%00secret")) {
+            assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromFileUrl("skills/public/s/files/" + path, null));
+        }
+    }
 
     @Test
     public void testHomeFolderDescription() {
@@ -119,6 +161,15 @@ public class ResourceDescriptorFactoryTest {
     public void testInvalidBucketLocation() {
         assertThrows(IllegalArgumentException.class,
                 () -> ResourceDescriptorFactory.fromEncoded(ResourceTypes.FILE, "bucket-name", "buckets/location", "file.txt"));
+    }
+
+    @Test
+    public void testDotSegmentsAreRefused() {
+        for (String path : List.of("Acme/./Risk/a.txt", "Acme/%2E/Risk/a.txt", "Acme/../a.txt", "Acme/%2E%2E/a.txt", "Acme/.")) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> ResourceDescriptorFactory.fromEncoded(ResourceTypes.FILE, "public", "public/", path), path);
+        }
+        assertEquals("..a", ResourceDescriptorFactory.fromEncoded(ResourceTypes.FILE, "public", "public/", "Acme/..a").getName());
     }
 
     @Test
@@ -267,10 +318,10 @@ public class ResourceDescriptorFactoryTest {
 
     @Test
     public void testUrlSegmentRoundTrip_Schemas() {
-        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("schemas/public/foo", null);
-        assertEquals("schemas/public/foo", descriptor.getUrl());
-        assertEquals("schemas/public/foo", descriptor.getDecodedUrl());
-        assertEquals("public/app_type_schemas/foo", descriptor.getAbsoluteFilePath());
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("schemas/platform/foo", null);
+        assertEquals("schemas/platform/foo", descriptor.getUrl());
+        assertEquals("schemas/platform/foo", descriptor.getDecodedUrl());
+        assertEquals("platform/app_type_schemas/foo", descriptor.getAbsoluteFilePath());
     }
 
     @Test
@@ -283,9 +334,9 @@ public class ResourceDescriptorFactoryTest {
 
     @Test
     public void testUrlSegmentDefault_NonAliasedType() {
-        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("models/public/gpt-4", null);
-        assertEquals("models/public/gpt-4", descriptor.getUrl());
-        assertEquals("public/models/gpt-4", descriptor.getAbsoluteFilePath());
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("models/platform/gpt-4", null);
+        assertEquals("models/platform/gpt-4", descriptor.getUrl());
+        assertEquals("platform/models/gpt-4", descriptor.getAbsoluteFilePath());
     }
 
     @Test
@@ -304,5 +355,80 @@ public class ResourceDescriptorFactoryTest {
         assertEquals(ResourceTypes.FILE, resourceDescriptor.getType());
         assertTrue(resourceDescriptor.isFolder());
 
+    }
+
+    /**
+     * A deployment name is plain configuration text, not a url. {@code [} and {@code ]} are illegal in a URI
+     * path, so validating one as a URI is what made {@code GET /v1/user/usage} fail for a model named
+     * {@code anthropic.claude-opus-4-8[1m]}.
+     */
+    @Test
+    public void testFromEntityPath_NameThatIsNotUriSafe() {
+        ResourceDescriptor resource = ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "buckets/location/", "buckets/location/", "anthropic.claude-opus-4-8[1m]/tokens");
+        assertEquals("tokens", resource.getName());
+        assertEquals("anthropic.claude-opus-4-8[1m]", resource.getParentPath());
+        assertEquals("buckets/location/limits/anthropic.claude-opus-4-8[1m]/tokens", resource.getAbsoluteFilePath());
+        assertFalse(resource.isFolder());
+
+        // what the incident hit: the same path through the strict factory fails its URI check. Note the name
+        // passes isValidFilename - brackets are not in INVALID_FILE_NAME_CHARS - so the URI check is the whole
+        // of the defect, and relaxing anything else would be gratuitous
+        assertThrows(RuntimeException.class, () -> ResourceDescriptorFactory.fromEncoded(
+                ResourceTypes.LIMIT, "buckets/location/", "buckets/location/", "anthropic.claude-opus-4-8[1m]/tokens"));
+    }
+
+    /**
+     * Why the decode step is kept: a custom application reports an already encoded resource url as its name,
+     * so dropping the decode would move every stored record of such a deployment to a new key. A spot check of
+     * representative shapes, not a proof - the guarantee comes from both factories sharing the decode call, and
+     * differing only in whether it may throw.
+     *
+     * <p>The non-ASCII case pins that the two agree; it says nothing about which bytes are correct, since both
+     * sides route through {@code Charset.defaultCharset()}.
+     */
+    @Test
+    public void testFromEntityPath_KeepsTheKeyFromEncodedBuilds() {
+        for (String path : List.of("model/tokens", "applications/buck/my%20app/tokens", "модель/tokens", "costs")) {
+            assertEquals(
+                    ResourceDescriptorFactory.fromEncoded(ResourceTypes.LIMIT, "b", "location/", path).getAbsoluteFilePath(),
+                    ResourceDescriptorFactory.fromEntityPath(ResourceTypes.LIMIT, "b", "location/", path).getAbsoluteFilePath(),
+                    path);
+        }
+    }
+
+    /**
+     * Only the URI check is relaxed. The file name charset is not: a brace lets the caller pick the Redis
+     * Cluster hash slot, and a double quote is rejected on purpose (see commit bc971243) because it cannot be
+     * stored by every provider.
+     */
+    @Test
+    public void testFromEntityPath_KeepsTheFileNameCharset() {
+        for (String path : List.of("gpt{4}/tokens", "gpt}4/tokens", "gpt\"4/tokens", "%7Bgpt%7D/tokens")) {
+            assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
+                    ResourceTypes.LIMIT, "b", "location/", path), path);
+        }
+    }
+
+    /**
+     * A name that is not valid percent encoding is kept verbatim instead of failing to decode.
+     */
+    @Test
+    public void testFromEntityPath_KeepsBrokenPercentEncodingVerbatim() {
+        assertEquals("location/limits/100% off/tokens", ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "b", "location/", "100% off/tokens").getAbsoluteFilePath());
+    }
+
+    @Test
+    public void testFromEntityPath_StillRejectsUnstorableElements() {
+        // an encoded separator decodes after the split, so it would silently add a path level
+        assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "b", "location/", "a%2Fb/tokens"));
+        assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "b", "location/", "a%00b/tokens"));
+        assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "b", "location/", "//tokens"));
+        assertThrows(IllegalArgumentException.class, () -> ResourceDescriptorFactory.fromEntityPath(
+                ResourceTypes.LIMIT, "b", "location/", "x".repeat(1000) + "/tokens"));
     }
 }

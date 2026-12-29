@@ -3,14 +3,19 @@ package com.epam.aidial.core.server.controller.route;
 import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.config.Route;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.config.UpstreamAuthConfig;
+import com.epam.aidial.core.config.UpstreamAuthType;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.controller.Controller;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
+import com.epam.aidial.core.server.data.RouteType;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
 import com.epam.aidial.core.server.function.request.RequestObject;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -53,10 +58,11 @@ abstract class BaseRouteController implements Controller {
     protected Future<?> handleRoute(Route route) {
         if (route == null) {
             respond(HttpStatus.NOT_FOUND, "Route is not found");
-            log.warn("RouteController can't find a route to proceed the request: {}", getRequestUri());
+            log.info("RouteController can't find a route to proceed the request: {}", getRequestUri());
             return Future.succeededFuture();
         }
         context.setRoute(route);
+        context.setRouteType(getRouteType());
 
         if (!hasAccessByUserRoles(route)) {
             respond(HttpStatus.FORBIDDEN, "Forbidden route");
@@ -68,6 +74,7 @@ abstract class BaseRouteController implements Controller {
             if (!result) {
                 // the route has no required permissions
                 context.respond(HttpStatus.FORBIDDEN, "Forbidden route");
+                proxy.getLogStore().saveErrorResponse(context);
                 return Future.succeededFuture();
             }
             Route.Response response = route.getResponse();
@@ -78,9 +85,6 @@ abstract class BaseRouteController implements Controller {
                 }
                 context.setTraceOperation("Send request to %s route".formatted(route.getName()));
                 context.setUpstreamRoute(upstreamRoute);
-            } else {
-                context.getResponse().setStatusCode(response.getStatus());
-                context.setResponseBody(Buffer.buffer(response.getBody()));
             }
             return proxy.getRateLimiter().limit(context, context.getRoute())
                     .compose(rateLimitResult -> {
@@ -107,7 +111,9 @@ abstract class BaseRouteController implements Controller {
     }
 
     private Future<?> handleRateLimitSuccess() {
-        if (context.getResponseBody() == null) {
+        // a static response is put on the context only now, so that an error row before it carries no body
+        Route.Response response = context.getRoute().getResponse();
+        if (response == null) {
             return proxy.getTokenStatsTracker().startSpan(context)
                     .compose(ignore -> {
                         if (isWebSocketUpgrade(context.getRequest())) {
@@ -119,8 +125,11 @@ abstract class BaseRouteController implements Controller {
                         }
                     });
         } else {
+            context.getResponse().setStatusCode(response.getStatus());
+            context.setResponseBody(Buffer.buffer(response.getBody()));
+            context.setResponseBodyTimestamp(System.currentTimeMillis());
             context.getResponse().send(context.getResponseBody());
-            proxy.getLogStore().save(context);
+            proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
             return Future.succeededFuture();
         }
     }
@@ -129,6 +138,8 @@ abstract class BaseRouteController implements Controller {
         String upgradeHeader = request.getHeader(HttpHeaders.UPGRADE);
         return Strings.CI.contains(upgradeHeader, "websocket");
     }
+
+    protected abstract RouteType getRouteType();
 
     protected abstract Future<Boolean> hasRequiredPermissions(Set<ResourceAccessType> permissions);
 
@@ -159,18 +170,44 @@ abstract class BaseRouteController implements Controller {
 
     void copyHeaders(MultiMap from, MultiMap to) {
         Upstream upstream = context.getUpstreamRoute().get();
-        MultiMap excludeHeaders = excludeHeaders();
+        UpstreamAuthConfig authConfig = supportsUpstreamAuthType() && upstream != null && upstream.getKey() != null
+                ? upstream.getAuthType() : null;
+        UpstreamAuthType authType = authConfig == null ? null : authConfig.type();
+        boolean bearer = authType == UpstreamAuthType.BEARER;
+        MultiMap excludeHeaders = excludeHeaders(bearer);
+        if (authType == UpstreamAuthType.CUSTOM_HEADER) {
+            excludeHeaders.add(authConfig.headerName(), "whatever");
+        }
         ProxyUtil.copyHeaders(from, to, excludeHeaders);
         if (upstream != null && upstream.getKey() != null) {
-            to.add(Proxy.HEADER_API_KEY, upstream.getKey());
+            if (bearer) {
+                to.set(HttpHeaders.AUTHORIZATION, "Bearer " + upstream.getKey());
+            } else if (authType == UpstreamAuthType.CUSTOM_HEADER) {
+                to.set(authConfig.headerName(), upstream.getKey());
+            } else {
+                to.add(Proxy.HEADER_API_KEY, upstream.getKey());
+            }
         } else {
             ApiKeyData proxyApiKeyData = context.getProxyApiKeyData();
             to.add(Proxy.HEADER_API_KEY, proxyApiKeyData.getPerRequestKey());
         }
     }
 
-    protected MultiMap excludeHeaders() {
-        return MultiMap.caseInsensitiveMultiMap();
+    protected MultiMap excludeHeaders(boolean bearer) {
+        MultiMap excludeHeaders = MultiMap.caseInsensitiveMultiMap();
+        if (bearer) {
+            excludeHeaders.add(HttpHeaders.AUTHORIZATION, "whatever");
+        }
+        return excludeHeaders;
+    }
+
+    /**
+     * Whether this controller honors {@link Upstream#getAuthType()}. Global routes do; application
+     * routes keep {@code Authorization} governed solely by {@code forwardAuthToken}, regardless of
+     * what an upstream's {@code authType} says, so the two settings can never contradict each other.
+     */
+    protected boolean supportsUpstreamAuthType() {
+        return true;
     }
 
     protected abstract void injectAdditionalHeaders(HttpClientRequest proxyRequest);
@@ -194,12 +231,15 @@ abstract class BaseRouteController implements Controller {
 
         respond(httpException);
         
-        log.warn("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
+        log.info("Rate limit error {}. Route: {}", result.errorMessage(), context.getRoute().getName());
     }
 
     private void handleError(Throwable error) {
         if (error instanceof HttpException httpException) {
             respond(httpException);
+        } else if (error instanceof PermissionDeniedException) {
+            // the caller may not call the application whose route this is
+            respond(HttpStatus.FORBIDDEN, error.getMessage());
         } else {
             String errorMsg = "Error occurred on processing route request: %s".formatted(context.getRequest().path());
             respond(HttpStatus.INTERNAL_SERVER_ERROR, errorMsg);
@@ -240,16 +280,19 @@ abstract class BaseRouteController implements Controller {
     void respond(HttpStatus status, String result) {
         finalizeRequest();
         context.respond(status, result);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void respond(HttpException exception) {
         finalizeRequest();
         context.respond(exception);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void respond(HttpStatus status) {
         finalizeRequest();
         context.respond(status);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     void finalizeRequest() {

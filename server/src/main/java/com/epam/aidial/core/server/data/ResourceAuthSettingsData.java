@@ -24,11 +24,13 @@ public class ResourceAuthSettingsData {
     private String codeChallenge;
     private String codeChallengeMethod;
     private String authorizationEndpoint;
+    private String resource;
     private String apiKeyHeader;
     private ResourceAuthStatus globalAuthStatus;
     private ResourceAuthStatus appLevelAuthStatus;
     private ResourceAuthStatus userLevelAuthStatus;
     private List<String> scopesSupported;
+    private Boolean dynamicallyRegistered;
 
     @JsonIgnore
     public static ResourceAuthSettingsData toData(ResourceAuthSettings toolsetAuthSettings) {
@@ -36,6 +38,7 @@ public class ResourceAuthSettingsData {
             .authenticationType(toolsetAuthSettings.getAuthenticationType())
             .clientId(toolsetAuthSettings.getClientId())
             .authorizationEndpoint(toolsetAuthSettings.getAuthorizationEndpoint())
+            .resource(toolsetAuthSettings.getResource())
             .redirectUri(toolsetAuthSettings.getRedirectUri())
             .codeChallenge(toolsetAuthSettings.getCodeChallenge())
             .codeChallengeMethod(toolsetAuthSettings.getCodeChallengeMethod())
@@ -44,6 +47,7 @@ public class ResourceAuthSettingsData {
             .appLevelAuthStatus(toolsetAuthSettings.getAppLevelAuthStatus())
             .userLevelAuthStatus(toolsetAuthSettings.getUserLevelAuthStatus())
             .scopesSupported(toolsetAuthSettings.getScopesSupported())
+            .dynamicallyRegistered(toolsetAuthSettings.getDynamicallyRegistered())
             .build();
     }
 }

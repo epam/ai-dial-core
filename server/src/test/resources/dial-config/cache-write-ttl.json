@@ -1,0 +1,37 @@
+{
+  "models": {
+    "ttl-model": {
+      "type": "chat",
+      "interfaces": {
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"},
+        "openaiResponses": {"base_url": "http://localhost:4848"},
+        "anthropicMessages": {"base_url": "http://localhost:4848"}
+      },
+      "pricing": {
+        "unit": "token",
+        "prompt": "1",
+        "cacheWrite": {"test": {"field": "ttl", "operator": "==", "value": "12h"}, "ifTrue": "2.5", "ifFalse": "1.25"}
+      }
+    },
+    "ttl-free": {
+      "type": "chat",
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}}
+    },
+    "ttl-one-hour": {
+      "type": "chat",
+      "interfaces": {"openaiResponses": {"base_url": "http://localhost:4848"}},
+      "pricing": {"unit": "token", "prompt": "1", "cacheWrite": {
+        "test": {"field": "ttl", "operator": "==", "value": "1h"}, "ifTrue": "2.5", "ifFalse": "1.25"
+      }}
+    },
+    "ttl-one-day": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "pricing": {"unit": "token", "prompt": "1", "cacheWrite": {
+        "test": {"field": "ttl", "operator": "==", "value": "24h"}, "ifTrue": "2.5", "ifFalse": "1.25"
+      }}
+    }
+  },
+  "keys": {"proxyKey1": {"project": "ttl-project", "role": "ttl-user"}},
+  "roles": {"ttl-user": {"limits": {"ttl-model": {}, "ttl-free": {}, "ttl-one-hour": {}, "ttl-one-day": {}}}}
+}

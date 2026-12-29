@@ -3,12 +3,14 @@ package com.epam.aidial.core.server.config;
 import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.server.plugin.PluginRegistry;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.validation.ValidationModule;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Vertx;
 import io.vertx.core.json.JsonObject;
 import lombok.SneakyThrows;
@@ -31,12 +33,14 @@ public final class FileConfigStore implements ConfigStore {
     private volatile Config config;
     @Nullable
     private final ApiKeyStore apiKeyStore;
+    private final PluginRegistry pluginRegistry;
     private final List<Consumer<Config>> onReloadCallbacks;
 
-    public FileConfigStore(Vertx vertx, JsonObject settings, @Nullable ApiKeyStore apiKeyStore,
+    public FileConfigStore(Vertx vertx, JsonObject settings, @Nullable ApiKeyStore apiKeyStore, PluginRegistry pluginRegistry,
                            List<Consumer<Config>> initialOnReloadCallbacks) {
         this.jsonMapper = buildJsonMapper(settings);
         this.apiKeyStore = apiKeyStore;
+        this.pluginRegistry = pluginRegistry;
         this.onReloadCallbacks = List.copyOf(initialOnReloadCallbacks);
         this.paths = settings.getJsonArray("files")
                 .stream().map(path -> (String) path).toArray(String[]::new);
@@ -62,7 +66,7 @@ public final class FileConfigStore implements ConfigStore {
             log.debug("Config loading is started");
             Config config = loadConfig();
 
-            ConfigPostProcessor.process(config, apiKeyStore);
+            ConfigPostProcessor.process(config, apiKeyStore, pluginRegistry);
 
             this.config = config;
             for (Consumer<Config> callback : onReloadCallbacks) {
@@ -84,14 +88,34 @@ public final class FileConfigStore implements ConfigStore {
         JsonNode tree = jsonMapper.createObjectNode();
 
         for (String path : paths) {
+            JsonNode file;
             try (InputStream stream = openStream(path)) {
-                tree = jsonMapper.readerForUpdating(tree).readTree(stream);
+                // as an update, the way files were read before: an empty file fails, a section repeated in a file merges
+                file = jsonMapper.readerForUpdating(jsonMapper.createObjectNode()).readTree(stream);
             }
+            renamePluginTypeAlias(file);
+            tree = jsonMapper.readerForUpdating(tree).readValue(file);
         }
 
         Config config = jsonMapper.convertValue(tree, Config.class);
         rejectCanonicalShapedKeys(config);
+        String keyIdError = KeyValidator.validateFileKeyIds(config.getKeys());
+        if (keyIdError != null) {
+            throw new IllegalArgumentException(keyIdError);
+        }
         return config;
+    }
+
+    // The deprecated alias of pluginId, renamed in each file before the merge: a base file's type and an overlay's
+    // pluginId would otherwise meet in one entry, which does not bind
+    private static void renamePluginTypeAlias(JsonNode file) {
+        if (file.get("plugins") instanceof ObjectNode plugins) {
+            for (JsonNode entry : plugins) {
+                if (entry instanceof ObjectNode plugin && plugin.has("type") && !plugin.has("pluginId")) {
+                    plugin.set("pluginId", plugin.remove("type"));
+                }
+            }
+        }
     }
 
     // Canonical-ID shape "{typeSegment}/{bucket}/{name}" is reserved for API-managed entries

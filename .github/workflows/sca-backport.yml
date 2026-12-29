@@ -1,0 +1,42 @@
+name: Security backport
+
+on:
+  schedule:
+    - cron: "47 3 * * *" # 03:47 UTC, 2.5 hours after the scan
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: "Comma list of release lines X.Y (narrows the window)"
+        default: ""
+      force:
+        description: "Act at once, skip the hash and schedule checks"
+        type: boolean
+        default: false
+      dry-run:
+        description: "Compute and verify, write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  statuses: read
+  pull-requests: read
+  packages: read
+
+jobs:
+  backport:
+    uses: epam/ai-dial-ci/.github/workflows/sca_backport.yml@6.1.0
+    with:
+      lines: ${{ inputs.lines }}
+      force: ${{ inputs.force || false }}
+      dry-run: ${{ inputs.dry-run || false }}
+      app-slug: dial-sca-fixer
+      app-client-id: Iv23licOUkve0tkmg0XK # Client ID of dial-sca-fixer, not a secret
+    secrets:
+      app-private-key: ${{ secrets.SCA_BACKPORT_APP_PRIVATE_KEY }}
+      GPR_USERNAME: ${{ secrets.GPR_USERNAME }}
+      GPR_PASSWORD: ${{ secrets.GPR_PASSWORD }}
+      BASE_REGISTRY_USER: ${{ secrets.BASE_REGISTRY_USER }}
+      BASE_REGISTRY_PASSWORD: ${{ secrets.BASE_REGISTRY_PASSWORD }}

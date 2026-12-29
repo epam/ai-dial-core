@@ -14,6 +14,7 @@ import com.epam.aidial.core.server.validation.ApplicationTypeResourceException;
 import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.util.UrlUtil;
 
 import javax.annotation.Nullable;
 
@@ -30,6 +31,12 @@ public class AutoShareDeploymentFn extends BaseRequestFunction<RequestObject> {
     public Boolean apply(RequestObject tree) {
         try {
             String initialDeployment = context.getInitialDeployment();
+            // Config-registered deployments (bare name or canonical id) are governed by role-based
+            // access, not the resource-sharing ACL below - skip straight past it, same as the
+            // bare-name form already does today.
+            if (initialDeployment == null || context.getConfig().isDeploymentExists(initialDeployment)) {
+                return false;
+            }
             ResourceDescriptor descriptor = toResourceDescriptor(initialDeployment);
             if (descriptor == null || descriptor.isPublic()) {
                 return false;
@@ -46,6 +53,7 @@ public class AutoShareDeploymentFn extends BaseRequestFunction<RequestObject> {
             if (deployment instanceof Application app && app.hasApplicationTypeSchemaId()) {
                 shareApplicationFiles(app);
                 shareApplicationPrompts(app);
+                shareApplicationSkills(app);
                 shareApplicationDeployments(app);
             }
             return false;
@@ -64,7 +72,7 @@ public class AutoShareDeploymentFn extends BaseRequestFunction<RequestObject> {
             return null;
         }
         try {
-            return ResourceDescriptorFactory.fromAnyUrl(id, proxy.getEncryptionService());
+            return ResourceDescriptorFactory.fromAnyUrl(UrlUtil.encodePath(id), proxy.getEncryptionService());
         } catch (Exception e) {
             return null;
         }

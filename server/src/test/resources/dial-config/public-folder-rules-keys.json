@@ -1,0 +1,34 @@
+{
+  "models": {
+    "gpt-3-turbo": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/chat/completions"
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "p1",
+      "role": "other"
+    },
+    "readerKey": {
+      "project": "p1",
+      "role": "reader"
+    },
+    "otherKey": {
+      "project": "p1",
+      "role": "other"
+    }
+  },
+  "roles": {
+    "reader": {
+      "limits": {
+        "gpt-3-turbo": {}
+      }
+    },
+    "other": {
+      "limits": {
+        "gpt-3-turbo": {}
+      }
+    }
+  }
+}

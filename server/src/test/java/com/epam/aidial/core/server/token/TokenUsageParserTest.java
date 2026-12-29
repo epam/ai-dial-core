@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.token;
 
+import com.epam.aidial.core.config.InterfaceDefinition;
 import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -181,10 +182,11 @@ class TokenUsageParserTest {
                     "total_tokens": 1539,
                     "prompt_tokens_details": {
                       "cached_tokens": 1024,
+                      "cache_write_tokens": 256,
                       "audio_tokens": 0
                     },
                     "completion_tokens_details": {
-                      "reasoning_tokens": 0,
+                      "reasoning_tokens": 64,
                       "audio_tokens": 0,
                       "accepted_prediction_tokens": 0,
                       "rejected_prediction_tokens": 0,
@@ -194,19 +196,73 @@ class TokenUsageParserTest {
                     }
                   }
                 }
-                """, 119, 1420, 1024, 1539);
+                """, 119, 1420, 1024, 256, 64, 1539);
+    }
+
+    @Test
+    void definitionUsageIsReadWhereTheDefinitionSays() {
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinition.GEMINI_DECISIONS.usagePaths(), Buffer.buffer("""
+                {"answers": {}, "usage": {"total_input_tokens": 1000, "total_cached_tokens": 400, "total_output_tokens": 0, "total_tokens": 1000}}
+                """));
+
+        Assertions.assertNotNull(usage);
+        Assertions.assertEquals(1000, usage.getPromptTokens());
+        Assertions.assertEquals(0, usage.getCompletionTokens());
+        Assertions.assertEquals(1000, usage.getTotalTokens());
+        Assertions.assertEquals(400, usage.getPromptTokensDetails().getCachedTokens());
+        Assertions.assertEquals(0, usage.getPromptTokensDetails().getCacheWriteTokens());
+    }
+
+    @Test
+    void definitionUsageReadsCacheWritesWhereTheDefinitionSays() {
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinition.OPENAI_DECISIONS.usagePaths(), Buffer.buffer("""
+                {"answers": [], "usage": {"input_tokens": 1000, "input_tokens_details": {"cached_tokens": 400, "cache_write_tokens": 50},
+                 "output_tokens": 0, "total_tokens": 1000}}
+                """));
+
+        Assertions.assertNotNull(usage);
+        Assertions.assertEquals(400, usage.getPromptTokensDetails().getCachedTokens());
+        Assertions.assertEquals(50, usage.getPromptTokensDetails().getCacheWriteTokens());
+    }
+
+    @Test
+    void definitionUsageWithoutCacheCountersHasNoDetails() {
+        TokenUsage usage = TokenUsageParser.parse(InterfaceDefinition.TYPESAFE_SYSTEM_ONE.usagePaths(),
+                Buffer.buffer("{\"usage\": {\"input_tokens\": 120, \"output_tokens\": 12}}"));
+
+        Assertions.assertNotNull(usage);
+        Assertions.assertEquals(132, usage.getTotalTokens());
+        Assertions.assertNull(usage.getPromptTokensDetails());
+    }
+
+    @Test
+    void definitionAnswerWithoutUsageHasNone() {
+        Assertions.assertNull(TokenUsageParser.parse(InterfaceDefinition.TYPESAFE_SYSTEM_ONE.usagePaths(), Buffer.buffer("{\"answers\": {}}")));
+        Assertions.assertNull(TokenUsageParser.parse(InterfaceDefinition.TYPESAFE_SYSTEM_ONE.usagePaths(), Buffer.buffer("not json")));
     }
 
     private void valid(String body, long completion, long prompt, long cachedPrompt, long total) {
+        valid(body, completion, prompt, cachedPrompt, 0, 0, total);
+    }
+
+    private void valid(String body, long completion, long prompt, long cachedPrompt, long cacheWritePrompt, long reasoning, long total) {
         TokenUsage usage = TokenUsageParser.parse(Buffer.buffer(body));
         Assertions.assertNotNull(usage);
         Assertions.assertEquals(usage.getCompletionTokens(), completion);
         Assertions.assertEquals(usage.getPromptTokens(), prompt);
         Assertions.assertEquals(usage.getTotalTokens(), total);
         long actualCachedPrompt = 0;
+        long actualCacheWritePrompt = 0;
         if (usage.getPromptTokensDetails() != null) {
             actualCachedPrompt = usage.getPromptTokensDetails().getCachedTokens();
+            actualCacheWritePrompt = usage.getPromptTokensDetails().getCacheWriteTokens();
         }
         Assertions.assertEquals(actualCachedPrompt, cachedPrompt);
+        Assertions.assertEquals(actualCacheWritePrompt, cacheWritePrompt);
+        long actualReasoning = 0;
+        if (usage.getCompletionTokensDetails() != null) {
+            actualReasoning = usage.getCompletionTokensDetails().getReasoningTokens();
+        }
+        Assertions.assertEquals(actualReasoning, reasoning);
     }
 }

@@ -13,6 +13,8 @@ public class CapabilitiesData {
     private boolean completion;
     private boolean chatCompletion;
     private boolean embeddings;
+    private boolean moderation;
+    private boolean transcription;
     private boolean fineTune;
     private boolean inference;
 }

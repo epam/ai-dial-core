@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.config.ResourceAccessType;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.Publications;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
@@ -8,6 +10,8 @@ import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonObject;
+import okhttp3.mockwebserver.MockResponse;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -20,13 +24,285 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PublicationApiTest extends ResourceBaseTest {
+
+    @Test
+    void testPublishApplicationWithOauthExternalServiceReencryptsSecret() {
+        String plaintextSecret = "pub-plaintext-secret";
+        AtomicReference<String> tokenBody = new AtomicReference<>();
+        TestWebServer.Handler handler = request -> {
+            tokenBody.set(request.getBody().readUtf8());
+            return new MockResponse()
+                    .setBody("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":3600}")
+                    .setHeader("Content-Type", "application/json");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response r = send(HttpMethod.PUT, "/v1/applications/%s/pub-ext-app".formatted(bucket), null, """
+                    {
+                        "endpoint": "http://localhost:7001/v1/x",
+                        "display_name": "Pub Ext App",
+                        "external_services": {
+                            "sf": {
+                                "auth_settings": {
+                                    "authentication_type": "OAUTH",
+                                    "client_id": "cid",
+                                    "client_secret": "%s",
+                                    "authorization_endpoint": "http://localhost:9876/authorize",
+                                    "token_endpoint": "http://localhost:9876/token",
+                                    "token_endpoint_auth_method": "client_secret_post"
+                                }
+                            }
+                        }
+                    }
+                    """.formatted(plaintextSecret));
+            assertEquals(200, r.status(), r.body());
+
+            r = send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                    {
+                        "name": "Pub ext app",
+                        "targetFolder": "public/folder/",
+                        "resources": [
+                            {"action":"ADD","sourceUrl":"applications/%s/pub-ext-app","targetUrl":"applications/public/folder/pub-ext-app"}
+                        ],
+                        "rules": [{"source":"roles","function":"TRUE"}]
+                    }
+                    """.formatted(bucket));
+            assertEquals(200, r.status(), r.body());
+
+            r = send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                    "{\"url\":\"publications/" + bucket + "/0123\"}", "authorization", "admin");
+            assertEquals(200, r.status(), r.body());
+
+            // OAUTH sign-in against the PUBLISHED app: the secret must re-encrypt once and decrypt
+            // back to plaintext at runtime (guards against double-encryption on publish).
+            Response signIn = send(HttpMethod.POST, "/v1/ops/external-service/signin", null, """
+                    {
+                        "url": "applications/public/folder/pub-ext-app/external_services/sf",
+                        "credentials_level": "USER",
+                        "authentication_type": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, signIn.status(), signIn.body());
+            assertNotNull(tokenBody.get(), "token endpoint should have been called on sign-in");
+            assertTrue(tokenBody.get().contains("client_secret=" + plaintextSecret),
+                    "published app's external-service secret must decrypt to plaintext, got: " + tokenBody.get());
+        }
+    }
+
+    @Test
+    void testPublishingToolsetCredentialsNeedsWriteAccess() {
+        String owner = "4X25dj1mja51jykqxsXnCH";
+        for (String name : List.of("read-toolset", "write-toolset")) {
+            verify(send(HttpMethod.PUT, "/v1/toolsets/%s/%s".formatted(owner, name), null, TOOLSET_CREATE_REQEUST_BODY,
+                    "authorization", "admin"), 200);
+        }
+        shareWithUser("toolsets/%s/read-toolset".formatted(owner), "[\"READ\"]");
+        shareWithUser("toolsets/%s/write-toolset".formatted(owner), "[\"READ\", \"WRITE\"]");
+
+        assertEquals(403, publishToolset(owner, "read-toolset", true).status());
+        verify(publishToolset(owner, "read-toolset", false), 200);
+        verify(publishToolset(owner, "write-toolset", true), 200);
+    }
+
+    private Response publishToolset(String owner, String name, boolean publishCredentials) {
+        return send(HttpMethod.POST, "/v1/ops/publication/create", null, """
+                {
+                    "name": "%s",
+                    "targetFolder": "public/%s/",
+                    "resources": [{"action": "ADD", "sourceUrl": "toolsets/%s/%s", "targetUrl": "toolsets/public/%s/%s",
+                                   "publishCredentials": %s}]
+                }
+                """.formatted(name, name + "-" + publishCredentials, owner, name, name + "-" + publishCredentials, name, publishCredentials),
+                "authorization", "user");
+    }
+
+    @Test
+    void testPublishedApplicationAndToolSetAuthor() {
+        verify(send(HttpMethod.PUT, "/v1/applications/%s/author-app".formatted(bucket), null, """
+                {"endpoint": "http://localhost:7001/v1/x", "display_name": "Author App", "author": "original-dev"}
+                """), 200);
+        verify(send(HttpMethod.PUT, "/v1/toolsets/%s/author-toolset".formatted(bucket), null, """
+                {"endpoint": "http://localhost:9876", "transport": "HTTP", "allowedTools": [], "author": "original-dev",
+                 "auth_settings": {"authentication_type": "NONE"}}
+                """), 200);
+
+        // with a display author: the published application keeps the author of its source; displayAuthor is the audit author
+        publishAndApprove("""
+                {"name": "app", "targetFolder": "public/folder1/", "displayAuthor": "dream-team",
+                 "resources": [{"action": "ADD", "sourceUrl": "applications/%s/author-app",
+                                "targetUrl": "applications/public/folder1/author-app"}],
+                 "rules": [{"source": "roles", "function": "TRUE"}]}
+                """.formatted(bucket));
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, "/v1/applications/public/folder1/author-app", null, "",
+                "authorization", "admin")));
+        assertEquals("original-dev", ownerOf(send(HttpMethod.GET, "/openai/applications/applications/public/folder1/author-app",
+                null, "", "authorization", "admin")));
+        assertEquals("dream-team", authorOf(send(HttpMethod.GET, "/v1/metadata/applications/public/folder1/author-app", null, "",
+                "authorization", "admin")));
+
+        // the published toolset keeps the author of its source too
+        publishAndApprove("""
+                {"name": "toolset", "targetFolder": "public/folder2/", "displayAuthor": "dream-team",
+                 "resources": [{"action": "ADD", "sourceUrl": "toolsets/%s/author-toolset",
+                                "targetUrl": "toolsets/public/folder2/author-toolset", "publishCredentials": false}],
+                 "rules": [{"source": "roles", "function": "TRUE"}]}
+                """.formatted(bucket));
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, "/v1/toolsets/public/folder2/author-toolset", null, "",
+                "authorization", "admin")));
+    }
+
+    private void publishAndApprove(String publication) {
+        Response created = send(HttpMethod.POST, "/v1/ops/publication/create", null, publication);
+        verify(created, 200);
+        String url = new JsonObject(created.body()).getString("url");
+        verify(send(HttpMethod.POST, "/v1/ops/publication/approve", null, "{\"url\":\"" + url + "\"}",
+                "authorization", "admin"), 200);
+    }
+
+    @Test
+    void testUpdatePublicationWithOauthExternalServiceKeepsSecretSingleEncrypted() {
+        // updatePublication re-puts the review app to rewrite links via getApplication()+putApplication();
+        // without decrypting on read it double-encrypts the external-service secret. Guards that path.
+        String plaintextSecret = "upd-plaintext-secret";
+        AtomicReference<String> tokenBody = new AtomicReference<>();
+        TestWebServer.Handler handler = request -> {
+            tokenBody.set(request.getBody().readUtf8());
+            return new MockResponse()
+                    .setBody("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":3600}")
+                    .setHeader("Content-Type", "application/json");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response r = send(HttpMethod.PUT, "/v1/applications/%s/upd-ext-app".formatted(bucket), null, """
+                    {
+                        "endpoint": "http://localhost:7001/v1/x",
+                        "display_name": "Upd Ext App",
+                        "external_services": {
+                            "sf": {
+                                "auth_settings": {
+                                    "authentication_type": "OAUTH",
+                                    "client_id": "cid",
+                                    "client_secret": "%s",
+                                    "authorization_endpoint": "http://localhost:9876/authorize",
+                                    "token_endpoint": "http://localhost:9876/token",
+                                    "token_endpoint_auth_method": "client_secret_post"
+                                }
+                            }
+                        }
+                    }
+                    """.formatted(plaintextSecret));
+            assertEquals(200, r.status(), r.body());
+
+            String resources = """
+                    "resources": [
+                        {"action":"ADD","sourceUrl":"applications/%s/upd-ext-app","targetUrl":"applications/public/folder/upd-ext-app"}
+                    ],
+                    "rules": [{"source":"roles","function":"TRUE"}]
+                    """.formatted(bucket);
+
+            r = send(HttpMethod.POST, "/v1/ops/publication/create", null,
+                    "{\"name\":\"Upd\",\"targetFolder\":\"public/folder/\"," + resources + "}");
+            assertEquals(200, r.status(), r.body());
+
+            // Re-submit the pending publication — this routes through updatePublication's link re-put.
+            r = send(HttpMethod.POST, "/v1/ops/publication/update", null,
+                    "{\"url\":\"publications/" + bucket + "/0123\",\"targetFolder\":\"public/folder/\"," + resources + "}",
+                    "authorization", "admin");
+            assertEquals(200, r.status(), r.body());
+
+            r = send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                    "{\"url\":\"publications/" + bucket + "/0123\"}", "authorization", "admin");
+            assertEquals(200, r.status(), r.body());
+
+            Response signIn = send(HttpMethod.POST, "/v1/ops/external-service/signin", null, """
+                    {
+                        "url": "applications/public/folder/upd-ext-app/external_services/sf",
+                        "credentials_level": "USER",
+                        "authentication_type": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, signIn.status(), signIn.body());
+            assertNotNull(tokenBody.get(), "token endpoint should have been called on sign-in");
+            assertTrue(tokenBody.get().contains("client_secret=" + plaintextSecret),
+                    "secret must stay single-encrypted through publication update, got: " + tokenBody.get());
+        }
+    }
+
+    @Test
+    void testUpdatePublicationWithPkceExternalServiceKeepsVerifier() throws Exception {
+        // The link re-put sends back the verifier decrypted on read; it must count as the stored one, not as a new value.
+        AtomicReference<String> tokenBody = new AtomicReference<>();
+        TestWebServer.Handler handler = request -> {
+            tokenBody.set(request.getBody().readUtf8());
+            return new MockResponse()
+                    .setBody("{\"access_token\":\"a\",\"refresh_token\":\"r\",\"expires_in\":3600}")
+                    .setHeader("Content-Type", "application/json");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response r = send(HttpMethod.PUT, "/v1/applications/%s/pkce-ext-app".formatted(bucket), null, """
+                    {
+                        "endpoint": "http://localhost:7001/v1/x",
+                        "display_name": "Pkce Ext App",
+                        "external_services": {
+                            "sf": {
+                                "auth_settings": {
+                                    "authentication_type": "OAUTH",
+                                    "client_id": "cid",
+                                    "client_secret": "pkce-value-1",
+                                    "authorization_endpoint": "http://localhost:9876/authorize",
+                                    "token_endpoint": "http://localhost:9876/token",
+                                    "code_challenge_method": "S256"
+                                }
+                            }
+                        }
+                    }
+                    """);
+            assertEquals(200, r.status(), r.body());
+
+            String resources = """
+                    "resources": [
+                        {"action":"ADD","sourceUrl":"applications/%s/pkce-ext-app","targetUrl":"applications/public/folder/pkce-ext-app"}
+                    ],
+                    "rules": [{"source":"roles","function":"TRUE"}]
+                    """.formatted(bucket);
+            r = send(HttpMethod.POST, "/v1/ops/publication/create", null,
+                    "{\"name\":\"Pkce\",\"targetFolder\":\"public/folder/\"," + resources + "}");
+            assertEquals(200, r.status(), r.body());
+            r = send(HttpMethod.POST, "/v1/ops/publication/update", null,
+                    "{\"url\":\"publications/" + bucket + "/0123\",\"targetFolder\":\"public/folder/\"," + resources + "}",
+                    "authorization", "admin");
+            assertEquals(200, r.status(), r.body());
+            r = send(HttpMethod.POST, "/v1/ops/publication/approve", null,
+                    "{\"url\":\"publications/" + bucket + "/0123\"}", "authorization", "admin");
+            assertEquals(200, r.status(), r.body());
+
+            Response signIn = send(HttpMethod.POST, "/v1/ops/external-service/signin", null, """
+                    {
+                        "url": "applications/public/folder/pkce-ext-app/external_services/sf",
+                        "credentials_level": "USER",
+                        "authentication_type": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, signIn.status(), signIn.body());
+            String verifier = parseForm(tokenBody.get()).get("code_verifier");
+            Response published = send(HttpMethod.GET, "/v1/applications/public/folder/pkce-ext-app", null, "", "authorization", "admin");
+            String challenge = ProxyUtil.MAPPER.readTree(published.body())
+                    .at("/external_services/sf/auth_settings/code_challenge").asText();
+            assertEquals(challenge, s256(verifier),
+                    "sign-in must send the verifier matching the stored challenge, got: " + tokenBody.get());
+        }
+    }
 
     private static final String PUBLICATION_REQUEST = """
             {
@@ -1360,6 +1636,25 @@ class PublicationApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testRulesHiddenFromAppWithAttachedFolder() {
+        Response response = resourceRequest(HttpMethod.PUT, "/my/folder/conversation", CONVERSATION_BODY_1);
+        verify(response, 200);
+        response = operationRequest("/v1/ops/publication/create", PUBLICATION_REQUEST.formatted(bucket));
+        verify(response, 200);
+        response = operationRequest("/v1/ops/publication/approve", PUBLICATION_URL, "authorization", "admin");
+        verify(response, 200);
+
+        ApiKeyData apiKeyData = createAppKey("guest", Map.of());
+        apiKeyData.setAttachedFolders(Map.of("files/public/folder/", new AutoSharedData(ResourceAccessType.READ_ONLY)));
+        apiKeyStore.assignPerRequestApiKey(apiKeyData);
+
+        response = operationRequest("/v1/ops/publication/rule/list", """
+                {"url": "public/folder/"}
+                """, "api-key", apiKeyData.getPerRequestKey());
+        verify(response, 403);
+    }
+
+    @Test
     void testPublishedResourceList() {
         // verify no published resource
         Response response = operationRequest("/v1/ops/publication/resource/list", """
@@ -1715,6 +2010,64 @@ class PublicationApiTest extends ResourceBaseTest {
         response = operationRequest("/v1/ops/publication/approve", PUBLICATION_URL, "authorization", "admin");
         verify(response, 200);
 
+    }
+
+    @Test
+    void testApplicationWithTypeSchemaPublish_Ok_DuplicateFileReference() {
+        Response response = upload(HttpMethod.PUT, "/v1/files/%s/screenshot.png".formatted(bucket), null, """
+                  Test1
+                """);
+
+        Assertions.assertEquals(200, response.status());
+
+        response = send(HttpMethod.PUT, "/v1/applications/%s/test_app_dup".formatted(bucket), null, """
+                  {
+                      "displayName": "test_app_dup",
+                      "applicationTypeSchemaId": "https://mydial.somewhere.com/custom_application_schemas/specific_application_type",
+                      "applicationProperties": {
+                        "property1": "test property1",
+                        "property2": "test property2",
+                        "property3": [
+                                "files/%s/screenshot.png",
+                                "files/%s/screenshot.png"
+                        ]
+                       },
+                       "userRoles": [
+                            "Admin"
+                       ],
+                       "forwardAuthToken": true,
+                       "iconUrl": "https://mydial.somewhere.com/app-icon.svg",
+                       "description": "My application description"
+                  }
+                """.formatted(bucket, bucket));
+        Assertions.assertEquals(200, response.status());
+
+        response = operationRequest("/v1/ops/publication/create", """
+                {
+                      "name": "Publication of my application",
+                      "targetFolder": "public/folder/",
+                      "resources": [
+                        {
+                          "action": "ADD",
+                          "sourceUrl": "applications/%s/test_app_dup",
+                          "targetUrl": "applications/public/folder/with_apps/test_app_dup"
+                        }
+                      ],
+                      "rules": [
+                        {
+                          "source": "roles",
+                          "function": "TRUE"
+                        }
+                      ]
+                    }
+                """.formatted(bucket));
+        Assertions.assertEquals(200, response.status());
+
+        // Before the fix: 400 "Can't copy source file: ..." (second identical copyResource call fails
+        // because the same file URL is collected twice from the schema and the second copy hits an
+        // already-existing destination).
+        response = operationRequest("/v1/ops/publication/approve", PUBLICATION_URL, "authorization", "admin");
+        verify(response, 200);
     }
 
     @Test

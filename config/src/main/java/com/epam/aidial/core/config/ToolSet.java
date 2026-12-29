@@ -1,7 +1,6 @@
 package com.epam.aidial.core.config;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
@@ -26,15 +25,13 @@ public class ToolSet extends SecuredResource {
     @JsonAlias({"allowedTools", "allowed_tools"})
     private List<String> allowedTools = List.of();
 
+    private String provider;
+
+    @JsonAlias({"vendorWebsite", "vendor_website"})
+    private String vendorWebsite;
+
     public enum Transport {
         HTTP, SSE;
     }
 
-    @JsonIgnore
-    public void clearAuthSettings() {
-        if (authSettings != null && authSettings.getAuthenticationType().equals(AuthenticationType.OAUTH)) {
-            authSettings.setClientSecret(null);
-            authSettings.setCodeVerifier(null);
-        }
-    }
 }

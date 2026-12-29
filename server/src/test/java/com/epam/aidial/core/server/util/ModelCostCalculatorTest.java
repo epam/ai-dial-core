@@ -1,9 +1,15 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Condition;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
+import com.epam.aidial.core.config.Operator;
 import com.epam.aidial.core.config.Pricing;
+import com.epam.aidial.core.config.PricingRate;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
 import io.vertx.core.buffer.Buffer;
 import org.junit.jupiter.api.Test;
@@ -12,9 +18,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import javax.annotation.Nullable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @SuppressWarnings("checkstyle:LineLength")
@@ -24,15 +33,21 @@ public class ModelCostCalculatorTest {
     @Mock
     private ProxyContext context;
 
+    private static PricingRate flatRate(String rate) {
+        PricingRate pricingRate = new PricingRate();
+        pricingRate.setRate(rate);
+        return pricingRate;
+    }
+
     @Test
     public void testCalculate_DeploymentIsNotModel() {
-        assertNull(ModelCostCalculator.calculate(context));
+        assertNull(ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
     public void testCalculate_PricingIsNull() {
         when(context.getDeployment()).thenReturn(new Model());
-        assertNull(ModelCostCalculator.calculate(context));
+        assertNull(ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -42,15 +57,15 @@ public class ModelCostCalculatorTest {
         pricing.setUnit("unknown");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
-        assertNull(ModelCostCalculator.calculate(context));
+        assertNull(ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
     public void testCalculate_TokenCost() {
         Model model = new Model();
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("token");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -60,7 +75,75 @@ public class ModelCostCalculatorTest {
         tokenUsage.setPromptTokens(10);
         when(context.getTokenUsage()).thenReturn(tokenUsage);
 
-        assertEquals(new BigDecimal("6.0"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("6.0"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
+    }
+
+    @Test
+    public void testCalculate_TokenCost_CacheRatesUnset_MatchesLegacyCost() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setUnit("token");
+        model.setPricing(pricing);
+        when(context.getDeployment()).thenReturn(model);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCompletionTokens(10);
+        tokenUsage.setPromptTokens(10);
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCachedTokens(4);
+        details.setCacheWriteTokens(2);
+        tokenUsage.setPromptTokensDetails(details);
+        when(context.getTokenUsage()).thenReturn(tokenUsage);
+
+        assertEquals(new BigDecimal("6.0"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
+    }
+
+    @Test
+    public void testCalculate_TokenCost_WithCacheReadWriteRates() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setCacheRead(flatRate("0.01"));
+        pricing.setCacheWrite(flatRate("0.02"));
+        pricing.setUnit("token");
+        model.setPricing(pricing);
+        when(context.getDeployment()).thenReturn(model);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCompletionTokens(10);
+        tokenUsage.setPromptTokens(10);
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCachedTokens(4);
+        details.setCacheWriteTokens(2);
+        tokenUsage.setPromptTokensDetails(details);
+        when(context.getTokenUsage()).thenReturn(tokenUsage);
+
+        assertEquals(new BigDecimal("5.48"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
+    }
+
+    @Test
+    public void testCalculate_TokenCost_ExplicitZeroCacheReadRate() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setCacheRead(flatRate("0"));
+        pricing.setUnit("token");
+        model.setPricing(pricing);
+        when(context.getDeployment()).thenReturn(model);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setCompletionTokens(10);
+        tokenUsage.setPromptTokens(10);
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCachedTokens(4);
+        tokenUsage.setPromptTokensDetails(details);
+        when(context.getTokenUsage()).thenReturn(tokenUsage);
+
+        assertEquals(new BigDecimal("5.6"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -68,8 +151,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.CHAT);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -116,7 +199,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("13.0"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("13.0"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -124,8 +207,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.CHAT);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -173,7 +256,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("13.0"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("13.0"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -181,8 +264,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.CHAT);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -211,7 +294,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("1.0"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("1.0"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -219,8 +302,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.CHAT);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -261,7 +344,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("6.5"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("6.5"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -269,8 +352,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.CHAT);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -311,7 +394,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("5.5"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("5.5"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -319,8 +402,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.EMBEDDING);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -337,7 +420,7 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("0.7"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("0.7"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
     }
 
     @Test
@@ -345,8 +428,8 @@ public class ModelCostCalculatorTest {
         Model model = new Model();
         model.setType(ModelType.EMBEDDING);
         Pricing pricing = new Pricing();
-        pricing.setPrompt("0.1");
-        pricing.setCompletion("0.5");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
         pricing.setUnit("char_without_whitespace");
         model.setPricing(pricing);
         when(context.getDeployment()).thenReturn(model);
@@ -363,6 +446,542 @@ public class ModelCostCalculatorTest {
                 """;
         when(context.getRequestBody()).thenReturn(Buffer.buffer(request));
 
-        assertEquals(new BigDecimal("0.4"), ModelCostCalculator.calculate(context));
+        assertEquals(new BigDecimal("0.4"), ModelCostCalculator.calculate(context.getDeployment(), context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(), InterfaceType.OPENAI_CHAT_COMPLETIONS, null));
+    }
+
+    private static PricingRate node(String field, Operator operator, Object value, PricingRate ifTrue, PricingRate ifFalse) {
+        Condition condition = new Condition();
+        condition.setField(field);
+        condition.setOperator(operator);
+        condition.setValue(value);
+        PricingRate pricingRate = new PricingRate();
+        pricingRate.setTest(condition);
+        pricingRate.setIfTrue(ifTrue);
+        pricingRate.setIfFalse(ifFalse);
+        return pricingRate;
+    }
+
+    private static Model model(@Nullable String unit, @Nullable PricingRate prompt, @Nullable PricingRate completion) {
+        Pricing pricing = new Pricing();
+        pricing.setUnit(unit);
+        pricing.setPrompt(prompt);
+        pricing.setCompletion(completion);
+        Model model = new Model();
+        model.setPricing(pricing);
+        return model;
+    }
+
+    @Test
+    public void testIsUnpriced_NotModel() {
+        assertFalse(ModelCostCalculator.isUnpriced(new Application()));
+    }
+
+    @Test
+    public void testIsUnpriced_NoPricing() {
+        assertTrue(ModelCostCalculator.isUnpriced(new Model()));
+    }
+
+    @Test
+    public void testIsUnpriced_NoUnit() {
+        assertTrue(ModelCostCalculator.isUnpriced(model(null, flatRate("0.1"), flatRate("0.1"))));
+    }
+
+    @Test
+    public void testIsUnpriced_UnitNotPriced() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("image", flatRate("0.04"), null)));
+    }
+
+    @Test
+    public void testIsUnpriced_ZeroFlatRates() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("token", flatRate("0"), flatRate("0.000"))));
+        assertTrue(ModelCostCalculator.isUnpriced(model("char_without_whitespace", flatRate("0"), null)));
+    }
+
+    @Test
+    public void testIsUnpriced_NoRates() {
+        assertTrue(ModelCostCalculator.isUnpriced(model("token", null, null)));
+    }
+
+    @Test
+    public void testIsUnpriced_ZeroDecisionTree() {
+        Model model = model("token", node("promptTokens", Operator.GT, 1000, flatRate("0"), flatRate("0")), flatRate("0"));
+        model.getPricing().setCacheWrite(node("ttl", Operator.EQ, "1h", flatRate("0"), null));
+        assertTrue(ModelCostCalculator.isUnpriced(model));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedTreeLeaf() {
+        assertFalse(ModelCostCalculator.isUnpriced(
+                model("token", node("promptTokens", Operator.GT, 1000, flatRate("0"), flatRate("0.00001")), flatRate("0"))));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedCacheRate() {
+        Model model = model("token", flatRate("0"), flatRate("0"));
+        model.getPricing().setCacheRead(flatRate("0.000001"));
+        assertFalse(ModelCostCalculator.isUnpriced(model));
+    }
+
+    @Test
+    public void testIsUnpriced_PricedCompletion() {
+        assertFalse(ModelCostCalculator.isUnpriced(model("token", flatRate("0"), flatRate("0.5"))));
+    }
+
+    @Test
+    public void testIsUnpriced_RateNotNumeric() {
+        assertFalse(ModelCostCalculator.isUnpriced(model("token", flatRate("NaN"), null)));
+    }
+
+    /** Design doc §3: Anthropic claude-sonnet-4-5-style TTL x context-tier matrix, passthrough mode. */
+    @Test
+    public void testCalculate_DecisionTree_AnthropicTtlContextTierMatrix() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.000003"));
+        pricing.setCompletion(flatRate("0.000015"));
+        pricing.setCacheRead(node("promptTokens", Operator.GT, 200000, flatRate("0.0000006"), flatRate("0.0000003")));
+        pricing.setCacheWrite(node("promptTokens", Operator.GT, 200000,
+                node("ttl", Operator.EQ, "1h", flatRate("0.000012"), flatRate("0.0000075")),
+                node("ttl", Operator.EQ, "1h", flatRate("0.000006"), flatRate("0.00000375"))));
+        model.setPricing(pricing);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(250000);
+        tokenUsage.setCompletionTokens(0);
+
+        String response = """
+                {
+                  "usage": {
+                    "input_tokens": 249500,
+                    "cache_read_input_tokens": 400,
+                    "cache_creation_input_tokens": 100,
+                    "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 },
+                    "service_tier": "standard"
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(response),
+                InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // base: (250000 - 400 - 100) * 0.000003
+        // cacheRead: 400 * 0.0000006 (promptTokens>200000 -> the >200K leaf)
+        // cacheWrite: 100 * 0.000012 (promptTokens>200000 && ttl==1h -> the above_1hr_above_200k leaf)
+        BigDecimal expected = new BigDecimal("249500").multiply(new BigDecimal("0.000003"))
+                .add(new BigDecimal("400").multiply(new BigDecimal("0.0000006")))
+                .add(new BigDecimal("100").multiply(new BigDecimal("0.000012")));
+        assertEquals(expected, cost);
+    }
+
+    /** Design doc §6: OpenAI gpt-5.6-style service-tier x context-tier matrix, passthrough mode. */
+    @Test
+    public void testCalculate_DecisionTree_OpenAiServiceTierContextTierMatrix() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.0000025"));
+        pricing.setCompletion(flatRate("0.00001"));
+        pricing.setCacheWrite(node("promptTokens", Operator.GT, 272000,
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.00000625"), flatRate("0.0000125")),
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.000003125"),
+                        node("serviceTier", Operator.EQ, "priority", flatRate("0.0000125"), flatRate("0.00000625")))));
+        pricing.setCacheRead(node("promptTokens", Operator.GT, 272000,
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.0000005"), flatRate("0.000001")),
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.00000025"),
+                        node("serviceTier", Operator.EQ, "priority", flatRate("0.000001"), flatRate("0.0000005")))));
+        model.setPricing(pricing);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(150000);
+        tokenUsage.setCompletionTokens(200);
+
+        String response = """
+                {
+                  "usage": {
+                    "prompt_tokens": 150000,
+                    "prompt_tokens_details": { "cached_tokens": 800, "cache_write_tokens": 50 },
+                    "completion_tokens": 200
+                  },
+                  "service_tier": "flex"
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        // base: (150000 - 800 - 50) * promptRate; completion: 200 * completionRate
+        // cacheRead: 800 * 0.00000025 (<=272k, flex leaf); cacheWrite: 50 * 0.000003125 (<=272k, flex leaf)
+        BigDecimal expected = new BigDecimal("149150").multiply(new BigDecimal("0.0000025"))
+                .add(new BigDecimal("200").multiply(new BigDecimal("0.00001")))
+                .add(new BigDecimal("800").multiply(new BigDecimal("0.00000025")))
+                .add(new BigDecimal("50").multiply(new BigDecimal("0.000003125")));
+        assertEquals(expected, cost);
+    }
+
+    /** Design doc §7a: missing discriminator (service_tier absent), tree still configured. */
+    @Test
+    public void testCalculate_DecisionTree_MissingDiscriminatorFallsBackToIfFalseLeaf() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.0000025"));
+        pricing.setCompletion(flatRate("0.00001"));
+        pricing.setCacheWrite(node("promptTokens", Operator.GT, 272000,
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.00000625"), flatRate("0.0000125")),
+                node("serviceTier", Operator.EQ, "flex", flatRate("0.000003125"),
+                        node("serviceTier", Operator.EQ, "priority", flatRate("0.0000125"), flatRate("0.00000625")))));
+        model.setPricing(pricing);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(150000);
+        tokenUsage.setCompletionTokens(200);
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCacheWriteTokens(50);
+        tokenUsage.setPromptTokensDetails(details);
+
+        String response = """
+                {
+                  "usage": {
+                    "prompt_tokens": 150000,
+                    "prompt_tokens_details": { "cached_tokens": 800, "cache_write_tokens": 50 },
+                    "completion_tokens": 200
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        // serviceTier is absent -> every serviceTier test is a non-match -> bottoms out at the
+        // <=272k, not-flex, not-priority leaf: 0.00000625
+        BigDecimal expected = new BigDecimal("150000").subtract(new BigDecimal("800")).subtract(new BigDecimal("50"))
+                .multiply(new BigDecimal("0.0000025"))
+                .add(new BigDecimal("200").multiply(new BigDecimal("0.00001")))
+                .add(new BigDecimal("800").multiply(new BigDecimal("0.0000025"))) // cacheRead unset -> promptRate
+                .add(new BigDecimal("50").multiply(new BigDecimal("0.00000625")));
+        assertEquals(expected, cost);
+    }
+
+    /** Design doc §7b: no usable usage source at all (no custom_fields.upstream_usage, no native usage). */
+    @Test
+    public void testCalculate_DecisionTree_NoUsableUsageSourceFallsBackToPromptTokensDetails() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setCacheRead(node("serviceTier", Operator.EQ, "flex", flatRate("0.01"), flatRate("0.02")));
+        model.setPricing(pricing);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(10);
+        tokenUsage.setCompletionTokens(10);
+        PromptTokensDetails details = new PromptTokensDetails();
+        details.setCachedTokens(4);
+        tokenUsage.setPromptTokensDetails(details);
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, null,
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        // no responseBody at all -> counter falls back to PromptTokensDetails.cachedTokens=4,
+        // rate resolution never matches serviceTier -> falls back to ifFalse=0.02
+        BigDecimal expected = new BigDecimal("6").multiply(new BigDecimal("0.1"))
+                .add(new BigDecimal("10").multiply(new BigDecimal("0.5")))
+                .add(new BigDecimal("4").multiply(new BigDecimal("0.02")));
+        assertEquals(expected, cost);
+    }
+
+    /** Design doc §4: translation-mode parity - same price as the passthrough §3 case for a byte-identical envelope. */
+    @Test
+    public void testCalculate_DecisionTree_TranslationModeParityWithPassthrough() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.000003"));
+        pricing.setCompletion(flatRate("0.000015"));
+        pricing.setCacheRead(node("promptTokens", Operator.GT, 200000, flatRate("0.0000006"), flatRate("0.0000003")));
+        pricing.setCacheWrite(node("promptTokens", Operator.GT, 200000,
+                node("ttl", Operator.EQ, "1h", flatRate("0.000012"), flatRate("0.0000075")),
+                node("ttl", Operator.EQ, "1h", flatRate("0.000006"), flatRate("0.00000375"))));
+        model.setPricing(pricing);
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(250000);
+        tokenUsage.setCompletionTokens(0);
+
+        String translatedResponse = """
+                {
+                  "usage": { "prompt_tokens": 250000, "prompt_tokens_details": { "cached_tokens": 400, "cache_write_tokens": 100 } },
+                  "custom_fields": {
+                    "upstream_usage": {
+                      "interface": "anthropicMessages",
+                      "usage": {
+                        "input_tokens": 249500,
+                        "cache_read_input_tokens": 400,
+                        "cache_creation_input_tokens": 100,
+                        "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 },
+                        "service_tier": "standard"
+                      }
+                    }
+                  }
+                }
+                """;
+
+        BigDecimal translationCost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(translatedResponse),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        BigDecimal expected = new BigDecimal("249500").multiply(new BigDecimal("0.000003"))
+                .add(new BigDecimal("400").multiply(new BigDecimal("0.0000006")))
+                .add(new BigDecimal("100").multiply(new BigDecimal("0.000012")));
+        assertEquals(expected, translationCost);
+    }
+
+    private static Model cacheWriteTtlModel() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("0.000003"));
+        pricing.setCompletion(flatRate("0.000015"));
+        pricing.setCacheRead(flatRate("0.0000003"));
+        pricing.setCacheWrite(node("ttl", Operator.EQ, "1h", flatRate("0.000006"), flatRate("0.00000375")));
+        model.setPricing(pricing);
+        return model;
+    }
+
+    private static TokenUsage tokenUsage(long promptTokens, long completionTokens) {
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(promptTokens);
+        tokenUsage.setCompletionTokens(completionTokens);
+        return tokenUsage;
+    }
+
+    private static BigDecimal expectedAnthropicCost(long baseTokens, long completionTokens, long writes1h, long writes5m) {
+        return new BigDecimal(baseTokens).multiply(new BigDecimal("0.000003"))
+                .add(new BigDecimal(completionTokens).multiply(new BigDecimal("0.000015")))
+                .add(new BigDecimal(writes1h).multiply(new BigDecimal("0.000006")))
+                .add(new BigDecimal(writes5m).multiply(new BigDecimal("0.00000375")));
+    }
+
+    @Test
+    public void testCalculate_AnthropicMixedTtlCacheWritesArePricedPerBucket() {
+        String response = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 50000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 },
+                    "cache_read_input_tokens": 0,
+                    "output_tokens": 100
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(response), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // cacheWrite: 20000 * 0.000006 + 30000 * 0.00000375 = 0.2325
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(cost));
+        assertEquals(0, new BigDecimal("0.23403").compareTo(cost));
+    }
+
+    @Test
+    public void testCalculate_AnthropicCacheWritesNotCoveredByCacheWriteBucketsArePricedWithoutTtl() {
+        String partialBreakdown = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 50000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 10000 }
+                  }
+                }
+                """;
+        String noBreakdown = """
+                { "usage": { "input_tokens": 10, "cache_creation_input_tokens": 50000 } }
+                """;
+
+        BigDecimal partial = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(partialBreakdown), InterfaceType.ANTHROPIC_MESSAGES, null);
+        BigDecimal none = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(noBreakdown), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // the 20000 uncovered tokens have no ttl and fall to the ifFalse rate, as does the whole write without a breakdown
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(partial));
+        assertEquals(0, expectedAnthropicCost(10, 100, 0, 50000).compareTo(none));
+    }
+
+    @Test
+    public void testCalculate_AnthropicCacheWriteBucketsAreNeverBilledBeyondTheCacheWriteTotal() {
+        String inconsistent = """
+                {
+                  "usage": {
+                    "input_tokens": 10,
+                    "cache_creation_input_tokens": 20000,
+                    "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 }
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(20010, 100), null,
+                Buffer.buffer(inconsistent), InterfaceType.ANTHROPIC_MESSAGES, null);
+
+        // the longest-TTL bucket is served first, so the 5m bucket is the one cut
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 0).compareTo(cost));
+    }
+
+    @Test
+    public void testCalculate_AnthropicMixedTtlCacheWritesInTranslationMode() {
+        String translatedResponse = """
+                {
+                  "usage": { "prompt_tokens": 50010, "prompt_tokens_details": { "cache_write_tokens": 50000 } },
+                  "custom_fields": {
+                    "upstream_usage": {
+                      "interface": "anthropicMessages",
+                      "usage": {
+                        "input_tokens": 10,
+                        "cache_creation_input_tokens": 50000,
+                        "cache_creation": { "ephemeral_1h_input_tokens": 20000, "ephemeral_5m_input_tokens": 30000 }
+                      }
+                    }
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(cacheWriteTtlModel(), tokenUsage(50010, 100), null,
+                Buffer.buffer(translatedResponse), InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        assertEquals(0, expectedAnthropicCost(10, 100, 20000, 30000).compareTo(cost));
+    }
+
+    @Test
+    public void testCalculate_ResponsesCacheWritesArePricedPerTtl() {
+        Model model = new Model();
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(flatRate("1"));
+        pricing.setCacheWrite(node("ttl", Operator.EQ, "12h", flatRate("2.5"), flatRate("1.25")));
+        model.setPricing(pricing);
+        String response = """
+                {"usage":{"input_tokens":7000,"input_tokens_details":{"cache_write_tokens":7000,
+                  "cache_write_tokens_details":{"ttl_30m_tokens":3000,"ttl_12h_tokens":4000}}}}
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage(7000, 0), null,
+                Buffer.buffer(response), InterfaceType.OPENAI_RESPONSES, null);
+        assertEquals(0, new BigDecimal("13750").compareTo(cost));
+    }
+
+    private static Pricing gpt56TerraStylePricing() {
+        Pricing pricing = new Pricing();
+        pricing.setUnit("token");
+        pricing.setPrompt(node("promptTokens", Operator.GT, 272000, flatRate("0.000004"), flatRate("0.000002")));
+        pricing.setCompletion(node("promptTokens", Operator.GT, 272000, flatRate("0.000018"), flatRate("0.000012")));
+        pricing.setCacheRead(node("promptTokens", Operator.GT, 272000, flatRate("0.0000004"), flatRate("0.0000002")));
+        pricing.setCacheWrite(node("promptTokens", Operator.GT, 272000, flatRate("0.000005"), flatRate("0.0000025")));
+        return pricing;
+    }
+
+    /** All four rate types are decision trees keyed off the same promptTokens>272000 threshold. */
+    @Test
+    public void testCalculate_DecisionTree_AllFourRateTypesBelowThreshold() {
+        Model model = new Model();
+        model.setPricing(gpt56TerraStylePricing());
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(100000);
+        tokenUsage.setCompletionTokens(1000);
+
+        String response = """
+                {
+                  "usage": {
+                    "prompt_tokens": 100000,
+                    "prompt_tokens_details": { "cached_tokens": 2000, "cache_write_tokens": 500 },
+                    "completion_tokens": 1000
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        BigDecimal expected = new BigDecimal("100000").subtract(new BigDecimal("2000")).subtract(new BigDecimal("500"))
+                .multiply(new BigDecimal("0.000002"))
+                .add(new BigDecimal("1000").multiply(new BigDecimal("0.000012")))
+                .add(new BigDecimal("2000").multiply(new BigDecimal("0.0000002")))
+                .add(new BigDecimal("500").multiply(new BigDecimal("0.0000025")));
+        assertEquals(expected, cost);
+    }
+
+    /** Same config as above, but promptTokens crosses the 272000 threshold, so every rate uses its "ifTrue" tier. */
+    @Test
+    public void testCalculate_DecisionTree_AllFourRateTypesAboveThreshold() {
+        Model model = new Model();
+        model.setPricing(gpt56TerraStylePricing());
+
+        TokenUsage tokenUsage = new TokenUsage();
+        tokenUsage.setPromptTokens(300000);
+        tokenUsage.setCompletionTokens(1000);
+
+        String response = """
+                {
+                  "usage": {
+                    "prompt_tokens": 300000,
+                    "prompt_tokens_details": { "cached_tokens": 2000, "cache_write_tokens": 500 },
+                    "completion_tokens": 1000
+                  }
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, tokenUsage, null, Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        BigDecimal expected = new BigDecimal("300000").subtract(new BigDecimal("2000")).subtract(new BigDecimal("500"))
+                .multiply(new BigDecimal("0.000004"))
+                .add(new BigDecimal("1000").multiply(new BigDecimal("0.000018")))
+                .add(new BigDecimal("2000").multiply(new BigDecimal("0.0000004")))
+                .add(new BigDecimal("500").multiply(new BigDecimal("0.000005")));
+        assertEquals(expected, cost);
+    }
+
+    @Test
+    public void testCalculate_LengthCost_ModerationCountsMessagesAsChat() {
+        Model model = new Model();
+        model.setType(ModelType.MODERATION);
+        Pricing pricing = new Pricing();
+        pricing.setPrompt(flatRate("0.1"));
+        pricing.setCompletion(flatRate("0.5"));
+        pricing.setUnit("char_without_whitespace");
+        model.setPricing(pricing);
+
+        String response = """
+                {
+                   "choices": [
+                     {
+                       "index": 0,
+                       "finish_reason": "stop",
+                       "message": {
+                         "role": "assistant",
+                         "content": "A file is a named collection."
+                       }
+                     }
+                   ],
+                   "object": "chat.completion"
+                 }
+                """;
+        String request = """
+                {
+                  "messages": [
+                    {
+                      "role": "user",
+                      "content": "How are you?"
+                    }
+                  ]
+                }
+                """;
+
+        BigDecimal cost = ModelCostCalculator.calculate(model, null, Buffer.buffer(request), Buffer.buffer(response),
+                InterfaceType.OPENAI_CHAT_COMPLETIONS, null);
+
+        assertEquals(new BigDecimal("13.0"), cost);
     }
 }

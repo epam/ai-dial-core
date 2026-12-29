@@ -2,17 +2,21 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
-import com.epam.aidial.core.config.ResourceAuthSettings;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Upstream;
-import com.epam.aidial.core.credentials.data.credentials.AuthorizationHeader;
 import com.epam.aidial.core.credentials.data.credentials.CredentialsLocator;
-import com.epam.aidial.core.credentials.data.credentials.ResourceCredentials;
-import com.epam.aidial.core.credentials.service.AuthorizationHeaderProvider;
-import com.epam.aidial.core.credentials.service.ResourceCredentialsService;
+import com.epam.aidial.core.openapi.annotations.ApiOperation;
+import com.epam.aidial.core.openapi.annotations.ApiParameter;
+import com.epam.aidial.core.openapi.annotations.ApiResponse;
+import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
+import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.function.enhancement.InjectApplicationPropsToMcpRequest;
+import com.epam.aidial.core.server.mcp.McpClientUtils;
+import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
@@ -20,8 +24,8 @@ import com.epam.aidial.core.server.service.DeploymentService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
 import com.epam.aidial.core.server.upstream.UpstreamRouteProvider;
-import com.epam.aidial.core.server.util.AuthSettingsResolver;
 import com.epam.aidial.core.server.util.CredentialsLocatorFactory;
+import com.epam.aidial.core.server.util.McpUpstreamAuthInjector;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
@@ -31,13 +35,10 @@ import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.modelcontextprotocol.client.McpClient;
-import io.modelcontextprotocol.client.McpSyncClient;
-import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizationException;
-import io.modelcontextprotocol.json.schema.JsonSchemaValidator;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.vertx.core.Future;
 import lombok.extern.slf4j.Slf4j;
@@ -46,15 +47,10 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 @Slf4j
 public class ToolSetToolsController implements Controller {
-
-    private static final JsonSchemaValidator NOOP_SCHEMA_VALIDATOR =
-            (Map<String, Object> schema, Object content) ->
-                    JsonSchemaValidator.ValidationResponse.asValid(null);
 
     private final String toolSetId;
     private final boolean filterAllowed;
@@ -63,13 +59,12 @@ public class ToolSetToolsController implements Controller {
     private final ProxyContext context;
     private final AsyncTaskExecutor taskExecutor;
     private final DeploymentService deploymentService;
-    private final AuthorizationHeaderProvider authorizationHeaderProvider;
     private final UpstreamRouteProvider upstreamRouteProvider;
     private final ApiKeyStore apiKeyStore;
     private final AccessService accessService;
-    private final ResourceCredentialsService resourceCredentialsService;
     private final ApplicationSchemaService applicationSchemaService;
-    private final AuthSettingsResolver authSettingsResolver;
+    private final McpHttpClientBuilder mcpHttpClientBuilder;
+    private final McpUpstreamAuthInjector authInjector;
 
     public ToolSetToolsController(Proxy proxy, ProxyContext context, String toolSetId, boolean filterAllowed) {
         this.proxy = proxy;
@@ -78,18 +73,53 @@ public class ToolSetToolsController implements Controller {
         this.filterAllowed = filterAllowed;
         this.taskExecutor = proxy.getTaskExecutor();
         this.deploymentService = proxy.getDeploymentService();
-        this.authorizationHeaderProvider = proxy.getAuthorizationHeaderProvider();
         this.upstreamRouteProvider = proxy.getUpstreamRouteProvider();
         this.apiKeyStore = proxy.getApiKeyStore();
         this.accessService = proxy.getAccessService();
-        this.resourceCredentialsService = proxy.getResourceCredentialsService();
         this.applicationSchemaService = proxy.getApplicationSchemaService();
-        this.authSettingsResolver = proxy.getAuthSettingsResolver();
+        this.mcpHttpClientBuilder = proxy.getMcpHttpClientBuilder();
         this.credentialsLocator = CredentialsLocatorFactory.fromAnyUrl(
                 UrlUtil.encodePath(toolSetId), context, ResourceTypes.TOOL_SET);
+        this.authInjector = new McpUpstreamAuthInjector(proxy);
     }
 
     @Override
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/toolset/{toolset_name}/tools",
+            operationId = "getToolSetTools",
+            tags = {"Toolsets"},
+            parameters = {
+                    @ApiParameter(name = "toolset_name", in = ParameterIn.PATH, required = true,
+                            description = OpenApiDescriptions.TOOLSET_ID)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "ToolSetToolsResponse")),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 401),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500),
+                    @ApiResponse(code = 502)
+            })
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/toolset/{toolset_name}/allowed-tools",
+            operationId = "getToolSetAllowedTools",
+            tags = {"Toolsets"},
+            parameters = {
+                    @ApiParameter(name = "toolset_name", in = ParameterIn.PATH, required = true,
+                            description = OpenApiDescriptions.TOOLSET_ID)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "AllowedToolsResponse")),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 401),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500),
+                    @ApiResponse(code = 502)
+            })
     public Future<?> handle() {
         return taskExecutor.submit(() -> {
             Deployment deployment = deploymentService.findDeployment(context, toolSetId);
@@ -150,26 +180,23 @@ public class ToolSetToolsController implements Controller {
         Objects.requireNonNull(upstream);
         Deployment deployment = context.getDeployment();
 
-        HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport
-                .builder(upstream.getEndpoint())
-                .httpRequestCustomizer((builder, method, endpoint, body, transportContext) ->
-                        customizeRequest(builder, deployment))
-                .build();
-
-        try (McpSyncClient client = McpClient.sync(transport)
-                .clientInfo(new McpSchema.Implementation("DIAL", "1.0"))
-                .requestTimeout(Duration.ofMillis(proxy.getClientOptions().getIdleTimeout()))
-                .jsonSchemaValidator(NOOP_SCHEMA_VALIDATOR)
-                .build()) {
-            client.initialize();
-            if (filterAllowed) {
-                // listTools() auto-paginates all pages via the SDK's expand() chain
-                processUserToolsResult(client.listTools().tools());
-            } else {
-                // listTools(cursor) fetches exactly one page; null = first page
-                String cursor = context.getRequest().getParam("nextCursor");
-                processAdminToolsResult(client.listTools(cursor));
-            }
+        try {
+            McpClientUtils.withSyncClient(
+                    upstream.getEndpoint(),
+                    Duration.ofMillis(proxy.getClientOptions().getIdleTimeout()),
+                    mcpHttpClientBuilder.httpClientBuilder(),
+                    (builder, body) -> customizeRequest(builder, body, deployment),
+                    client -> {
+                        if (filterAllowed) {
+                            // listTools() auto-paginates all pages via the SDK's expand() chain
+                            processUserToolsResult(client.listTools().tools());
+                        } else {
+                            // listTools(cursor) fetches exactly one page; null = first page
+                            String cursor = context.getRequest().getParam("nextCursor");
+                            processAdminToolsResult(client.listTools(cursor));
+                        }
+                        return null;
+                    });
         } catch (Exception e) {
             McpHttpClientTransportAuthorizationException authError =
                     ExceptionUtils.throwableOfType(e, McpHttpClientTransportAuthorizationException.class);
@@ -184,27 +211,26 @@ public class ToolSetToolsController implements Controller {
         }
     }
 
-    private void customizeRequest(HttpRequest.Builder builder, Deployment deployment) {
+    private void customizeRequest(HttpRequest.Builder builder, String body, Deployment deployment) {
         if (deployment instanceof ToolSet toolSet) {
-            ResourceAuthSettings authSettings = authSettingsResolver.resolve(toolSet, context);
-            ResourceCredentials resourceCredentials = resourceCredentialsService.getRefreshedResourceCredentials(
-                    credentialsLocator, authSettings, context.getInitiatorId()
-            );
-            if (resourceCredentials != null) {
-                AuthorizationHeader authorizationHeader =
-                        authorizationHeaderProvider.createAuthorizationHeader(resourceCredentials);
-                if (authorizationHeader != null) {
-                    builder.header(authorizationHeader.getHeaderName(), authorizationHeader.getHeaderValue());
-                }
-            }
-            if (toolSet.isForwardPerRequestKey()) {
-                builder.header(Proxy.HEADER_API_KEY, assignPerRequestKey());
-            }
+            authInjector.inject(builder::header, toolSet, context, credentialsLocator);
         } else if (deployment instanceof Application application) {
-            Application.Mcp mcp = application.getMcp();
-            if (mcp.isForwardPerRequestKey()) {
-                builder.header(Proxy.HEADER_API_KEY, assignPerRequestKey());
+            authInjector.inject(builder::header, application, context);
+            injectAiDialConfig(builder, body, application);
+        }
+    }
+
+    private void injectAiDialConfig(HttpRequest.Builder builder, String body, Application application) {
+        if (body == null) {
+            return;
+        }
+        try {
+            ObjectNode tree = (ObjectNode) ProxyUtil.MAPPER.readTree(body);
+            if (InjectApplicationPropsToMcpRequest.injectAiDialConfig(tree, application)) {
+                builder.POST(HttpRequest.BodyPublishers.ofString(ProxyUtil.MAPPER.writeValueAsString(tree)));
             }
+        } catch (JsonProcessingException e) {
+            throw new RuntimeException("Failed to inject application properties into MCP request body", e);
         }
     }
 
@@ -248,14 +274,6 @@ public class ToolSetToolsController implements Controller {
             return application.getMcp().getEndpoint();
         }
         return deployment.getEndpoint();
-    }
-
-    private String assignPerRequestKey() {
-        ApiKeyData proxyApiKeyData = new ApiKeyData();
-        context.setProxyApiKeyData(proxyApiKeyData);
-        ApiKeyData.initFromContext(proxyApiKeyData, context);
-        apiKeyStore.assignPerRequestApiKey(proxyApiKeyData);
-        return proxyApiKeyData.getPerRequestKey();
     }
 
     private void handleError(Throwable error) {

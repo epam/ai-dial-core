@@ -8,8 +8,11 @@ import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.interfaces.Claim;
 import com.auth0.jwt.interfaces.DecodedJWT;
 import com.auth0.jwt.interfaces.Verification;
+import com.epam.aidial.core.config.AuthenticationType;
+import com.epam.aidial.core.config.ResourceAuthSettings;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
+import com.epam.aidial.core.server.vertx.FutureUtil;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
 import io.vertx.core.Promise;
@@ -20,6 +23,7 @@ import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.core.json.JsonArray;
 import io.vertx.core.json.JsonObject;
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpHeaders;
@@ -55,11 +59,17 @@ public class IdentityProvider {
     public static final String USER_OID = "oid";
     public static final String USER_EMAIL = "email";
 
+    // for an opaque-token provider, stands for rolePath GOOGLE_GROUPS_CLAIM plus GOOGLE_GROUPS_ENRICHMENT
+    private static final String GOOGLE_GROUPS_ROLE_PATH = "fn:getGoogleWorkspaceGroups";
+    private static final String GOOGLE_GROUPS_CLAIM = "groups";
+    private static final JsonObject GOOGLE_GROUPS_ENRICHMENT = new JsonObject()
+            .put("type", "googleWorkspaceGroups").put("claim", GOOGLE_GROUPS_CLAIM).put("onFailure", "reject").put("timeoutMs", 10_000);
+
     // path(s) to the claim of user roles in JWT
     private final List<String[]> rolePaths = new ArrayList<>();
 
-    // path to the claim containing Project identity
-    private final String[] projectPath;
+    // path to the claim containing the cost object
+    private final String[] costObjectPath;
 
     // Delimiter to split the roles if they are set as a single String
     private final String rolesDelimiter;
@@ -75,8 +85,6 @@ public class IdentityProvider {
     private final String loggingKey;
     // random salt is used to digest user email
     private final String loggingSalt;
-
-    private final MessageDigest sha256Digest;
 
     // the flag determines if user email should be obfuscated
     private final boolean obfuscateUserEmail;
@@ -98,9 +106,11 @@ public class IdentityProvider {
     // the flag disables JWT verification
     private final boolean disableJwtVerification;
 
-    private final GetUserRoleFn getUserRoleFn;
-
     private final String audience;
+
+    /** OAuth client used to obtain offline credentials on a user's behalf; null unless configured. */
+    @Getter
+    private final ResourceAuthSettings offlineClient;
 
     /**
      * The path to the claim to extract user display name
@@ -113,6 +123,11 @@ public class IdentityProvider {
     private final String[] userIdPath;
 
     /**
+     * The path to the claim to extract the user's email address
+     */
+    private final String[] userEmailPath;
+
+    /**
      * Claim paths to log for debugging purposes
      */
     private final Map<String, String[]> claimPathsToLog;
@@ -122,15 +137,16 @@ public class IdentityProvider {
      */
     private final Level claimsLogLevel;
 
+    // null without a claimsEnrichment block or the fn:getGoogleWorkspaceGroups alias
+    private final ClaimsEnricher enricher;
+
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client,
-                            Function<String, JwkProvider> jwkProviderSupplier, GetUserRoleFunctionFactory factory,
-                            String claimsLogLevel) {
-        this(settings, vertx, taskExecutor, client, new HttpClientOptions(), jwkProviderSupplier, factory, claimsLogLevel);
+                            Function<String, JwkProvider> jwkProviderSupplier, String claimsLogLevel) {
+        this(settings, vertx, taskExecutor, client, new HttpClientOptions(), jwkProviderSupplier, claimsLogLevel);
     }
 
     IdentityProvider(JsonObject settings, Vertx vertx, AsyncTaskExecutor taskExecutor, HttpClient client, HttpClientOptions clientOptions,
-                            Function<String, JwkProvider> jwkProviderSupplier, GetUserRoleFunctionFactory factory,
-                            String claimsLogLevel) {
+                            Function<String, JwkProvider> jwkProviderSupplier, String claimsLogLevel) {
         if (settings == null) {
             throw new IllegalArgumentException("Identity provider settings are missed");
         }
@@ -168,22 +184,33 @@ public class IdentityProvider {
 
         Object rolePathObj = Objects.requireNonNull(settings.getValue("rolePath"), "rolePath is missed");
         List<String> rolePathList;
+        JsonObject enrichment = settings.getJsonObject("claimsEnrichment");
 
         if (rolePathObj instanceof String rolePathStr) {
-            getUserRoleFn =  factory.getUserRoleFn(rolePathStr);
             rolePathList = List.of(rolePathStr);
         } else if (rolePathObj instanceof JsonArray rolePathArray) {
-            getUserRoleFn = null;
             rolePathList = rolePathArray.stream().map(o -> (String) o).toList();
         } else {
             throw new IllegalArgumentException("rolePath should be either String or Array");
+        }
+        if (enrichment != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
+            throw new IllegalArgumentException("claimsEnrichment cannot be set with a function rolePath: a provider has one enricher");
+        }
+        // opaque-token providers only: a JWT provider reads this rolePath as a claim path
+        if (userInfoUrl != null && rolePathObj instanceof String rolePath && GOOGLE_GROUPS_ROLE_PATH.equals(rolePath)) {
+            enrichment = GOOGLE_GROUPS_ENRICHMENT.copy();
+            rolePathList = List.of(GOOGLE_GROUPS_CLAIM);
+        }
+        if (userInfoUrl != null && rolePathList.stream().anyMatch(path -> path.startsWith("fn:"))) {
+            throw new IllegalArgumentException("rolePath has an unknown function: an opaque-token provider supports only \""
+                    + GOOGLE_GROUPS_ROLE_PATH + "\" as the whole rolePath");
         }
 
         for (String rolePath : rolePathList) {
             rolePaths.add(rolePath.split("\\."));
         }
 
-        projectPath = getClaimPath(settings, "projectPath", null);
+        costObjectPath = getCostObjectPath(settings);
         rolesDelimiter = settings.getString("rolesDelimiter");
 
         loggingKey = settings.getString("loggingKey");
@@ -193,18 +220,17 @@ public class IdentityProvider {
             loggingSalt = null;
         }
 
-        try {
-            sha256Digest = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalArgumentException(e);
-        }
         obfuscateUserEmail = settings.getBoolean("obfuscateUserEmail", true);
 
         audience = settings.getString("audience", null);
 
+        offlineClient = parseOfflineClient(settings.getJsonObject("offlineClient"));
+
         userDisplayName = getClaimPath(settings, "userDisplayName", null);
 
         userIdPath = getClaimPath(settings, "userIdPath", new String[]{USER_SUB});
+
+        userEmailPath = getClaimPath(settings, "userEmailPath", new String[]{USER_EMAIL});
 
         claimPathsToLog = getAsStringList(settings, "claimPathsToLog", List.of(USER_SUB, USER_OID, USER_EMAIL)).stream()
                         .collect(Collectors.toMap(
@@ -213,12 +239,50 @@ public class IdentityProvider {
                                 (a, b) -> a,
                                 LinkedHashMap::new));
 
+        String[] loggingKeyPath = loggingKey == null ? null : parseClaimPath(loggingKey);
+        enricher = enrichment == null ? null : new ClaimsEnricher(enrichment,
+                Arrays.asList(userIdPath, userEmailPath, userDisplayName, costObjectPath, loggingKeyPath), rolePaths, rolesDelimiter, vertx, client);
+
         long period = Math.min(negativeCacheExpirationMs, positiveCacheExpirationMs);
         vertx.setPeriodic(0, period, event -> evictExpiredJwks());
     }
 
+    /**
+     * {@code costObjectPath}, or the deprecated {@code projectPath} when only that one is set.
+     */
+    private static String[] getCostObjectPath(JsonObject settings) {
+        if (settings.containsKey("projectPath")) {
+            if (settings.containsKey("costObjectPath")) {
+                log.warn("Identity provider setting projectPath is ignored: costObjectPath is set");
+            } else {
+                log.warn("Identity provider setting projectPath is deprecated, use costObjectPath");
+            }
+        }
+        return getClaimPath(settings, "costObjectPath", getClaimPath(settings, "projectPath", null));
+    }
+
     private static String[] getClaimPath(JsonObject settings, String claimName, String[] defaultPath) {
         return settings.containsKey(claimName) ? parseClaimPath(settings.getString(claimName)) : defaultPath;
+    }
+
+    /** Modelled as {@link ResourceAuthSettings} so the token service handles it without a parallel code path. */
+    private static ResourceAuthSettings parseOfflineClient(JsonObject offlineClient) {
+        if (offlineClient == null) {
+            return null;
+        }
+        String clientId = Objects.requireNonNull(offlineClient.getString("clientId"), "offlineClient.clientId is missed");
+        String tokenEndpoint = Objects.requireNonNull(offlineClient.getString("tokenEndpoint"), "offlineClient.tokenEndpoint is missed");
+        String authorizationEndpoint = Objects.requireNonNull(
+                offlineClient.getString("authorizationEndpoint"), "offlineClient.authorizationEndpoint is missed");
+        return ResourceAuthSettings.builder()
+                .authenticationType(AuthenticationType.OAUTH)
+                .clientId(clientId)
+                .clientSecret(offlineClient.getString("clientSecret"))
+                .authorizationEndpoint(authorizationEndpoint)
+                .tokenEndpoint(tokenEndpoint)
+                .redirectUri(offlineClient.getString("redirectUri"))
+                .scopesSupported(getAsStringList(offlineClient, "scopes", List.of("openid", "offline_access")))
+                .build();
     }
 
     private static List<String> getAsStringList(JsonObject settings, String key, List<String> defaultValue) {
@@ -278,12 +342,12 @@ public class IdentityProvider {
             return list;
         }
         if (field instanceof String string) {
-            return getRolesFromString(string);
+            return splitRoles(string, rolesDelimiter);
         }
         return EMPTY_LIST;
     }
 
-    private List<String> getRolesFromString(String rolesString) {
+    static List<String> splitRoles(String rolesString, String rolesDelimiter) {
         if (rolesDelimiter == null) {
             return List.of(rolesString);
         }
@@ -297,24 +361,17 @@ public class IdentityProvider {
     }
 
     private Future<JwkResult> getJwk(String kid) {
-        /* The result of vertx.executeBlocking is a future that contains Vert.x context which is valid during a request
-         * execution. So, if we put that future in a cache, it will contain a context from the initial request, that
-         * may be invalid for further requests. For this reason, when we retrieve the future from the cache, we must
-         * extract the value and put it into another future (Promise) which holds a valid context of a current request.
-         * */
-        Promise<JwkResult> promise = Promise.promise();
-        cache.computeIfAbsent(kid, key -> taskExecutor.submit(() -> {
+        return FutureUtil.shareLookup(cache, kid, () -> taskExecutor.submit(() -> {
             JwkResult jwkResult;
             long currentTime = System.currentTimeMillis();
             try {
-                Jwk jwk = jwkProvider.get(key);
+                Jwk jwk = jwkProvider.get(kid);
                 jwkResult = new JwkResult(jwk, null, currentTime + positiveCacheExpirationMs);
             } catch (Exception e) {
                 jwkResult = new JwkResult(null, e, currentTime + negativeCacheExpirationMs);
             }
             return jwkResult;
-        })).onSuccess(promise::complete).onFailure(promise::fail);
-        return promise.future();
+        }));
     }
 
     private Future<DecodedJWT> verifyJwt(DecodedJWT jwt) {
@@ -367,7 +424,13 @@ public class IdentityProvider {
     private String extractUserHash(String keyClaim) {
         if (keyClaim != null && obfuscateUserEmail) {
             String keyClaimWithSalt = loggingSalt + keyClaim;
-            byte[] hash = sha256Digest.digest(keyClaimWithSalt.getBytes(StandardCharsets.UTF_8));
+            byte[] hash;
+            try {
+                // a digest per call: MessageDigest is not thread-safe, and requests are validated on several event loops at once
+                hash = MessageDigest.getInstance("SHA-256").digest(keyClaimWithSalt.getBytes(StandardCharsets.UTF_8));
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
 
             StringBuilder hashString = new StringBuilder();
             for (byte b : hash) {
@@ -396,9 +459,9 @@ public class IdentityProvider {
             return Future.failedFuture(new IllegalArgumentException("decoded JWT must not be null"));
         }
         if (disableJwtVerification) {
-            return Future.succeededFuture(from(decodedJwt));
+            return from(decodedJwt);
         }
-        return verifyJwt(decodedJwt).map(this::from);
+        return verifyJwt(decodedJwt).compose(this::from);
     }
 
     Future<ExtractedClaims> extractClaimsFromUserInfo(String accessToken) {
@@ -430,34 +493,49 @@ public class IdentityProvider {
         return promise.future().onFailure(error -> log.warn("Can't extract claims from user info endpoint '{}':", userInfoUrl, error));
     }
 
-    private ExtractedClaims from(DecodedJWT jwt) {
-        String userKey = jwt.getClaim(loggingKey).asString();
+    private static Map<String, Object> claimsOf(DecodedJWT jwt) {
         Map<String, Object> map = new HashMap<>();
         for (Map.Entry<String, Claim> e : jwt.getClaims().entrySet()) {
             map.put(e.getKey(), e.getValue().as(Object.class));
         }
-        logClaims(map);
-        return new ExtractedClaims(extractStringClaim(map, userIdPath), extractUserRoles(map), extractUserHash(userKey),
-                extractUserClaims(map), extractStringClaim(map, projectPath), extractStringClaim(map, userDisplayName));
+        return map;
+    }
+
+    private Future<ExtractedClaims> from(DecodedJWT jwt) {
+        String userKey = jwt.getClaim(loggingKey).asString();
+        return enrich(claimsOf(jwt), jwt.getToken()).map(merged -> {
+            logClaims(merged);
+            return toExtractedClaims(merged, userKey);
+        });
     }
 
     private void from(String accessToken, JsonObject userInfo, Promise<ExtractedClaims> promise) {
         String userKey = loggingKey == null ? null : userInfo.getString(loggingKey);
         Map<String, Object> map = userInfo.getMap();
-        if (getUserRoleFn != null) {
-            getUserRoleFn.apply(accessToken, map).onFailure(promise::fail).onSuccess(roles -> {
-                logClaims(map);
-                ExtractedClaims extractedClaims = new ExtractedClaims(extractStringClaim(map, userIdPath), roles, extractUserHash(userKey),
-                        extractUserClaims(map), extractStringClaim(map, projectPath), extractStringClaim(map, userDisplayName));
-                promise.complete(extractedClaims);
-            });
-        } else {
-            logClaims(map);
-            ExtractedClaims extractedClaims =
-                    new ExtractedClaims(extractStringClaim(map, userIdPath), extractUserRoles(map), extractUserHash(userKey),
-                            extractUserClaims(map), extractStringClaim(map, projectPath), extractStringClaim(map, userDisplayName));
-            promise.complete(extractedClaims);
+        // map, not onSuccess: a throw in an onSuccess handler would leave the promise incomplete
+        enrich(map, accessToken).map(merged -> {
+            logClaims(merged);
+            return toExtractedClaims(merged, userKey);
+        }).onComplete(promise);
+    }
+
+    private Future<Map<String, Object>> enrich(Map<String, Object> claims, String accessToken) {
+        if (enricher == null) {
+            return Future.succeededFuture(claims);
         }
+        return enricher.enrich(claims, extractStringClaim(claims, userIdPath), accessToken);
+    }
+
+    private ExtractedClaims toExtractedClaims(Map<String, Object> map, String userKey) {
+        return new ExtractedClaims(
+                extractStringClaim(map, userIdPath),
+                extractUserRoles(map),
+                extractUserHash(userKey),
+                extractUserClaims(map),
+                extractStringClaim(map, costObjectPath),
+                extractStringClaim(map, userDisplayName),
+                extractStringClaim(map, userEmailPath),
+                costObjectPath != null);
     }
 
     private void logClaims(Map<String, Object> claims) {
@@ -473,12 +551,26 @@ public class IdentityProvider {
         }
     }
 
+    /** The user id this provider would derive from an ID token, via the same {@code userIdPath} as a request. */
+    String extractUserIdFromIdToken(String idToken) {
+        return extractStringClaim(claimsOf(decodeJwtToken(idToken)), userIdPath);
+    }
+
+    boolean matchesIssuer(String issuer) {
+        return issuerPattern != null && issuer != null && issuerPattern.matcher(issuer).matches();
+    }
+
+    /** Whether the provider can disclaim an issuer at all — without a pattern, a non-match proves nothing. */
+    boolean hasIssuerPattern() {
+        return issuerPattern != null;
+    }
+
     boolean match(DecodedJWT jwt) {
-        if (issuerPattern == null) {
-            return false;
-        }
-        String issuer = jwt.getIssuer();
-        return issuerPattern.matcher(issuer).matches();
+        return matchesIssuer(jwt.getIssuer());
+    }
+
+    boolean hasClaimsEnrichment() {
+        return enricher != null;
     }
 
     boolean hasUserinfoUrl() {

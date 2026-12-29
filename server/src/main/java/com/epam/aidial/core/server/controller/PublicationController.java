@@ -1,5 +1,10 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.openapi.annotations.ApiOperation;
+import com.epam.aidial.core.openapi.annotations.ApiParameter;
+import com.epam.aidial.core.openapi.annotations.ApiResponse;
+import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ListPublishedResourcesRequest;
@@ -10,6 +15,7 @@ import com.epam.aidial.core.server.data.ResourceLink;
 import com.epam.aidial.core.server.data.Rules;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
+import com.epam.aidial.core.server.service.OrgUnitService;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.service.PublicationService;
 import com.epam.aidial.core.server.service.RuleService;
@@ -29,6 +35,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Collection;
+import java.util.List;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -40,6 +47,7 @@ public class PublicationController {
     private final EncryptionService encryptService;
     private final PublicationService publicationService;
     private final RuleService ruleService;
+    private final OrgUnitService orgUnitService;
     private final ProxyContext context;
 
     public PublicationController(Proxy proxy, ProxyContext context) {
@@ -49,15 +57,33 @@ public class PublicationController {
         this.encryptService = proxy.getEncryptionService();
         this.publicationService = proxy.getPublicationService();
         this.ruleService = proxy.getRuleService();
+        this.orgUnitService = proxy.getOrgUnitService();
         this.context = context;
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/list",
+            operationId = "getPublications",
+            tags = {"Publications"},
+            requestBody = @ApiSchema(implementation = ResourceLink.class),
+            responses = {
+                @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = List.class, typeArguments = {Publication.class})),
+                @ApiResponse(code = 400),
+                @ApiResponse(code = 403),
+                @ApiResponse(code = 404),
+                @ApiResponse(code = 500)
+            }
+    )
     public Future<?> listPublications() {
         context.getRequest()
                 .body()
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodePublication(url, true);
+                    if (resource.isPublic() && orgUnitService.isEnabled() && !isAdmin()) {
+                        return taskExecutor.submit(() -> publicationService.listPublicationsToApprove(context, resource));
+                    }
                     checkAccess(resource, resource.isPrivate());
                     return taskExecutor.submit(() -> publicationService.listPublications(resource));
                 })
@@ -67,12 +93,29 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/get",
+            operationId = "getPublication",
+            requestBody = @ApiSchema(implementation = ResourceLink.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Publication.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> getPublication() {
         context.getRequest()
                 .body()
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodePublication(url, false);
+                    if (orgUnitService.isEnabled() && !hasAccess(resource, true)) {
+                        return taskExecutor.submit(() -> publicationService.getPublicationToReview(context, resource));
+                    }
                     checkAccess(resource, true);
                     return taskExecutor.submit(() -> publicationService.getPublication(resource));
                 })
@@ -82,6 +125,21 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/create",
+            operationId = "createPublication",
+            requestBody = @ApiSchema(implementation = Publication.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Publication.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 409, description = "A skill or project target is an org unit's folder"),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> createPublication() {
         context.getRequest()
                 .body()
@@ -95,6 +153,20 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/delete",
+            operationId = "deletePublication",
+            requestBody = @ApiSchema(implementation = ResourceLink.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success"),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> deletePublication() {
         context.getRequest()
                 .body()
@@ -110,6 +182,20 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/update",
+            operationId = "updatePublication",
+            requestBody = @ApiSchema(implementation = Publication.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Publication.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> updatePublication() {
         context.getRequest()
                 .body()
@@ -126,16 +212,35 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/approve",
+            operationId = "approvePublication",
+            requestBody = @ApiSchema(implementation = ResourceLink.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Publication.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 409, description = "A skill or project target is an org unit's folder"),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> approvePublication() {
         context.getRequest()
                 .body()
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor resource = decodePublication(url, false);
-                    checkAccess(resource, false);
-                    return taskExecutor.submit(() ->
-                            lockService.underBucketLock(ResourceDescriptor.PUBLIC_LOCATION,
-                                    () -> publicationService.approvePublication(context, resource)));
+                    if (!orgUnitService.isEnabled()) {
+                        checkAccess(resource, false);
+                    }
+                    return taskExecutor.submit(() -> {
+                        publicationService.requireAdminOrApprover(context, resource);
+                        return lockService.underBucketLock(ResourceDescriptor.PUBLIC_LOCATION,
+                                () -> publicationService.approvePublication(context, resource));
+                    });
                 })
                 .onSuccess(publication -> context.respond(HttpStatus.OK, publication))
                 .onFailure(error -> respondError("Can't approve publication", error));
@@ -143,6 +248,20 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/reject",
+            operationId = "rejectPublication",
+            requestBody = @ApiSchema(implementation = RejectPublicationRequest.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Publication.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> rejectPublication() {
         context.getRequest()
                 .body()
@@ -150,7 +269,9 @@ public class PublicationController {
                     RejectPublicationRequest request = ProxyUtil.convertToObject(body, RejectPublicationRequest.class);
                     String url = request.url();
                     ResourceDescriptor resource = decodePublication(url, false);
-                    checkAccess(resource, false);
+                    if (!orgUnitService.isEnabled()) {
+                        checkAccess(resource, false);
+                    }
                     return taskExecutor.submit(() -> publicationService.rejectPublication(context, resource, request));
                 })
                 .onSuccess(publication -> context.respond(HttpStatus.OK, publication))
@@ -159,14 +280,30 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/rule/list",
+            operationId = "getPublicationRules",
+            requestBody = @ApiSchema(implementation = ResourceLink.class),
+            tags = {"Publications"},
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Rules.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> listRules() {
         context.getRequest()
                 .body()
                 .compose(body -> {
                     String url = ProxyUtil.convertToObject(body, ResourceLink.class).url();
                     ResourceDescriptor rule = decodeRule(url);
-                    checkRuleAccess(rule);
-                    return taskExecutor.submit(() -> ruleService.listRules(rule));
+                    return taskExecutor.submit(() -> {
+                        checkRuleAccess(rule);
+                        return ruleService.listRules(rule);
+                    });
                 })
                 .onSuccess(rules -> context.respond(HttpStatus.OK, new Rules(rules)))
                 .onFailure(error -> respondError("Can't list rules", error));
@@ -174,6 +311,23 @@ public class PublicationController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/publication/resource/list",
+            operationId = "listPublishedResources",
+            requestBody = @ApiSchema(implementation = ListPublishedResourcesRequest.class),
+            tags = {"Publications"},
+            parameters = {
+                    @ApiParameter(name = "permissions", in = ParameterIn.QUERY)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Collection.class, typeArguments = {MetadataBase.class})),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> listPublishedResources() {
         context.getRequest()
                 .body()
@@ -263,6 +417,12 @@ public class PublicationController {
     }
 
     private void checkAccess(ResourceDescriptor resource, boolean allowUser) {
+        if (!hasAccess(resource, allowUser)) {
+            throw new HttpException(HttpStatus.FORBIDDEN, "Forbidden resource: " + resource.getUrl());
+        }
+    }
+
+    private boolean hasAccess(ResourceDescriptor resource, boolean allowUser) {
         boolean hasAccess = isAdmin();
 
         if (!hasAccess && allowUser) {
@@ -270,17 +430,23 @@ public class PublicationController {
             hasAccess = resource.getBucketLocation().equals(bucket);
         }
 
-        if (!hasAccess) {
-            throw new HttpException(HttpStatus.FORBIDDEN, "Forbidden resource: " + resource.getUrl());
-        }
+        return hasAccess;
     }
 
     private boolean isAdmin() {
         return accessService.hasAdminAccess(context);
     }
 
+    /**
+     * Whoever may read the rules may list them. Inside a unit rules grant nothing, so readers of the folder there list
+     * them too: Chat loads them when a folder is picked to publish into. A role in a unit below opens the folder only to
+     * list the way down, not its rules.
+     */
     private void checkRuleAccess(ResourceDescriptor rule) {
-        if (!accessService.hasReadAccess(rule, context)) {
+        ResourceDescriptor folder = ResourceDescriptorFactory.fromPublicUrl(
+                ResourceTypes.FILE.urlSegment() + rule.getUrl().substring(ResourceTypes.RULES.urlSegment().length()));
+        if (!accessService.hasReadAccess(rule, context)
+                && !(accessService.isInUnit(folder) && accessService.hasReadAccessBesidesRolesBelow(folder, context))) {
             throw new HttpException(HttpStatus.FORBIDDEN, "Forbidden resource: " + rule.getUrl());
         }
     }

@@ -1,13 +1,21 @@
 package com.epam.aidial.core.server.util;
 
-import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.ModelType;
 import com.epam.aidial.core.config.Pricing;
-import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.config.PricingRate;
+import com.epam.aidial.core.config.RoleBasedEntity;
+import com.epam.aidial.core.config.StandardField;
+import com.epam.aidial.core.server.pricing.CacheWriteBucket;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
+import com.epam.aidial.core.server.pricing.PricingRateEvaluator;
+import com.epam.aidial.core.server.pricing.UsageEvalContext;
+import com.epam.aidial.core.server.token.PromptTokensDetails;
 import com.epam.aidial.core.server.token.TokenUsage;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.buffer.Buffer;
@@ -17,14 +25,47 @@ import lombok.extern.slf4j.Slf4j;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.util.Scanner;
+import javax.annotation.Nullable;
 
 @Slf4j
 @UtilityClass
 public class ModelCostCalculator {
 
-    public static BigDecimal calculate(ProxyContext context) {
-        Deployment deployment = context.getDeployment();
-        if (!(deployment instanceof Model model)) {
+    /**
+     * Whether a call to the entity can never cost anything: a {@link Model} without pricing, with a unit
+     * {@link #calculate} does not price, or with every rate it gives, each leaf of a decision tree included, equal to 0.
+     * A rate that is not a number counts as priced.
+     */
+    public static boolean isUnpriced(RoleBasedEntity roleBasedEntity) {
+        if (!(roleBasedEntity instanceof Model model)) {
+            return false;
+        }
+        Pricing pricing = model.getPricing();
+        if (pricing == null || !"token".equals(pricing.getUnit()) && !"char_without_whitespace".equals(pricing.getUnit())) {
+            return true;
+        }
+        return isZero(pricing.getPrompt()) && isZero(pricing.getCompletion())
+                && isZero(pricing.getCacheRead()) && isZero(pricing.getCacheWrite());
+    }
+
+    private static boolean isZero(@Nullable PricingRate pricingRate) {
+        if (pricingRate == null) {
+            return true;
+        }
+        if (pricingRate.isLeaf()) {
+            try {
+                return new BigDecimal(pricingRate.getRate()).signum() == 0;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return isZero(pricingRate.getIfTrue()) && isZero(pricingRate.getIfFalse());
+    }
+
+    public static BigDecimal calculate(
+            RoleBasedEntity roleBasedEntity, TokenUsage tokenUsage, Buffer requestBody, Buffer responseBody,
+            KnownInterface interfaceType, JsonNode liveUsageNode) {
+        if (!(roleBasedEntity instanceof Model model)) {
             return null;
         }
 
@@ -34,33 +75,49 @@ public class ModelCostCalculator {
         }
 
         return switch (pricing.getUnit()) {
-            case "token" -> calculate(context.getTokenUsage(), pricing.getPrompt(), pricing.getCompletion());
+            case "token" -> calculate(tokenUsage, pricing, interfaceType, responseBody, liveUsageNode);
             case "char_without_whitespace" ->
-                    calculate(model.getType(), context.getRequestBody(), context.getResponseBody(), pricing.getPrompt(), pricing.getCompletion());
+                    calculate(model.getType(), requestBody, responseBody, flatRate(pricing.getPrompt()), flatRate(pricing.getCompletion()));
             default -> null;
         };
     }
 
-    private static BigDecimal calculate(TokenUsage tokenUsage, String promptRate, String completionRate) {
+    private static BigDecimal calculate(TokenUsage tokenUsage, Pricing pricing, KnownInterface interfaceType,
+            Buffer responseBody, JsonNode liveUsageNode) {
         if (tokenUsage == null) {
             return null;
         }
+
+        // streaming: already accumulated live by a per-event Fn; non-streaming: one cheap whole-body parse
+        JsonNode nativeRoot = liveUsageNode != null ? liveUsageNode
+                : responseBody == null ? MissingNode.getInstance() : JsonUtil.tryParse(responseBody.getBytes());
+        UsageEvalContext evalContext = UsageEvalContext.build(interfaceType, nativeRoot);
+
+        String promptRate = resolveRate(pricing.getPrompt(), evalContext, null);
+        String completionRate = resolveRate(pricing.getCompletion(), evalContext, null);
+
+        PromptTokensDetails details = tokenUsage.getPromptTokensDetails();
+        long cachedTokens = evalContext.resolveCounter(StandardField.CACHED_READ_TOKENS)
+                .orElseGet(() -> details == null ? 0 : details.getCachedTokens());
+        long cacheWriteTokens = CacheWriteSplit.total(evalContext, details);
+
+        String cacheReadRate = resolveRate(pricing.getCacheRead(), evalContext, promptRate);
+
         BigDecimal cost = null;
         if (promptRate != null) {
-            cost = new BigDecimal(tokenUsage.getPromptTokens()).multiply(new BigDecimal(promptRate));
+            long baseTokens = tokenUsage.getPromptTokens() - cachedTokens - cacheWriteTokens;
+            cost = new BigDecimal(baseTokens).multiply(new BigDecimal(promptRate));
         }
-        if (completionRate != null) {
-            BigDecimal completionCost = new BigDecimal(tokenUsage.getCompletionTokens()).multiply(new BigDecimal(completionRate));
-            if (cost != null) {
-                cost = cost.add(completionCost);
-            } else {
-                cost = completionCost;
-            }
-        }
-        return cost;
+        cost = addCost(cost, completionRate, tokenUsage.getCompletionTokens());
+        cost = addCost(cost, cacheReadRate, cachedTokens);
+        return addCacheWriteCost(cost, pricing.getCacheWrite(), evalContext, promptRate, cacheWriteTokens);
     }
 
     private static BigDecimal calculate(ModelType modelType, Buffer requestBody, Buffer responseBody, String promptRate, String completionRate) {
+        if (requestBody == null || responseBody == null) {
+            log.error("Can't calculate model cost due to missing request or response body.");
+            return null;
+        }
         RequestLengthResult requestLengthResult = getRequestContentLength(modelType, requestBody);
         int responseLength = getResponseContentLength(modelType, responseBody, requestLengthResult.stream());
         BigDecimal cost = null;
@@ -74,6 +131,46 @@ public class ModelCostCalculator {
             } else {
                 cost = cost.add(completionCost);
             }
+        }
+        return cost;
+    }
+
+    private static String resolveRate(PricingRate pricingRate, UsageEvalContext evalContext, @Nullable String defaultRate) {
+        if (pricingRate == null) {
+            return defaultRate;
+        }
+        return PricingRateEvaluator.evaluate(pricingRate, evalContext).orElse(defaultRate);
+    }
+
+    // char_without_whitespace pricing has no usage data to evaluate a decision tree against
+    // (validated at config load time - see ConfigPostProcessor#validatePricing), so only the
+    // flat leaf rate applies here.
+    private static String flatRate(PricingRate pricingRate) {
+        return pricingRate == null ? null : pricingRate.getRate();
+    }
+
+    private static BigDecimal addCost(BigDecimal cost, String rate, long tokens) {
+        if (rate == null) {
+            return cost;
+        }
+        BigDecimal delta = new BigDecimal(tokens).multiply(new BigDecimal(rate));
+        return cost == null ? delta : cost.add(delta);
+    }
+
+    /**
+     * Prices each cache TTL bucket of {@link CacheWriteSplit} at the rate its own TTL selects; the tokens the buckets
+     * don't cover are priced with no TTL, so the tokens are never billed beyond {@code cacheWriteTokens}.
+     */
+    private static BigDecimal addCacheWriteCost(BigDecimal cost, @Nullable PricingRate cacheWrite, UsageEvalContext evalContext,
+            @Nullable String promptRate, long cacheWriteTokens) {
+        long remaining = cacheWriteTokens;
+        for (CacheWriteBucket bucket : CacheWriteSplit.cut(evalContext, cacheWriteTokens)) {
+            String rate = resolveRate(cacheWrite, evalContext.forBucket(bucket), promptRate);
+            cost = addCost(cost, rate, bucket.tokens());
+            remaining -= bucket.tokens();
+        }
+        if (remaining > 0) {
+            cost = addCost(cost, resolveRate(cacheWrite, evalContext, promptRate), remaining);
         }
         return cost;
     }
@@ -128,7 +225,7 @@ public class ModelCostCalculator {
         try (InputStream stream = new ByteBufInputStream(requestBody.getByteBuf())) {
             int len;
             ObjectNode tree = (ObjectNode) ProxyUtil.MAPPER.readTree(stream);
-            if (modelType == ModelType.CHAT) {
+            if (ModelType.isServedAsChat(modelType)) {
                 ArrayNode messages = (ArrayNode) tree.get("messages");
                 len = 0;
                 for (int i = 0; i < messages.size(); i++) {

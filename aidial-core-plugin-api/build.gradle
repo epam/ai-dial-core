@@ -1,0 +1,27 @@
+// Published to GitHub Packages as com.epam.aidial:aidial-core-plugin-api, by the release workflow with Core's version
+apply plugin: 'java-library'
+apply from: rootProject.file('gradle/publishing.gradle')
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+dependencies {
+    // The provider contract hands settings over as a Jackson tree, so a plugin needs no parse of its own
+    api("com.fasterxml.jackson.core:jackson-databind:${jackson_core_version}")
+    // An origin plugin answers in Vert.x types (Future, Buffer, ReadStream), so Core relays the answer with no wrapping
+    api("io.vertx:vertx-core:${vertx_version}")
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            from components.java
+            pom {
+                name = 'AI DIAL Core Plugin API'
+                description = 'The contract a plugin jar compiles against: PluginProvider, Plugin and the request and answer records of AI DIAL Core'
+            }
+        }
+    }
+}

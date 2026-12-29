@@ -8,11 +8,68 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+permissions:
+  contents: read # checkout
+  packages: read # private GitHub Packages dependencies
+  security-events: write # Trivy SARIF upload
+
 jobs:
   run_tests:
-    uses: epam/ai-dial-ci/.github/workflows/java_pr.yml@4.6.0
+    uses: epam/ai-dial-ci/.github/workflows/java_pr.yml@6.1.0
     secrets: inherit
     with:
       platforms: "linux/amd64,linux/arm64"
-      java-version: 21
+      java-version: 25
+      trivy-severity: "CRITICAL,HIGH,MEDIUM,LOW"
+      trivy-severity-for-sarif: "CRITICAL,HIGH,MEDIUM,LOW"
       trivy-limit-severities-for-sarif: false
+
+  validate_openspec:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate OpenSpec specs and changes
+        shell: bash
+        env:
+          OPENSPEC_TELEMETRY: 0
+          OPENSPEC_NO_UPDATE_CHECK: 1
+        run: npx -y @fission-ai/openspec@1.14.3 validate --all --strict --report findings
+
+  generate_openai_spec:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          ref: ${{ github.head_ref }}
+      - uses: epam/ai-dial-ci/actions/java_prepare@6.1.0
+        with:
+          java-version: 25
+          java-distribution: temurin
+      - name: Regenerate and lint OpenAPI specification
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: |
+          ./gradlew replaceSpec -Plint \
+            -Pgpr.user=$GITHUB_ACTOR \
+            -Pgpr.key=$GITHUB_TOKEN
+      - name: Commit updated OpenAPI specification if changed
+        shell: bash
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -z "$(git status --short docs/open_api_core.yaml)" ]; then
+            echo "docs/open_api_core.yaml is up to date — nothing to commit."
+          else
+            echo "docs/open_api_core.yaml has changed — committing and pushing."
+            git add docs/open_api_core.yaml
+            git commit -m "chore: update generated OpenAPI specification"
+            git push origin HEAD:${{ github.head_ref }}
+          fi

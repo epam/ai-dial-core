@@ -1,12 +1,14 @@
 package com.epam.aidial.core.server.service;
 
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.KnownInterface;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.data.cache.CachePolicy;
 import com.epam.aidial.core.server.data.cache.CachedUpstreamEntry;
 import com.epam.aidial.core.server.function.request.CacheKey;
 import com.epam.aidial.core.server.function.request.RequestObject;
+import com.epam.aidial.core.server.util.HashUtil;
 import com.epam.aidial.core.storage.blobstore.BlobStorageUtil;
 import com.epam.aidial.core.storage.service.LockService;
 import lombok.extern.slf4j.Slf4j;
@@ -27,13 +29,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @Slf4j
 public class UpstreamCacheService {
 
-    private static final Pattern PREFIX_PATH = Pattern.compile("^prefix\\.body\\.(?<nodeName>(tools|messages))$");
     private static final Duration DEFAULT_TTL = Duration.ofMinutes(10);
 
     private static final String UPSTREAM_ENDPOINT_FIELD = "upstream_endpoint";
@@ -65,29 +64,25 @@ public class UpstreamCacheService {
         this.prefix = prefix;
     }
 
-    public CacheBreakpointContext buildCacheBreakpointContext(RequestObject request, CachePolicy policy, Model model) {
-        boolean autoCaching = isAutoCaching(model);
-        List<String> fieldsOrder = model.getFieldsHashingOrder();
+    /**
+     * Auto-cached prefixes are scoped to the initiator: callers sharing a prompt prefix (e.g. a harness system prompt)
+     * must not all be pinned to the single upstream that served the first of them.
+     *
+     * @param initiatorId the request initiator, or null when unknown, in which case prefixes are shared
+     */
+    public CacheBreakpointContext buildCacheBreakpointContext(RequestObject request, CachePolicy policy, Model model,
+                                                                KnownInterface interfaceType, String initiatorId) {
+        boolean autoCaching = isAutoCaching(model, interfaceType);
+        String initiatorHash = autoCaching && initiatorId != null ? HashUtil.sha256Hex(initiatorId) : null;
+        List<String> fieldsOrder = interfaceType.getFieldsHashingOrder();
         List<String> breakpoints = new ArrayList<>();
         Map<String, String> prefixToHash = new HashMap<>();
-        for (String field : fieldsOrder) {
-            Matcher matcher = PREFIX_PATH.matcher(field);
-            if (!matcher.matches()) {
-                log.warn("Unsupported prefix path: {}", field);
-                continue;
+        for (CacheKey cacheKey : request.buildCacheKeys(fieldsOrder)) {
+            String path = cacheKey.path();
+            if (autoCaching || cacheKey.hasBreakpoint()) {
+                breakpoints.add(path);
             }
-            String nodeName = matcher.group("nodeName");
-            List<CacheKey> cacheKeys = "messages".equals(nodeName)
-                    ? request.buildMessageCacheKeys()
-                    : request.buildToolCacheKeys();
-            for (int i = 0; i < cacheKeys.size(); ++i) {
-                CacheKey cacheKey = cacheKeys.get(i);
-                String prefix = field + "[" + i + "]";
-                if (autoCaching || cacheKey.hasBreakpoint()) {
-                    breakpoints.add(prefix);
-                }
-                prefixToHash.put(prefix, cacheKey.hash());
-            }
+            prefixToHash.put(path, initiatorHash == null ? cacheKey.hash() : HashUtil.sha256Hex(initiatorHash + cacheKey.hash()));
         }
         return new CacheBreakpointContext(breakpoints, prefixToHash, policy);
     }
@@ -138,7 +133,10 @@ public class UpstreamCacheService {
     public void updateEntry(String hash, CachedUpstreamEntry entry, Model model, String expireAtStr) {
         String key = getEntryKey(model.getName(), hash);
         Map<String, String> fields = new HashMap<>();
-        fields.put(UPSTREAM_ENDPOINT_FIELD, entry.endpoint());
+        // an upstream configured through interfaces carries no legacy endpoint, and Redis rejects a null value
+        if (entry.endpoint() != null) {
+            fields.put(UPSTREAM_ENDPOINT_FIELD, entry.endpoint());
+        }
         fields.put(PREFIX_PATH_FIELD, entry.prefixPath());
         if (entry.id() != null) {
             fields.put(UPSTREAM_ID_FIELD, entry.id());
@@ -165,8 +163,8 @@ public class UpstreamCacheService {
         }
     }
 
-    private boolean isAutoCaching(Model model) {
-        Features features = model.getFeatures();
+    private boolean isAutoCaching(Model model, KnownInterface interfaceType) {
+        Features features = model.resolveFeatures(interfaceType);
         if (features == null) {
             return false;
         }

@@ -51,6 +51,12 @@ public class ConfigSettingsTest extends ResourceBaseTest {
         assertEquals(0, body.get("globalInterceptors").size());
         assertTrue(body.has("retriableErrorCodes"));
         assertTrue(body.get("retriableErrorCodes").isArray());
+        assertTrue(body.has("rateLimitSchedule"));
+        assertEquals("UTC", body.get("rateLimitSchedule").get("timezone").asText());
+        assertEquals("Mon", body.get("rateLimitSchedule").get("weekStartDay").asText());
+        assertEquals("00:00", body.get("rateLimitSchedule").get("resetTime").asText());
+        assertEquals("off", body.get("spendingLimits").get("mode").asText());
+        assertEquals("ORG", body.get("spendingLimits").get("defaultCostObject").asText());
     }
 
     @Test
@@ -88,7 +94,9 @@ public class ConfigSettingsTest extends ResourceBaseTest {
         String body = """
                 {
                   "globalInterceptors": ["interceptor1"],
-                  "retriableErrorCodes": [502, 503]
+                  "retriableErrorCodes": [502, 503],
+                  "rateLimitSchedule": {"timezone": "Europe/Warsaw", "weekStartDay": "Sun", "resetTime": "09:00"},
+                  "spendingLimits": {"mode": "shadow", "defaultCostObject": "PERSONAL"}
                 }
                 """;
         Response put = send(HttpMethod.PUT, SETTINGS_URL, null, body,
@@ -107,6 +115,11 @@ public class ConfigSettingsTest extends ResourceBaseTest {
         assertEquals(1, getBody.get("globalInterceptors").size());
         assertEquals("interceptor1", getBody.get("globalInterceptors").get(0).asText());
         assertEquals(2, getBody.get("retriableErrorCodes").size());
+        assertEquals("Europe/Warsaw", getBody.get("rateLimitSchedule").get("timezone").asText());
+        assertEquals("Sun", getBody.get("rateLimitSchedule").get("weekStartDay").asText());
+        assertEquals("09:00", getBody.get("rateLimitSchedule").get("resetTime").asText());
+        assertEquals("shadow", getBody.get("spendingLimits").get("mode").asText());
+        assertEquals("PERSONAL", getBody.get("spendingLimits").get("defaultCostObject").asText());
     }
 
     @Test
@@ -203,6 +216,91 @@ public class ConfigSettingsTest extends ResourceBaseTest {
                 send(HttpMethod.GET, SETTINGS_URL, null, "", "authorization", "admin").body());
         assertEquals(0, body.get("globalInterceptors").size());
         assertEquals(0, body.get("retriableErrorCodes").size());
+        assertEquals("UTC", body.get("rateLimitSchedule").get("timezone").asText());
+        assertEquals("off", body.get("spendingLimits").get("mode").asText());
+        assertEquals("ORG", body.get("spendingLimits").get("defaultCostObject").asText());
+        assertEquals(0, body.get("analytics").get("securedSubject").size());
+    }
+
+    @Test
+    @SneakyThrows
+    void testPutSecuredSubjectGetReturnsIt() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": [{"source": "user_name", "function": "EQUAL", "targets": ["test-user"]}]}}
+                """, "authorization", "admin"), 200);
+        JsonNode rule = ProxyUtil.MAPPER.readTree(send(HttpMethod.GET, SETTINGS_URL, null, "", "authorization", "admin").body())
+                .get("analytics").get("securedSubject").get(0);
+        assertEquals("user_name", rule.get("source").asText());
+        assertEquals("EQUAL", rule.get("function").asText());
+        assertEquals("test-user", rule.get("targets").get(0).asText());
+    }
+
+    @Test
+    void testPutSecuredSubjectWithInvalidPatternReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": [{"source": "user_name", "function": "REGEX", "targets": ["("]}]}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testInvalidSecuredSubjectMessageKeepsTheAdminText() {
+        Response response = send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": [{"source": "#{1+1}${2+2}", "function": "REGEX", "targets": ["("]}]}}
+                """, "authorization", "admin");
+        verify(response, 400);
+        assertTrue(response.body().contains("subject rule REGEX on '#{1+1}${2+2}' has an invalid pattern '('"), response.body());
+    }
+
+    @Test
+    @SneakyThrows
+    void testPutNullAnalyticsSecuresNobody() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": null}
+                """, "authorization", "admin"), 200);
+        JsonNode body = ProxyUtil.MAPPER.readTree(send(HttpMethod.GET, SETTINGS_URL, null, "", "authorization", "admin").body());
+        assertEquals(0, body.get("analytics").get("securedSubject").size());
+    }
+
+    @Test
+    void testPutSecuredSubjectRuleWithoutSourceReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": [{"function": "EQUAL", "targets": ["test-user"]}]}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testPutNullSecuredSubjectReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"analytics": {"securedSubject": null}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testPutInvalidTimezoneReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"rateLimitSchedule": {"timezone": "not-a-timezone"}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testPutInvalidResetTimeReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"rateLimitSchedule": {"resetTime": "9am"}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testPutUnknownSpendingLimitModeReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"spendingLimits": {"mode": "strict"}}
+                """, "authorization", "admin"), 400);
+    }
+
+    @Test
+    void testPutInvalidDefaultCostObjectReturns400() {
+        verify(send(HttpMethod.PUT, SETTINGS_URL, null, """
+                {"spendingLimits": {"defaultCostObject": "a/b"}}
+                """, "authorization", "admin"), 400);
     }
 
     @Test

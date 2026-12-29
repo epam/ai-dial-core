@@ -2,6 +2,8 @@ package com.epam.aidial.core.server.service.clientchannel;
 
 import com.epam.aidial.core.server.data.clientchannel.topic.PubSubRequest;
 import com.epam.aidial.core.server.jsonrpc.domain.RpcRequest;
+import com.epam.aidial.core.storage.service.TimerService;
+import com.fasterxml.jackson.databind.node.TextNode;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
@@ -19,15 +21,23 @@ public class RpcRequestTopic {
     private final RTopic topic;
     private final Map<String, Set<RpcRequestSubscription>> subscriptions = new ConcurrentHashMap<>();
 
-    public RpcRequestTopic(RedissonClient redis, String topicKey) {
+    public RpcRequestTopic(RedissonClient redis, String topicKey, TimerService timerService, long watchdogPeriod) {
         this.topic = redis.getTopic(topicKey, new TypedJsonJacksonCodec(PubSubRequest.class));
-        topic.addListener(PubSubRequest.class, (channel, message) -> handle(message));
+        new RedisTopicWatchdog<>(topic, PubSubRequest.class, "RpcRequestTopic", timerService, watchdogPeriod,
+                (channelId, nonce) -> {
+                    RpcRequest canary = new RpcRequest();
+                    canary.setId(new TextNode(nonce));
+                    return new PubSubRequest(channelId, canary);
+                },
+                PubSubRequest::getChannelId,
+                request -> request.getRequest().getId().asText(),
+                this::handle);
     }
 
     public void publish(PubSubRequest request) {
-        log.debug("Publish RPC request {} to Redis topic RPC Requests. Channel ID {}",
-                request.getRequest().getId().asText(), request.getChannelId());
-        topic.publish(request);
+        long receivers = topic.publish(request);
+        log.debug("Publish RPC request {} to Redis topic RPC Requests. Channel ID {}. Receivers: {}",
+                request.getRequest().getId().asText(), request.getChannelId(), receivers);
     }
 
     public RpcRequestSubscription subscribe(String channelId, Consumer<RpcRequest> subscriber) {
@@ -40,11 +50,15 @@ public class RpcRequestTopic {
             subs.add(subscription);
             return subs;
         });
+        log.debug("Registered local subscription for channel {}. Local subscriber count: {}",
+                channelId, subscriptions.getOrDefault(channelId, Set.of()).size());
         return subscription;
     }
 
     private void handle(PubSubRequest pubSubRequest) {
         Set<RpcRequestSubscription> subs = subscriptions.getOrDefault(pubSubRequest.getChannelId(), Set.of());
+        log.debug("Handling published RPC request for channel {}. Local subscriber count: {}",
+                pubSubRequest.getChannelId(), subs.size());
         for (RpcRequestSubscription subscription : subs) {
             log.debug("Received RPC request ID {} to Redis topic RPC Requests. Channel ID {}",
                     pubSubRequest.getRequest().getId(), pubSubRequest.getChannelId());

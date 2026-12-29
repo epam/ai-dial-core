@@ -1,5 +1,12 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.openapi.annotations.ApiHeader;
+import com.epam.aidial.core.openapi.annotations.ApiOperation;
+import com.epam.aidial.core.openapi.annotations.ApiParameter;
+import com.epam.aidial.core.openapi.annotations.ApiResponse;
+import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
+import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.jsonrpc.domain.ErrorMessage;
@@ -30,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import javax.annotation.Nullable;
 
 @Slf4j
 public class ClientChannelController {
@@ -54,9 +62,29 @@ public class ClientChannelController {
         this.heartbeatService = proxy.getHeartbeatService();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/client-channel/subscribe",
+            operationId = "subscribeClientChannel",
+            contentType = "text/event-stream",
+            tags = {"Client channel"},
+            parameters = {
+                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER,
+                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID_RECONNECT)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = String.class), contentTypes = {"text/event-stream"},
+                            headers = {
+                                    @ApiHeader(name = Proxy.HEADER_CLIENT_CHANNEL_ID, description = "Channel ID for reconnection", required = true)
+                            }),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> subscribe() {
         HttpServerResponse response = context.getResponse();
-        Consumer<RpcRequest> subscriber = this::sendMessage;
+        Consumer<RpcRequest> subscriber = rpcRequest -> sendMessage(response, rpcRequest);
         MutableObject<String> channelIdRef = new MutableObject<>();
         taskExecutor.submit(() -> {
             String channelId =  context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
@@ -70,7 +98,7 @@ public class ClientChannelController {
             return clientChannelService.subscribe(channelId, subscriber, context);
         }).onSuccess(subscription -> {
 
-            Runnable heartbeat = this::sendHeartbeat;
+            Runnable heartbeat = () -> sendHeartbeat(response);
             heartbeatService.subscribe(heartbeat);
             setupEventStreamResponse(response);
 
@@ -84,6 +112,23 @@ public class ClientChannelController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/client-channel/report",
+            operationId = "reportClientChannel",
+            requestBody = @ApiSchema(implementation = RpcResponse.class),
+            tags = {"Client channel"},
+            parameters = {
+                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER, required = true,
+                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success"),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> report() {
         String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
         if (channelId == null) {
@@ -104,6 +149,23 @@ public class ClientChannelController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/client-channel/unsubscribe",
+            operationId = "unsubscribeClientChannel",
+            tags = {"Client channel"},
+            parameters = {
+                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER, required = true,
+                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success"),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> unsubscribe() {
         String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
         if (channelId == null) {
@@ -124,19 +186,38 @@ public class ClientChannelController {
         return Future.succeededFuture();
     }
 
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/ops/client-channel/interact",
+            operationId = "interactClientChannel",
+            requestBody = @ApiSchema(oneOf = {RpcRequest.class, RpcRequest[].class}),
+            contentType = "application/json",
+
+            tags = {"Client channel"},
+            parameters = {
+                    @ApiParameter(name = Proxy.HEADER_CLIENT_CHANNEL_ID, in = ParameterIn.HEADER, required = true,
+                            description = OpenApiDescriptions.CLIENT_CHANNEL_ID)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", contentTypes = "text/event-stream", body = @ApiSchema(implementation = String.class)),
+                    @ApiResponse(code = 400),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 500)
+            }
+    )
     public Future<?> interact() {
         HttpServerResponse response = context.getResponse();
         setupEventStreamResponse(response);
         String channelId = context.getRequest().getHeader(Proxy.HEADER_CLIENT_CHANNEL_ID);
         if (channelId == null) {
-            handleRpcError(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"));
+            handleRpcError(new HttpException(HttpStatus.BAD_REQUEST, "Channel ID is missed"), null);
             return Future.succeededFuture();
         }
         context.getRequest()
                 .body()
                 .compose(json -> createResponseSubscriptions(channelId, json))
                 .onSuccess(subscriptions -> {
-                    Runnable heartbeat = this::sendHeartbeat;
+                    Runnable heartbeat = () -> sendHeartbeat(response);
                     heartbeatService.subscribe(heartbeat);
                     response.closeHandler(event -> {
                         log.debug("Deployment closes channel {}. User {}. Project {}",
@@ -147,7 +228,7 @@ public class ClientChannelController {
                         }
                     });
                 })
-                .onFailure(this::handleRpcError);
+                .onFailure(error -> handleRpcError(error, channelId));
 
         return Future.succeededFuture();
     }
@@ -164,8 +245,9 @@ public class ClientChannelController {
         try {
             subscriber = parseRpcRequest(json, channelId);
         } catch (RpcParsingException e) {
-            RpcResponse rpcResponse = new RpcResponse(e.errorMessage);
-            sendMessage(rpcResponse);
+            RpcResponse message = new RpcResponse(e.errorMessage);
+            HttpServerResponse response = context.getResponse();
+            sendMessage(response, message);
             return Future.succeededFuture(List.of());
         }
 
@@ -185,12 +267,14 @@ public class ClientChannelController {
             String prefix = getRequestIdPrefix();
             log.info("Deployment {} sends request to channel {}. User {}. Project {}", prefix,
                     channelId, context.getUserId(), context.getProject());
+            HttpServerResponse response = context.getResponse();
+            String sourceDeployment = context.getSourceDeployment();
             if (root.isArray()) {
                 List<RpcRequest> requests = ProxyUtil.MAPPER.treeToValue(root, REQ_BATCH_REF);
-                return new RpcResponseSubscriber(requests, true, prefix);
+                return new RpcResponseSubscriber(response, sourceDeployment, requests, true, prefix);
             } else {
                 RpcRequest request = ProxyUtil.MAPPER.treeToValue(root, RpcRequest.class);
-                return new RpcResponseSubscriber(List.of(request), false, prefix);
+                return new RpcResponseSubscriber(response, sourceDeployment, List.of(request), false, prefix);
             }
         } catch (Exception e) {
             log.warn("Unable to parse RPC request", e);
@@ -215,13 +299,18 @@ public class ClientChannelController {
      * The subscriber is shared for multiple Redis topic listeners. The listeners handle messages from Redis topic RPC Responses.
      * The subscriber waits for all requests receive responses in a batch request.
      */
-    private class RpcResponseSubscriber implements Consumer<RpcResponse> {
+    private static class RpcResponseSubscriber implements Consumer<RpcResponse> {
         final Map<String, ValueNode> compositeToOriginalRequestId = new HashMap<>();
         final List<RpcResponse> responses = new ArrayList<>();
         final List<RpcRequest> requestsToBeSent = new ArrayList<>();
         final boolean isBatch;
+        private final HttpServerResponse response;
+        private final String sourceDeployment;
 
-        RpcResponseSubscriber(List<RpcRequest> requests, boolean isBatch, String prefix) {
+        RpcResponseSubscriber(HttpServerResponse response, String sourceDeployment, List<RpcRequest> requests,
+                              boolean isBatch, String prefix) {
+            this.response = response;
+            this.sourceDeployment = sourceDeployment;
             for (RpcRequest request : requests) {
                 ErrorMessage error = request.validate();
                 if (error != null) {
@@ -241,7 +330,7 @@ public class ClientChannelController {
         }
 
         public void accept(RpcResponse response) {
-            log.debug("Deployment subscriber {} received response ID {}", context.getSourceDeployment(), response.getId());
+            log.debug("Deployment subscriber {} received response ID {}", sourceDeployment, response.getId());
             boolean isReadyToSentResponse;
             synchronized (this) {
                 ValueNode originalId = compositeToOriginalRequestId.remove(response.getId().asText());
@@ -257,16 +346,16 @@ public class ClientChannelController {
         }
 
         void sendResponse() {
-            Object response;
+            Object message;
             synchronized (this) {
                 if (isBatch) {
-                    response = responses;
+                    message = responses;
                 } else {
-                    response = responses.getFirst();
+                    message = responses.getFirst();
                 }
             }
-            sendMessage(response);
-            log.debug("Response was sent to deployment subscriber {}", context.getSourceDeployment());
+            sendMessage(response, message);
+            log.debug("Response was sent to deployment subscriber {}", sourceDeployment);
         }
 
         /**
@@ -296,14 +385,15 @@ public class ClientChannelController {
         }
     }
 
-    private void handleRpcError(Throwable error) {
+    private void handleRpcError(Throwable error, @Nullable String channelId) {
+        log.warn("RPC error on client-channel {} interact", channelId, error);
         ErrorMessage errorMessage = new ErrorMessage(-32000, error.getMessage(), null);
-        RpcResponse response = new RpcResponse(errorMessage);
-        sendMessage(response);
+        RpcResponse message = new RpcResponse(errorMessage);
+        HttpServerResponse httpServerResponse = context.getResponse();
+        sendMessage(httpServerResponse, message);
     }
 
-    private void sendMessage(Object message) {
-        HttpServerResponse response = context.getResponse();
+    private static void sendMessage(HttpServerResponse response, Object message) {
         try {
             String json = ProxyUtil.convertToString(message);
             response.write("data: " + json + "\n\n");
@@ -313,9 +403,7 @@ public class ClientChannelController {
         }
     }
 
-    private void sendHeartbeat() {
-        HttpServerResponse response = context.getResponse();
-
+    private static void sendHeartbeat(HttpServerResponse response) {
         try {
             response.write(": heartbeat\n\n");
         } catch (Throwable e) {

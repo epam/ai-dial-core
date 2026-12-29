@@ -40,6 +40,9 @@
     "files": ["aidial.config.json"],
     "reload": 60000
   },
+  "plugins": {
+    "dir": "plugins"
+  },
   "identityProviders": {
     "ipd1": {
       "jwksUrl": "http://fakeJwksUrl:8080",
@@ -60,6 +63,20 @@
     "cacheExpiration": 300000,
     "compressionMinSize": 256,
     "heartbeatPeriod": 60000
+  },
+  "complexResource": {
+    "maxFiles": 100,
+    "maxTotalBytes": 16777216,
+    "maxFileSizeBytes": 1048576
+  },
+  "complexResourceSweep": {
+    "period": 10000,
+    "batch": 1000,
+    "activeBatches": 1,
+    "gracePeriod": 3600000
+  },
+  "mcpHttpClient": {
+    "connectTimeout": 10000
   },
   "applications": {
     "includeCustomApps": true

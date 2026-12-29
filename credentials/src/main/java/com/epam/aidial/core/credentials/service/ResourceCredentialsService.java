@@ -30,7 +30,9 @@ import org.apache.commons.lang3.mutable.MutableObject;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 @Slf4j
 @RequiredArgsConstructor
@@ -47,6 +49,18 @@ public class ResourceCredentialsService {
                                        ResourceAuthSettings resourceAuthSettings,
                                        ResourceSignInRequest resourceSignInRequest,
                                        String userId) {
+        addResourceCredentials(credentialsDescriptor, resourceAuthSettings, resourceSignInRequest, userId, credentials -> { });
+    }
+
+    /**
+     * As above, but runs {@code verifier} on the issued credentials <b>before</b> anything is stored, so a caller
+     * can refuse them. The ID token is verification material and is cleared rather than persisted.
+     */
+    public void addResourceCredentials(CredentialsDescriptor credentialsDescriptor,
+                                       ResourceAuthSettings resourceAuthSettings,
+                                       ResourceSignInRequest resourceSignInRequest,
+                                       String userId,
+                                       Consumer<ResourceCredentials> verifier) {
         log.info("Adding resource credentials for resourceId={}, bucket={}, credentialsLevel={}",
                 credentialsDescriptor.getResourceId(), credentialsDescriptor.getBucketName(), resourceSignInRequest.getCredentialsLevel());
         ResourceCredentialsFactory factory = resourceCredentialsFactoryProvider.getFactory(resourceSignInRequest.getAuthenticationType());
@@ -54,10 +68,14 @@ public class ResourceCredentialsService {
 
         if (resourceSignInRequest.getCredentialsLevel().equals(CredentialsLevel.USER)) {
             resourceCredentials.setUserId(userId);
+            // Offline-usage consent is per-user; record it so the on-behalf-of retrieval path can gate on it.
+            resourceCredentials.setOfflineUsageConsent(resourceSignInRequest.isOfflineUsageConsent());
         }
 
-        byte[] encryptedBody = encrypt(credentialsDescriptor, resourceCredentials);
-        resourceService.putResourceBytes(credentialsDescriptor.toResourceDescriptor(), encryptedBody, EtagHeader.ANY);
+        verifier.accept(resourceCredentials);
+        resourceCredentials.setIdToken(null);
+
+        storeEncrypted(credentialsDescriptor, resourceCredentials);
         log.info("Resource credentials for resourceId={}, bucket={} stored successfully",
                 credentialsDescriptor.getResourceId(), credentialsDescriptor.getBucketName());
     }
@@ -154,6 +172,20 @@ public class ResourceCredentialsService {
         log.info("Deleting all resource credentials for resourceId={} finished", credentialsLocator.getResourceId());
     }
 
+    /**
+     * Idempotently deletes credentials at a single level (used to cascade APP-level credentials when
+     * an external-service definition is removed). No-op when none exist.
+     */
+    public void deleteResourceCredentialsAtLevel(CredentialsLocator credentialsLocator, CredentialsLevel credentialsLevel) {
+        CredentialsDescriptor descriptor = credentialsLocator.getCredentialsDescriptors().get(credentialsLevel);
+        if (descriptor == null) {
+            return;
+        }
+        resourceService.deleteResource(descriptor.toResourceDescriptor(), EtagHeader.ANY);
+        log.debug("Deleted {}-level credentials for resourceId={}, bucket={}",
+                credentialsLevel, credentialsLocator.getResourceId(), descriptor.getBucketName());
+    }
+
     private void validateDeleteOperation(ResourceCredentials existingCredentials,
                                          CredentialsLevel credentialsLevel,
                                          String userId) {
@@ -173,31 +205,117 @@ public class ResourceCredentialsService {
         }
     }
 
+    /** Stores a prepared record directly, for records with no credential material to fetch. Stamps both times. */
+    public void putCredentialsRecord(CredentialsDescriptor credentialsDescriptor, ResourceCredentials credentials) {
+        log.info("Storing credentials record for resourceId={}, bucket={}",
+                credentialsDescriptor.getResourceId(), credentialsDescriptor.getBucketName());
+        long now = timeProvider.getCurrentTime();
+        credentials.setCreatedAt(now);
+        credentials.setUpdatedAt(now);
+        storeEncrypted(credentialsDescriptor, credentials);
+    }
+
+    private void storeEncrypted(CredentialsDescriptor credentialsDescriptor, ResourceCredentials credentials) {
+        byte[] encryptedBody = encrypt(credentialsDescriptor, credentials);
+        resourceService.putResourceBytes(credentialsDescriptor.toResourceDescriptor(), encryptedBody, EtagHeader.ANY);
+    }
+
+    /** Deletes one record addressed directly, for records that are not app-scoped. */
+    public boolean deleteCredentialsRecord(CredentialsDescriptor credentialsDescriptor) {
+        log.info("Deleting resource credentials for resourceId={}, bucket={}",
+                credentialsDescriptor.getResourceId(), credentialsDescriptor.getBucketName());
+        return resourceService.deleteResource(credentialsDescriptor.toResourceDescriptor(), EtagHeader.ANY);
+    }
+
+    /**
+     * NONE has no credential by definition; DIAL_NATIVE has none <b>per service</b> — a record left from before a
+     * switch to either type must never be served, and APPLICATION-level purging cannot reach USER-level leftovers.
+     */
+    private static boolean hasNoServiceCredential(ResourceAuthSettings authSettings) {
+        AuthenticationType type = authSettings.getAuthenticationType();
+        return type == AuthenticationType.NONE || type == AuthenticationType.DIAL_NATIVE;
+    }
+
     @Nullable
     public ResourceCredentials getRefreshedResourceCredentials(CredentialsLocator credentialsLocator,
                                                                ResourceAuthSettings authSettings,
                                                                String userSub) {
-        if (authSettings.getAuthenticationType() == AuthenticationType.NONE) {
+        if (hasNoServiceCredential(authSettings)) {
             return null;
         }
 
-        ResourceCredentials userCredentials = getAndRefreshCredentials(
-                credentialsLocator.getCredentialsDescriptors().get(CredentialsLevel.USER),
-                authSettings
-        );
-        if (userCredentials != null
-                && userCredentials.getCredentialsLevel().equals(CredentialsLevel.USER)
-                && userCredentials.getUserId().equals(userSub)) {
-            return userCredentials;
+        Map<CredentialsLevel, CredentialsDescriptor> descriptors = credentialsLocator.getCredentialsDescriptors();
+
+        CredentialsDescriptor userDescriptor = descriptors.get(CredentialsLevel.USER);
+        if (userDescriptor != null) {
+            ResourceCredentials userCredentials = getAndRefreshCredentials(userDescriptor, authSettings);
+            if (userCredentials != null
+                    && userCredentials.getCredentialsLevel().equals(CredentialsLevel.USER)
+                    && Objects.equals(userSub, userCredentials.getUserId())) {
+                return userCredentials;
+            }
         }
 
-        ResourceCredentials globalCredentials = getAndRefreshCredentials(
-                credentialsLocator.getCredentialsDescriptors().get(CredentialsLevel.GLOBAL),
-                authSettings
-        );
-        if (globalCredentials != null
-                && globalCredentials.getCredentialsLevel().equals(CredentialsLevel.GLOBAL)) {
-            return globalCredentials;
+        // GLOBAL (toolsets) then APPLICATION (external services); a locator only carries the levels it supports.
+        for (CredentialsLevel level : List.of(CredentialsLevel.GLOBAL, CredentialsLevel.APPLICATION)) {
+            CredentialsDescriptor descriptor = descriptors.get(level);
+            if (descriptor == null) {
+                continue;
+            }
+            ResourceCredentials credentials = getAndRefreshCredentials(descriptor, authSettings);
+            if (credentials != null && level.equals(credentials.getCredentialsLevel())) {
+                return credentials;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Resolves the owner's USER-level credential only, with auto-refresh — and <b>no fallback</b> to
+     * GLOBAL/APPLICATION levels. Used by the on-behalf-of (OBO) retrieval path, which must fail closed
+     * rather than silently serve a shared/app-level identity. Returns {@code null} when the owner has no
+     * USER-level credential for the scope (the locator must carry only a USER bucket, but the owner user-id
+     * match is enforced defensively here too).
+     *
+     * <p>When a credential exists but the owner did not grant offline-usage consent, it is returned <b>as
+     * stored, un-refreshed</b> (the refresh token is deliberately not rotated) so the caller can reject on
+     * consent rather than mistake it for a missing credential.
+     */
+    @Nullable
+    public ResourceCredentials getRefreshedUserCredentials(CredentialsLocator credentialsLocator,
+                                                           ResourceAuthSettings authSettings,
+                                                           String ownerUserId) {
+        if (hasNoServiceCredential(authSettings)) {
+            return null;
+        }
+
+        CredentialsDescriptor userDescriptor = credentialsLocator.getCredentialsDescriptors().get(CredentialsLevel.USER);
+        if (userDescriptor == null) {
+            return null;
+        }
+
+        ResourceCredentials stored = getResourceCredentials(userDescriptor);
+        if (stored == null
+                || !stored.getCredentialsLevel().equals(CredentialsLevel.USER)
+                || !Objects.equals(ownerUserId, stored.getUserId())) {
+            return null;
+        }
+        // Gate consent BEFORE refreshing: an OBO probe against a non-consented credential must not rotate the
+        // owner's refresh token. Return the stored (un-refreshed) credential so the caller can reject on consent.
+        if (!stored.isOfflineUsageConsent()) {
+            return stored;
+        }
+
+        ResourceCredentials userCredentials = getAndRefreshCredentials(userDescriptor, authSettings);
+        // Re-check consent on the freshly re-read credential: if the owner revoked it concurrently with this
+        // refresh, don't serve the rotated token. (The refresh itself may still have rotated once in that narrow
+        // window — accepted, since revocation via sign-out normally deletes the credential outright.)
+        if (userCredentials != null
+                && userCredentials.getCredentialsLevel().equals(CredentialsLevel.USER)
+                && Objects.equals(ownerUserId, userCredentials.getUserId())
+                && userCredentials.isOfflineUsageConsent()) {
+            return userCredentials;
         }
 
         return null;
@@ -267,7 +385,11 @@ public class ResourceCredentialsService {
         resourceCredentials.setExpiresInSeconds(newAccessTokenResponse.getExpiresIn());
         resourceCredentials.setUpdatedAt(timeProvider.getCurrentTime());
         resourceCredentials.setAccessToken(newAccessTokenResponse.getAccessToken());
-        resourceCredentials.setRefreshToken(newAccessTokenResponse.getRefreshToken());
+        // RFC 6749 §6: no refresh token in the response leaves the existing one in force. Overwriting it with
+        // null would end offline access on providers that do not rotate.
+        if (newAccessTokenResponse.getRefreshToken() != null) {
+            resourceCredentials.setRefreshToken(newAccessTokenResponse.getRefreshToken());
+        }
         log.debug("Finished updating expired token for Resource: {}", resourceId);
     }
 

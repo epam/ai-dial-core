@@ -48,10 +48,14 @@ public class PerRequestPermissionService {
     private void validatePermissions(List<ResourcePermission> resourcePermissions, ProxyContext context) {
         for (ResourcePermission resourcePermission : resourcePermissions) {
             ResourceDescriptor resource = ResourceDescriptorFactory.fromAnyUrl(resourcePermission.getUrl(), encryptionService);
-            Map<ResourceDescriptor, Set<ResourceAccessType>> result = accessService.lookupPermissions(Set.of(resource), context);
-            Set<ResourceAccessType> actual = result.get(resource);
+            if (ResourceDescriptor.PLATFORM_BUCKET.equals(resource.getBucketName())) {
+                // READ on a config deployment's url is the right to call it (DeploymentGrants), which only Core grants: a
+                // global reader holds READ on every resource, and could otherwise pass the right to call any model on
+                throw new PermissionDeniedException("Access to resource is forbidden: " + resourcePermission.getUrl());
+            }
             Set<ResourceAccessType> expected = resourcePermission.getPermissions();
-            if (!actual.containsAll(expected)) {
+            Set<ResourceAccessType> actual = accessService.lookupPermissions(resource, context, expected);
+            if (!actual.containsAll(expected) || resource.isFolder() && !accessService.mayPassOnFolder(resource, context, expected)) {
                 throw new PermissionDeniedException("Access to resource is forbidden: " + resourcePermission.getUrl());
             }
         }
@@ -71,10 +75,14 @@ public class PerRequestPermissionService {
         String receiver = request.getReceiver();
         Map<String, PerRequestSharedData> resourcePermissions = apiKeyData.getPerRequestReceivers().computeIfAbsent(receiver, k -> new HashMap<>());
         for (ResourcePermission resourcePermission : request.getResourcePermissions()) {
-            String url = resourcePermission.getUrl();
+            String url = canonicalUrl(resourcePermission.getUrl());
             PerRequestSharedData sharedData = resourcePermissions.computeIfAbsent(url, k -> new PerRequestSharedData(new HashSet<>()));
             sharedData.permissions().addAll(resourcePermission.getPermissions());
         }
+    }
+
+    private String canonicalUrl(String url) {
+        return ResourceDescriptorFactory.fromAnyUrl(url, encryptionService).getUrl();
     }
 
     public void revoke(ProxyContext context, PerRequestReceiver request) {
@@ -93,7 +101,7 @@ public class PerRequestPermissionService {
             return;
         }
         for (ResourcePermission resourcePermission : request.getResourcePermissions()) {
-            String url = resourcePermission.getUrl();
+            String url = canonicalUrl(resourcePermission.getUrl());
             PerRequestSharedData sharedData = resourcePermissions.get(url);
             if (sharedData == null) {
                 continue;

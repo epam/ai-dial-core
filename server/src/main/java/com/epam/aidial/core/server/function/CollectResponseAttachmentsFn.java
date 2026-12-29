@@ -11,12 +11,14 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.google.common.annotations.VisibleForTesting;
 import io.vertx.core.Future;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 @Slf4j
 public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction {
@@ -32,16 +34,29 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
         }
         ObjectNode objectNode = (ObjectNode) tree;
         try {
-            Map<String, Set<ResourceAccessType>> permittedAttachments = new HashMap<>();
             Set<String> attachments = collectAttachments(objectNode);
-            for (String attachment : attachments) {
-                processAttachedFile(attachment, permittedAttachments);
+            if (attachments.isEmpty()) {
+                return Future.succeededFuture(tree);
             }
-            if (permittedAttachments.isEmpty()) {
-                return Future.succeededFuture();
-            }
+            // the access checks read storage (shares, the star's consent record), so they never run on the event loop
             return proxy.getTaskExecutor().submit(() -> {
-                proxy.getApiKeyStore().updatePerRequestApiKey(perRequestKey, json -> updateAutoSharedAttachments(json, permittedAttachments, perRequestKey));
+                Map<String, Set<ResourceAccessType>> permittedAttachments = new HashMap<>();
+                // one context for all attachments: the star's consent is read once, not once per attachment
+                boolean isInterceptorSource = isInterceptorSource();
+                ProxyContext deploymentContext = isInterceptorSource ? null : context.copyWith(context.getProxyApiKeyData());
+                for (String attachment : attachments) {
+                    processAttachedFile(attachment, isInterceptorSource, deploymentContext, permittedAttachments);
+                }
+                if (!permittedAttachments.isEmpty()) {
+                    proxy.getApiKeyStore().updatePerRequestApiKey(perRequestKey, json -> updateAutoSharedAttachments(json, permittedAttachments, perRequestKey));
+                }
+                return permittedAttachments;
+            }).map(permittedAttachments -> {
+                // an origin plugin's in-process calls share this record and never read the stored key again: without
+                // this its next call would not see the grant. Back on the request's context, where the calls read it
+                if (!permittedAttachments.isEmpty()) {
+                    addAttachments(context.getApiKeyData(), permittedAttachments);
+                }
                 return tree;
             });
         } catch (Throwable e) {
@@ -59,25 +74,45 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
             log.error(errorMsg);
             throw new IllegalArgumentException(errorMsg);
         }
+        addAttachments(apiKeyData, permittedAttachments);
+        return ProxyUtil.convertToString(apiKeyData);
+    }
+
+    /**
+     * Copy on write: the key record of an origin plugin's pass is shared by its in-process calls, which read these maps
+     * on virtual threads while another call's grant lands here, so the maps a reader holds are never changed.
+     */
+    @VisibleForTesting
+    static void addAttachments(ApiKeyData apiKeyData, Map<String, Set<ResourceAccessType>> permittedAttachments) {
+        Map<String, AutoSharedData> files = new HashMap<>(apiKeyData.getAttachedFiles());
+        Map<String, AutoSharedData> folders = new HashMap<>(apiKeyData.getAttachedFolders());
         for (Map.Entry<String, Set<ResourceAccessType>> entry : permittedAttachments.entrySet()) {
             String url = entry.getKey();
             Set<ResourceAccessType> permissions = entry.getValue();
             if (ResourceUtil.isFolder(url)) {
-                apiKeyData.getAttachedFolders().put(url, new AutoSharedData(permissions));
+                folders.put(url, new AutoSharedData(permissions));
             } else {
-                apiKeyData.getAttachedFiles().put(url, new AutoSharedData(permissions));
+                files.put(url, new AutoSharedData(permissions));
             }
         }
-        return ProxyUtil.convertToString(apiKeyData);
+        apiKeyData.setAttachedFiles(files);
+        apiKeyData.setAttachedFolders(folders);
     }
 
-    private void processAttachedFile(String url, Map<String, Set<ResourceAccessType>> permittedAttachments) {
+    private boolean isInterceptorSource() {
+        return context.getConfig().getInterceptors().containsKey(context.getApiKeyData().getSourceDeployment());
+    }
+
+    /**
+     * @param deploymentContext the context with the key data of the target deployment; not used when an interceptor is the source
+     */
+    private void processAttachedFile(String url, boolean isInterceptorSource, @Nullable ProxyContext deploymentContext,
+                                     Map<String, Set<ResourceAccessType>> permittedAttachments) {
         ResourceDescriptor resource = fromAnyUrl(url, proxy.getEncryptionService());
         if (resource == null) {
             return;
         }
-        String sourceDeployment = context.getApiKeyData().getSourceDeployment();
-        if (context.getConfig().getInterceptors().containsKey(sourceDeployment)) {
+        if (isInterceptorSource) {
             // Note. permission check: make sure that the target deployment has access to the resource only
             // we don't check other permissions like admin, share or publishing access since we give full permissions to the source deployment
             Map<ResourceDescriptor, Set<ResourceAccessType>> result = AccessService.getAppResourceAccess(Set.of(resource),
@@ -86,9 +121,8 @@ public abstract class CollectResponseAttachmentsFn extends BaseResponseFunction 
                 permittedAttachments.put(resource.getUrl(), ResourceAccessType.ALL);
             }
         } else {
-            // build context with API key data of the target deployment
-            ProxyContext deploymentContext = context.copyWith(context.getProxyApiKeyData());
-            if (proxy.getAccessService().hasReadAccess(resource, deploymentContext)) {
+            AccessService accessService = proxy.getAccessService();
+            if (accessService.hasReadAccessToContentOf(resource, deploymentContext)) {
                 permittedAttachments.put(resource.getUrl(), ResourceAccessType.READ_ONLY);
             }
         }

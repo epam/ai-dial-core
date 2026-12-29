@@ -1,0 +1,256 @@
+{
+  "applications": {
+    "camel-dependencies": {
+      "endpoint": "http://localhost:4848/camel/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "lnk_1", "target": {"url": "files/public/folder/"}, "access": ["read"], "required": {"legacy": true}}
+      ]
+    },
+    "snake-dependencies": {
+      "endpoint": "http://localhost:4848/snake/chat/completions",
+      "resource_dependencies": [
+        {"kind": "dial.resourceLink", "link_id": "lnk_1", "target": {"url": "files/public/folder/"}, "access": ["read"], "required": [true, "legacy"]}
+      ]
+    },
+    "broken-app": {
+      "endpoint": "http://localhost:4848/broken/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "broken", "target": {"url": "models/platform/hidden-model"}, "delegate": true, "access": ["read", "write"]}
+      ]
+    },
+    "empty-access-app": {
+      "endpoint": "http://localhost:4848/empty/chat/completions",
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "empty", "target": {"url": "files/public/folder/"}, "access": []}
+      ]
+    },
+    "holder": {
+      "endpoint": "http://localhost:4848/openai/deployments/holder/chat/completions",
+      "userRoles": [
+        "default-user"
+      ],
+      "dependencies": [
+        "hidden-star-app"
+      ],
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "l1",
+          "target": {
+            "url": "applications/platform/hidden-star-app"
+          },
+          "delegate": true,
+          "access": [
+            "read"
+          ]
+        }
+      ]
+    },
+    "star-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/star-app/chat/completions",
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "reports-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/reports-app/chat/completions",
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "reports",
+          "target": {
+            "url": "files/{current-user}/reports/"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "hidden-star-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/hidden-star-app/chat/completions",
+      "userRoles": [],
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ]
+        }
+      ]
+    },
+    "mixed-app": {
+      "endpoint": "http://localhost:4848/openai/deployments/mixed-app/chat/completions",
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "reports",
+          "target": {
+            "url": "files/{current-user}/reports/"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        },
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "dangling-holder": {
+      "endpoint": "http://localhost:4848/openai/deployments/dangling-holder/chat/completions",
+      "dependencies": [
+        "deleted-app",
+        "hidden-star-app",
+        "dangling-alias"
+      ],
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "star-caller": {
+      "endpoint": "http://localhost:4848/openai/deployments/star-caller/chat/completions",
+      "dependencies": [
+        "star-app"
+      ]
+    },
+    "multi-star-app": {
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {
+        "openaiChatCompletions": {},
+        "openaiResponses": {},
+        "openaiEmbeddings": {},
+        "anthropicMessages": {}
+      },
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    },
+    "mcp-reports-app": {
+      "endpoint": "http://localhost:4848/mcp",
+      "mcp": {
+        "endpoint": "http://localhost:4848/mcp",
+        "transport": "HTTP",
+        "forwardPerRequestKey": true
+      },
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "reports",
+          "target": {
+            "url": "files/{current-user}/reports/"
+          },
+          "access": [
+            "read"
+          ]
+        }
+      ]
+    },
+    "mcp-star-app": {
+      "endpoint": "http://localhost:4848/mcp",
+      "mcp": {
+        "endpoint": "http://localhost:4848/mcp",
+        "transport": "HTTP",
+        "forwardPerRequestKey": true
+      },
+      "resourceDependencies": [
+        {
+          "kind": "dial.resourceLink",
+          "linkId": "all",
+          "target": {
+            "url": "*"
+          },
+          "access": [
+            "read"
+          ],
+          "required": true
+        }
+      ]
+    }
+  },
+  "routers": {
+    "dependency-proxy": {
+      "baseUrl": "http://localhost:4848",
+      "interfaces": {"openaiChatCompletions": {}},
+      "resource_dependencies": [
+        {"kind": "dial.resourceLink", "link_id": "l1", "target": {"url": "models/platform/hidden-model"}, "delegate": true,
+         "access": ["read"], "required": {"legacy": true}}
+      ]
+    },
+    "dependency-unknown": {
+      "baseUrl": "http://localhost:4848/unknown",
+      "mode": "decision",
+      "interfaces": {"openaiChatCompletions": {}},
+      "resourceDependencies": [
+        {"kind": "dial.resourceLink", "linkId": "l1", "target": {"url": "models/platform/no-such-model"}, "delegate": true, "access": ["read"]}
+      ]
+    }
+  },
+  "aliases": {
+    "dangling-alias": {
+      "presentAs": "application",
+      "userRoles": ["default-user"],
+      "target": {"path": "applications/deleted-target"}
+    }
+  },
+  "models": {
+    "hidden-model": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/hidden/chat/completions",
+      "userRoles": []
+    }
+  },
+  "keys": {
+    "proxyKey1": {
+      "project": "p1",
+      "role": "default-user"
+    }
+  },
+  "roles": {
+    "default-user": {}
+  }
+}

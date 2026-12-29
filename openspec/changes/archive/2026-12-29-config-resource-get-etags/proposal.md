@@ -1,11 +1,11 @@
 ## Why
 
-Blob-backed config GETs must return the stored ETag and enforce If-Match. The old metadata helper only handled
-matching If-None-Match and discarded the ETag on successful reads.
+Keys and routes still discard the stored ETag on GET and ignore failed If-Match conditions. Other config types
+already return the ETag and enforce conditional headers through development's blob-backed read handlers.
 
 ## What Changes
 
-- Return and expose the stored ETag on successful config entity GETs.
+- Return and expose the stored ETag on successful key and route GETs.
 - Enforce If-Match before If-None-Match, preserving 304 responses and returning 412 on a stale If-Match.
 - Parameterize regression tests for models, roles, keys, routes and schemas; correct the 412 documentation.
 

@@ -4,8 +4,10 @@ import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Route;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.ToolSet;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.cache.CacheBreakpointContext;
 import com.epam.aidial.core.server.data.cache.CachedUpstreamEntry;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
@@ -59,10 +61,6 @@ public class UpstreamRouteProvider {
         return get(deployment, breakpointContext, Deployment::getEndpoint, null);
     }
 
-    public UpstreamRoute get(Deployment deployment, CacheBreakpointContext breakpointContext, String upstreamId) {
-        return get(deployment, breakpointContext, Deployment::getEndpoint, upstreamId);
-    }
-
     public UpstreamRoute get(Deployment deployment, CacheBreakpointContext breakpointContext,
                              Function<Deployment, String> endpointSupplier) {
         return get(deployment, breakpointContext, endpointSupplier, null);
@@ -72,20 +70,14 @@ public class UpstreamRouteProvider {
                              Function<Deployment, String> endpointSupplier, String upstreamId) {
         String key = getKey(deployment);
         List<Upstream> upstreams = getUpstreams(deployment, endpointSupplier);
-        if (upstreamId != null && !upstreamId.isBlank()) {
-            Upstream selected = null;
-            for (Upstream upstream : upstreams) {
-                String id = Objects.requireNonNullElse(upstream.getId(), upstream.getEndpoint());
-                if (upstreamId.equals(id)) {
-                    selected = upstream;
-                    break;
-                }
-            }
+        boolean pinned = upstreamId != null && !upstreamId.isBlank();
+        if (pinned) {
+            Upstream selected = findUpstream(upstreams, upstreamId);
             if (selected == null) {
                 throw new HttpException(HttpStatus.BAD_REQUEST, "Unknown upstream id " + upstreamId);
             }
             upstreams = List.of(selected);
-            key = key + ":upstream:" + upstreamId;
+            key = getPinnedKey(key, upstreamId);
         }
         UpstreamCacheContext context = null;
         if (deployment instanceof Model model && breakpointContext != null) {
@@ -95,15 +87,21 @@ public class UpstreamRouteProvider {
             context.setEntry(entry);
             context.setPrefixToHash(breakpointContext.prefixToHash());
         }
-        return get(key, upstreams, deployment.getMaxRetryAttempts(), context);
+        if (deployment instanceof AliasPass) {
+            // Core's own address: a status the target pass answers is about that call, not about this upstream,
+            // so it must not be remembered for the next call of the alias
+            TieredBalancer balancer = new TieredBalancer(key, upstreams, generatorFactory.get());
+            return new UpstreamRoute(taskExecutor, upstreamCacheService, balancer, 1, null);
+        }
+        return get(key, upstreams, deployment.getMaxRetryAttempts(), context, pinned);
     }
 
     public UpstreamRoute get(Route route) {
         String key = getKey(route);
-        return get(key, route.getUpstreams(), route.getMaxRetryAttempts(), null);
+        return get(key, route.getUpstreams(), route.getMaxRetryAttempts(), null, false);
     }
 
-    private UpstreamRoute get(String key, List<Upstream> upstreams, int maxRetryAttempts, UpstreamCacheContext context) {
+    private UpstreamRoute get(String key, List<Upstream> upstreams, int maxRetryAttempts, UpstreamCacheContext context, boolean pinned) {
         BalancerWrapper wrapper = balancers.compute(key, (k, cur) -> {
             BalancerWrapper result;
             if (cur != null && isUpstreamsTheSame(cur.upstreams, upstreams)
@@ -143,11 +141,47 @@ public class UpstreamRouteProvider {
             }
             if (originalUpstream != null) {
                 context.setOriginalUpstream(originalUpstream);
+            } else if (pinned && (cachedId != null || cachedEndpoint != null)) {
+                // the request is pinned to one upstream (a header, a stamp), so a cache entry of another one is expected
+                log.debug("cached upstream is not the pinned upstream of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
+            } else if (cachedId != null || cachedEndpoint != null) {
+                log.warn("cached upstream is not among the upstreams of this request: id={}, endpoint={}", cachedId, cachedEndpoint);
             } else {
-                log.warn("cached upstream doesn't exist any longer in config: id={}, endpoint={}", cachedId, cachedEndpoint);
+                log.debug("no cached upstream found: prefixPath={}", context.getEntry().prefixPath());
             }
         }
         return new UpstreamRoute(taskExecutor, upstreamCacheService, wrapper.balancer, result, context);
+    }
+
+    /**
+     * Whether the model's upstream can take a request now on this Core instance: it is configured with a weight above 0
+     * and is not cooling down, in the model's balancer or in the balancer of requests pinned to it.
+     */
+    public boolean isUpstreamAvailable(Model model, String upstreamId) {
+        Upstream upstream = findUpstream(model.getUpstreams(), upstreamId);
+        if (upstream == null) {
+            return false;
+        }
+        String key = getKey(model);
+        return isAvailable(key, upstream) && isAvailable(getPinnedKey(key, upstreamId), upstream);
+    }
+
+    private static Upstream findUpstream(List<Upstream> upstreams, String upstreamId) {
+        for (Upstream upstream : upstreams) {
+            if (upstreamId.equals(Objects.requireNonNullElse(upstream.getId(), upstream.getEndpoint()))) {
+                return upstream;
+            }
+        }
+        return null;
+    }
+
+    private static String getPinnedKey(String key, String upstreamId) {
+        return key + ":upstream:" + upstreamId;
+    }
+
+    private boolean isAvailable(String key, Upstream upstream) {
+        BalancerWrapper wrapper = balancers.get(key);
+        return wrapper == null ? upstream.getWeight() > 0 : wrapper.balancer.isAvailable(upstream);
     }
 
     private List<Upstream> getUpstreams(Deployment deployment, Function<Deployment, String> endpointSupplier) {
@@ -175,6 +209,7 @@ public class UpstreamRouteProvider {
             case Model ignored -> "model";
             case Application ignored -> "application";
             case ToolSet ignored -> "toolset";
+            case Router ignored -> "router";
             default ->
                     throw new IllegalArgumentException("Unsupported deployment type: " + deployment.getClass().getName());
         };

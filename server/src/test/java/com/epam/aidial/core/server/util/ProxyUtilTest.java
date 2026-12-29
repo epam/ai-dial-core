@@ -1,14 +1,21 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.data.Conversation;
 import com.epam.aidial.core.server.data.Prompt;
+import io.vertx.core.MultiMap;
 import io.vertx.core.http.HttpConnection;
 import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.http.impl.headers.HeadersMultiMap;
 import io.vertx.core.net.SocketAddress;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -19,6 +26,77 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class ProxyUtilTest {
+
+    @AfterEach
+    public void resetHopByHopHeaders() {
+        ProxyUtil.init(new ProxySettings(List.of()));
+    }
+
+    @Test
+    public void testCopyHeaders_DefaultHopByHopHeaders_AreStripped() {
+        MultiMap from = new HeadersMultiMap()
+                .add("Connection", "keep-alive")
+                .add("X-Custom-Header", "value");
+        MultiMap to = new HeadersMultiMap();
+
+        ProxyUtil.copyHeaders(from, to);
+
+        assertNull(to.get("Connection"));
+        assertEquals("value", to.get("X-Custom-Header"));
+    }
+
+    @Test
+    public void testCopyHeaders_AdditionalHopByHopHeaders_AreStrippedAfterInit() {
+        ProxyUtil.init(new ProxySettings(List.of("x-custom-header")));
+
+        MultiMap from = new HeadersMultiMap()
+                .add("Connection", "keep-alive")
+                .add("X-Custom-Header", "value")
+                .add("X-Other-Header", "other");
+        MultiMap to = new HeadersMultiMap();
+
+        ProxyUtil.copyHeaders(from, to);
+
+        assertNull(to.get("Connection"));
+        assertNull(to.get("X-Custom-Header"));
+        assertEquals("other", to.get("X-Other-Header"));
+    }
+
+    @Test
+    public void testInit_RebuildsHeaderSet_NotAppendsToPreviousOne() {
+        ProxyUtil.init(new ProxySettings(List.of("x-custom-header")));
+        ProxyUtil.init(new ProxySettings(List.of()));
+
+        MultiMap from = new HeadersMultiMap()
+                .add("Connection", "keep-alive")
+                .add("X-Custom-Header", "value");
+        MultiMap to = new HeadersMultiMap();
+
+        ProxyUtil.copyHeaders(from, to);
+
+        assertNull(to.get("Connection"));
+        assertEquals("value", to.get("X-Custom-Header"));
+    }
+
+    @Test
+    public void testProxySettings_From_SkipsBlankEntries() {
+        io.vertx.core.json.JsonObject json = new io.vertx.core.json.JsonObject()
+                .put("additionalHopByHopHeaders", new io.vertx.core.json.JsonArray()
+                        .add("x-custom-header")
+                        .add("  "));
+
+        ProxySettings settings = ProxySettings.from(json);
+
+        assertEquals(List.of("x-custom-header"), settings.additionalHopByHopHeaders());
+    }
+
+    @Test
+    public void testProxySettings_From_MissingKey_DefaultsToEmptyList() {
+        ProxySettings settings = ProxySettings.from(new io.vertx.core.json.JsonObject());
+
+        assertEquals(List.of(), settings.additionalHopByHopHeaders());
+    }
+
     @Test
     public void testPromptSchemaValidation() {
         String validPromptJson = """
@@ -46,6 +124,17 @@ public class ProxyUtilTest {
 
         error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject("12345", ProxyUtil.class));
         assertEquals("Provided payload do not match required schema", error.getMessage());
+    }
+
+    @Test
+    public void testApplicationSchemaValidation() {
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject("""
+                {"display_name": "App", "my_custom": "12345"}""", Application.class));
+        assertEquals("Unrecognized property 'my_custom'", error.getMessage());
+
+        error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject("""
+                {"display_name": "App", "dependencies": [{}]}""", Application.class));
+        assertEquals("Invalid value for property 'dependencies[0]'", error.getMessage());
     }
 
     @Test
@@ -120,6 +209,10 @@ public class ProxyUtilTest {
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject(missingRequiredField, Conversation.class));
         assertEquals("Missing required property 'model.id'", error.getMessage());
+
+        error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject("""
+                {"id": "conversation_id", "temperature": "abc"}""", Conversation.class));
+        assertEquals("Invalid value for property 'temperature'", error.getMessage());
 
         error = assertThrows(IllegalArgumentException.class, () -> ProxyUtil.convertToObject("12345", Conversation.class));
         assertEquals("Provided payload do not match required schema", error.getMessage());
@@ -216,5 +309,37 @@ public class ProxyUtilTest {
         when(socketAddress.isInetSocket()).thenReturn(true);
         when(socketAddress.host()).thenReturn("203.0.113.195");
         assertEquals("203.0.113.195", ProxyUtil.getClientIpAddress(request, 3));
+    }
+
+    @Test
+    public void testSetOverrideNameHeader_NullDeployment_DoesNotThrowAndDoesNotSetHeader() {
+        MultiMap headers = new HeadersMultiMap();
+
+        assertDoesNotThrow(() -> ProxyUtil.setOverrideNameHeader(headers, null));
+
+        assertNull(headers.get(Proxy.HEADER_OVERRIDE_NAME));
+    }
+
+    @Test
+    public void testSetOverrideNameHeader_OverrideNameSet_SetsHeader() {
+        MultiMap headers = new HeadersMultiMap();
+        Model model = new Model();
+        model.setName("name");
+        model.setOverrideName("overrideName");
+
+        ProxyUtil.setOverrideNameHeader(headers, model);
+
+        assertEquals("overrideName", headers.get(Proxy.HEADER_OVERRIDE_NAME));
+    }
+
+    @Test
+    public void testSetOverrideNameHeader_OverrideNameNull_DoesNotSetHeader() {
+        MultiMap headers = new HeadersMultiMap();
+        Model model = new Model();
+        model.setName("name");
+
+        ProxyUtil.setOverrideNameHeader(headers, model);
+
+        assertNull(headers.get(Proxy.HEADER_OVERRIDE_NAME));
     }
 }

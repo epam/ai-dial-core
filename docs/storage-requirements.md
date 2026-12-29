@@ -141,6 +141,16 @@ This example demonstrates the properties to be overridden:
 }
 ```
 
+## Filesystem storage
+
+Filesystem directory listings use forward-slash URL separators, including on Windows. Extended file moves verify
+that a filesystem source was actually deleted before committing its cache tombstone; cloud providers incur no extra
+existence request. The production code does not force garbage collection.
+
+Use case-sensitive storage for distinct resource paths. The case-insensitive filesystem limitation described in
+[org units](org-units.md) is unchanged. Local tests handle Windows memory-mapped files with bounded retries; exhausted
+retries and other errors still fail the test.
+
 ## Redis
 
 Redis can be used as a cache with volatile-* eviction policies:
@@ -148,5 +158,10 @@ Redis can be used as a cache with volatile-* eviction policies:
 maxmemory 4G
 maxmemory-policy volatile-lfu
 ```
+
+Some data lives in Redis only and has a TTL, so these policies can evict it under memory pressure: per-request API keys and
+the per-trace usage records (`deploymentStats.ttlMs`). An evicted usage record loses its trace's roll-up: `aggCost` in the analytics log,
+`statistics.usage_per_model` and the aggregated costs reported by the limits API. Limit enforcement is not affected.
+Size `maxmemory` so that eviction stays rare.
 
 > **Note**: Redis will be strictly required in the upcoming releases 0.8+.

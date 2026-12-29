@@ -1,32 +1,38 @@
 package com.epam.aidial.core.server.function.request;
 
-import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.server.data.cache.CachePrefixPath;
 import com.epam.aidial.core.server.util.ChatUtil;
 import com.epam.aidial.core.server.util.JsonUtil;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import lombok.SneakyThrows;
+import lombok.extern.slf4j.Slf4j;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.annotation.Nullable;
 
 /**
  * Represents a wrapper for completion and embedding requests, providing a strict interface.
  */
+@Slf4j
 @RequiredArgsConstructor
 public class ChatCompletionRequest implements RequestObject {
     private static final String CUSTOM_FIELDS_NODE = "custom_fields";
     private static final String CACHE_BREAKPOINT_NODE = "cache_breakpoint";
 
+    @Getter
     private final ObjectNode tree;
+
+    @Nullable
+    private String encryptedUpstreamId;
 
     @Override
     public String getModel() {
@@ -62,27 +68,37 @@ public class ChatCompletionRequest implements RequestObject {
     }
 
     @Override
-    public List<CacheKey> buildMessageCacheKeys() {
-        return buildCacheKeys("messages");
+    public Set<String> collectSkills() {
+        return ChatUtil.collectCustomSkills(tree, List.of("$.messages[*].custom_content.skills[*]"));
     }
 
     @Override
-    public List<CacheKey> buildToolCacheKeys() {
-        return buildCacheKeys("tools");
+    public List<CacheKey> buildCacheKeys(List<String> nodeOrder) {
+        CacheKeyBuilder builder = new CacheKeyBuilder();
+        List<CacheKey> result = new ArrayList<>();
+        for (String designator : nodeOrder) {
+            String node = CachePrefixPath.parseNode(designator);
+            if (!"tools".equals(node) && !"messages".equals(node)) {
+                log.warn("Unsupported prefix path: {}", designator);
+                continue;
+            }
+            appendCacheKeys(builder, node, result);
+        }
+        return result;
     }
 
-    @SneakyThrows
-    private List<CacheKey> buildCacheKeys(String name) {
-        JsonNode node = tree.get(name);
-        if (node == null || !node.isArray()) {
+    private void appendCacheKeys(CacheKeyBuilder builder, String node, List<CacheKey> result) {
+        JsonNode array = tree.get(node);
+        if (array == null || !array.isArray()) {
             // embedding request is not supported yet
-            return new ArrayList<>();
+            return;
         }
-        MessageDigest digest = MessageDigest.getInstance("SHA-1");
-        List<CacheKey> result = new ArrayList<>();
-        for (int index = 0; index < node.size(); index++) {
-            ObjectNode objectNode = (ObjectNode) JsonUtil.sort(node.get(index));
-            for (Map.Entry<String, JsonNode> entry : objectNode.properties()) {
+        for (int index = 0; index < array.size(); index++) {
+            // sort so key iteration order below (and the digest fed from it) is deterministic
+            // regardless of how the client ordered the JSON object's fields
+            ObjectNode element = (ObjectNode) JsonUtil.sort(array.get(index));
+            boolean hasBreakpoint = element.path(CUSTOM_FIELDS_NODE).has(CACHE_BREAKPOINT_NODE);
+            for (Map.Entry<String, JsonNode> entry : element.properties()) {
                 if (entry.getKey().equals(CUSTOM_FIELDS_NODE)) {
                     continue;
                 }
@@ -90,17 +106,14 @@ public class ChatCompletionRequest implements RequestObject {
                     // include attachments only
                     JsonNode attachments = entry.getValue().get("attachments");
                     if (attachments != null && !attachments.isEmpty()) {
-                        digest.update(attachments.toString().getBytes(StandardCharsets.UTF_8));
+                        builder.update(attachments);
                     }
                 } else {
-                    digest.update(entry.getValue().toString().getBytes(StandardCharsets.UTF_8));
+                    builder.update(entry.getValue());
                 }
             }
-            String hash = toString(digest.digest());
-            CacheKey cacheKey = new CacheKey(hash, objectNode.path(CUSTOM_FIELDS_NODE).has(CACHE_BREAKPOINT_NODE));
-            result.add(cacheKey);
+            result.add(builder.buildKey(CachePrefixPath.node(node, index), hasBreakpoint));
         }
-        return result;
     }
 
     @Override
@@ -109,8 +122,8 @@ public class ChatCompletionRequest implements RequestObject {
     }
 
     @Override
-    public void applyDefaults(Deployment deployment) {
-        ChatUtil.applyDefaults(tree, deployment.getDefaults());
+    public void applyDefaults(Map<String, Object> defaults) {
+        ChatUtil.applyDefaults(tree, defaults);
     }
 
     @Override
@@ -118,11 +131,28 @@ public class ChatCompletionRequest implements RequestObject {
         return ProxyUtil.MAPPER.writeValueAsBytes(tree);
     }
 
-    private static String toString(byte[] digest) {
-        StringBuilder hexString = new StringBuilder();
-        for (byte b : digest) {
-            hexString.append(String.format("%02x", b));
+    @Nullable
+    @Override
+    public String getEncryptedUpstreamId() {
+        return encryptedUpstreamId;
+    }
+
+    @Override
+    public void setEncryptedUpstreamId(String encryptedUpstreamId) {
+        this.encryptedUpstreamId = encryptedUpstreamId;
+    }
+
+    @Override
+    public List<JsonNode> webSearchRoots() {
+        List<JsonNode> roots = new ArrayList<>();
+        if (tree.get("messages") instanceof ArrayNode messages) {
+            for (JsonNode message : messages) {
+                JsonNode state = message.path("custom_content").get("state");
+                if (state != null && !state.isNull()) {
+                    roots.add(state);
+                }
+            }
         }
-        return hexString.toString();
+        return roots;
     }
 }

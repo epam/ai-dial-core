@@ -36,6 +36,7 @@ public class BufferingReadStream implements ReadStream<Buffer> {
     private Throwable error;
     private boolean ended;
     private boolean reset;
+    private boolean eventStreamParserClosed;
     private final SseParser eventStreamParser;
     private final BaseEventListener eventListener;
     // promise on input stream is completed
@@ -153,6 +154,9 @@ public class BufferingReadStream implements ReadStream<Buffer> {
     }
 
     private synchronized void handleChunk(Buffer chunk) {
+        if (ended) {
+            return;
+        }
         content.appendBuffer(chunk);
         if (eventStreamParser != null) {
             eventStreamParser.parse(chunk);
@@ -167,6 +171,7 @@ public class BufferingReadStream implements ReadStream<Buffer> {
             handleEndInternal(ignored);
         } else {
             eventStreamParser.finish();
+            closeEventStreamParser();
         }
     }
 
@@ -178,8 +183,16 @@ public class BufferingReadStream implements ReadStream<Buffer> {
     private synchronized void handleException(Throwable exception) {
         error = exception;
         ended = true;
+        closeEventStreamParser();
         endStream.tryFail(exception);
         notifyOnException(exception);
+    }
+
+    private void closeEventStreamParser() {
+        if (eventStreamParser != null && !eventStreamParserClosed) {
+            eventStreamParserClosed = true;
+            eventStreamParser.close();
+        }
     }
 
     private synchronized void notifyOnChunk(Buffer chunk) {
@@ -257,10 +270,10 @@ public class BufferingReadStream implements ReadStream<Buffer> {
         @SneakyThrows
         private Future<Void> handle(SseEvent event) {
             Future<JsonNode> result;
-            if (functions.isEmpty() || skipEvent(event)) {
+            String data = event.getData();
+            if (functions.isEmpty() || skipEvent(event) || data == null || data.isBlank()) {
                 result = Future.succeededFuture();
             } else {
-                String data = event.getData();
                 try {
                     JsonNode tree = ProxyUtil.MAPPER.readTree(data);
                     result = Future.succeededFuture(tree);

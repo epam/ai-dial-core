@@ -4,6 +4,19 @@
       "endpoint": "http://localhost:4088/api/v1/interceptor/handle"
     }
   },
+  "translators": {
+    "translator1": {
+      "in": "anthropicMessages",
+      "out": "openaiChatCompletions",
+      "baseUrl": "http://localhost:4089/translator"
+    }
+  },
+  "plugins": {
+    "file-plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}},
+    "valid-plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}},
+    "legacy-plugin": {"type": "test-echo", "settings": {"greeting": "hi"}},
+    "bad/plugin": {"pluginId": "test-echo", "settings": {"greeting": "hi"}}
+  },
   "routes" : {
     "route-rate" : {
       "paths": ["/+v1/rate"],
@@ -48,6 +61,16 @@
       "paths": ["/v1/plain"],
       "methods": ["GET"],
       "upstreams": [{"endpoint": "http://localhost:9876"}]
+    },
+    "bearer": {
+      "paths": ["/v1/bearer"],
+      "methods": ["GET"],
+      "upstreams": [{"endpoint": "http://localhost:9876", "key": "bearerKey123", "authType": "BEARER"}]
+    },
+    "custom_header": {
+      "paths": ["/v1/custom_header"],
+      "methods": ["GET"],
+      "upstreams": [{"endpoint": "http://localhost:9876", "key": "customKey123", "authType": {"type": "CUSTOM_HEADER", "headerName": "X-Api-Token"}}]
     },
     "vector_store_query": {
       "paths": ["/v1/vector_store(/[^/]+)*$"],
@@ -105,7 +128,7 @@
           "paths": ["/v1/index(/[^/]+)*$"],
           "rewritePath": true,
           "methods": ["POST", "PUT", "DELETE"],
-          "upstreams": [{"endpoint": "http://localhost:4848"}],
+          "upstreams": [{"endpoint": "http://localhost:4848", "key": "indexSearchKey123", "authType": "BEARER"}],
           "attachmentPaths": {
             "requestBody": ["@.attachments[*].url"],
             "responseBody": ["@.result.attachedFiles"]
@@ -122,6 +145,11 @@
         "consentRequired": true
       },
       "userRoles": ["user"]
+    },
+    "app-responses": {
+      "endpoint": "http://localhost:7001/openai/deployments/app-responses/chat/completions",
+      "responses_endpoint": "http://localhost:7001/openai/deployments/app-responses/responses",
+      "display_name": "App with Responses API"
     }
   },
   "models": {
@@ -129,6 +157,9 @@
       "type": "chat",
       "displayName": "Test Model",
       "displayVersion": "1.0",
+      "provider": "Azure",
+      "deprecationDate": "2027-06-30",
+      "endOfService": "2027-12-31",
       "endpoint" : "http://localhost:7001/openai/deployments/test-model-v1/chat/completions"
     },
     "chat-gpt-35-turbo": {
@@ -176,6 +207,201 @@
       "upstreams": [
         {"endpoint": "http://chat/completions", "responsesEndpoint": "http://responses", "key": "modelKey", "id": "responses-upstream"}
       ]
+    },
+    "default-headers-model": {
+      "type": "chat",
+      "endpoint" : "http://localhost:4848/chat/completions",
+      "defaultHeaders": {
+        "x-dial-cache-policy": "cache-priority",
+        "x-dial-custom-header": "foo-bar"
+      },
+      "interfaces": {
+        "anthropicMessages": {
+          "base_url": "http://localhost:4848",
+          "defaultHeaders": {
+            "x-dial-custom-header": "foo-bar-2",
+            "x-dial-custom-header-2": "some-value"
+          }
+        }
+      }
+    },
+    "model-iface-only": {
+      "type": "chat",
+      "displayName": "Model configured via interfaces only",
+      "interfaces": {
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"},
+        "openaiResponses": {"base_url": "http://localhost:4848"}
+      }
+    },
+    "responses-cache": {
+      "type": "chat",
+      "interfaces": { "openaiResponses": {"base_url": "http://localhost:4848"} },
+      "features": { "autoCachingSupported": true },
+      "upstreams": [
+        {"endpoint": "http://upstream-a", "responsesEndpoint": "http://upstream-a/v1/responses", "key": "keyA", "id": "up-a"},
+        {"endpoint": "http://upstream-b", "responsesEndpoint": "http://upstream-b/v1/responses", "key": "keyB", "id": "up-b"}
+      ]
+    },
+    "claude-ns": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} }
+    },
+    "claude-stream": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} }
+    },
+    "claude-count": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} }
+    },
+    "claude-xapikey": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} }
+    },
+    "claude-limited": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "limits": {
+        "maxPromptTokens": 100000,
+        "maxCompletionTokens": 8192
+      }
+    },
+    "claude-upstream": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "upstreams": [
+        {"endpoint": "http://messages-upstream/v1/messages", "key": "modelKey", "id": "messages-upstream"}
+      ]
+    },
+    "claude-upstream-interfaces": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "upstreams": [
+        {
+          "id": "messages-upstream-interfaces",
+          "baseUrl": "http://messages-upstream/inference",
+          "key": "modelKey",
+          "interfaces": { "openaiChatCompletions": {}, "anthropicMessages": {} }
+        }
+      ]
+    },
+    "claude-upstream-interface-endpoint": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "upstreams": [
+        {
+          "id": "messages-upstream-endpoint",
+          "baseUrl": "http://messages-upstream/inference",
+          "key": "modelKey",
+          "interfaces": {
+            "anthropicMessages": {"endpoint": "http://messages-upstream/something-else/v1/messages"}
+          }
+        }
+      ]
+    },
+    "claude-upstream-overrides": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "upstreams": [
+        {
+          "id": "messages-upstream-overrides",
+          "baseUrl": "http://messages-upstream/inference",
+          "key": "shared-key",
+          "extraData": {"region": "us-east-1"},
+          "interfaces": {
+            "openaiChatCompletions": {},
+            "anthropicMessages": {
+              "key": "anthropic-only-key",
+              "secretExtraData": {"region": "us-east-3"}
+            }
+          }
+        }
+      ]
+    },
+    "claude-cache": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "features": { "autoCachingSupported": true },
+      "upstreams": [
+        {"endpoint": "http://upstream-a/v1/messages", "key": "keyA", "id": "up-a"},
+        {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b"}
+      ]
+    },
+    "claude-cache-tiers": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "features": { "autoCachingSupported": true },
+      "webSearchAffinity": true,
+      "upstreams": [
+        {"endpoint": "http://upstream-a/v1/messages", "key": "keyA", "id": "up-a", "tier": 0},
+        {"endpoint": "http://upstream-b/v1/messages", "key": "keyB", "id": "up-b", "tier": 1}
+      ]
+    },
+    "claude-web-search": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {"base_url": "http://localhost:4848"},
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"}
+      },
+      "webSearchAffinity": true,
+      "maxRetryAttempts": 2,
+      "upstreams": [
+        {"id": "up-a", "baseUrl": "http://upstream-a", "key": "keyA",
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}},
+        {"id": "up-b", "baseUrl": "http://upstream-b", "key": "keyB", "tier": 1,
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}}
+      ]
+    },
+    "claude-web-search-single": {
+      "type": "chat",
+      "interfaces": {
+        "anthropicMessages": {"base_url": "http://localhost:4848"},
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"}
+      },
+      "upstreams": [
+        {"id": "up-c", "baseUrl": "http://upstream-c", "key": "keyC",
+          "interfaces": {"openaiChatCompletions": {}, "anthropicMessages": {}}}
+      ]
+    },
+    "claude-override": {
+      "type": "chat",
+      "overrideName": "claude-sonnet-4-5-20250929",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} }
+    },
+    "claude-header-spoof": {
+      "type": "chat",
+      "overrideName": "claude-sonnet-4-5-20250929",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848"} },
+      "defaultHeaders": {
+        "X-UPSTREAM-ENDPOINT": "http://spoofed",
+        "X-UPSTREAM-KEY": "spoofed-key",
+        "X-UPSTREAM-EXTRA-DATA": "spoofed-extra-data",
+        "Api-Key": "spoofed-api-key",
+        "X-DIAL-DEPLOYMENT-ID": "spoofed-deployment",
+        "X-DIAL-OVERRIDE-NAME": "spoofed-override",
+        "X-DIAL-DEPLOYMENT-FEATURES": "spoofed-features",
+        "x-dial-custom-header": "applied"
+      },
+      "upstreams": [
+        {"endpoint": "http://messages-upstream/v1/messages", "key": "modelKey", "extraData": {"a": 1}, "id": "messages-upstream"}
+      ]
+    },
+    "claude-no-iface": {
+      "type": "chat",
+      "endpoint": "http://localhost:4848/v1/chat/completions"
+    },
+    "claude-to-chat-completions": {
+      "type": "chat",
+      "features": {
+        "max_tokens_supported": false,
+        "custom_temperature_supported": false,
+        "tools_supported": true
+      },
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848/to-chat-completions"} }
+    },
+    "claude-to-responses": {
+      "type": "chat",
+      "interfaces": { "anthropicMessages": {"base_url": "http://localhost:4848/to-responses"} }
     }
   },
   "toolsets": {
@@ -256,7 +482,22 @@
         "forecast": {},
         "calculator": {},
         "app": {},
-        "gpt-3-turbo": {"minute": "100", "day": "1000"}
+        "gpt-3-turbo": {"minute": "100", "day": "1000"},
+        "default-headers-model": {"minute": "100000", "day": "10000000"},
+        "claude-ns": {"minute": "100000", "day": "10000000"},
+        "claude-stream": {"minute": "100000", "day": "10000000"},
+        "claude-count": {"minute": "100000", "day": "10000000"},
+        "claude-xapikey": {"minute": "100000", "day": "10000000"},
+        "claude-limited": {"minute": "10", "day": "10"},
+        "claude-upstream": {"minute": "100000", "day": "10000000"},
+        "claude-upstream-interfaces": {"minute": "100000", "day": "10000000"},
+        "claude-upstream-interface-endpoint": {"minute": "100000", "day": "10000000"},
+        "claude-upstream-overrides": {"minute": "100000", "day": "10000000"},
+        "claude-override": {"minute": "100000", "day": "10000000"},
+        "claude-header-spoof": {"minute": "100000", "day": "10000000"},
+        "claude-no-iface": {"minute": "100000", "day": "10000000"},
+        "claude-to-chat-completions": {"minute": "100000", "day": "10000000"},
+        "claude-to-responses": {"minute": "100000", "day": "10000000"}
       }
     },
     "vstore_user": {
@@ -383,6 +624,49 @@
       "required": [
         "property1",
         "property2"
+      ]
+    },
+    {
+      "$schema": "https://dial.epam.com/application_type_schemas/schema#",
+      "$id": "https://mydial.somewhere.com/custom_application_schemas/chained_application_type",
+      "dial:applicationTypeEditorUrl": "https://mydial.somewhere.com/custom_application_schemas/schema",
+      "dial:applicationTypeViewerUrl": "https://mydial.somewhere.com/custom_application_schemas/viewer",
+      "dial:applicationTypeDisplayName": "Chained Application Type",
+      "dial:applicationTypeCompletionEndpoint": "http://localhost:4848/chat/completions",
+      "properties": {
+        "property1": {
+          "title": "Property 1",
+          "type": "string",
+          "dial:meta": {
+            "dial:propertyKind": "client",
+            "dial:propertyOrder": 1
+          }
+        },
+        "deployments": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "dial:resource": true
+          },
+          "dial:meta": {
+            "dial:propertyKind": "server",
+            "dial:propertyOrder": 2
+          }
+        },
+        "prompts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "dial:resource": true
+          },
+          "dial:meta": {
+            "dial:propertyKind": "server",
+            "dial:propertyOrder": 3
+          }
+        }
+      },
+      "required": [
+        "property1"
       ]
     }
   ]

@@ -1,0 +1,128 @@
+package com.epam.aidial.core.server.log;
+
+import com.epam.aidial.core.config.ResourceDependency;
+import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.data.consent.Consent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.List;
+import java.util.Objects;
+import java.util.stream.Collectors;
+
+import static com.epam.aidial.core.server.log.AuditLogSanitizer.actorEvidence;
+import static com.epam.aidial.core.server.log.AuditLogSanitizer.outcomeOf;
+import static com.epam.aidial.core.server.log.AuditLogSanitizer.reasonOf;
+import static com.epam.aidial.core.server.log.AuditLogSanitizer.sanitizeToken;
+
+/**
+ * Distinct audit stream for resource-dependency events (admin consent decisions, and the
+ * request-start grant/denial outcomes that land with the resolver). Kept separate
+ * from the OBO stream so operators can route/retain it independently. Never logs credential
+ * material or resource content — only identities, targets and outcomes.
+ */
+public final class ResourceDependencyAuditLog {
+
+    private static final Logger AUDIT = LoggerFactory.getLogger("DIAL_RESOURCE_DEPS_AUDIT");
+
+    private ResourceDependencyAuditLog() {
+    }
+
+    /**
+     * One event per administrator decision on an application's declared resource dependencies.
+     * {@code declaration} is the snapshot in force for the decision — the current declaration on
+     * grant, the withdrawn record on withdraw — so the audit line always carries what was approved.
+     */
+    public static void consent(ProxyContext context, String applicationId, String action,
+                               List<Consent.ResourceEntry> declaration, Throwable error) {
+        logDecision("resource_dependency_consent", "admin_user_id", context, applicationId, action, declaration, error);
+    }
+
+    /**
+     * One event per user decision on an application's resource entries: the entries decided on a decision, the
+     * entries removed on a revocation.
+     */
+    public static void userConsent(ProxyContext context, String applicationId, String action,
+                                   List<Consent.ResourceEntry> entries, Throwable error) {
+        logDecision("resource_dependency_user_consent", "user_id", context, applicationId, action, entries, error);
+    }
+
+    private static void logDecision(String event, String deciderField, ProxyContext context, String applicationId, String action,
+                                    List<Consent.ResourceEntry> entries, Throwable error) {
+        String targets = entries == null ? "" : targetsOf(entries);
+        String accessTypes = entries == null ? "" : accessTypesOf(entries);
+        AUDIT.info("event={} action={} outcome={} actor={} {}={} application_id={} targets={} access_types={} trace_id={}{}",
+                event, sanitizeToken(action), outcomeOf(error), actorEvidence(context), deciderField,
+                sanitizeToken(context.getInitiatorId()), sanitizeToken(applicationId),
+                targets, accessTypes, context.getTraceId(), reasonOf(error));
+    }
+
+    /** One event per run whose declared dependencies resolved into grants, listing what was granted. */
+    public static void grant(ProxyContext context, String applicationId, List<Consent.ResourceEntry> granted) {
+        logRun("resource_dependency_grant", "SUCCESS", context, applicationId, granted);
+    }
+
+    /**
+     * One event per request in which a star decided on use gave its rights to a check: a star the user's consent covers, or
+     * nothing covers, when the key was issued. The key may also have a grant line from the issue.
+     */
+    public static void starUse(ProxyContext context, String applicationId, ResourceDependency star) {
+        logRun("resource_dependency_star_use", "SUCCESS", context, applicationId, Consent.toResourceEntries(List.of(star)));
+    }
+
+    /**
+     * One event per run listing declared targets that did not resolve: the initiator cannot reach them with the declared
+     * rights, the declaration is not admin-consented, or there is no per-request key to deliver grants into.
+     */
+    public static void denial(ProxyContext context, String applicationId, List<Consent.ResourceEntry> unresolved) {
+        logRun("resource_dependency_denial", "DENIED", context, applicationId, unresolved);
+    }
+
+    private static void logRun(String event, String outcome, ProxyContext context, String applicationId,
+                               List<Consent.ResourceEntry> entries) {
+        if (entries.isEmpty()) {
+            return;
+        }
+        AUDIT.info("event={} outcome={} actor={} user_id={} application_id={} source_deployment={} targets={} "
+                        + "access_types={} trace_id={}",
+                event, outcome, actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context), targetsOf(entries), accessTypesOf(entries), context.getTraceId());
+    }
+
+    /**
+     * One event when a key's access to {@code resource} is refused during the call for want of the user's consent to these
+     * applications, which the application may ask for.
+     */
+    public static void consentRequired(ProxyContext context, String applicationId, List<String> applications, String resource) {
+        AUDIT.info("event=resource_dependency_consent_required outcome=CONSENT_REQUIRED actor={} user_id={} "
+                        + "application_id={} source_deployment={} applications={} resource={} trace_id={}",
+                actorEvidence(context), sanitizeToken(context.getUserId()), sanitizeToken(applicationId),
+                sourceDeployment(context),
+                applications.stream().map(AuditLogSanitizer::sanitizeToken).collect(Collectors.joining(",")),
+                sanitizeToken(resource), context.getTraceId());
+    }
+
+    private static String targetsOf(List<Consent.ResourceEntry> entries) {
+        return entries.stream()
+                .map(Consent.ResourceEntry::getUrl)
+                .map(AuditLogSanitizer::sanitizeToken)
+                .collect(Collectors.joining(","));
+    }
+
+    private static String accessTypesOf(List<Consent.ResourceEntry> entries) {
+        return entries.stream()
+                .flatMap(entry -> entry.getAccess().stream())
+                .filter(Objects::nonNull)
+                .map(Enum::name)
+                .distinct()
+                .collect(Collectors.joining(","));
+    }
+
+    /**
+     * The immediate caller: "root" when no deployment is calling; on an intercepted call, the last interceptor.
+     */
+    private static String sourceDeployment(ProxyContext context) {
+        String deployment = context.getSourceDeployment();
+        return deployment == null ? "root" : sanitizeToken(deployment);
+    }
+}

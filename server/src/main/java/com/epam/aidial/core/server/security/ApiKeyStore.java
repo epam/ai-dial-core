@@ -3,6 +3,7 @@ package com.epam.aidial.core.server.security;
 import com.epam.aidial.core.config.IpAddressRanges;
 import com.epam.aidial.core.config.Key;
 import com.epam.aidial.core.server.config.FileConfigStore;
+import com.epam.aidial.core.server.config.KeyValidator;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -11,16 +12,20 @@ import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
+import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import com.epam.aidial.core.storage.util.RedisUtil;
 import io.vertx.core.Future;
 import io.vertx.core.json.JsonObject;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.redisson.api.RBucket;
+import org.redisson.api.RScript;
 import org.redisson.api.RedissonClient;
+import org.redisson.client.RedisException;
 import org.redisson.client.codec.StringCodec;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,6 +37,7 @@ import static com.epam.aidial.core.storage.resource.ResourceDescriptor.PATH_SEPA
 
 /**
  * The store keeps per request and project API key data.
+ *
  * <p>
  *     Per request key is assigned during the request and terminated in the end of the request.
  *     Project keys are hosted by external secure storage and might be periodically updated by {@link FileConfigStore}.
@@ -44,6 +50,7 @@ public class ApiKeyStore {
     public static final String API_KEY_DATA_LOCATION = API_KEY_DATA_BUCKET + PATH_SEPARATOR;
 
     private final AsyncTaskExecutor taskExecutor;
+    private final BlockingCallTracer blockingCallTracer;
     private final RedissonClient redis;
     private final String prefix;
 
@@ -57,8 +64,9 @@ public class ApiKeyStore {
      */
     private final ReentrantLock mutationLock = new ReentrantLock();
 
-    public ApiKeyStore(AsyncTaskExecutor taskExecutor, RedissonClient redis, String prefix, JsonObject settings) {
+    public ApiKeyStore(AsyncTaskExecutor taskExecutor, RedissonClient redis, String prefix, JsonObject settings, BlockingCallTracer blockingCallTracer) {
         this.taskExecutor = taskExecutor;
+        this.blockingCallTracer = blockingCallTracer;
         this.redis = redis;
         this.prefix = prefix;
         this.ttl = Duration.ofSeconds(settings.getInteger("ttl", 1800));
@@ -72,20 +80,33 @@ public class ApiKeyStore {
 
     /**
      * Assigns a new generated per request key to the {@link ApiKeyData}.
+     *
      * <p>
      *     Note. The method is blocking and shouldn't be run in the event loop thread.
      * </p>
      */
     public void assignPerRequestApiKey(ApiKeyData data) {
-        String perRequestKey = generateKey();
-        data.setPerRequestKey(perRequestKey);
-        String json = ProxyUtil.convertToString(data);
-        String redisKey = toRedisKey(perRequestKey);
-        RBucket<String> bucket = redis.getBucket(redisKey, StringCodec.INSTANCE);
-        if (!bucket.setIfAbsent(json)) {
-            throw new IllegalStateException(String.format("API key %s already exists in Redis storage", perRequestKey));
-        }
-        bucket.expire(ttl);
+        assignPerRequestApiKey(data, ttl);
+    }
+
+    public void assignPerRequestApiKey(ApiKeyData data, Duration customTtl) {
+        blockingCallTracer.trace("auth.api_key.assign", () -> {
+            if (data.getCallerKey() != null) {
+                ApiKeyData caller = getPerRequestKeyDataOnMaster(data.getCallerKey());
+                if (caller != null) {
+                    data.addCallerPermissions(caller.getPerRequestReceivers());
+                }
+            }
+            String perRequestKey = generateKey();
+            data.setPerRequestKey(perRequestKey);
+            String json = ProxyUtil.convertToString(data);
+            String redisKey = toRedisKey(perRequestKey);
+            RBucket<String> bucket = redis.getBucket(redisKey, StringCodec.INSTANCE);
+            if (!bucket.setIfAbsent(json, customTtl)) {
+                throw new IllegalStateException(String.format("API key %s already exists in Redis storage", perRequestKey));
+            }
+            return null;
+        });
     }
 
     public void updatePerRequestApiKey(String key, Function<String, String> fn) {
@@ -96,7 +117,8 @@ public class ApiKeyStore {
         RBucket<String> bucket = redis.getBucket(redisKey, StringCodec.INSTANCE);
         // lock free
         while (true) {
-            String oldJson = bucket.get();
+            // the write below compares with the master, so a copy from a replica that is behind must not be used
+            String oldJson = readOnMaster(redisKey);
             if (oldJson == null) {
                 throw new IllegalArgumentException("Per request key is not found: " + key);
             }
@@ -122,16 +144,50 @@ public class ApiKeyStore {
             return validateIpAddressRange(apiKeyData, clientIpAddress);
         }
         String redisKey = toRedisKey(key);
-        return taskExecutor.submit(() -> {
+        return taskExecutor.submit(() -> blockingCallTracer.trace("auth.api_key.lookup", () -> {
             RBucket<String> bucket = redis.getBucket(redisKey, StringCodec.INSTANCE);
             String json = bucket.get();
+            if (json == null) {
+                json = readOnMasterIfReachable(redisKey);
+            }
             return ProxyUtil.convertToObject(json, ApiKeyData.class);
-        }).compose(result -> {
+        })).compose(result -> {
             if (result == null) {
                 return Future.failedFuture(new HttpException(HttpStatus.UNAUTHORIZED, "Unknown api key"));
             }
             return Future.succeededFuture(result);
         });
+    }
+
+    /**
+     * Returns the data of a per request key as the Redis master holds it, or null if it is not there or the master
+     * cannot be read. Blocking.
+     */
+    public ApiKeyData getPerRequestKeyDataOnMaster(String perRequestKey) {
+        return ProxyUtil.convertToObject(readOnMasterIfReachable(toRedisKey(perRequestKey)), ApiKeyData.class);
+    }
+
+    /**
+     * Reads the key from the Redis master, or returns null if the master cannot be read. The read only repairs an
+     * answer a replica gave, so a failed read leaves that answer as it was instead of failing the request.
+     */
+    private String readOnMasterIfReachable(String redisKey) {
+        try {
+            return blockingCallTracer.trace("auth.api_key.lookup_master", () -> readOnMaster(redisKey));
+        } catch (RedisException e) {
+            // the class only: Redisson's message carries the command's params, and with them the key
+            log.warn("Can't read a per request key on the Redis master, the replica's answer stands: {}", e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    /**
+     * Reads the key from the Redis master. {@link RBucket#get()} reads a replica, which may not have a key
+     * issued a moment ago yet.
+     */
+    private String readOnMaster(String redisKey) {
+        return redis.getScript(StringCodec.INSTANCE).eval(RScript.Mode.READ_WRITE,
+                "return redis.call('get', KEYS[1])", RScript.ReturnType.VALUE, List.of(redisKey));
     }
 
     private static Future<ApiKeyData> validateIpAddressRange(ApiKeyData apiKeyData, String clientIpAddress) {
@@ -166,6 +222,7 @@ public class ApiKeyStore {
     /**
      * Rebuilds the project-key store from two explicitly-classified partitions and atomically swaps
      * the {@code keys} reference once (single-atomic-swap invariant, per OQ-12).
+     *
      * <p>
      *     Note. The method is blocking and shouldn't be run in the event loop thread.
      * </p>
@@ -199,7 +256,7 @@ public class ApiKeyStore {
             }
             ApiKeyData apiKeyData = new ApiKeyData();
             apiKeyData.setOriginalKey(value);
-            apiKeyDataMap.put(value.getKey(), apiKeyData);
+            putAndWarnOnDuplicateSecret(apiKeyDataMap, value, apiKeyData);
             log.debug("Loading {}", value);
         }
         for (Map.Entry<String, Key> entry : apiKeysByCanonicalId.entrySet()) {
@@ -212,10 +269,18 @@ public class ApiKeyStore {
             }
             ApiKeyData apiKeyData = new ApiKeyData();
             apiKeyData.setOriginalKey(value);
-            apiKeyDataMap.put(value.getKey(), apiKeyData);
+            putAndWarnOnDuplicateSecret(apiKeyDataMap, value, apiKeyData);
             log.debug("Loading {}", value);
         }
         keys = apiKeyDataMap;
+    }
+
+    private void putAndWarnOnDuplicateSecret(Map<String, ApiKeyData> apiKeyDataMap, Key value, ApiKeyData apiKeyData) {
+        ApiKeyData previous = apiKeyDataMap.put(value.getKey(), apiKeyData);
+        if (previous != null) {
+            log.warn("Duplicate key secret detected while rebuilding project keys; '{}' collides with '{}', "
+                    + "last one wins", value.getProject(), previous.getOriginalKey().getProject());
+        }
     }
 
     /**
@@ -257,11 +322,9 @@ public class ApiKeyStore {
     }
 
     private void validateProjectKey(Key key) {
-        if (StringUtils.isEmpty(key.getProject())) {
-            throw new IllegalArgumentException("Project key is undefined");
-        }
-        if (StringUtils.isEmpty(key.getRole()) && (key.getRoles() == null || key.getRoles().isEmpty())) {
-            throw new IllegalArgumentException("Invalid key: at least one role must be assigned to the key " + key.getProject());
+        String error = KeyValidator.validateProjectAndRoles(key);
+        if (error != null) {
+            throw new IllegalArgumentException(error);
         }
     }
 

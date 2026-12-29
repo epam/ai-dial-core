@@ -1,12 +1,17 @@
 package com.epam.aidial.core.server.controller.route;
 
 import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.InterfaceType;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.function.request.ChatCompletionRequest;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
+import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
 import com.epam.aidial.core.server.upstream.UpstreamRoute;
+import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
 import com.epam.aidial.core.storage.http.HttpException;
@@ -64,8 +69,7 @@ class RouteRequestBodyHandler {
         log.info("Received body from client. Deployment: {}. Length: {}",
                 deployment == null ? "N/A" : deployment.getName(), requestBody.length());
 
-        context.setRequestBodyTimestamp(System.currentTimeMillis());
-        context.setRequestBody(requestBody);
+        context.setRequestBodyWithTimestamp(requestBody);
 
         ApiKeyData apiKeyData = controller.setupProxyApiKeyData();
 
@@ -139,10 +143,10 @@ class RouteRequestBodyHandler {
         log.info("Connected to origin: {}", proxyRequest.connection().remoteAddress());
 
         HttpServerRequest request = context.getRequest();
-        context.setProxyRequest(proxyRequest);
+        context.setProxyRequest(new HttpProxyRequest(proxyRequest));
 
         controller.copyHeaders(request.headers(), proxyRequest.headers());
-        ProxyUtil.setOverrideNameHeader(proxyRequest, context.getDeployment());
+        ProxyUtil.setOverrideNameHeader(proxyRequest.headers(), context.getDeployment());
 
         Buffer proxyRequestBody = context.getRequestBody();
         proxyRequest.putHeader(HttpHeaders.CONTENT_LENGTH, Integer.toString(proxyRequestBody.length()));
@@ -164,7 +168,7 @@ class RouteRequestBodyHandler {
 
         if (responseStatusCode == HttpStatus.TOO_MANY_REQUESTS.getCode()) {
             UpstreamRoute upstreamRoute = context.getUpstreamRoute();
-            upstreamRoute.fail(proxyResponse);
+            upstreamRoute.fail(new HttpProxyResponse(proxyResponse));
             // get next upstream
             if (controller.canRetry(upstreamRoute)) {
                 sendRequest(); // try next
@@ -174,16 +178,23 @@ class RouteRequestBodyHandler {
 
         if (responseStatusCode == 200) {
             context.getUpstreamRoute().succeed();
-            proxy.getRateLimiter().increase(context, context.getRoute()).onFailure(error -> log.warn("Failed to increase limit", error));
+            String bucket = BucketBuilder.buildInitiatorBucket(context);
+            // interfaceType/liveUsageNode are inert here: context.getRoute() is never a Model, so
+            // ModelCostCalculator returns before either is consulted.
+            proxy.getRateLimiter()
+                    .increase(context.getRoute(), bucket, context.getTokenUsage(), context.getRequestBody(), context.getResponseBody(),
+                            InterfaceType.OPENAI_CHAT_COMPLETIONS, null)
+                    .onFailure(error -> log.warn("Failed to increase limit", error));
         }
 
+        HttpProxyResponse wrappedResponse = new HttpProxyResponse(proxyResponse);
         BufferingReadStream proxyResponseStream = new BufferingReadStream(proxyResponse,
-                ProxyUtil.contentLength(proxyResponse, 1024));
+                ProxyUtil.contentLength(wrappedResponse, 1024));
 
-        context.setProxyResponse(proxyResponse);
+        context.setProxyResponse(wrappedResponse);
 
         HttpServerResponse response = context.getResponse();
-        ProxyUtil.handleChunkedResponse(response, proxyResponse);
+        ProxyUtil.handleChunkedResponse(response, wrappedResponse);
 
         proxyResponseStream.pipe()
                 .endOnFailure(false)
@@ -199,13 +210,14 @@ class RouteRequestBodyHandler {
     private void handleResponse(BufferingReadStream responseStream) {
         Buffer proxyResponseBody = responseStream.getContent();
         context.setResponseBody(proxyResponseBody);
+        context.setResponseBodyTimestamp(System.currentTimeMillis());
         controller.handleProxyResponseBody(proxyResponseBody).onComplete(result -> {
             if (result.failed()) {
                 log.warn("Failed to handle proxy response", result.cause());
             }
             HttpServerResponse response = context.getResponse();
             responseStream.end(response);
-            proxy.getLogStore().save(context);
+            proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
             controller.finalizeRequest();
         });
     }

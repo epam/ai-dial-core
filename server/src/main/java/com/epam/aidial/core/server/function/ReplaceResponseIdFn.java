@@ -4,16 +4,20 @@ import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.encryption.EncryptedToolParameters;
 import com.epam.aidial.core.server.util.BucketBuilder;
 import com.epam.aidial.core.server.util.ResponseIdUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.Future;
+import lombok.Getter;
 
 public class ReplaceResponseIdFn extends BaseResponseFunction {
 
-    private String dialId;
     private String upstreamId;
+    private EncryptedToolParameters encryptedToolParameters = EncryptedToolParameters.EMPTY;
+    @Getter
+    private String dialId;
 
     public ReplaceResponseIdFn(Proxy proxy, ProxyContext context, String dialId, String upstreamId) {
         super(proxy, context);
@@ -22,7 +26,15 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
     }
 
     public ReplaceResponseIdFn(Proxy proxy, ProxyContext context) {
+        this(proxy, context, EncryptedToolParameters.EMPTY);
+    }
+
+    /**
+     * @param encryptedToolParameters the request's encrypted tool parameters, kept in the mapping it writes
+     */
+    public ReplaceResponseIdFn(Proxy proxy, ProxyContext context, EncryptedToolParameters encryptedToolParameters) {
         super(proxy, context);
+        this.encryptedToolParameters = encryptedToolParameters;
     }
 
     @Override
@@ -33,7 +45,7 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
         }
 
         JsonNode idNode = response.path("id");
-        if (idNode.isNull()) {
+        if (!idNode.isTextual()) {
             return Future.succeededFuture(tree);
         }
 
@@ -63,13 +75,24 @@ public class ReplaceResponseIdFn extends BaseResponseFunction {
                 .upstreamKey(upstream.getId())
                 .deploymentName(context.getDeployment().getName())
                 .initiatorBucket(BucketBuilder.buildInitiatorBucket(context))
+                .router(context.getDecision() == null ? null : context.getDecision().getAnswerName())
+                .encryptedToolParameters(encryptedToolParameters.isEmpty() ? null : encryptedToolParameters)
                 .build();
+        // set before the saves, so that a stream that breaks while they run writes no row next to the job's terminal row
+        context.setBackgroundJobRecorded(context.isBackgroundJob());
         return proxy.getTaskExecutor()
                 .submit(() -> proxy.getResponseMappingService().saveMapping(context, mapping))
-                .map(generatedDialId -> {
-                    dialId = generatedDialId;
-                    response.put("id", generatedDialId);
-                    return tree;
-                });
+                .compose(id -> {
+                    dialId = id;
+                    response.put("id", dialId);
+
+                    if (!context.isBackgroundJob()) {
+                        return Future.succeededFuture();
+                    }
+                    return proxy.getBackgroundJobService().saveJob(dialId, context);
+                })
+                // no job and no poller: a stream that breaks after this writes its own row
+                .onFailure(ignore -> context.setBackgroundJobRecorded(false))
+                .map(tree);
     }
 }

@@ -39,6 +39,25 @@ public class Application extends Deployment {
 
     private Mcp mcp;
 
+    @JsonAlias({"externalServices", "external_services"})
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private Map<String, ExternalService> externalServices = new LinkedHashMap<>();
+
+    // The app's own actor identity for OBO credential retrieval: SHA-256 hex of its DIAL key, or its workload
+    // client_id (azp). The caller's derived identity must equal it. Absent ⇒ OBO off.
+    @JsonAlias({"appIdentity", "app_identity"})
+    private String appIdentity;
+
+    // Governance: when true, regular users (not just admins/owners) may author external services on this
+    // app. Admin-set, default false ⇒ today's admin-only authoring is preserved.
+    @JsonAlias({"allowUserExternalServices", "allow_user_external_services"})
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean allowUserExternalServices;
+
+    @JsonAlias({"resourceDependencies", "resource_dependencies"})
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<ResourceDependency> resourceDependencies = List.of();
+
     // maintain the order of routes defined in the app config
     private LinkedHashMap<String, Route> routes = new LinkedHashMap<>();
 
@@ -141,6 +160,14 @@ public class Application extends Deployment {
         private McpConfigDelivery configDelivery = McpConfigDelivery.META;
         @JsonAlias({"forwardAuthToken", "forward_auth_token", "dial:forwardPerRequestKey"})
         private boolean forwardPerRequestKey = true;
+        @JsonAlias({"mcpApps", "mcp_apps"})
+        private McpApps mcpApps;
+
+        @Data
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public static class McpApps {
+            private String domainOverride;
+        }
     }
 
     public enum McpConfigDelivery {
@@ -156,27 +183,39 @@ public class Application extends Deployment {
         this.setInvalid(source.getInvalid());
         this.setName(source.getName());
         this.setEndpoint(source.getEndpoint());
+        this.setBaseUrl(source.getBaseUrl());
+        this.setInterfaces(source.getInterfaces());
         this.setDisplayName(source.getDisplayName());
         this.setDisplayVersion(source.getDisplayVersion());
         this.setIconUrl(source.getIconUrl());
         this.setDescription(source.getDescription());
+        this.setIntro(source.getIntro());
         this.setReference(source.getReference());
+        this.setOverrideName(source.getOverrideName());
         this.setUserRoles(source.getUserRoles());
         this.setForwardAuthToken(source.isForwardAuthToken());
+        this.setAnalyticsSecured(source.isAnalyticsSecured());
         this.setFeatures(source.getFeatures());
         this.setInputAttachmentTypes(source.getInputAttachmentTypes());
         this.setMaxInputAttachments(source.getMaxInputAttachments());
         this.setDefaults(source.getDefaults());
         this.setResponsesDefaults(source.getResponsesDefaults());
+        this.setDefaultHeaders(source.getDefaultHeaders());
         this.setInterceptors(source.getInterceptors());
         this.setDescriptionKeywords(source.getDescriptionKeywords());
         this.setFunction(source.getFunction());
         this.setApplicationProperties(source.getApplicationProperties());
         this.setApplicationTypeSchemaId(source.getApplicationTypeSchemaId());
+        this.setCatalogProperties(source.getCatalogProperties());
+        this.setCatalogSchemaId(source.getCatalogSchemaId());
         this.setAuthor(source.getAuthor());
         this.setCreatedAt(source.getCreatedAt());
         this.setUpdatedAt(source.getUpdatedAt());
         this.setRoutes(source.getRoutes());
         this.setMcp(source.getMcp());
+        this.setExternalServices(source.getExternalServices());
+        this.setAppIdentity(source.getAppIdentity());
+        this.setAllowUserExternalServices(source.isAllowUserExternalServices());
+        this.setResourceDependencies(source.getResourceDependencies());
     }
 }

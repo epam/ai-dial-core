@@ -3,11 +3,21 @@ package com.epam.aidial.core.server.controller;
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.config.Router;
 import com.epam.aidial.core.config.Upstream;
+import com.epam.aidial.core.openapi.annotations.ApiOperation;
+import com.epam.aidial.core.openapi.annotations.ApiParameter;
+import com.epam.aidial.core.openapi.annotations.ApiResponse;
+import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
+import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
+import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.vertx.stream.BufferingReadStream;
@@ -49,9 +59,66 @@ public class DeploymentFeatureController {
         this.context = context;
     }
 
+    @ApiOperation(
+            method = "GET",
+            path = "/v1/deployments/{deployment_name}/configuration",
+            operationId = "configurationDeployment",
+            tags = {"Deployment Feature"},
+            parameters = {
+                    @ApiParameter(name = "deployment_name", in = ParameterIn.PATH, required = true,
+                            description = OpenApiDescriptions.DEPLOYMENT_NAME)
+            },
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "ProxyResponse")),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 422),
+                    @ApiResponse(code = 500),
+                    @ApiResponse(code = 502)
+            }
+    )
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/deployments/{deployment_name}/tokenize",
+            operationId = "tokenize",
+            tags = {"Deployment Feature"},
+            parameters = {
+                    @ApiParameter(name = "deployment_name", in = ParameterIn.PATH, required = true,
+                            description = OpenApiDescriptions.DEPLOYMENT_NAME)
+            },
+            requestBody = @ApiSchema(schemaRef = "TokenizeRequest"),
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "TokenizeResponse")),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 422),
+                    @ApiResponse(code = 500),
+                    @ApiResponse(code = 502)
+            }
+    )
+    @ApiOperation(
+            method = "POST",
+            path = "/v1/deployments/{deployment_name}/truncate_prompt",
+            operationId = "truncatePrompt",
+            tags = {"Deployment Feature"},
+            parameters = {
+                    @ApiParameter(name = "deployment_name", in = ParameterIn.PATH, required = true,
+                            description = OpenApiDescriptions.DEPLOYMENT_NAME)
+            },
+            requestBody = @ApiSchema(schemaRef = "TruncatePromptRequest"),
+            responses = {
+                    @ApiResponse(code = 200, description = "Success", body = @ApiSchema(schemaRef = "TruncatePromptResponse")),
+                    @ApiResponse(code = 403),
+                    @ApiResponse(code = 404),
+                    @ApiResponse(code = 422),
+                    @ApiResponse(code = 500),
+                    @ApiResponse(code = 502)
+            }
+    )
     public Future<?> handle(String deploymentId, Function<Deployment, String> endpointGetter, boolean requireEndpoint) {
         // make sure request.body() called before request.resume()
-        return proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findDeployment(context, deploymentId)).map(dep -> {
+        // an alias forwards the request to Core for its target, which then runs it as a target pass
+        return proxy.getTaskExecutor().submit(() -> proxy.getDeploymentService().findCallableDeployment(context, deploymentId)).map(dep -> {
             if (dep instanceof Application application) {
                 dep = proxy.getApplicationSchemaService().modifyEndpointsForCustomApplication(application);
             }
@@ -75,7 +142,7 @@ public class DeploymentFeatureController {
                 respond(HttpStatus.FORBIDDEN, "Forbidden deployment");
             } else {
                 respond(HttpStatus.OK);
-                proxy.getLogStore().save(context);
+                proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
             }
             return;
         }
@@ -84,7 +151,7 @@ public class DeploymentFeatureController {
         setupProxyApiKeyData(proxyApiKeyData);
 
         proxy.getTaskExecutor().submit(() -> {
-            if (runEnhancementFunctions(requestBody)) {
+            if (resolveRouterProperties() && runEnhancementFunctions(requestBody)) {
                 proxy.getApiKeyStore().assignPerRequestApiKey(proxyApiKeyData);
                 return true;
             }
@@ -95,6 +162,21 @@ public class DeploymentFeatureController {
             }
         }).onFailure(this::handleError);
 
+    }
+
+    /**
+     * A typed router's properties header, built on a worker: its schema may have to be downloaded and compiled.
+     */
+    private boolean resolveRouterProperties() {
+        if (context.getDeployment() instanceof Router router) {
+            try {
+                context.setRouterPropertiesHeader(proxy.getApplicationSchemaService().routerPropertiesHeader(router));
+            } catch (HttpException e) {
+                respond(e.getStatus(), e.getMessage());
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean runEnhancementFunctions(Buffer requestBody) {
@@ -147,7 +229,7 @@ public class DeploymentFeatureController {
             log.warn("Forbidden deployment {}", deploymentId);
         } else if (error instanceof ResourceNotFoundException) {
             respond(HttpStatus.NOT_FOUND, error.getMessage());
-            log.warn("Deployment not found {}", deploymentId, error);
+            log.info("Deployment not found {}", deploymentId);
         } else {
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process deployment: " + deploymentId);
             log.error("Failed to handle deployment {}", deploymentId, error);
@@ -162,7 +244,7 @@ public class DeploymentFeatureController {
                 proxyRequest.connection().remoteAddress());
 
         HttpServerRequest request = context.getRequest();
-        context.setProxyRequest(proxyRequest);
+        context.setProxyRequest(new HttpProxyRequest(proxyRequest));
         context.setProxyConnectTimestamp(System.currentTimeMillis());
 
         Deployment deployment = context.getDeployment();
@@ -174,7 +256,13 @@ public class DeploymentFeatureController {
         excludeHeaders.add(HEADER_APPLICATION_ID, "whatever");
 
         ProxyUtil.copyHeaders(request.headers(), proxyRequest.headers(), excludeHeaders);
-        ProxyUtil.setOverrideNameHeader(proxyRequest, deployment);
+        ProxyUtil.setOverrideNameHeader(proxyRequest.headers(), deployment);
+        if (deployment instanceof Router) {
+            if (context.getRouterPropertiesHeader() != null) {
+                proxyRequest.putHeader(HEADER_APPLICATION_PROPERTIES, context.getRouterPropertiesHeader());
+            }
+        }
+        proxyRequest.putHeader(Proxy.HEADER_DEPLOYMENT_ID, deployment.getName());
 
         if ((deployment instanceof Application application && application.hasApplicationTypeSchemaId())) {
             try {
@@ -214,10 +302,11 @@ public class DeploymentFeatureController {
         log.info("Received response header from origin: status={}, headers={}", proxyResponse.statusCode(),
                 proxyResponse.headers().size());
 
+        HttpProxyResponse wrappedResponse = new HttpProxyResponse(proxyResponse);
         BufferingReadStream proxyResponseStream = new BufferingReadStream(proxyResponse,
-                ProxyUtil.contentLength(proxyResponse, 1024));
+                ProxyUtil.contentLength(wrappedResponse, 1024));
 
-        context.setProxyResponse(proxyResponse);
+        context.setProxyResponse(wrappedResponse);
 
         HttpServerResponse response = context.getResponse();
         response.setChunked(true);
@@ -237,7 +326,8 @@ public class DeploymentFeatureController {
     private void handleResponse(BufferingReadStream responseStream) {
         Buffer proxyResponseBody = responseStream.getContent();
         context.setResponseBody(proxyResponseBody);
-        proxy.getLogStore().save(context);
+        context.setResponseBodyTimestamp(System.currentTimeMillis());
+        proxy.getLogStore().save(AnalyticsLogContext.from(context, null));
         finalizeRequest();
     }
 
@@ -278,11 +368,13 @@ public class DeploymentFeatureController {
     private void respond(HttpStatus status, String errorMessage) {
         finalizeRequest();
         context.respond(status, errorMessage);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     private void respond(HttpStatus status) {
         finalizeRequest();
         context.respond(status);
+        proxy.getLogStore().saveErrorResponse(context);
     }
 
     private void finalizeRequest() {

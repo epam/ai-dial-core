@@ -9,21 +9,6 @@ allprojects {
     group = 'com.epam.aidial'
     version = "0.0.0"
 
-    apply plugin: 'java'
-    apply plugin: 'checkstyle'
-    apply plugin: 'application'
-    apply plugin: 'io.freefair.lombok'
-
-    java {
-        toolchain {
-            languageVersion = JavaLanguageVersion.of(21)
-        }
-    }
-
-    checkstyle {
-        configDirectory = file("$rootProject.projectDir/checkstyle")
-    }
-
     repositories {
         maven {
             url = uri("https://maven.pkg.github.com/epam/jclouds")
@@ -31,7 +16,14 @@ allprojects {
                 username = project.findProperty("gpr.user") ?: System.getenv("GPR_USERNAME")
                 password = project.findProperty("gpr.key") ?: System.getenv("GPR_PASSWORD")
             }
+            // The repository hosts only the forked Apache jclouds. Without the filter Gradle asks it for every artifact
+            content {
+                includeGroupAndSubgroups("org.apache.jclouds")
+            }
         }
+        // Maven Central mirror by Google first: to avoid 429s from Maven Central, especially in CI/CD
+        // Maven Central serves the rest, including what the mirror doesn't have yet (it may be ~1-1.5 days behind)
+        maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
         mavenCentral()
     }
 
@@ -45,17 +37,102 @@ allprojects {
         resolutionStrategy {
             force 'com.google.code.gson:gson:2.11.0'
             force 'net.minidev:json-smart:2.5.2'
-            force 'io.grpc:grpc-netty-shaded:1.75.0'
+            eachDependency { details ->
+                if (details.requested.group == 'io.grpc') {
+                    details.useVersion('1.75.0')
+                }
+            }
+            // Keep the whole netty graph on one patched version; netty-tcnative-* is intentionally
+            // absent, it has its own 2.0.x version line.
+            force "io.netty:netty-buffer:${netty_version}"
             force "io.netty:netty-codec:${netty_version}"
+            force "io.netty:netty-codec-base:${netty_version}"
+            force "io.netty:netty-codec-classes-quic:${netty_version}"
             force "io.netty:netty-codec-dns:${netty_version}"
             force "io.netty:netty-codec-http:${netty_version}"
             force "io.netty:netty-codec-http2:${netty_version}"
+            force "io.netty:netty-codec-http3:${netty_version}"
+            force "io.netty:netty-codec-native-quic:${netty_version}"
+            force "io.netty:netty-codec-socks:${netty_version}"
+            force "io.netty:netty-common:${netty_version}"
+            force "io.netty:netty-handler:${netty_version}"
+            force "io.netty:netty-handler-proxy:${netty_version}"
+            force "io.netty:netty-resolver:${netty_version}"
             force "io.netty:netty-resolver-dns:${netty_version}"
+            force "io.netty:netty-resolver-dns-classes-macos:${netty_version}"
+            force "io.netty:netty-resolver-dns-native-macos:${netty_version}"
+            force "io.netty:netty-transport:${netty_version}"
+            force "io.netty:netty-transport-classes-epoll:${netty_version}"
+            force "io.netty:netty-transport-classes-kqueue:${netty_version}"
+            force "io.netty:netty-transport-native-kqueue:${netty_version}"
+            force "io.netty:netty-transport-native-unix-common:${netty_version}"
+            // azure-core-http-netty pulls tcnative-boringssl-static 2.0.74.Final (SNYK-JAVA-IONETTY-21755444, -21755446)
+            force "io.netty:netty-tcnative-boringssl-static:${netty_tcnative_version}"
+            force "io.netty:netty-tcnative-classes:${netty_tcnative_version}"
+            // opentelemetry-exporter-sender-okhttp pulls okhttp 5.x, which drops okhttp3.internal.Util and
+            // breaks mockwebserver 4.x; pin okhttp to the 4.x line the project already targets.
+            force "com.squareup.okhttp3:okhttp:${squareup_okhttp3_version}"
             force "com.google.guava:guava:${guava_version}"
             dependencySubstitution {
                 substitute module('com.google.guava:guava:31.0.1-jre') using module("com.google.guava:guava:${guava_version}") because "CVE in 31.0.1-jre pulled transitively via com.google.inject:guice:7.0.0"
             }
             force 'commons-beanutils:commons-beanutils:1.11.0'
+            force "org.apache.httpcomponents.core5:httpcore5:${apache_httpcore5_version}"
+            force "org.apache.httpcomponents.core5:httpcore5-h2:${apache_httpcore5_version}"
+            force "org.apache.httpcomponents.client5:httpclient5:${apache_httpclient5_version}"
+            // reactor-core / reactor-netty-http are pulled transitively (e.g. via the AWS SDK's
+            // netty-nio-client); force them to patched versions.
+            force "io.projectreactor:reactor-core:${reactor_core_version}"
+            force "io.projectreactor.netty:reactor-netty-core:${reactor_netty_http_version}"
+            force "io.projectreactor.netty:reactor-netty-http:${reactor_netty_http_version}"
+        }
+    }
+
+}
+
+// The aidial-core-plugin-bom applies java-platform, which cannot be applied together with the java plugin
+configure(allprojects - project(':aidial-core-plugin-bom')) {
+    apply plugin: 'java'
+    apply plugin: 'checkstyle'
+    apply plugin: 'application'
+    apply plugin: 'io.freefair.lombok'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
+    }
+
+    lombok {
+        version.set("1.18.42")
+    }
+
+    checkstyle {
+        toolVersion = "10.24.0"
+        configDirectory = file("$rootProject.projectDir/checkstyle")
+    }
+
+    dependencies {
+        testRuntimeOnly platform("org.junit:junit-bom:${junit_version}")
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
+        constraints {
+            implementation("org.conscrypt:conscrypt-openjdk-uber:${conscrypt_version}") {
+                because 'CVE-2026-132784 in Conscrypt pulled by Google Cloud IAM Credentials and KMS'
+            }
+            // jaxb-runtime 4.0.5 comes in through jclouds-core
+            implementation("org.glassfish.jaxb:jaxb-runtime:${jaxb_version}") {
+                because 'CVE-2026-12603 and CVE-2026-92877 in JAXB-RI < 4.0.10'
+            }
+            implementation("org.glassfish.jaxb:jaxb-core:${jaxb_version}") {
+                because 'CVE-2026-12603 and CVE-2026-92877 in JAXB-RI < 4.0.10'
+            }
+            implementation("org.glassfish.jaxb:txw2:${jaxb_version}") {
+                because 'CVE-2026-12603 and CVE-2026-92877 in JAXB-RI < 4.0.10'
+            }
+            // Checkstyle (up to 14.x) pulls doxia-core 1.12.0, which brings vulnerable commons-lang3 3.8.1 and plexus-utils 3.3.0
+            checkstyle("org.apache.commons:commons-lang3:${apache_commons_version}")
+            checkstyle("org.codehaus.plexus:plexus-utils:${plexus_utils_version}")
         }
     }
 

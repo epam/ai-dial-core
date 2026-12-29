@@ -1,6 +1,5 @@
 package com.epam.aidial.core.server;
 
-import com.epam.aidial.core.config.Config;
 import com.epam.aidial.core.credentials.service.AuthorizationHeaderProvider;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsService;
@@ -15,31 +14,55 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ApiKeyValidation;
 import com.epam.aidial.core.server.data.RouteTemplate;
 import com.epam.aidial.core.server.limiter.RateLimiter;
+import com.epam.aidial.core.server.limiter.budget.DefaultBudgetService;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.StreamAssemblyExecutor;
+import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
+import com.epam.aidial.core.server.proxy.ProxyClient;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.AccessTokenValidator;
 import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.security.ExtractedClaims;
+import com.epam.aidial.core.server.security.IdpNotFoundException;
+import com.epam.aidial.core.server.service.AdminConsentService;
+import com.epam.aidial.core.server.service.AdminSystemExportService;
+import com.epam.aidial.core.server.service.AdminSystemImportService;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
+import com.epam.aidial.core.server.service.BackgroundJobService;
+import com.epam.aidial.core.server.service.CatalogSchemaService;
 import com.epam.aidial.core.server.service.ConsentService;
 import com.epam.aidial.core.server.service.DeploymentService;
+import com.epam.aidial.core.server.service.ExternalServiceService;
 import com.epam.aidial.core.server.service.HeartbeatService;
 import com.epam.aidial.core.server.service.InvitationService;
 import com.epam.aidial.core.server.service.NotificationService;
+import com.epam.aidial.core.server.service.OrgUnitService;
 import com.epam.aidial.core.server.service.PerRequestPermissionService;
 import com.epam.aidial.core.server.service.PublicationService;
 import com.epam.aidial.core.server.service.ResourceOperationService;
 import com.epam.aidial.core.server.service.ResponseMappingService;
+import com.epam.aidial.core.server.service.ResponsesApiClient;
 import com.epam.aidial.core.server.service.RuleService;
+import com.epam.aidial.core.server.service.SecuredResourceService;
 import com.epam.aidial.core.server.service.ShareService;
+import com.epam.aidial.core.server.service.ToolSetRepairService;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.service.UpstreamCacheService;
+import com.epam.aidial.core.server.service.UserExternalServiceService;
+import com.epam.aidial.core.server.service.UserResourceConsentService;
 import com.epam.aidial.core.server.service.WellKnownResourceMetadataService;
 import com.epam.aidial.core.server.service.clientchannel.ClientChannelService;
 import com.epam.aidial.core.server.service.codeinterpreter.CodeInterpreterService;
+import com.epam.aidial.core.server.service.config.ConfigApplyService;
+import com.epam.aidial.core.server.service.config.ConfigValidationService;
+import com.epam.aidial.core.server.service.dependency.DependencyListSettings;
+import com.epam.aidial.core.server.service.resource.ComplexResourceService;
 import com.epam.aidial.core.server.token.TokenStatsTracker;
+import com.epam.aidial.core.server.tracing.GenAiTraceAttributes;
+import com.epam.aidial.core.server.tracing.TracingSettings;
 import com.epam.aidial.core.server.upstream.UpstreamRouteProvider;
 import com.epam.aidial.core.server.util.AuthSettingsResolver;
 import com.epam.aidial.core.server.util.ProxyUtil;
@@ -49,6 +72,7 @@ import com.epam.aidial.core.storage.http.HttpException;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.service.LockService;
 import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.tracing.BlockingCallTracer;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 import io.vertx.core.Future;
@@ -74,6 +98,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import javax.annotation.Nullable;
 
 @Slf4j
 @Getter
@@ -82,15 +107,34 @@ public class Proxy implements Handler<HttpServerRequest> {
 
     public static final String HEALTH_CHECK_PATH = "/health";
     public static final String VERSION_PATH = "/version";
+    public static final String OPENAPI_PATH = "/openapi.yaml";
+    public static final String HEADER_DIAL_TRACE_ID = "X-DIAL-TRACE-ID";
+    public static final String HEADER_DIAL_SPAN_ID = "X-DIAL-SPAN-ID";
+    /**
+     * Not {@code X-DIAL-} prefixed on purpose: this is the W3C Trace Context name and renaming it would
+     * make it unreadable to every standard client.
+     */
+    public static final String HEADER_TRACEPARENT = "traceparent";
+    private static final String EXPOSED_TRACE_HEADERS =
+            HEADER_TRACEPARENT + ", " + HEADER_DIAL_TRACE_ID + ", " + HEADER_DIAL_SPAN_ID;
 
     public static final Pattern TOOLSET_PROXY_PATTERN = RouteTemplate.TOOL_SET_MCP_PROXY.getPattern();
     public static final Pattern TOOLSET_PROXY_METADATA_PATTERN = RouteTemplate.TOOL_SET_PROXY_METADATA.getPattern();
     public static final Pattern APPLICATION_MCP_PROXY_PATTERN = RouteTemplate.APPLICATION_MCP_PROXY.getPattern();
     public static final Pattern APPLICATION_MCP_PROXY_METADATA_PATTERN = RouteTemplate.APPLICATION_MCP_PROXY_METADATA.getPattern();
+    // the prefix of every Anthropic route in RouteTemplate
+    private static final Pattern ANTHROPIC_PATH = Pattern.compile("^/+anthropic/");
 
     // All new headers should start with X-DIAL- while existing may stay untouched
 
     public static final String HEADER_API_KEY = "API-KEY";
+    /**
+     * Authentication header of the <a href="https://platform.claude.com/docs/en/api/overview#authentication">Anthropic API</a>.
+     * Native Anthropic SDK clients pointed at {@code /anthropic/v1/messages} send the DIAL API key in this header
+     * and cannot set {@link #HEADER_API_KEY} or {@code Authorization}. It is accepted as the DIAL key only when
+     * neither of those headers is present (see {@link #extractApiKey}) and is stripped before forwarding upstream.
+     */
+    public static final String HEADER_X_API_KEY = "x-api-key";
     public static final String HEADER_JOB_TITLE = "X-JOB-TITLE";
     public static final String HEADER_CONVERSATION_ID = "X-CONVERSATION-ID";
     public static final String HEADER_UPSTREAM_ID = "X-UPSTREAM-ID";
@@ -109,6 +153,18 @@ public class Proxy implements Handler<HttpServerRequest> {
     public static final String HEADER_OVERRIDE_NAME = "X-DIAL-OVERRIDE-NAME";
     public static final String HEADER_CLIENT_CHANNEL_ID = "X-DIAL-CLIENT-CHANNEL-ID";
     public static final String HEADER_DEPLOYMENT_ID = "X-DIAL-DEPLOYMENT-ID";
+    public static final String HEADER_DEPLOYMENT_FEATURES = "X-DIAL-DEPLOYMENT-FEATURES";
+    public static final String HEADER_ROUTER = "X-DIAL-ROUTER";
+    public static final String HEADER_API = "X-DIAL-API";
+    public static final String HEADER_ROUTER_ATTEMPTS = "X-DIAL-ROUTER-ATTEMPTS";
+    public static final String HEADER_ROUTER_NOTICE = "X-DIAL-ROUTER-NOTICE";
+    // Core's own mark of a refusal, from an alias's target pass to its alias pass; on the Responses routes never relayed
+    // from outside Core
+    public static final String HEADER_DIAL_REFUSAL = "X-DIAL-REFUSAL";
+    // the budget instance that pays a JWT caller's calls, <costObject>/<id>, and the cost object that scopes them where
+    // the identity provider has no costObjectPath; read on the root request only
+    public static final String HEADER_DIAL_BUDGET = "X-DIAL-BUDGET";
+    public static final String HEADER_DIAL_COST_OBJECT = "X-DIAL-COST-OBJECT";
 
     public static final Set<HttpMethod> ALLOWED_HTTP_METHODS = Set.of(HttpMethod.GET, HttpMethod.POST, HttpMethod.PUT,
             HttpMethod.DELETE, HttpMethod.HEAD, HttpMethod.PATCH);
@@ -137,16 +193,24 @@ public class Proxy implements Handler<HttpServerRequest> {
     private final RuleService ruleService;
     private final NotificationService notificationService;
     private final ApplicationService applicationService;
+    private final ExternalServiceService externalServiceService;
+    private final UserExternalServiceService userExternalServiceService;
     private final CodeInterpreterService codeInterpreterService;
     private final HeartbeatService heartbeatService;
     private final UpstreamCacheService upstreamCacheService;
     private final ConsentService consentService;
+    private final AdminConsentService adminConsentService;
+    private final UserResourceConsentService userResourceConsentService;
     private final DeploymentService deploymentService;
     private final HealthCheckController healthCheckController;
     private final WellKnownResourceMetadataService resourceMetadataService;
     private final WellKnownResourceMetadataController resourceMetadataController;
     private final ToolSetService toolSetService;
+    private final SecuredResourceService securedResourceService;
+    private final McpHttpClientBuilder mcpHttpClientBuilder;
+    private final ToolSetRepairService toolSetRepairService;
     private final ApplicationSchemaService applicationSchemaService;
+    private final CatalogSchemaService catalogSchemaService;
     private final AuthorizationHeaderProvider authorizationHeaderProvider;
     private final ResourceAuthSettingsService resourceAuthSettingsService;
     private final ResourceCredentialsService resourceCredentialsService;
@@ -155,10 +219,28 @@ public class Proxy implements Handler<HttpServerRequest> {
     private final AuthSettingsResolver authSettingsResolver;
     private final ClientChannelService clientChannelService;
     private final AsyncTaskExecutor taskExecutor;
+    private final StreamAssemblyExecutor streamAssemblyExecutor;
     private final String version;
+    private final Boolean printAuthorizationHeader;
     private final ResponseMappingService responseMappingService;
+    private final ComplexResourceService complexResourceService;
+    private final BackgroundJobService backgroundJobService;
+    private final ResponsesApiClient responsesApiClient;
     // Generates the unique portion of a DIAL response ID
     private final Supplier<String> generator;
+    private final ConfigAuthorizationService configAuthService;
+    private final ConfigApplyService configApplyService;
+    private final ConfigValidationService configValidationService;
+    private final TracingSettings tracingSettings;
+    private final BlockingCallTracer blockingCallTracer;
+    private final AdminSystemExportService adminSystemExportService;
+    private final AdminSystemExportService.Settings adminSystemExportSettings;
+    private final OrgUnitService orgUnitService;
+    private final AdminSystemImportService adminSystemImportService;
+    private final AdminSystemImportService.Settings adminSystemImportSettings;
+    private final ProxyClient proxyClient;
+    private final DefaultBudgetService defaultBudgetService;
+    private final DependencyListSettings dependencyListSettings;
 
     @Override
     public void handle(HttpServerRequest request) {
@@ -169,7 +251,7 @@ public class Proxy implements Handler<HttpServerRequest> {
         }
     }
 
-    private void handleError(Throwable error, HttpServerRequest request) {
+    public void handleError(Throwable error, HttpServerRequest request) {
         if (!request.response().ended()) {
             HttpStatus status;
             String message;
@@ -198,6 +280,12 @@ public class Proxy implements Handler<HttpServerRequest> {
      */
     private void handleRequest(HttpServerRequest request) {
         enableCors(request);
+        // before the short-circuits below: /health, /version, MCP metadata, OPTIONS and the early
+        // rejections are responses too, and the error ones are exactly where a client needs the id
+        SpanContext spanContext = Span.current().getSpanContext();
+        if (tracingSettings.responseTraceHeaders()) {
+            putTraceHeaders(request.response(), spanContext);
+        }
 
         if (request.version() != HttpVersion.HTTP_1_1) {
             respond(request, HttpStatus.HTTP_VERSION_NOT_SUPPORTED);
@@ -221,13 +309,13 @@ public class Proxy implements Handler<HttpServerRequest> {
         int contentLength = ProxyUtil.contentLength(request, 1024);
         if (contentType != null && contentType.startsWith("multipart/form-data")) {
             if (contentLength > storage.getMaxUploadedFileSize()) {
-                respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, "Request body is too large");
+                rejectTooLarge(request, spanContext, contentLength, storage.getMaxUploadedFileSize());
                 return;
             }
-        } else {
+        } else if (!isSystemImport(request)) {
             // not only the case, Content-Length can be missing when Transfer-Encoding: chunked
             if (contentLength > resourceService.getMaxSize()) {
-                respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, "Request body is too large");
+                rejectTooLarge(request, spanContext, contentLength, resourceService.getMaxSize());
                 return;
             }
         }
@@ -243,26 +331,37 @@ public class Proxy implements Handler<HttpServerRequest> {
             return;
         }
 
+        if (request.method() == HttpMethod.GET && path.equals(OPENAPI_PATH)) {
+            String spec = OpenApiSpec.get();
+            if (spec == null) {
+                respond(request, HttpStatus.NOT_FOUND, "OpenAPI specification is not available");
+            } else {
+                respond(request, HttpStatus.OK, spec, Map.of(
+                        HttpHeaders.CONTENT_TYPE.toString(), "application/yaml; charset=utf-8",
+                        HttpHeaders.CACHE_CONTROL.toString(), "public, max-age=300"));
+            }
+            return;
+        }
+
         if (request.method() == HttpMethod.GET && isMcpResourceMetadataPath(request.path())) {
             resourceMetadataController.handle(request);
             return;
         }
 
-        Config config = configStore.get();
-        SpanContext spanContext = Span.current().getSpanContext();
         String traceId = spanContext.getTraceId();
         String spanId = spanContext.getSpanId();
         String traceFlags = spanContext.getTraceFlags().asHex();
 
         request.pause();
         Future<AuthorizationResult> authorizationResultFuture = authorizeRequest(request);
-        authorizationResultFuture.compose(result -> processAuthorizationResult(result.extractedClaims, config, request, result.apiKeyData, traceId, spanId, traceFlags))
+        authorizationResultFuture.compose(result -> processAuthorizationResult(result.extractedClaims, request, result.apiKeyData, traceId, spanId, traceFlags))
                 .onFailure(error -> handleError(error, request))
                 .onComplete(ignore -> request.resume());
     }
 
     /**
      * The method authorizes HTTP request by user access token or (and) API key.
+     *
      * <p>
      * There are four possible use cases:
      *     <ol>
@@ -288,9 +387,11 @@ public class Proxy implements Handler<HttpServerRequest> {
      * @return the future of {@link AuthorizationResult}
      */
     private Future<AuthorizationResult> authorizeRequest(HttpServerRequest request) {
-        String apiKey = request.headers().get(HEADER_API_KEY);
+        String apiKey = extractApiKey(request);
         String authorization = request.getHeader(HttpHeaders.AUTHORIZATION);
-        log.debug("Authorization header: {}", authorization);
+        if (Boolean.TRUE.equals(printAuthorizationHeader)) {
+            log.debug("Authorization header: {}", authorization);
+        }
 
         String clientIpAddress = ProxyUtil.getClientIpAddress(request, apiKeyValidation.getProxyCount());
         if (apiKey == null && authorization == null) {
@@ -313,16 +414,21 @@ public class Proxy implements Handler<HttpServerRequest> {
                     .compose(extractedClaims -> Future.succeededFuture(new AuthorizationResult(new ApiKeyData(), extractedClaims)))
                     .transform(result -> {
                         if (result.failed()) {
-                            if (!Strings.CI.startsWith(authorization, "bearer ")) {
-                                return Future.failedFuture(new HttpException(HttpStatus.UNAUTHORIZED, "Bad Authorization header"));
+                            if (Strings.CI.startsWith(authorization, "bearer ")
+                                    && result.cause() instanceof IdpNotFoundException) {
+                                // IdpNotFoundException indicates that JWT parsing failed and none of the IdP checks succeeded.
+                                // OpenAI's Responses API uses the Authorization header to send the API key.
+                                String token = AccessTokenValidator.extractTokenFromHeader(authorization);
+                                return apiKeyStore.getApiKeyData(token, clientIpAddress)
+                                        .map(apiKeyData -> new AuthorizationResult(apiKeyData, null))
+                                        .onFailure(error -> log.debug("Fallback to api key verification failed", error));
                             }
-                            // OpenAI's Responses API uses the Authorization header to send the API key.
-                            String token = AccessTokenValidator.extractTokenFromHeader(authorization);
-                            return apiKeyStore.getApiKeyData(token, clientIpAddress)
-                                    .map(apiKeyData -> new AuthorizationResult(apiKeyData, null));
+                            log.debug("Can't extract claims from authorization header", result.cause());
+                            return Future.failedFuture(result.cause());
                         }
                         return Future.succeededFuture(result.result());
-                    });
+                    })
+                    .recover(ignore -> Future.failedFuture(new HttpException(HttpStatus.UNAUTHORIZED, "Bad Authorization header")));
         }
 
         // see https://github.com/epam/ai-dial-core/issues/675
@@ -352,6 +458,39 @@ public class Proxy implements Handler<HttpServerRequest> {
 
     }
 
+    /**
+     * Extracts the DIAL API key from the request. The key is taken from the {@link #HEADER_API_KEY} header;
+     * when neither it nor {@code Authorization} is present, falls back to {@link #HEADER_X_API_KEY} — the header
+     * native Anthropic SDK clients send their credentials in — so existing authentication flows are unaffected.
+     *
+     * @param request HTTP request
+     * @return the API key or {@code null} if the request carries none
+     */
+    @Nullable
+    private static String extractApiKey(HttpServerRequest request) {
+        String apiKey = request.headers().get(HEADER_API_KEY);
+        if (apiKey == null && request.getHeader(HttpHeaders.AUTHORIZATION) == null) {
+            return request.headers().get(HEADER_X_API_KEY);
+        }
+        return apiKey;
+    }
+
+    /**
+     * Core's own trace ids, as the W3C {@code traceparent} plus the DIAL-specific pair kept for existing
+     * consumers. Exposed through CORS, or a browser client - the reason issue #1253 exists - cannot read them.
+     */
+    private static void putTraceHeaders(HttpServerResponse response, SpanContext spanContext) {
+        if (!spanContext.isValid()) {
+            // no SDK attached: the ids are all-zeros, and a traceparent built from them is malformed
+            return;
+        }
+        response.putHeader(HEADER_TRACEPARENT, "00-%s-%s-%s".formatted(
+                spanContext.getTraceId(), spanContext.getSpanId(), spanContext.getTraceFlags().asHex()));
+        response.putHeader(HEADER_DIAL_TRACE_ID, spanContext.getTraceId());
+        response.putHeader(HEADER_DIAL_SPAN_ID, spanContext.getSpanId());
+        response.putHeader(HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS, EXPOSED_TRACE_HEADERS);
+    }
+
     private static void enableCors(HttpServerRequest request) {
         HttpServerResponse response = request.response();
         response.putHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "*");
@@ -371,22 +510,45 @@ public class Proxy implements Handler<HttpServerRequest> {
     }
 
     @SneakyThrows
-    private Future<?> processAuthorizationResult(ExtractedClaims extractedClaims, Config config,
+    private Future<?> processAuthorizationResult(ExtractedClaims extractedClaims,
                                                  HttpServerRequest request, ApiKeyData apiKeyData,
                                                  String traceId, String spanId, String traceFlags) {
-        // Clear context when the response is actually closed, not when controller completes
-        request.response().closeHandler(v -> ContextManager.clearContext());
         Future<?> future;
         try {
-            ProxyContext context = new ProxyContext(this, config, request, apiKeyData, extractedClaims, traceId, spanId, traceFlags);
-            ContextManager.setProxyContext(context);
-            ControllerTemplate controllerTemplate = ControllerSelector.select(request);
-            Controller controller = controllerTemplate.build(this, context);
-            future = controller.handle();
+            ProxyContext context = new ProxyContext(this, request, apiKeyData, extractedClaims, traceId, spanId, traceFlags);
+            future = dispatch(context);
         } catch (Exception t) {
             future = Future.failedFuture(t);
         }
         return future;
+    }
+
+    /**
+     * Serves an authenticated pass: the controller of the request's method and path handles it. A child pass of an
+     * origin plugin's in-process call, or the in-process target pass of an alias call, starts here too.
+     */
+    @SneakyThrows
+    public Future<?> dispatch(ProxyContext context) {
+        GenAiTraceAttributes.initialize(context);
+        ContextManager.setProxyContext(context);
+        ControllerTemplate controllerTemplate = ControllerSelector.select(context.getRequest());
+        Controller controller = controllerTemplate.build(this, context);
+        return controller.handle();
+    }
+
+    /**
+     * Answers a body over the size limit. No ProxyContext exists yet, so the log line carries the trace id itself. On
+     * the Anthropic routes the body starts with "prompt is too long", the phrase on which Claude Code compacts the
+     * conversation and sends the turn again.
+     */
+    private void rejectTooLarge(HttpServerRequest request, SpanContext spanContext, int contentLength, long limit) {
+        String path = request.path();
+        log.warn("Request body is too large: {} {}, Content-Length {} > {} maximum{}", request.method(), path, contentLength, limit,
+                spanContext.isValid() ? ", trace id " + spanContext.getTraceId() : "");
+        String body = path != null && ANTHROPIC_PATH.matcher(path).lookingAt()
+                ? "prompt is too long: request body %d bytes > %d maximum".formatted(contentLength, limit)
+                : "Request body is too large";
+        respond(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE, body);
     }
 
     private void respond(HttpServerRequest request, HttpStatus status) {
@@ -410,5 +572,10 @@ public class Proxy implements Handler<HttpServerRequest> {
     private static boolean isMcpResourceMetadataPath(String path) {
         return TOOLSET_PROXY_METADATA_PATTERN.matcher(path).matches()
                 || APPLICATION_MCP_PROXY_METADATA_PATTERN.matcher(path).matches();
+    }
+
+    private static boolean isSystemImport(HttpServerRequest request) {
+        String path = request.path();
+        return request.method() == HttpMethod.POST && path != null && RouteTemplate.ADMIN_SYSTEM_IMPORT.matches(path);
     }
 }

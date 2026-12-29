@@ -22,6 +22,18 @@
                 "status": 200,
                 "body": "OK"
             }
+          },
+        "openrouter": {
+            "paths": ["/v1/chat/completions"],
+            "rewritePath": true,
+            "methods": ["POST"],
+            "upstreams": [
+                {
+                    "endpoint": "https://openrouter.ai/api/v1/chat/completions",
+                    "key": "${OPENROUTER_API_KEY}",
+                    "authType": "BEARER"
+                }
+            ]
         }
     },
     "interceptors": {
@@ -126,6 +138,9 @@
             "overrideName": "/some[!exotic?]/model/name",
             "displayName": "GPT-3.5",
             "displayVersion": "Turbo",
+            "provider": "Azure",
+            "deprecationDate": "2027-06-30",
+            "endOfService": "2027-12-31",
             "endpoint": "http://localhost:7001/openai/deployments/gpt-35-turbo/chat/completions",
             "upstreams": [
                 {
@@ -177,6 +192,61 @@
                 }
             ],
             "userRoles": ["role3"]
+        },
+        "gpt-4-via-interfaces": {
+            "type": "chat",
+            "displayName": "GPT-4 (interfaces)",
+            "interfaces": {
+                "openaiChatCompletions": {
+                    "base_url": "http://localhost:7005"
+                },
+                "openaiResponses": {
+                    "base_url": "http://localhost:7005"
+                },
+                "openaiDecisions": {
+                    "base_url": "http://localhost:7005"
+                }
+            },
+            "userRoles": ["role1"]
+        },
+        "embedding-ada-via-interfaces": {
+            "type": "embedding",
+            "displayName": "Ada embeddings (interfaces)",
+            "interfaces": {
+                "openaiEmbeddings": {
+                    "base_url": "http://localhost:7006"
+                }
+            },
+            "userRoles": ["role3"]
+        },
+        "gpt-5.4-mini-multi-api-upstream": {
+            "type": "chat",
+            "overrideName": "gpt-5.4-mini",
+            "displayName": "GPT-5.4 mini (multi-API upstream)",
+            "interfaces": {
+                "openaiChatCompletions": {
+                    "base_url": "http://localhost:7005"
+                },
+                "anthropicMessages": {
+                    "base_url": "http://localhost:7005"
+                }
+            },
+            "upstreams": [
+                {
+                    "id": "fireworks",
+                    "key": "modelKey5",
+                    "extraData": {"region": "us-east-1"},
+                    "baseUrl": "https://api.fireworks.ai/inference",
+                    "interfaces": {
+                        "openaiChatCompletions": {},
+                        "anthropicMessages": {
+                            "endpoint": "https://api.fireworks.ai/inference/something-else/v1/messages",
+                            "key": "modelKey6"
+                        }
+                    }
+                }
+            ],
+            "userRoles": ["role1"]
         }
     },
     "toolsets": {
@@ -197,6 +267,19 @@
             "project": "TestProject2",
             "role": "default"
         }
+    },
+    "aliases": {
+        "assistant-v1": {
+            "displayName": "Assistant",
+            "description": "General-purpose assistant.",
+            "userRoles": ["role1"],
+            "target": {"path": "models/chat-gpt-35-turbo"}
+        }
+    },
+    "rateLimitSchedule": {
+        "timezone": "UTC",
+        "weekStartDay": "Mon",
+        "resetTime": "00:00"
     },
     "roles": {
         "default": {

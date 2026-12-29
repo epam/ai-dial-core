@@ -1,16 +1,26 @@
 package com.epam.aidial.core.server.controller;
 
+import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Deployment;
 import com.epam.aidial.core.config.Upstream;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.alias.AliasPass;
 import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.ErrorData;
 import com.epam.aidial.core.server.function.BaseRequestFunction;
+import com.epam.aidial.core.server.function.BaseResponseFunction;
 import com.epam.aidial.core.server.function.FilterAllowedToolsFn;
+import com.epam.aidial.core.server.function.RewriteMcpUiDomainFn;
 import com.epam.aidial.core.server.limiter.RateLimitResult;
 import com.epam.aidial.core.server.limiter.RateLimiter;
+import com.epam.aidial.core.server.limiter.budget.BudgetHeaders;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
 import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.log.McpCall;
+import com.epam.aidial.core.server.mcp.McpClientUtils;
+import com.epam.aidial.core.server.proxy.http.HttpProxyRequest;
+import com.epam.aidial.core.server.proxy.http.HttpProxyResponse;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.ApiKeyStore;
 import com.epam.aidial.core.server.service.ConsentService;
@@ -31,6 +41,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.Future;
 import io.vertx.core.MultiMap;
+import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientRequest;
@@ -44,6 +55,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.Strings;
 
 import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -83,6 +97,8 @@ public class McpProxyController implements Controller {
 
     private boolean useAllowedTools;
 
+    private int redirectCount;
+
 
     public McpProxyController(Proxy proxy, ProxyContext context, String deploymentId) {
         this.taskExecutor = proxy.getTaskExecutor();
@@ -107,11 +123,13 @@ public class McpProxyController implements Controller {
             if (!useAllowedTools && !accessService.hasAdminAccess(context)) {
                 throw new HttpException(HttpStatus.FORBIDDEN, "Only admin is allowed to view all tools");
             }
-            Deployment deployment = deploymentService.findDeployment(context, deploymentId);
+            BudgetHeaders.verifyRootCall(context);
+            // a delegated link does not cover the MCP endpoint: it keeps checking the caller's own rights
+            Deployment deployment = deploymentService.findCallableDeployment(context, deploymentId, false);
             consentService.verifyUserConsent(context, deployment);
             validateDeployment(deployment);
             return deployment;
-        }).compose(deployment -> rateLimiter.limit(context, deployment)
+        }).compose(deployment -> limit(deployment)
                 .compose(rateLimitResult -> {
                     Future<?> future;
                     if (rateLimitResult.status() == HttpStatus.OK) {
@@ -132,12 +150,15 @@ public class McpProxyController implements Controller {
 
     private void sendRequest() {
         UpstreamRoute route = context.getUpstreamRoute();
-        HttpServerRequest request = context.getRequest();
-
         Upstream upstream = route.get();
         Objects.requireNonNull(upstream);
+        sendRequest(upstream.getEndpoint());
+    }
+
+    private void sendRequest(String absoluteUri) {
+        HttpServerRequest request = context.getRequest();
         RequestOptions options = new RequestOptions()
-                .setAbsoluteURI(upstream.getEndpoint())
+                .setAbsoluteURI(absoluteUri)
                 .setMethod(request.method())
                 .setTraceOperation(context.getTraceOperation())
                 .setConnectTimeout(context.getProxy().getClientOptions().getConnectTimeout())
@@ -152,6 +173,10 @@ public class McpProxyController implements Controller {
 
     private void handleRequestBody(Buffer requestBody) {
         context.setRequestBody(requestBody);
+        boolean keyEnrichedByChain = isPerRequestKeyEnrichedByChain();
+        if (keyEnrichedByChain) {
+            ApiKeyData.createProxyApiKeyData(context);
+        }
         String contentType = context.getRequest().getHeader(HttpHeaders.CONTENT_TYPE);
         if (Strings.CI.contains(contentType, HEADER_CONTENT_TYPE_APPLICATION_JSON)) {
 
@@ -160,6 +185,7 @@ public class McpProxyController implements Controller {
                 if (tree.has("method")) {
                     mcpMethodName = tree.get("method").asText();
                 }
+                keepMcpCall(tree);
                 if (!isToolCallAllowed(tree)) {
                     respond(HttpStatus.FORBIDDEN, "Tool is not allowed");
                     return;
@@ -177,7 +203,23 @@ public class McpProxyController implements Controller {
                 return;
             }
         }
+        if (keyEnrichedByChain) {
+            apiKeyStore.assignPerRequestApiKey(context.getProxyApiKeyData());
+        }
         sendRequest();
+    }
+
+    /**
+     * Keeps the JSON-RPC method and the tools/call tool name for the {@code mcp} field of the analytics row.
+     */
+    private void keepMcpCall(JsonNode tree) {
+        JsonNode method = tree.get("method");
+        if (method == null || !method.isTextual()) {
+            return;
+        }
+        JsonNode tool = tree.path("params").get("name");
+        boolean toolCall = "tools/call".equalsIgnoreCase(method.textValue()) && tool != null && tool.isTextual();
+        context.setMcpCall(new McpCall(method.textValue(), toolCall ? tool.textValue() : null));
     }
 
     protected List<BaseRequestFunction<ObjectNode>> getRequestEnhancementFunctions() {
@@ -192,7 +234,7 @@ public class McpProxyController implements Controller {
         log.info("Connected to origin: {}", connection.remoteAddress());
 
         HttpServerRequest request = context.getRequest();
-        context.setProxyRequest(proxyRequest);
+        context.setProxyRequest(new HttpProxyRequest(proxyRequest));
 
         Deployment deployment = context.getDeployment();
 
@@ -215,12 +257,8 @@ public class McpProxyController implements Controller {
     protected void injectProxyRequestHeaders(HttpClientRequest proxyRequest, MultiMap excludeHeaders) {
     }
 
-    protected String assignPerRequestKey() {
-        ApiKeyData proxyApiKeyData = new ApiKeyData();
-        context.setProxyApiKeyData(proxyApiKeyData);
-        ApiKeyData.initFromContext(proxyApiKeyData, context);
-        apiKeyStore.assignPerRequestApiKey(proxyApiKeyData);
-        return proxyApiKeyData.getPerRequestKey();
+    protected boolean isPerRequestKeyEnrichedByChain() {
+        return false;
     }
 
     /**
@@ -231,9 +269,14 @@ public class McpProxyController implements Controller {
         log.info("Received response header from origin: status={}, headers={}", responseStatusCode,
                 proxyResponse.headers().size());
 
-        if (responseStatusCode == HttpStatus.TOO_MANY_REQUESTS.getCode()) {
+        if ((responseStatusCode == 307 || responseStatusCode == 308) && tryFollowRedirect(proxyResponse)) {
+            return;
+        }
+
+        // the target pass of an alias has already retried its own upstreams; the alias relays its answer
+        if (responseStatusCode == HttpStatus.TOO_MANY_REQUESTS.getCode() && !(context.getDeployment() instanceof AliasPass)) {
             UpstreamRoute upstreamRoute = context.getUpstreamRoute();
-            upstreamRoute.fail(proxyResponse);
+            upstreamRoute.fail(new HttpProxyResponse(proxyResponse));
             // get next upstream
             if (canRetry(upstreamRoute)) {
                 sendRequest(); // try next
@@ -258,19 +301,19 @@ public class McpProxyController implements Controller {
     }
 
     private void handleSseProxyResponse(HttpClientResponse proxyResponse) {
-        BufferingReadStream.BaseEventListener eventListener = null;
-        if (requireToolFiltering()) {
-            FilterAllowedToolsFn fn = new FilterAllowedToolsFn(proxy, context);
-            eventListener = new BufferingReadStream.BaseEventListener(List.of(fn));
-        }
+        List<BaseResponseFunction> fns = buildToolsListResponseFunctions();
+        BufferingReadStream.BaseEventListener eventListener = fns.isEmpty()
+                ? null
+                : new BufferingReadStream.BaseEventListener(fns);
 
+        HttpProxyResponse wrappedResponse = new HttpProxyResponse(proxyResponse);
         BufferingReadStream proxyResponseStream = new BufferingReadStream(proxyResponse,
-                ProxyUtil.contentLength(proxyResponse, 1024), eventListener);
+                ProxyUtil.contentLength(wrappedResponse, 1024), eventListener);
 
-        context.setProxyResponse(proxyResponse);
+        context.setProxyResponse(wrappedResponse);
 
         HttpServerResponse response = context.getResponse();
-        ProxyUtil.handleChunkedResponse(response, proxyResponse);
+        ProxyUtil.handleChunkedResponse(response, wrappedResponse);
 
         proxyResponseStream.pipe()
                 .endOnFailure(false)
@@ -290,23 +333,68 @@ public class McpProxyController implements Controller {
     }
 
     /**
+     * Follows a same-origin 307/308 upstream redirect internally instead of relaying it to the client
+     * (e.g. Starlette/FastMCP trailing-slash redirect from {@code /mcp} to {@code /mcp/}).
+     * Returns false - leaving the redirect to be relayed as-is - when the Location header is missing or
+     * malformed, the redirect cap is hit, or the target is a different origin (so Authorization/API-key
+     * headers are never forwarded to a different host).
+     */
+    private boolean tryFollowRedirect(HttpClientResponse proxyResponse) {
+        String location = proxyResponse.getHeader(HttpHeaders.LOCATION);
+        if (location == null || redirectCount >= McpClientUtils.MAX_MCP_REDIRECTS) {
+            return false;
+        }
+
+        URI currentUri;
+        URI redirectUri;
+        try {
+            currentUri = new URI(context.getProxyRequest().absoluteUri());
+            // resolve via URI.resolve(URI), not resolve(String) - the latter delegates to URI.create(String),
+            // which throws an unchecked IllegalArgumentException on a malformed location instead of the
+            // checked URISyntaxException caught below
+            redirectUri = currentUri.resolve(new URI(location));
+        } catch (URISyntaxException e) {
+            log.warn("Ignoring malformed MCP redirect location: {}", location);
+            return false;
+        }
+
+        if (!McpClientUtils.isSameOrigin(currentUri, redirectUri)) {
+            log.warn("Refusing to follow cross-origin MCP redirect from {} to {}", currentUri, redirectUri);
+            return false;
+        }
+
+        redirectCount++;
+        String target = redirectUri.toString();
+        log.info("Following MCP redirect ({}) to {}", proxyResponse.statusCode(), target);
+        // drain the redirect body so the connection can be released before re-issuing the request
+        proxyResponse.body().onComplete(ignored -> sendRequest(target));
+        return true;
+    }
+
+    /**
      * Called when proxy sent response from the origin to the client.
      */
     private void handleResponse(BufferingReadStream responseStream) {
         Buffer proxyResponseBody = responseStream.getContent();
         context.setResponseBody(proxyResponseBody);
-        finalizeRequest();
-        logStore.save(context);
+        context.setResponseBodyTimestamp(System.currentTimeMillis());
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        saveRow().onComplete(rowSaved);
     }
 
     private void handleResponse(int responseStatus, Buffer proxyResponseBody, List<String> contentEncodings) {
         Future<Buffer> future;
-        if (requireToolFiltering()) {
+        List<BaseResponseFunction> fns = buildToolsListResponseFunctions();
+        if (!fns.isEmpty()) {
             try {
                 byte[] decoded = Compression.decodeHttpBody(contentEncodings, proxyResponseBody.getBytes());
                 JsonNode tree = ProxyUtil.MAPPER.readTree(decoded);
-                FilterAllowedToolsFn fn = new FilterAllowedToolsFn(proxy, context);
-                future = fn.apply(tree).map(result -> Buffer.buffer(result.toString()));
+                Future<JsonNode> chain = Future.succeededFuture(tree);
+                for (BaseResponseFunction fn : fns) {
+                    chain = chain.compose(fn);
+                }
+                future = chain.map(result -> Buffer.buffer(result.toString()));
                 // We re-serialize the filtered tool list as plain JSON, so the Content-Encoding
                 // copied from the origin no longer describes the body we send to the client.
                 context.getResponse().headers().remove(HttpHeaders.CONTENT_ENCODING);
@@ -324,16 +412,38 @@ public class McpProxyController implements Controller {
         }
         future.onSuccess(result -> {
             context.setResponseBody(result);
-            respond(responseStatus, result);
-            logStore.save(context);
+            context.setResponseBodyTimestamp(System.currentTimeMillis());
+            Promise<Void> rowSaved = Promise.promise();
+            finalizeRequest(rowSaved.future());
+            context.respond(responseStatus, result);
+            saveRow().onComplete(rowSaved);
         }).onFailure(error -> {
             log.error("Failed to handle MCP response body", error);
             respond(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to handle MCP response body");
         });
     }
 
-    private boolean requireToolFiltering() {
-        return "tools/list".equalsIgnoreCase(mcpMethodName) && useAllowedTools;
+    private List<BaseResponseFunction> buildToolsListResponseFunctions() {
+        if (!"tools/list".equalsIgnoreCase(mcpMethodName)) {
+            return List.of();
+        }
+        List<BaseResponseFunction> fns = new ArrayList<>();
+        if (useAllowedTools) {
+            fns.add(new FilterAllowedToolsFn(proxy, context));
+        }
+        if (hasMcpAppsDomain()) {
+            fns.add(new RewriteMcpUiDomainFn(proxy, context));
+        }
+        return fns;
+    }
+
+    private boolean hasMcpAppsDomain() {
+        if (context.getDeployment() instanceof Application app
+                && app.getMcp() != null
+                && app.getMcp().getMcpApps() != null) {
+            return app.getMcp().getMcpApps().getDomainOverride() != null;
+        }
+        return false;
     }
 
     private boolean isToolCallAllowed(JsonNode tree) {
@@ -356,6 +466,9 @@ public class McpProxyController implements Controller {
     }
 
     private Future<?> handleRateLimitSuccess(Deployment deployment) {
+        // the span starts before the pass sets its deployment, so it credits no aggregated cost; a secured toolset still
+        // marks it and its ancestors
+        context.markAnalyticsSecured(deployment);
         return tokenStatsTracker.startSpan(context).map(ignore -> {
             UpstreamRoute upstreamRoute = upstreamRouteProvider.get(deployment, null, this::getUpstreamEndpoint);
             if (!canRetry(upstreamRoute)) {
@@ -366,7 +479,10 @@ public class McpProxyController implements Controller {
             context.setTraceOperation("Send request to %s deployment".formatted(deployment.getName()));
             context.getRequest().body()
                     .onFailure(this::handleRequestBodyError)
-                    .onSuccess(this::handleRequestBody);
+                    .onSuccess(body -> taskExecutor.submit(() -> {
+                        handleRequestBody(body);
+                        return null;
+                    }).onFailure(this::handleError));
             return null;
         });
     }
@@ -391,7 +507,7 @@ public class McpProxyController implements Controller {
         }
 
         respond(httpException);
-        log.warn("Rate limit error {}", result.errorMessage());
+        log.info("Rate limit error {}", result.errorMessage());
     }
 
     private void handleError(Throwable error) {
@@ -453,29 +569,54 @@ public class McpProxyController implements Controller {
      * Called when proxy failed to send response to the client.
      */
     private void handleResponseError(Throwable error) {
-        log.warn("Can't send response to client: {}", error.getMessage());
+        log.warn("Can't send response to client: {}", error.toString());
         context.getProxyRequest().reset(); // drop connection to stop origin response
         context.getResponse().reset();     // drop connection, so that partial client response won't seem complete
         finalizeRequest();
     }
 
-    private void respond(int status, Buffer result) {
-        finalizeRequest();
-        context.respond(status, result);
+    /**
+     * Saves the row of the origin's answer once it has read whether a secured pass is below this one: the toolset's
+     * server may have called a deployment with the per-request key.
+     */
+    private Future<Void> saveRow() {
+        return tokenStatsTracker.readSecuredBelow(context).map(ignore -> {
+            logStore.save(AnalyticsLogContext.from(context, null));
+            return null;
+        });
     }
 
     private void respond(HttpStatus status, String result) {
-        finalizeRequest();
-        context.respond(status, result);
+        respondWithErrorRow(() -> context.respond(status, result));
     }
 
     private void respond(HttpException exception) {
-        finalizeRequest();
-        context.respond(exception);
+        respondWithErrorRow(() -> context.respond(exception));
+    }
+
+    // the span ends after the error row has read the trace's record, which the root's endSpan deletes
+    private void respondWithErrorRow(Runnable respond) {
+        Promise<Void> rowSaved = Promise.promise();
+        finalizeRequest(rowSaved.future());
+        respond.run();
+        Future<Void> read = logStore.isErrorRowsEnabled() && logStore.isErrorResponseWithBodies(context)
+                ? tokenStatsTracker.readSecuredBelow(context) : Future.succeededFuture();
+        read.<Void>map(ignore -> {
+            logStore.saveErrorResponse(context);
+            return null;
+        }).onComplete(rowSaved);
     }
 
     protected void finalizeRequest() {
-        tokenStatsTracker.endSpan(context).onFailure(error -> log.error("Error occurred at completing span", error));
+        finalizeRequest(Future.succeededFuture());
+    }
+
+    /**
+     * @param rowSaved completes when the pass's row is saved: the root's endSpan deletes the record it reads
+     */
+    private void finalizeRequest(Future<Void> rowSaved) {
+        rowSaved.onComplete(ignore -> tokenStatsTracker.endSpan(context)
+                .onFailure(error -> log.error("Error occurred at completing span", error)));
         ApiKeyData proxyApiKeyData = context.getProxyApiKeyData();
         if (proxyApiKeyData != null) {
             apiKeyStore.invalidatePerRequestApiKey(proxyApiKeyData)
@@ -487,4 +628,12 @@ public class McpProxyController implements Controller {
         }
     }
 
+    /**
+     * The limits of an alias call are checked by the target pass, under the target's name; the alias pass itself is
+     * not limited, so a limit under the alias's name has no effect, as for the other interfaces. The cost limit is not
+     * checked: a toolset call spends nothing, and the model request a tool makes is checked and charged on its own.
+     */
+    private Future<RateLimitResult> limit(Deployment deployment) {
+        return deployment instanceof AliasPass ? Future.succeededFuture(RateLimitResult.SUCCESS) : rateLimiter.limitWithoutCost(context, deployment);
+    }
 }

@@ -5,22 +5,42 @@ import com.epam.aidial.core.server.data.ApiKeyData;
 import com.epam.aidial.core.server.data.AutoSharedData;
 import com.epam.aidial.core.server.data.InvitationLink;
 import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.util.EtagHeader;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.vertx.core.http.HttpMethod;
+import io.vertx.core.json.JsonObject;
+import lombok.SneakyThrows;
 import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.RecordedRequest;
 import okio.Buffer;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequest;
+import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder;
+import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -28,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ToolSetApiTest extends ResourceBaseTest {
@@ -37,8 +58,17 @@ public class ToolSetApiTest extends ResourceBaseTest {
     }
 
     private static TestWebServer.Handler mcpToolsHandler(String toolsResponse, String contentType) {
+        return mcpToolsHandler(toolsResponse, contentType, (body, request) -> { });
+    }
+
+    // requestListener is invoked with the request body read exactly once - RecordedRequest's Buffer
+    // is consumed on read, so callers that need the body (e.g. to assert on it) must observe it here
+    // rather than reading request.getBody() again themselves.
+    private static TestWebServer.Handler mcpToolsHandler(String toolsResponse, String contentType,
+            BiConsumer<String, RecordedRequest> requestListener) {
         return request -> {
             String body = request.getBody().readString(StandardCharsets.UTF_8);
+            requestListener.accept(body, request);
             if ("GET".equals(request.getMethod())) {
                 // SSE stream connection - return 405 to signal no streaming support
                 return new MockResponse().setResponseCode(405);
@@ -74,6 +104,38 @@ public class ToolSetApiTest extends ResourceBaseTest {
             // MCP server rejects authorization during the initialize handshake
             return new MockResponse().setResponseCode(statusCode);
         };
+    }
+
+    // MCP server rejects the request at the JSON-RPC layer: HTTP 200 with an error object
+    private static TestWebServer.Handler mcpJsonRpcErrorHandler(String errorMessage) {
+        return request -> {
+            if ("GET".equals(request.getMethod())) {
+                return new MockResponse().setResponseCode(405);
+            }
+            String body = request.getBody().readString(StandardCharsets.UTF_8);
+            String id = extractJsonRpcId(body);
+            return new MockResponse()
+                    .setBody("""
+                            {"jsonrpc":"2.0","id":%s,"error":{"code":-32600,"message":"%s"}}
+                            """.formatted(id, errorMessage))
+                    .setHeader("Content-Type", "application/json");
+        };
+    }
+
+    @SneakyThrows
+    private Response sendNoRedirect(HttpMethod method, String path, String body) {
+        try (CloseableHttpClient noRedirectClient = HttpClientBuilder.create()
+                .disableAutomaticRetries()
+                .disableRedirectHandling()
+                .build()) {
+            String uri = "http://127.0.0.1:" + serverPort + path;
+            HttpUriRequest request = new HttpUriRequestBase(method.name(), URI.create(uri));
+            request.setHeader("api-key", "proxyKey1");
+            if (body != null) {
+                request.setEntity(new StringEntity(body));
+            }
+            return noRedirectClient.execute(request, ResourceBaseTest::toResponse);
+        }
     }
 
     private static String extractJsonRpcId(String body) {
@@ -147,15 +209,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                            "allow_resume" : true,
                            "accessible_by_per_request_key" : true,
                            "content_parts" : false,
-                           "temperature" : true,
+                           "temperature" : false,
                            "cache" : false,
                            "auto_caching" : false,
                            "parallel_tool_calls" : true,
                            "assistant_attachments_in_request": false,
                            "mcp" : true,
+                           "chat_completion" : false,
+                           "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                       },
                      "description_keywords" : [ ],
@@ -191,15 +256,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                           "allow_resume" : true,
                           "accessible_by_per_request_key" : true,
                           "content_parts" : false,
-                          "temperature" : true,
+                          "temperature" : false,
                           "cache" : false,
                           "auto_caching" : false,
                           "parallel_tool_calls" : true,
                           "assistant_attachments_in_request" : false,
                           "mcp" : true,
+                          "chat_completion" : false,
+                          "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                         },
                         "description_keywords" : [ ],
@@ -236,15 +304,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                           "allow_resume" : true,
                           "accessible_by_per_request_key" : true,
                           "content_parts" : false,
-                          "temperature" : true,
+                          "temperature" : false,
                           "cache" : false,
                           "auto_caching" : false,
                           "parallel_tool_calls" : true,
                           "assistant_attachments_in_request" : false,
                           "mcp" : true,
+                          "chat_completion" : false,
+                          "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                         },
                         "description_keywords" : [ ],
@@ -290,15 +361,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                            "allow_resume" : true,
                            "accessible_by_per_request_key" : true,
                            "content_parts" : false,
-                           "temperature" : true,
+                           "temperature" : false,
                            "cache" : false,
                            "auto_caching" : false,
                            "parallel_tool_calls" : true,
                            "assistant_attachments_in_request": false,
                            "mcp" : true,
+                           "chat_completion" : false,
+                           "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                       },
                      "description_keywords" : [ ],
@@ -380,6 +454,76 @@ public class ToolSetApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testToolSetAuthor() {
+        String resourceUrl = "/v1/toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String openAiUrl = "/openai/toolsets/toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String id = "toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String withoutAuthor = """
+                {"endpoint": "http://toolset/v1/mcp", "transport": "HTTP", "allowedTools": [],
+                 "auth_settings": {"authentication_type": "NONE"}}
+                """;
+        String withAuthor = """
+                {"endpoint": "http://toolset/v1/mcp", "transport": "HTTP", "allowedTools": [], "author": "%s",
+                 "auth_settings": {"authentication_type": "NONE"}}
+                """;
+
+        // created with another author: stored as sent, the audit author of the resource is still the caller
+        Response response = send(HttpMethod.PUT, resourceUrl + "copy", null, withAuthor.formatted("original-dev"));
+        verify(response, 200);
+        assertEquals("EPM-RTC-GPT", new JsonObject(response.body()).getString("author"));
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+        assertEquals("original-dev", ownerOf(send(HttpMethod.GET, openAiUrl + "copy", null, "")));
+        assertEquals("original-dev", listedOwner(send(HttpMethod.GET, "/openai/toolsets"), id + "copy"));
+        assertEquals("original-dev", listedOwner(send(HttpMethod.GET, "/v1/deployments"), id + "copy"));
+
+        // created without author: the caller's name
+        verify(send(HttpMethod.PUT, resourceUrl + "plain", null, withoutAuthor), 200);
+        assertEquals("EPM-RTC-GPT", authorOf(send(HttpMethod.GET, resourceUrl + "plain", null, "")));
+
+        // created with an empty author: anonymous
+        verify(send(HttpMethod.PUT, resourceUrl + "anon", null, withAuthor.formatted("")), 200);
+        assertEquals("", authorOf(send(HttpMethod.GET, resourceUrl + "anon", null, "")));
+        assertEquals("", listedOwner(send(HttpMethod.GET, "/openai/toolsets"), id + "anon"));
+
+        // an update without author keeps it, an update with author replaces it
+        verify(send(HttpMethod.PUT, resourceUrl + "copy", null, withoutAuthor), 200);
+        assertEquals("original-dev", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+        verify(send(HttpMethod.PUT, resourceUrl + "copy", null, withAuthor.formatted("team-y")), 200);
+        assertEquals("team-y", authorOf(send(HttpMethod.GET, resourceUrl + "copy", null, "")));
+    }
+
+    @Test
+    void testToolSetSavedBeforeBodyAuthorShowsAuditAuthor() {
+        String bucketUrl = "toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/";
+        String body = """
+                {"name": "%s", "endpoint": "http://toolset/v1/mcp", "transport": "HTTP", "allowedTools": [],
+                 "auth_settings": {"authentication_type": "NONE"}}
+                """;
+        ResourceDescriptor legacy = ResourceDescriptorFactory.fromAnyUrl(bucketUrl + "legacy", dial.getEncryptionService());
+        dial.getResourceService().putResource(legacy, body.formatted(bucketUrl + "legacy"), EtagHeader.ANY, "legacy-user", false);
+        ResourceDescriptor anonymous = ResourceDescriptorFactory.fromAnyUrl(bucketUrl + "nobody", dial.getEncryptionService());
+        dial.getResourceService().putResource(anonymous, body.formatted(bucketUrl + "nobody"), EtagHeader.ANY, null, false);
+
+        assertEquals("legacy-user", authorOf(send(HttpMethod.GET, "/v1/" + bucketUrl + "legacy", null, "")));
+        assertEquals("legacy-user", ownerOf(send(HttpMethod.GET, "/openai/toolsets/" + bucketUrl + "legacy", null, "")));
+        assertEquals("legacy-user", listedOwner(send(HttpMethod.GET, "/openai/toolsets"), bucketUrl + "legacy"));
+        assertNull(authorOf(send(HttpMethod.GET, "/v1/" + bucketUrl + "nobody", null, "")));
+    }
+
+    @SneakyThrows
+    private static String listedOwner(Response response, String id) {
+        verify(response, 200);
+        JsonNode body = ProxyUtil.MAPPER.readTree(response.body());
+        for (JsonNode deployment : body.isArray() ? body : body.get("data")) {
+            if (id.equals(deployment.path("id").asText())) {
+                JsonNode owner = deployment.get("owner");
+                return owner == null ? null : owner.asText();
+            }
+        }
+        throw new AssertionError(id + " is not listed in " + response.body());
+    }
+
+    @Test
     void testToolSetListing() {
         Response response = send(HttpMethod.GET, "/openai/toolsets");
         verifyJsonNotExact(response, 200, TOOLSETS_LIST_USER_RESPONSE);
@@ -428,15 +572,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                         "allow_resume" : true,
                         "accessible_by_per_request_key" : true,
                         "content_parts" : false,
-                        "temperature" : true,
+                        "temperature" : false,
                         "cache" : false,
                         "auto_caching" : false,
                         "parallel_tool_calls" : true,
                         "assistant_attachments_in_request": false,
                         "mcp" : true,
+                        "chat_completion" : false,
+                        "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                   },
                   "description_keywords": [],
@@ -481,15 +628,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                             "allow_resume" : true,
                             "accessible_by_per_request_key" : true,
                             "content_parts" : false,
-                            "temperature" : true,
+                            "temperature" : false,
                             "cache" : false,
                             "auto_caching" : false,
                             "parallel_tool_calls" : true,
                             "assistant_attachments_in_request": false,
                             "mcp" : true,
+                            "chat_completion" : false,
+                            "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                           },
                       "description_keywords" : [ ],
@@ -527,15 +677,18 @@ public class ToolSetApiTest extends ResourceBaseTest {
                             "allow_resume" : true,
                             "accessible_by_per_request_key" : true,
                             "content_parts" : false,
-                            "temperature" : true,
+                            "temperature" : false,
                             "cache" : false,
                             "auto_caching" : false,
                             "parallel_tool_calls" : true,
                             "assistant_attachments_in_request": false,
                             "mcp" : true,
+                            "chat_completion" : false,
+                            "responses_api" : false,
                            "max_tokens_supported": true,
                            "max_completion_tokens_supported": false,
                            "custom_temperature_supported": true,
+                           "skills_supported": false,
                            "reasoning_efforts": []
                           },
                         "description_keywords" : [ ],
@@ -589,6 +742,141 @@ public class ToolSetApiTest extends ResourceBaseTest {
         Response resp = send(HttpMethod.POST, "/v1/toolset/unknown/mcp", null, mcpRequest);
 
         assertEquals(404, resp.status());
+    }
+
+    @Test
+    void testProxyMcpPostCall_Follows307Redirect() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        String mcpResponse = """
+                {
+                  "result": "success"
+                }
+                """;
+        AtomicInteger requestCount = new AtomicInteger();
+        TestWebServer.Handler handler = request -> {
+            assertEquals("POST", request.getMethod());
+            assertEquals(mcpRequest, request.getBody().readString(StandardCharsets.UTF_8));
+            if (requestCount.getAndIncrement() == 0) {
+                // simulates a Starlette/FastMCP trailing-slash redirect, whatever the configured base path is
+                return new MockResponse().setResponseCode(307).setHeader("Location", "?redirected=1");
+            }
+            return new MockResponse().setBody(mcpResponse).setHeader("Content-Type", "text/event-stream");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = send(HttpMethod.POST, "/v1/toolset/git/mcp", null, mcpRequest);
+
+            assertEquals(200, resp.status());
+            assertEquals(mcpResponse, resp.body());
+            assertNull(resp.headers().get("Location"));
+            assertEquals(2, requestCount.get());
+        }
+    }
+
+    @Test
+    void testProxyMcpPostCall_Follows308Redirect() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        String mcpResponse = """
+                {
+                  "result": "success"
+                }
+                """;
+        AtomicInteger requestCount = new AtomicInteger();
+        TestWebServer.Handler handler = request -> {
+            assertEquals("POST", request.getMethod());
+            assertEquals(mcpRequest, request.getBody().readString(StandardCharsets.UTF_8));
+            if (requestCount.getAndIncrement() == 0) {
+                return new MockResponse().setResponseCode(308).setHeader("Location", "?redirected=1");
+            }
+            return new MockResponse().setBody(mcpResponse).setHeader("Content-Type", "text/event-stream");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = send(HttpMethod.POST, "/v1/toolset/git/mcp", null, mcpRequest);
+
+            assertEquals(200, resp.status());
+            assertEquals(mcpResponse, resp.body());
+            assertEquals(2, requestCount.get());
+        }
+    }
+
+    @Test
+    void testProxyMcpPostCall_DoesNotFollow302Redirect() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        TestWebServer.Handler handler = request ->
+                new MockResponse().setResponseCode(302).setHeader("Location", "?redirected=1");
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = sendNoRedirect(HttpMethod.POST, "/v1/toolset/git/mcp", mcpRequest);
+
+            assertEquals(302, resp.status());
+            assertEquals("?redirected=1", resp.headers().get("Location"));
+        }
+    }
+
+    @Test
+    void testProxyMcpPostCall_RefusesCrossOriginRedirect() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        TestWebServer.Handler handler = request ->
+                new MockResponse().setResponseCode(307).setHeader("Location", "http://127.0.0.1:19999/final");
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = sendNoRedirect(HttpMethod.POST, "/v1/toolset/git/mcp", mcpRequest);
+
+            assertEquals(307, resp.status());
+            assertEquals("http://127.0.0.1:19999/final", resp.headers().get("Location"));
+        }
+    }
+
+    @Test
+    void testProxyMcpPostCall_IgnoresMalformedRedirectLocation() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        TestWebServer.Handler handler = request ->
+                new MockResponse().setResponseCode(307).setHeader("Location", "http://[malformed");
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            // a malformed Location must not hang the request - it should fall back to relaying the redirect as-is
+            Response resp = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                    () -> sendNoRedirect(HttpMethod.POST, "/v1/toolset/git/mcp", mcpRequest));
+
+            assertEquals(307, resp.status());
+            assertEquals("http://[malformed", resp.headers().get("Location"));
+        }
+    }
+
+    @Test
+    void testProxyMcpPostCall_RedirectLoopIsCapped() {
+        String mcpRequest = """
+                {
+                   "payload": "foo"
+                }
+                """;
+        AtomicInteger requestCount = new AtomicInteger();
+        TestWebServer.Handler handler = request -> {
+            requestCount.incrementAndGet();
+            return new MockResponse().setResponseCode(307).setHeader("Location", "?redirected=1");
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = sendNoRedirect(HttpMethod.POST, "/v1/toolset/git/mcp", mcpRequest);
+
+            assertEquals(307, resp.status());
+            assertEquals(6, requestCount.get());
+        }
     }
 
     @Test
@@ -1324,6 +1612,24 @@ public class ToolSetApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testCreateToolSetWithBlankApiKeyHeader() {
+        for (String apiKeyHeader : List.of("", "   ")) {
+            Response response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset@", null, """
+                    {
+                        "endpoint": "http://localhost:9876",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "API_KEY",
+                            "api_key_header": "%s"
+                        }
+                    }
+                    """.formatted(apiKeyHeader), "authorization", "admin");
+            verify(response, 400, "Field 'API_KEY_HEADER' is required for API_KEY authentication.");
+        }
+    }
+
+    @Test
     void testSignInWithIncorrectAuthType() {
         String globalSignInRequestJson = """
                 {
@@ -1810,8 +2116,9 @@ public class ToolSetApiTest extends ResourceBaseTest {
     @Test
     void testOauthSignInWithClientSecretBasic() {
         // Snowflake-managed MCP (and any RFC 6749 §2.3.1-strict authorization server) requires
-        // HTTP Basic auth at the token endpoint. DCR advertises this via
-        // token_endpoint_auth_method=client_secret_basic; DIAL must honor it on token exchange.
+        // HTTP Basic auth at the token endpoint; strict servers like Notion MCP additionally
+        // reject a body client_id alongside the Basic header as a second authentication method
+        // (RFC 6749 §2.3, issue #1703). The mock enforces both.
         String tokenResponse = """
                 {
                     "access_token": "test-access-token",
@@ -1827,6 +2134,11 @@ public class ToolSetApiTest extends ResourceBaseTest {
             server.map(HttpMethod.POST, "/token", request -> {
                 authHeaderRef.set(request.getHeader("Authorization"));
                 bodyRef.set(request.getBody().readUtf8());
+                if (bodyRef.get().contains("client_id=")) {
+                    return new MockResponse().setResponseCode(400)
+                            .setBody("{\"error\":\"invalid_request\",\"error_description\":\"Client must not use multiple authentication methods\"}")
+                            .setHeader("Content-Type", "application/json");
+                }
                 String expected = "Basic " + java.util.Base64.getEncoder().encodeToString(
                         "my-client-id:my-client-secret".getBytes(StandardCharsets.UTF_8));
                 if (expected.equals(authHeaderRef.get())) {
@@ -1869,8 +2181,8 @@ public class ToolSetApiTest extends ResourceBaseTest {
                     "my-client-id:my-client-secret".getBytes(StandardCharsets.UTF_8));
             assertEquals(expectedHeader, authHeaderRef.get(),
                     "client_secret_basic must produce an Authorization: Basic header per RFC 6749 §2.3.1");
-            assertTrue(bodyRef.get().contains("client_id="),
-                    "client_id must appear in body for client_secret_basic (RFC 6749 §3.2.1), got: " + bodyRef.get());
+            assertFalse(bodyRef.get().contains("client_id="),
+                    "client_id must NOT appear in body for client_secret_basic — strict servers reject it (#1703), got: " + bodyRef.get());
             assertFalse(bodyRef.get().contains("client_secret="),
                     "client_secret must NOT appear in body for client_secret_basic (secret stays in the header), got: " + bodyRef.get());
 
@@ -1882,6 +2194,64 @@ public class ToolSetApiTest extends ResourceBaseTest {
             assertEquals("client_secret_basic", authSettings.get("token_endpoint_auth_method").asText());
         } catch (JsonProcessingException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    @Test
+    void testOauthSignInWithClientSecretBasic_retriesWithBodyClientId() {
+        // FastMCP's OAuth Proxy (issue #1608) resolves the client by the BODY client_id even in
+        // client_secret_basic mode and fails with invalid_client "Missing client_id" without it.
+        // The spec-pure first attempt fails, and DIAL must retry once with client_id in the body.
+        String tokenResponse = """
+                {
+                    "access_token": "test-access-token",
+                    "refresh_token": "test-refresh-token",
+                    "expires_in": 3600
+                }
+                """;
+        java.util.concurrent.atomic.AtomicInteger tokenCalls = new java.util.concurrent.atomic.AtomicInteger();
+
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+            server.map(HttpMethod.POST, "/token", request -> {
+                tokenCalls.incrementAndGet();
+                String body = request.getBody().readUtf8();
+                if (!body.contains("client_id=my-client-id")) {
+                    return new MockResponse().setResponseCode(400)
+                            .setBody("{\"error\":\"invalid_client\",\"error_description\":\"Missing client_id\"}")
+                            .setHeader("Content-Type", "application/json");
+                }
+                return new MockResponse().setBody(tokenResponse).setHeader("Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-basic-retry@", null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "client_secret": "my-client-secret",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token",
+                            "token_endpoint_auth_method": "client_secret_basic"
+                        }
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, response.status());
+
+            response = send(HttpMethod.POST, "/v1/ops/toolset/signin", null, """
+                    {
+                        "url": "toolsets/4X25dj1mja51jykqxsXnCH/toolset-basic-retry@",
+                        "credentialsLevel": "GLOBAL",
+                        "authenticationType": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """, "authorization", "admin");
+            verify(response, 200, "true");
+            assertEquals(2, tokenCalls.get(), "expected spec-pure attempt followed by one body-client_id retry");
         }
     }
 
@@ -1940,8 +2310,8 @@ public class ToolSetApiTest extends ResourceBaseTest {
                     "my-client-id:my-client-secret".getBytes(StandardCharsets.UTF_8));
             assertEquals(expectedAuth, authHeaderRef.get(),
                     "null token_endpoint_auth_method must default to client_secret_basic");
-            assertTrue(bodyRef.get().contains("client_id="),
-                    "client_id must be in body when defaulting to basic (RFC 6749 §3.2.1), got: " + bodyRef.get());
+            assertFalse(bodyRef.get().contains("client_id="),
+                    "client_id must NOT be in body when defaulting to basic (#1703), got: " + bodyRef.get());
             assertFalse(bodyRef.get().contains("client_secret="),
                     "client_secret must NOT be in body when defaulting to basic, got: " + bodyRef.get());
         }
@@ -2275,6 +2645,45 @@ public class ToolSetApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testGetAllTools_ObjectAdditionalProperties() throws JsonProcessingException {
+        // JSON Schema allows `additionalProperties` to be a schema object (e.g. Notion MCP server);
+        // the MCP SDK models it as Boolean. Such tools must not fail the whole tools/list (#1561).
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "search", "description": "Search",
+                        "inputSchema": {"type": "object",
+                          "properties": {"q": {"type": "string"}},
+                          "additionalProperties": {"type": "string"}}},
+                       {"name": "lookup", "description": "Lookup",
+                        "inputSchema": {"type": "object",
+                          "properties": {"id": {"type": "string"}},
+                          "additionalProperties": true}}
+                     ]
+                   }
+                 }
+                """;
+        try (TestWebServer ignore = new TestWebServer(9876, mcpToolsHandler(mcpToolsListResponse))) {
+            Response resp = send(HttpMethod.GET, "/v1/toolset/git/tools",
+                    null, null, "authorization", "admin");
+
+            assertEquals(200, resp.status());
+            var json = ProxyUtil.MAPPER.readTree(resp.body());
+            ArrayNode tools = Optional.ofNullable(json.get("tools"))
+                    .map(node -> (ArrayNode) node)
+                    .orElse(ProxyUtil.MAPPER.createArrayNode());
+            assertEquals(2, tools.size());
+            assertEquals("search", tools.get(0).get("name").asText());
+            assertEquals("lookup", tools.get(1).get("name").asText());
+            // object-valued additionalProperties is coerced to null (omitted); boolean is preserved
+            assertTrue(tools.get(1).get("inputSchema").get("additionalProperties").asBoolean());
+        }
+    }
+
+    @Test
     void testGetAllTools_RegularUserForbidden() {
         try (TestWebServer ignore = new TestWebServer(9876, mcpToolsHandler("{}"))) {
             Response resp = send(HttpMethod.GET, "/v1/toolset/git/tools");
@@ -2371,6 +2780,95 @@ public class ToolSetApiTest extends ResourceBaseTest {
         assertEquals(404, resp.status());
     }
 
+    @DialConfigLocation("dial-config/mcp-app-config-delivery.json")
+    @Test
+    void testGetAllTools_ApplicationMetaConfigDelivery_InjectsApplicationProperties() throws JsonProcessingException {
+        // "mcp-app" uses the default META config delivery: the application's custom properties
+        // (e.g. `openapi`) must be inlined into the tools/list JSON-RPC body at params._meta.ai_dial_config,
+        // otherwise App Runner falls back to its static default tools (#1837).
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "openapi_verify", "description": "Verify spec"},
+                       {"name": "custom_openapi_tool", "description": "Derived from openapi spec"}
+                     ]
+                   }
+                 }
+                """;
+        AtomicReference<String> toolsListBody = new AtomicReference<>();
+        TestWebServer.Handler handler = mcpToolsHandler(mcpToolsListResponse, "application/json", (body, request) -> {
+            if (body.contains("\"method\":\"tools/list\"") || body.contains("\"method\": \"tools/list\"")) {
+                toolsListBody.set(body);
+            }
+        });
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = send(HttpMethod.GET, "/v1/toolset/mcp-app/tools",
+                    null, null, "authorization", "admin");
+
+            assertEquals(200, resp.status());
+            var json = ProxyUtil.MAPPER.readTree(resp.body());
+            ArrayNode tools = Optional.ofNullable(json.get("tools"))
+                    .map(node -> (ArrayNode) node)
+                    .orElse(ProxyUtil.MAPPER.createArrayNode());
+            assertEquals(2, tools.size());
+
+            assertNotNull(toolsListBody.get(), "tools/list request was not received by the MCP server");
+            JsonNode requestTree = ProxyUtil.MAPPER.readTree(toolsListBody.get());
+            JsonNode aiDialConfig = requestTree.at("/params/_meta/ai_dial_config");
+            assertFalse(aiDialConfig.isMissingNode(), "ai_dial_config was not injected into the tools/list body");
+            assertEquals("openapi-spec-marker", aiDialConfig.get("openapi").asText());
+        }
+    }
+
+    @DialConfigLocation("dial-config/mcp-app-config-delivery.json")
+    @Test
+    void testGetAllTools_ApplicationHeaderConfigDelivery_SetsHeaderNotBody() throws JsonProcessingException {
+        // "mcp-app-header" opts into HEADER config delivery: properties travel via the
+        // X-DIAL-APPLICATION-PROPERTIES header (already worked before #1837), not the request body.
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "custom_openapi_tool", "description": "Derived from openapi spec"}
+                     ]
+                   }
+                 }
+                """;
+        AtomicReference<String> toolsListBody = new AtomicReference<>();
+        AtomicReference<String> toolsListPropertiesHeader = new AtomicReference<>();
+        TestWebServer.Handler handler = mcpToolsHandler(mcpToolsListResponse, "application/json", (body, request) -> {
+            if (body.contains("\"method\":\"tools/list\"") || body.contains("\"method\": \"tools/list\"")) {
+                toolsListBody.set(body);
+                toolsListPropertiesHeader.set(request.getHeader("X-DIAL-APPLICATION-PROPERTIES"));
+            }
+        });
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = send(HttpMethod.GET, "/v1/toolset/mcp-app-header/tools",
+                    null, null, "authorization", "admin");
+
+            assertEquals(200, resp.status());
+            var json = ProxyUtil.MAPPER.readTree(resp.body());
+            ArrayNode tools = Optional.ofNullable(json.get("tools"))
+                    .map(node -> (ArrayNode) node)
+                    .orElse(ProxyUtil.MAPPER.createArrayNode());
+            assertEquals(1, tools.size());
+
+            assertNotNull(toolsListBody.get(), "tools/list request was not received by the MCP server");
+            JsonNode requestTree = ProxyUtil.MAPPER.readTree(toolsListBody.get());
+            assertTrue(requestTree.at("/params/_meta/ai_dial_config").isMissingNode(),
+                    "ai_dial_config must not be injected into the body in HEADER delivery mode");
+
+            assertNotNull(toolsListPropertiesHeader.get(), "X-DIAL-APPLICATION-PROPERTIES header was not sent");
+            JsonNode headerProperties = ProxyUtil.MAPPER.readTree(toolsListPropertiesHeader.get());
+            assertEquals("openapi-spec-marker", headerProperties.get("openapi").asText());
+        }
+    }
+
     @Test
     void testGetAllTools_Unauthorized() {
         try (TestWebServer ignore = new TestWebServer(9876, mcpAuthErrorHandler(401))) {
@@ -2391,6 +2889,192 @@ public class ToolSetApiTest extends ResourceBaseTest {
             assertEquals(403, resp.status());
             assertTrue(resp.body().contains("Please sign in to the toolset"), resp.body());
         }
+    }
+
+    private static final String API_KEY_TOOLSET_URL = "toolsets/4X25dj1mja51jykqxsXnCH/api-key-toolset@";
+
+    private void createApiKeyToolSet() {
+        Response response = send(HttpMethod.PUT, "/v1/" + API_KEY_TOOLSET_URL, null, """
+                {
+                    "endpoint": "http://localhost:9876",
+                    "transport": "HTTP",
+                    "allowedTools": [],
+                    "auth_settings": {
+                        "authentication_type": "API_KEY",
+                        "api_key_header": "Authorization"
+                    }
+                }
+                """, "authorization", "admin");
+        verifyNotExact(response, 200, "\"url\":\"" + API_KEY_TOOLSET_URL + "\"");
+    }
+
+    private Response signInWithApiKey(String apiKey) {
+        return send(HttpMethod.POST, "/v1/ops/toolset/signin", null, """
+                {
+                    "url": "%s",
+                    "credentialsLevel": "GLOBAL",
+                    "authenticationType": "API_KEY",
+                    "api_key": "%s"
+                }
+                """.formatted(API_KEY_TOOLSET_URL, apiKey), "authorization", "admin");
+    }
+
+    // MCP server rejects the key during sign-in validation -> credentials must not be stored (#1698)
+    @Test
+    void testSignInWithInvalidApiKey() {
+        createApiKeyToolSet();
+
+        try (TestWebServer ignore = new TestWebServer(9876, mcpAuthErrorHandler(401))) {
+            Response response = signInWithApiKey("invalid-key");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("MCP server rejected the provided API key"), response.body());
+        }
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    @Test
+    void testSignInWithValidApiKey() {
+        createApiKeyToolSet();
+
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "branch", "description": "Manage branches"}
+                     ]
+                   }
+                 }
+                """;
+        AtomicReference<String> sentApiKey = new AtomicReference<>();
+        TestWebServer.Handler toolsHandler = mcpToolsHandler(mcpToolsListResponse);
+        TestWebServer.Handler handler = request -> {
+            sentApiKey.set(request.getHeader("Authorization"));
+            return toolsHandler.map(request);
+        };
+
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response response = signInWithApiKey("valid-key");
+            verify(response, 200, "true");
+            assertEquals("valid-key", sentApiKey.get());
+        }
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_IN\""), response.body());
+    }
+
+    // Validation is best-effort: an unreachable MCP server must not block sign-in (#1698)
+    @Test
+    void testSignInWithApiKeyWhenMcpServerUnreachable() {
+        createApiKeyToolSet();
+
+        Response response = signInWithApiKey("some-key");
+        verify(response, 200, "true");
+
+        response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_IN\""), response.body());
+    }
+
+    @Test
+    void testSignInWithBlankApiKey() {
+        createApiKeyToolSet();
+
+        Response response = signInWithApiKey("");
+        assertEquals(400, response.status());
+        assertTrue(response.body().contains("api_key must not be blank"), response.body());
+
+        response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    // A key with control characters (e.g. a pasted trailing newline) can never be sent as an HTTP header
+    @Test
+    void testSignInWithApiKeyContainingControlCharacters() {
+        createApiKeyToolSet();
+
+        Response response = signInWithApiKey("key-with-newline\\n");
+        assertEquals(400, response.status());
+        assertTrue(response.body().contains("api_key contains illegal control characters"), response.body());
+
+        response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    // MCP servers doing auth at the application layer reject with HTTP 200 + JSON-RPC error, not 401 (#1698)
+    @Test
+    void testSignInWithApiKeyRejectedByJsonRpcError() {
+        createApiKeyToolSet();
+
+        try (TestWebServer ignore = new TestWebServer(9876, mcpJsonRpcErrorHandler("invalid api key"))) {
+            Response response = signInWithApiKey("invalid-key");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("MCP server rejected the request"), response.body());
+        }
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    @Test
+    void testSignInWithApiKeyOnServerRejectingTheProtocolVersion() {
+        createApiKeyToolSet();
+
+        String mcpToolsListResponse = """
+                {"jsonrpc": "2.0", "id": 2, "result": {"tools": [{"name": "branch", "description": "Manage branches"}]}}
+                """;
+        List<String> versions = new CopyOnWriteArrayList<>();
+        try (TestWebServer ignore = new TestWebServer(9876, protocolVersionStrictHandler(mcpToolsHandler(mcpToolsListResponse), versions))) {
+            Response response = signInWithApiKey("valid-key");
+            verify(response, 200, "true");
+        }
+        assertEquals("2025-11-25", versions.getFirst());
+        assertTrue(versions.contains("2025-03-26"), versions.toString());
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_IN\""), response.body());
+    }
+
+    @Test
+    void testSignInWithInvalidApiKeyOnServerRejectingTheProtocolVersion() {
+        createApiKeyToolSet();
+
+        List<String> versions = new CopyOnWriteArrayList<>();
+        try (TestWebServer ignore = new TestWebServer(9876, protocolVersionStrictHandler(mcpAuthErrorHandler(401), versions))) {
+            Response response = signInWithApiKey("invalid-key");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("MCP server rejected the provided API key"), response.body());
+        }
+        assertEquals(List.of("2025-11-25", "2025-03-26"), versions);
+
+        Response response = send(HttpMethod.GET, "/openai/toolsets/" + API_KEY_TOOLSET_URL, null, null, "authorization", "admin");
+        assertEquals(200, response.status());
+        assertTrue(response.body().contains("\"global_auth_status\":\"SIGNED_OUT\""), response.body());
+    }
+
+    /** Records the MCP-Protocol-Version of each POST and rejects every value but 2025-03-26, as a C# SDK server pinned to it does. */
+    private static TestWebServer.Handler protocolVersionStrictHandler(TestWebServer.Handler accepted, List<String> versions) {
+        return request -> {
+            String version = request.getHeader("MCP-Protocol-Version");
+            if ("POST".equals(request.getMethod())) {
+                versions.add(version);
+            }
+            if (!"GET".equals(request.getMethod()) && !"2025-03-26".equals(version)) {
+                return new MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody("""
+                        {"error":{"code":-32022,"message":"Bad Request: The MCP-Protocol-Version header value '%s' is not supported.",\
+                        "data":{"supported":["2025-03-26"],"requested":"%s"}},"jsonrpc":"2.0"}""".formatted(version, version));
+            }
+            return accepted.map(request);
+        };
     }
 
     @Test
@@ -2441,6 +3125,87 @@ public class ToolSetApiTest extends ResourceBaseTest {
                     .orElse(ProxyUtil.MAPPER.createArrayNode());
             assertEquals(1, tools.size());
             assertEquals("tool1", tools.get(0).get("name").asText());
+        }
+    }
+
+    // The SDK's transport defaults to endpoint("/mcp") and would otherwise silently replace any
+    // configured path; McpClientUtils#transportBuilder must always honor the configured path instead.
+    @Test
+    void testGetAllTools_ExplicitPathEndpointIsHonored() throws JsonProcessingException {
+        Response response = send(HttpMethod.PUT,
+                "/v1/toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/my-endpoint-test", null, """
+                {
+                    "endpoint": "http://localhost:9876/call",
+                    "transport": "HTTP",
+                    "allowedTools": []
+                }
+                """);
+        verify(response, 200);
+
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "tool1", "description": "Tool 1"}
+                     ]
+                   }
+                 }
+                """;
+        TestWebServer.Handler handler = mcpToolsHandler(mcpToolsListResponse);
+        // strict fallback: only "/call" is mapped, so a request wrongly sent to "/mcp" 404s
+        try (TestWebServer server = new TestWebServer(9876, request -> TestWebServer.createResponse(404, "not found"))) {
+            server.map(HttpMethod.GET, "/call", handler);
+            server.map(HttpMethod.POST, "/call", handler);
+
+            Response resp = send(HttpMethod.GET,
+                    "/v1/toolset/toolsets/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/my-endpoint-test/tools");
+
+            assertEquals(200, resp.status());
+            var json = ProxyUtil.MAPPER.readTree(resp.body());
+            ArrayNode tools = Optional.ofNullable(json.get("tools"))
+                    .map(node -> (ArrayNode) node)
+                    .orElse(ProxyUtil.MAPPER.createArrayNode());
+            assertEquals(1, tools.size());
+            assertEquals("tool1", tools.get(0).get("name").asText());
+        }
+    }
+
+    @Test
+    void testGetAllTools_Follows307Redirect() throws JsonProcessingException {
+        String mcpToolsListResponse = """
+                {
+                   "jsonrpc": "2.0",
+                   "id": 2,
+                   "result": {
+                     "tools": [
+                       {"name": "branch", "description": "Manage branches"}
+                     ]
+                   }
+                 }
+                """;
+        AtomicInteger postCount = new AtomicInteger();
+        TestWebServer.Handler realHandler = mcpToolsHandler(mcpToolsListResponse);
+        // simulates a Starlette/FastMCP trailing-slash redirect on the very first (initialize) call -
+        // every request afterward (including the retried initialize) is handled normally
+        TestWebServer.Handler handler = request -> {
+            if ("POST".equals(request.getMethod()) && postCount.getAndIncrement() == 0) {
+                return new MockResponse().setResponseCode(307).setHeader("Location", "?redirected=1");
+            }
+            return realHandler.map(request);
+        };
+        try (TestWebServer ignore = new TestWebServer(9876, handler)) {
+            Response resp = send(HttpMethod.GET, "/v1/toolset/git/tools",
+                    null, null, "authorization", "admin");
+
+            assertEquals(200, resp.status());
+            var json = ProxyUtil.MAPPER.readTree(resp.body());
+            ArrayNode tools = Optional.ofNullable(json.get("tools"))
+                    .map(node -> (ArrayNode) node)
+                    .orElse(ProxyUtil.MAPPER.createArrayNode());
+            assertEquals(1, tools.size());
+            assertEquals("branch", tools.get(0).get("name").asText());
         }
     }
 
@@ -3053,5 +3818,284 @@ public class ToolSetApiTest extends ResourceBaseTest {
         response = send(HttpMethod.GET, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/secure-toolset", null, null, "authorization", "user");
         verify(response, 200);
         assertNull(ProxyUtil.MAPPER.readTree(response.body()).get("endpoint"));
+    }
+
+    @Test
+    void testToolsetClientSecretHintForWriterAndRoundTrip() throws JsonProcessingException {
+        String tokenResponse = """
+                {
+                    "access_token": "test-access-token",
+                    "refresh_token": "test-refresh-token",
+                    "expires_in": 3600
+                }
+                """;
+        java.util.concurrent.atomic.AtomicReference<String> bodyRef = new java.util.concurrent.atomic.AtomicReference<>();
+
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+            server.map(HttpMethod.POST, "/token", request -> {
+                bodyRef.set(request.getBody().readUtf8());
+                return new MockResponse().setBody(tokenResponse).setHeader("Content-Type", "application/json");
+            });
+
+            Response response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint@", null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "client_secret": "my-client-secret",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token",
+                            "token_endpoint_auth_method": "client_secret_post"
+                        }
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, response.status());
+
+            response = send(HttpMethod.GET, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint@",
+                    null, null, "authorization", "admin");
+            assertEquals(200, response.status());
+            JsonNode authSettings = ProxyUtil.MAPPER.readTree(response.body()).get("auth_settings");
+            assertEquals("cret", authSettings.get("client_secret_hint").asText(),
+                    "writer must see the trailing characters of the stored secret");
+            assertNull(authSettings.get("client_secret"), "GET must never return the secret itself");
+            assertFalse(response.body().contains("my-client-secret"), "secret leaked: " + response.body());
+
+            // A client that GETs and PUTs the body back unchanged must not overwrite the stored secret with
+            // the hint — client_secret_hint is read-only and client_secret stays absent, meaning "preserve".
+            response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint@",
+                    null, response.body(), "authorization", "admin");
+            assertEquals(200, response.status());
+
+            response = send(HttpMethod.POST, "/v1/ops/toolset/signin", null, """
+                    {
+                        "url": "toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint@",
+                        "credentialsLevel": "GLOBAL",
+                        "authenticationType": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """, "authorization", "admin");
+            verify(response, 200, "true");
+            assertTrue(bodyRef.get().contains("client_secret=my-client-secret"),
+                    "round-tripped PUT must preserve the original secret, token request was: " + bodyRef.get());
+        }
+    }
+
+    @Test
+    @SneakyThrows
+    void testToolsetUpdateReplacesUnreadableClientSecret() {
+        String toolSetPath = "toolsets/4X25dj1mja51jykqxsXnCH/toolset-unreadable";
+        String authServerMetadata = """
+                {
+                    "issuer": "http://localhost:9876",
+                    "authorization_endpoint": "http://localhost:9876/authorize",
+                    "token_endpoint": "http://localhost:9876/token",
+                    "code_challenge_methods_supported": ["S256"]
+                }
+                """;
+        String body = """
+                {
+                    "endpoint": "http://localhost:9876/mcp",
+                    "transport": "HTTP",
+                    "allowedTools": [],
+                    "auth_settings": {
+                        "authentication_type": "OAUTH",
+                        "client_id": "my-client-id",
+                        %s
+                        "redirect_uri": "http://admin/callback",
+                        "authorization_endpoint": "http://localhost:9876/authorize",
+                        "token_endpoint": "http://localhost:9876/token",
+                        "token_endpoint_auth_method": "client_secret_post"
+                    }
+                }
+                """;
+        AtomicReference<String> tokenBody = new AtomicReference<>();
+
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+            server.map(HttpMethod.GET, "/.well-known/oauth-authorization-server",
+                    200, authServerMetadata, "Content-Type", "application/json");
+            server.map(HttpMethod.POST, "/token", request -> {
+                tokenBody.set(request.getBody().readUtf8());
+                return new MockResponse().setHeader("Content-Type", "application/json")
+                        .setBody("{\"access_token\": \"test-access-token\", \"refresh_token\": \"r\", \"expires_in\": 3600}");
+            });
+
+            Response response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null,
+                    body.formatted("\"client_secret\": \"my-client-secret\","), "authorization", "admin");
+            assertEquals(200, response.status());
+            response = send(HttpMethod.GET, "/v1/" + toolSetPath, null, null, "authorization", "admin");
+            String initialChallenge = ProxyUtil.MAPPER.readTree(response.body()).at("/auth_settings/code_challenge").asText();
+            assertFalse(initialChallenge.isEmpty());
+
+            corruptStoredToolSetSecrets(toolSetPath);
+            String storedBefore = readStoredBlob(toolSetPath);
+
+            response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null, body.formatted(""), "authorization", "admin");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("can't be decrypted") && response.body().contains("toolset-unreadable"), response.body());
+            assertFalse(response.body().contains(CORRUPTED_CIPHERTEXT), response.body());
+            assertEquals(storedBefore, readStoredBlob(toolSetPath));
+
+            response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null,
+                    body.formatted("\"client_secret\": \"my-new-client-secret\","), "authorization", "admin");
+            assertEquals(200, response.status());
+
+            response = send(HttpMethod.GET, "/v1/" + toolSetPath, null, null, "authorization", "admin");
+            JsonNode authSettings = ProxyUtil.MAPPER.readTree(response.body()).get("auth_settings");
+            assertEquals("cret", authSettings.get("client_secret_hint").asText());
+            String newChallenge = authSettings.get("code_challenge").asText();
+            assertNotEquals(initialChallenge, newChallenge);
+
+            response = send(HttpMethod.POST, "/v1/ops/toolset/signin", null, """
+                    {
+                        "url": "%s",
+                        "credentialsLevel": "GLOBAL",
+                        "authenticationType": "OAUTH",
+                        "code": "auth-code"
+                    }
+                    """.formatted(toolSetPath), "authorization", "admin");
+            verify(response, 200, "true");
+            assertTrue(tokenBody.get().contains("client_secret=my-new-client-secret"), tokenBody.get());
+            Matcher verifier = Pattern.compile("code_verifier=([^&]+)").matcher(tokenBody.get());
+            assertTrue(verifier.find(), tokenBody.get());
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(verifier.group(1).getBytes(StandardCharsets.US_ASCII));
+            assertEquals(newChallenge, Base64.getUrlEncoder().withoutPadding().encodeToString(digest));
+        }
+    }
+
+    @Test
+    @SneakyThrows
+    void testToolsetUpdateWithUnreadableSecretAllowsAuthTypeChange() {
+        String toolSetPath = "toolsets/4X25dj1mja51jykqxsXnCH/toolset-unreadable-dcr";
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+
+            Response response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "client_secret": "my-client-secret",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token"
+                        }
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, response.status());
+            corruptStoredToolSetSecrets(toolSetPath);
+
+            String oauthWithoutSecret = """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token"
+                        }
+                    }
+                    """;
+            response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null, oauthWithoutSecret, "authorization", "admin");
+            assertEquals(400, response.status());
+
+            response = send(HttpMethod.PUT, "/v1/" + toolSetPath, null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "API_KEY",
+                            "api_key_header": "Authorization"
+                        }
+                    }
+                    """, "authorization", "admin");
+            assertEquals(200, response.status());
+        }
+    }
+
+    @Test
+    void testToolsetClientSecretHintHiddenForReadOnlyUser() throws JsonProcessingException {
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+
+            Response response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint-shared", null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "client_secret": "my-client-secret",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token"
+                        }
+                    }
+                    """, "authorization", "admin");
+            verify(response, 200);
+
+            response = send(HttpMethod.POST, "/v1/ops/resource/share/create", null, """
+                    {
+                      "invitationType": "link",
+                      "resources": [
+                        {
+                          "url": "toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint-shared"
+                        }
+                      ]
+                    }
+                    """, "authorization", "admin");
+            verify(response, 200);
+            InvitationLink invitationLink = ProxyUtil.convertToObject(response.body(), InvitationLink.class);
+            assertNotNull(invitationLink);
+
+            response = send(HttpMethod.GET, invitationLink.invitationLink(), "accept=true", null, "authorization", "user");
+            verify(response, 200);
+
+            response = send(HttpMethod.GET, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-hint-shared",
+                    null, null, "authorization", "user");
+            verify(response, 200);
+            JsonNode authSettings = ProxyUtil.MAPPER.readTree(response.body()).get("auth_settings");
+            assertNull(authSettings.get("client_secret_hint"),
+                    "read-only caller must not see the hint: " + response.body());
+            assertNull(authSettings.get("client_secret"));
+        }
+    }
+
+    @Test
+    void testCreateToolSetWithTooShortClientSecret() {
+        try (TestWebServer server = new TestWebServer(9876)) {
+            server.map(HttpMethod.POST, "/mcp", 401, "");
+
+            Response response = send(HttpMethod.PUT, "/v1/toolsets/4X25dj1mja51jykqxsXnCH/toolset-short-secret", null, """
+                    {
+                        "endpoint": "http://localhost:9876/mcp",
+                        "transport": "HTTP",
+                        "allowedTools": [],
+                        "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "my-client-id",
+                            "client_secret": "short",
+                            "redirect_uri": "http://admin/callback",
+                            "authorization_endpoint": "http://localhost:9876/authorize",
+                            "token_endpoint": "http://localhost:9876/token"
+                        }
+                    }
+                    """, "authorization", "admin");
+            assertEquals(400, response.status());
+            assertTrue(response.body().contains("CLIENT_SECRET"), () -> response.body());
+        }
     }
 }

@@ -1,0 +1,402 @@
+package com.epam.aidial.core.server.service;
+
+import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.Deployment;
+import com.epam.aidial.core.config.InterfaceType;
+import com.epam.aidial.core.config.Model;
+import com.epam.aidial.core.credentials.data.credentials.BucketInfo;
+import com.epam.aidial.core.credentials.encryption.CredentialEncryptionService;
+import com.epam.aidial.core.server.Proxy;
+import com.epam.aidial.core.server.ProxyContext;
+import com.epam.aidial.core.server.config.ConfigStore;
+import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.data.BackgroundJobRecord;
+import com.epam.aidial.core.server.data.ResponseMapping;
+import com.epam.aidial.core.server.limiter.RateLimiter;
+import com.epam.aidial.core.server.log.AnalyticsLogContext;
+import com.epam.aidial.core.server.log.LogStore;
+import com.epam.aidial.core.server.pricing.CacheWriteSplit;
+import com.epam.aidial.core.server.security.ApiKeyStore;
+import com.epam.aidial.core.server.token.TokenStatsTracker;
+import com.epam.aidial.core.server.token.TokenUsage;
+import com.epam.aidial.core.server.tracing.BackgroundOperationTracer;
+import com.epam.aidial.core.server.util.DeploymentEndpointUtil;
+import com.epam.aidial.core.server.util.ProxyUtil;
+import com.epam.aidial.core.server.util.ResponseIdUtil;
+import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
+import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.service.ResourceService;
+import com.epam.aidial.core.storage.util.EtagHeader;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.google.common.annotations.VisibleForTesting;
+import io.vertx.core.Future;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.http.HttpClient;
+import io.vertx.core.http.HttpMethod;
+import io.vertx.core.http.RequestOptions;
+import lombok.Data;
+import lombok.RequiredArgsConstructor;
+import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
+import org.redisson.api.RedissonClient;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+@Slf4j
+public class BackgroundJobService {
+    private final Vertx vertx;
+    private final RedissonClient redis;
+    private final String prefix;
+    private final ResponseMappingService responseMappingService;
+    private final ResourceService resourceService;
+    private final AsyncTaskExecutor taskExecutor;
+    private final ConfigStore configStore;
+    private final ApiKeyStore apiKeyStore;
+    private final RateLimiter rateLimiter;
+    private final TokenStatsTracker tokenStatsTracker;
+    private final HttpClient httpClient;
+    private final LogStore logStore;
+    private final CredentialEncryptionService encryptionService;
+    private final Settings settings;
+    private final BackgroundOperationTracer backgroundTracer;
+    private BackgroundJobScheduler scheduler;
+    @Setter
+    private volatile String localBaseUrl;
+
+    public BackgroundJobService(
+            Vertx vertx,
+            RedissonClient redis,
+            String prefix,
+            ResponseMappingService responseMappingService,
+            ResourceService resourceService,
+            AsyncTaskExecutor taskExecutor,
+            ConfigStore configStore,
+            ApiKeyStore apiKeyStore,
+            RateLimiter rateLimiter,
+            TokenStatsTracker tokenStatsTracker,
+            HttpClient httpClient,
+            LogStore logStore,
+            CredentialEncryptionService encryptionService,
+            Settings settings,
+            BackgroundOperationTracer backgroundTracer) {
+        this.vertx = vertx;
+        this.redis = redis;
+        this.prefix = prefix;
+        this.responseMappingService = responseMappingService;
+        this.resourceService = resourceService;
+        this.taskExecutor = taskExecutor;
+        this.configStore = configStore;
+        this.apiKeyStore = apiKeyStore;
+        this.rateLimiter = rateLimiter;
+        this.tokenStatsTracker = tokenStatsTracker;
+        this.httpClient = httpClient;
+        this.logStore = logStore;
+        this.encryptionService = encryptionService;
+        this.settings = settings;
+        this.backgroundTracer = backgroundTracer;
+    }
+
+    public void init() {
+        scheduler = new BackgroundJobScheduler(vertx, redis, prefix, resourceService, taskExecutor,
+                settings, this::jobPoller, this::expireJob, backgroundTracer);
+        scheduler.init();
+    }
+
+    public Future<Void> saveJob(String dialId, ProxyContext context) {
+        return saveJobRecord(dialId, context)
+                .onSuccess(ignore -> scheduler.schedule(dialId, System.currentTimeMillis() + settings.getInitialPollIntervalMs()));
+    }
+
+    public Boolean isJobActive(String dialId) {
+        return resourceService.hasResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId));
+    }
+
+    public Future<Boolean> deleteJob(String dialId) {
+        return deleteJobRecord(dialId)
+                .compose(deleted -> {
+                    if (!deleted) {
+                        log.info("Streaming job {} record already deleted, skipping completion processing", dialId);
+                        return Future.succeededFuture(false);
+                    }
+                    return scheduler.cancel(dialId)
+                            .recover(e -> {
+                                log.warn("Failed to remove streaming job {} from Redis schedule", dialId, e);
+                                return Future.succeededFuture();
+                            })
+                            .map(true);
+                });
+    }
+
+    public Future<Void> tryComplete(String dialId, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+        return taskExecutor.submit(() -> {
+            BackgroundJobRecord record = loadJobRecord(dialId);
+            if (record == null) {
+                return null;
+            }
+            boolean deleted = resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY);
+            return deleted ? record : null;
+        })
+                .compose(record -> {
+                    if (record == null) {
+                        return Future.succeededFuture();
+                    }
+                    return processResult(dialId, record, mapping, result)
+                            .eventually(() -> scheduler.cancel(dialId));
+                });
+    }
+
+    public long getJobTtlMs() {
+        return settings.getJobTtlMs();
+    }
+
+    private Future<Void> saveJobRecord(String dialId, ProxyContext context) {
+        ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(dialId);
+        BackgroundJobRecord record = BackgroundJobRecord.from(context, key -> encryptKey(descriptor, key));
+        String json = ProxyUtil.convertToString(record);
+        return taskExecutor.submit(() -> resourceService.putResource(descriptor, json, EtagHeader.NEW_ONLY))
+                .onSuccess(ignore -> {
+                    if (context.getDecision() != null) {
+                        // this job's poller writes the router row when the job ends
+                        context.getDecision().takeRow();
+                    }
+                })
+                .mapEmpty();
+    }
+
+    private Future<Boolean> deleteJobRecord(String dialId) {
+        return taskExecutor.submit(() ->
+                resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY));
+    }
+
+    private BackgroundJobRecord loadJobRecord(String dialId) {
+        String json = resourceService.getResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId));
+        return ProxyUtil.convertToObject(json, BackgroundJobRecord.class);
+    }
+
+    private Poller jobPoller(String dialId) {
+        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
+        if (pair == null) {
+            return null;
+        }
+        return new Poller(dialId, pair.getKey(), pair.getValue());
+    }
+
+    private Map.Entry<BackgroundJobRecord, ResponseMapping> loadJobData(String dialId) {
+        BackgroundJobRecord record = loadJobRecord(dialId);
+        if (record == null) {
+            return null;
+        }
+        ResponseMapping mapping = responseMappingService.getMapping(dialId);
+        if (mapping == null) {
+            log.warn("Missing response mapping for background job {}", dialId);
+            return null;
+        }
+        return Map.entry(record, mapping);
+    }
+
+    @VisibleForTesting
+    Future<ResponsesApiClient.TerminalResult> poll(String dialResponseId, String apiKey) {
+        String url = DeploymentEndpointUtil.resolveLocalResponseItemUri(localBaseUrl, dialResponseId);
+        RequestOptions options = new RequestOptions()
+                .setAbsoluteURI(url)
+                .setMethod(HttpMethod.GET)
+                .setTimeout(settings.getPollTimeoutMs());
+        return httpClient.request(options)
+                .compose(request -> request.putHeader(Proxy.HEADER_API_KEY, apiKey).send())
+                .compose(response -> {
+                    int statusCode = response.statusCode();
+                    if (statusCode != 200) {
+                        return Future.failedFuture(new PollStatusException(statusCode, dialResponseId));
+                    }
+                    return response.body().map(ResponsesApiClient::parseTerminalBody);
+                });
+    }
+
+    private Future<Void> processResult(
+            String responseId, BackgroundJobRecord jobRecord, ResponseMapping responseMapping, ResponsesApiClient.TerminalResult result) {
+        Config config = configStore.get();
+        Deployment deployment = config.selectDeployment(responseMapping.getDeploymentName());
+        ResourceDescriptor descriptor = ResponseIdUtil.getBackgroundJobDescriptor(responseId);
+        String perRequestKey = decryptKey(descriptor, jobRecord.perRequestKey());
+        TokenUsage usage = result == null ? null : result.usage();
+        boolean hasUsage = usage != null && !usage.isEmpty();
+
+        apiKeyStore.getApiKeyData(perRequestKey, null)
+                .recover(e -> Future.succeededFuture(null))
+                .onSuccess(apiKeyData -> {
+                    String traceId = apiKeyData != null ? apiKeyData.getTraceId() : null;
+                    String spanId = apiKeyData != null ? apiKeyData.getSpanId() : null;
+
+                    // rate limiting only applies to Models; any deployment may still self-report
+                    // usage for the statistics.usage_per_model breakdown
+                    Future<Void> limitFuture = Future.succeededFuture();
+                    if (deployment instanceof Model && hasUsage) {
+                        Buffer requestBody = Buffer.buffer(jobRecord.requestBody());
+                        CacheWriteSplit.setForCall(InterfaceType.OPENAI_RESPONSES, usage, result.usageRoot());
+                        limitFuture = rateLimiter.increase(
+                                deployment, responseMapping.getInitiatorBucket(), usage, requestBody, result.body(),
+                                InterfaceType.OPENAI_RESPONSES, result.usageRoot())
+                                .transform(limitResult -> {
+                                    if (limitResult.failed()) {
+                                        log.warn("Failed to increase limit", limitResult.cause());
+                                    }
+                                    return Future.<Void>succeededFuture();
+                                });
+                    }
+
+                    Future<TokenStatsTracker.UsageStats> statsFuture = limitFuture.compose(ignored -> {
+                        if (traceId == null || spanId == null) {
+                            return Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY);
+                        }
+                        if (!hasUsage) {
+                            // the router row's cost is what the job's span rolled up, and a secured pass below the
+                            // job's span hides the job row's bodies: a secured job without a router row needs neither
+                            return (jobRecord.securedApiKey() || jobRecord.analyticsSecured()) && jobRecord.routerHop() == null
+                                    ? Future.succeededFuture(TokenStatsTracker.UsageStats.EMPTY)
+                                    : tokenStatsTracker.getUsageStats(traceId, spanId).otherwise(TokenStatsTracker.UsageStats.EMPTY);
+                        }
+                        // a job started by a child usually ends after its root, whose endSpan deletes the record
+                        boolean rootMayHaveEnded = !Boolean.TRUE.equals(jobRecord.isRootSpan());
+                        return tokenStatsTracker.updateDeploymentStats(traceId, spanId, responseMapping.getDeploymentName(), usage, rootMayHaveEnded)
+                                .compose(stats -> recordAggregatedCosts(stats.aggregatedCosts(), responseMapping.getInitiatorBucket())
+                                        .map(ignored2 -> stats));
+                    });
+
+                    if (traceId != null && Boolean.TRUE.equals(jobRecord.isRootSpan())) {
+                        statsFuture = statsFuture.compose(stats -> tokenStatsTracker.endSpan(traceId, spanId).map(ignored -> stats));
+                    }
+
+                    Future<TokenStatsTracker.UsageStats> finalStatsFuture = statsFuture;
+                    statsFuture.eventually(() -> invalidatePerRequestKey(perRequestKey))
+                            .onComplete(ignored -> {
+                                TokenStatsTracker.UsageStats stats = finalStatsFuture.succeeded()
+                                        ? finalStatsFuture.result() : TokenStatsTracker.UsageStats.EMPTY;
+                                // without usage of its own, the span was only read for the router row and the secured mark
+                                AnalyticsLogContext serving = AnalyticsLogContext.from(jobRecord, result,
+                                        hasUsage ? stats.usagePerModel() : List.of(), stats.securedBelow());
+                                logStore.save(serving);
+                                if (jobRecord.routerHop() != null) {
+                                    logStore.save(AnalyticsLogContext.routerRow(serving, jobRecord.decision(), jobRecord.routerHop(), stats));
+                                }
+                            })
+                            .onFailure(error -> log.error("Failed to finalize background job {}", responseId, error));
+                });
+        return Future.succeededFuture();
+    }
+
+    /**
+     * Persists each ancestor's aggregated-cost increment collected by this report, mirroring
+     * {@code BaseDeploymentPostController.recordAggregatedCosts} for the polled/background path, which
+     * has no live {@link com.epam.aidial.core.server.ProxyContext} to derive a bucket from. Never fails
+     * the caller: a write failure here is logged and swallowed.
+     */
+    private Future<Void> recordAggregatedCosts(List<TokenStatsTracker.AggregatedCost> aggregatedCosts, String bucket) {
+        if (aggregatedCosts.isEmpty()) {
+            return Future.succeededFuture();
+        }
+        List<Future<Void>> futures = new ArrayList<>(aggregatedCosts.size());
+        for (TokenStatsTracker.AggregatedCost cost : aggregatedCosts) {
+            futures.add(rateLimiter.recordAggregatedCost(cost.deploymentName(), bucket, cost.cost()));
+        }
+        return Future.all(futures).<Void>transform(result -> {
+            if (result.failed()) {
+                log.warn("Failed to record aggregated cost", result.cause());
+            }
+            return Future.succeededFuture();
+        });
+    }
+
+    private String encryptKey(ResourceDescriptor descriptor, String key) {
+        BucketInfo bucketInfo = new BucketInfo(descriptor.getBucketName(), descriptor.getBucketLocation());
+        byte[] aad = descriptor.getAbsoluteFilePath().getBytes(StandardCharsets.UTF_8);
+        byte[] cipher = encryptionService.encrypt(bucketInfo, key.getBytes(StandardCharsets.UTF_8), aad);
+        return Base64.getEncoder().encodeToString(cipher);
+    }
+
+    private String decryptKey(ResourceDescriptor descriptor, String key) {
+        BucketInfo bucketInfo = new BucketInfo(descriptor.getBucketName(), descriptor.getBucketLocation());
+        byte[] aad = descriptor.getAbsoluteFilePath().getBytes(StandardCharsets.UTF_8);
+        byte[] raw = Base64.getDecoder().decode(key);
+        return new String(encryptionService.decrypt(bucketInfo, raw, aad), StandardCharsets.UTF_8);
+    }
+
+    private Future<Void> completeAndProcess(
+            String dialId, BackgroundJobRecord record, ResponseMapping mapping, ResponsesApiClient.TerminalResult result) {
+        return taskExecutor.submit(() ->
+                        resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY))
+                .compose(deleted -> {
+                    if (deleted) {
+                        return processResult(dialId, record, mapping, result);
+                    }
+                    log.info("Background job {} already completed by another handler, skipping processing", dialId);
+                    return Future.succeededFuture();
+                });
+    }
+
+    private void expireJob(String dialId) {
+        Map.Entry<BackgroundJobRecord, ResponseMapping> pair = loadJobData(dialId);
+        if (pair == null) {
+            return;
+        }
+        boolean deleted = resourceService.deleteResource(ResponseIdUtil.getBackgroundJobDescriptor(dialId), EtagHeader.ANY);
+        if (deleted) {
+            processResult(dialId, pair.getKey(), pair.getValue(), null)
+                    .onFailure(e -> log.warn("BackgroundJobService: failed to finalize expired job {}", dialId, e));
+        }
+    }
+
+    private Future<Boolean> invalidatePerRequestKey(String key) {
+        ApiKeyData apiKeyData = new ApiKeyData();
+        apiKeyData.setPerRequestKey(key);
+        return apiKeyStore.invalidatePerRequestApiKey(apiKeyData);
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @Data
+    public static class Settings {
+        long initialPollIntervalMs = TimeUnit.SECONDS.toMillis(10);
+        long maxPollIntervalMs = TimeUnit.MINUTES.toMillis(5);
+        double pollBackoffFactor = 2.0;
+        int maxSequentialPollFailures = 10;
+        long jobTtlMs = TimeUnit.DAYS.toMillis(1);
+        long leaseTimeoutMs = TimeUnit.MINUTES.toMillis(5);
+        int maxParallelJobs = 100;
+        long scanIntervalMs = TimeUnit.MINUTES.toMillis(10);
+        long schedulerTickIntervalMs = TimeUnit.SECONDS.toMillis(5);
+        long pollTimeoutMs = TimeUnit.MINUTES.toMillis(5);
+        String localBaseUrl;
+        Set<Integer> pollGiveUpStatusCodes = Set.of(401, 403, 404);
+    }
+
+    @RequiredArgsConstructor
+    public class Poller {
+        private final String dialId;
+        private final BackgroundJobRecord record;
+        private final ResponseMapping mapping;
+
+        public Future<Boolean> poll() {
+            String apiKey = decryptKey(ResponseIdUtil.getBackgroundJobDescriptor(dialId), record.perRequestKey());
+            return BackgroundJobService.this.poll(dialId, apiKey)
+                    .compose(result -> {
+                                if (result != null) {
+                                    return completeAndProcess(dialId, record, mapping, result)
+                                            .map(true);
+                                }
+
+                                return Future.succeededFuture(false);
+                            }
+                    );
+        }
+
+        public Future<Void> fail() {
+            return completeAndProcess(dialId, record, mapping, null);
+        }
+    }
+}

@@ -12,6 +12,17 @@ public class HealthCheckApiTest extends ResourceBaseTest {
         var resp = send(HttpMethod.GET, "/health", null, null);
 
         assertEquals(200, resp.status());
+        assertEquals("", resp.body());
+    }
+
+    @Test
+    public void testHealthCheckFailsWhenRedisDoesNotAnswer() throws Exception {
+        redis.stop();
+
+        var resp = send(HttpMethod.GET, "/health", null, null);
+
+        assertEquals(500, resp.status());
+        assertEquals("", resp.body());
     }
 
 }

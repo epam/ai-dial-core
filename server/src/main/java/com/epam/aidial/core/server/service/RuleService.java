@@ -1,8 +1,8 @@
 package com.epam.aidial.core.server.service;
 
+import com.epam.aidial.core.config.Rule;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.Publication;
-import com.epam.aidial.core.server.data.Rule;
 import com.epam.aidial.core.server.security.RuleMatcher;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
@@ -13,6 +13,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
+import com.epam.aidial.core.storage.util.UrlUtil;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.apache.commons.lang3.tuple.Pair;
 
@@ -61,6 +62,19 @@ public class RuleService {
         });
     }
 
+    /**
+     * Removes the rules of the folder and of every folder below it.
+     *
+     * @param folder a folder of the shared space
+     */
+    public void removeRulesUnder(ResourceDescriptor folder) {
+        String prefix = ruleUrl(folder);
+        resources.computeResource(PUBLIC_RULES, body -> {
+            Map<String, List<Rule>> rulesMap = decodeRules(body);
+            return rulesMap.keySet().removeIf(key -> key.startsWith(prefix)) ? encodeRules(rulesMap) : body;
+        });
+    }
+
     public Map<String, List<Rule>> listRules(ResourceDescriptor resource) {
         if (!resource.isFolder() || !resource.isPublic()) {
             throw new IllegalArgumentException("Bad rule url: " + resource.getUrl());
@@ -81,7 +95,6 @@ public class RuleService {
 
         return result;
     }
-
 
     public Set<ResourceDescriptor> getAllowedPublicResources(
             ProxyContext context, Set<ResourceDescriptor> resources) {
@@ -107,6 +120,21 @@ public class RuleService {
                 .collect(Collectors.toUnmodifiableSet());
     }
 
+    /**
+     * The keys, decoded as org unit keys are, of the rules strictly below a public folder that the caller does not
+     * match; {@link #getAllowedPublicResources} decides the folder itself and the folders above it. A rule counts by its
+     * key alone, so one with no content behind it, or a key that names no valid folder, still counts. Scans the cached
+     * rules once per call.
+     */
+    public Set<String> listForbiddenFolderKeysBelow(ProxyContext context, ResourceDescriptor folder) {
+        String prefix = ruleUrl(folder);
+        return getCachedRules().entrySet().stream()
+                .filter(entry -> entry.getKey().startsWith(prefix) && !entry.getKey().equals(prefix))
+                .filter(entry -> !RuleMatcher.match(context, entry.getValue()))
+                .map(entry -> UrlUtil.tryDecodePath(entry.getKey()))
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
     public void filterForbidden(ProxyContext context, ResourceDescriptor folder, ResourceFolderMetadata metadata) {
         if (!folder.isPublic() || !folder.isFolder()) {
             return;
@@ -125,15 +153,13 @@ public class RuleService {
     }
 
     private Map<String, List<Rule>> getCachedRules() {
-        ResourceItemMetadata meta = resources.getResourceMetadata(PUBLIC_RULES);
-        long key = (meta == null) ? Long.MIN_VALUE : meta.getUpdatedAt();
+        Pair<ResourceItemMetadata, String> resource = resources.getResourceWithMetadata(PUBLIC_RULES, EtagHeader.ANY);
+        long key = (resource == null) ? Long.MIN_VALUE : resource.getKey().getUpdatedAt();
         Pair<Long, Map<String, List<Rule>>> current = cachedRules.get();
 
         if (current == null || current.getKey() != key) {
-            Pair<ResourceItemMetadata, String> resource = resources.getResourceWithMetadata(PUBLIC_RULES, EtagHeader.ANY);
-            Pair<Long, Map<String, List<Rule>>> next = (resource == null)
-                    ? Pair.of(Long.MIN_VALUE, decodeRules(null))
-                    : Pair.of(resource.getKey().getUpdatedAt(), decodeRules(resource.getValue()));
+            Map<String, List<Rule>> decoded = decodeRules(resource == null ? null : resource.getValue());
+            Pair<Long, Map<String, List<Rule>>> next = Pair.of(key, decoded);
 
             cachedRules.compareAndSet(current, next);
             current = next;
@@ -173,7 +199,7 @@ public class RuleService {
         return evaluated;
     }
 
-    private static String ruleUrl(ResourceDescriptor resource) {
+    public static String ruleUrl(ResourceDescriptor resource) {
         String prefix = resource.getType().group();
         return resource.getUrl().substring(prefix.length() + 1);
     }

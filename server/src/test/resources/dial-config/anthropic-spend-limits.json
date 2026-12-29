@@ -1,0 +1,66 @@
+{
+  "models": {
+    "claude-free": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}}
+    },
+    "claude-free-translated": {
+      "type": "chat",
+      "interfaces": {
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"},
+        "anthropicMessages": {
+          "mode": "translator",
+          "translator": {"out": "openaiChatCompletions", "baseUrl": "http://localhost:4848"}
+        }
+      }
+    },
+    "claude-spend": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}}
+    },
+    "claude-burst": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}}
+    },
+    "gpt-spend": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
+      "type": "chat",
+      "endpoint": "http://localhost:4848/openai/deployments/gpt-spend/chat/completions"
+    },
+    "claude-translated": {
+      "pricing": { "unit": "token", "prompt": "0.000001", "completion": "0.000001" },
+      "type": "chat",
+      "interfaces": {
+        "openaiChatCompletions": {"base_url": "http://localhost:4848"},
+        "anthropicMessages": {
+          "mode": "translator",
+          "translator": {"out": "openaiChatCompletions", "baseUrl": "http://localhost:4848"}
+        }
+      }
+    }
+  },
+  "keys": {
+    "proxyKey1": {"project": "spend", "role": "capped"},
+    "proxyKey2": {"project": "free", "role": "uncapped"}
+  },
+  "roles": {
+    "capped": {
+      "limits": {
+        "claude-free": {},
+        "claude-free-translated": {},
+        "claude-spend": {},
+        "claude-burst": {"minute": "10"},
+        "gpt-spend": {},
+        "claude-translated": {"minute": "10"}
+      },
+      "costLimit": {"day": "10", "week": "100", "month": "1000"}
+    },
+    "uncapped": {
+      "limits": {
+        "claude-spend": {}
+      }
+    }
+  }
+}

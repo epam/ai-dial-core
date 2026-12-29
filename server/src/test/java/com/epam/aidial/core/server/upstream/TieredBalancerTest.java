@@ -24,9 +24,11 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -47,8 +49,8 @@ public class TieredBalancerTest {
     @Test
     void testTierPriority() {
         List<Upstream> upstreams = List.of(
-                new Upstream("endpoint1", null, null, null, null, 1, 0, null),
-                new Upstream("endpoint2", null, null, null, null, 9, 1, null)
+                new Upstream("endpoint1", null, null, null, null, 1, 0, null, null, null, null),
+                new Upstream("endpoint2", null, null, null, null, 9, 1, null, null, null, null)
         );
         TieredBalancer balancer = new TieredBalancer("model1", upstreams, generator);
 
@@ -63,8 +65,8 @@ public class TieredBalancerTest {
     @Test
     void testFail() throws InterruptedException {
         List<Upstream> upstreams = List.of(
-                new Upstream("endpoint1", null, null, null, null, 1, 0, null),
-                new Upstream("endpoint2", null, null, null, null, 9, 1, null)
+                new Upstream("endpoint1", null, null, null, null, 1, 0, null, null, null, null),
+                new Upstream("endpoint2", null, null, null, null, 9, 1, null, null, null, null)
         );
         TieredBalancer balancer = new TieredBalancer("model1", upstreams, generator);
 
@@ -93,8 +95,8 @@ public class TieredBalancerTest {
     @Test
     void test5xxErrorsHandling() {
         List<Upstream> upstreams = List.of(
-                new Upstream("endpoint0", null, null, null, null, 1, 0, null),
-                new Upstream("endpoint1", null, null, null, null, 1, 1, null)
+                new Upstream("endpoint0", null, null, null, null, 1, 0, null, null, null, null),
+                new Upstream("endpoint1", null, null, null, null, 1, 1, null, null, null, null)
         );
         TieredBalancer balancer = new TieredBalancer("model1", upstreams, generator);
 
@@ -118,7 +120,7 @@ public class TieredBalancerTest {
         Model model = new Model();
         model.setName("model1");
         List<Upstream> upstreams = Stream.of(1, 2, 3, 4)
-                .map(index  -> new Upstream("endpoint" + index, null, null, null, null, 1, 1, null))
+                .map(index  -> new Upstream("endpoint" + index, null, null, null, null, 1, 1, null, null, null, null))
                 .toList();
         model.setUpstreams(upstreams);
         AtomicInteger counter = new AtomicInteger(-1);
@@ -155,5 +157,23 @@ public class TieredBalancerTest {
         route2.fail(HttpStatus.TOO_MANY_REQUESTS, 5);
 
         assertThrows(HttpException.class, route2::next);
+    }
+
+    @Test
+    void testUpstreamAvailability() {
+        Upstream cooling = new Upstream();
+        cooling.setEndpoint("cooling");
+        Upstream healthy = new Upstream();
+        healthy.setEndpoint("healthy");
+        Upstream drained = new Upstream();
+        drained.setEndpoint("drained");
+        drained.setWeight(0);
+        TieredBalancer balancer = new TieredBalancer("model1", List.of(cooling, healthy, drained), generator);
+
+        balancer.fail(cooling, HttpStatus.TOO_MANY_REQUESTS, 60);
+
+        assertFalse(balancer.isAvailable(cooling));
+        assertTrue(balancer.isAvailable(healthy));
+        assertFalse(balancer.isAvailable(drained));
     }
 }

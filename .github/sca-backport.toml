@@ -1,0 +1,13 @@
+# .github/sca-backport.toml: policy of the security backport (reviewed by CODEOWNERS)
+enabled = true      # false or absent: the repo is not touched
+dry_run = true      # pilot: everything except branch, PR and label writes
+schedule = "mon"    # weekday (UTC) of the routine run
+
+# allowed_registries = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]
+# base_registry = "registry.example.com"
+
+# [lines."1.2"]
+# eol = 2027-06-30
+# exclude = false
+# [lines."1.2".toolchain]
+# node = "20"

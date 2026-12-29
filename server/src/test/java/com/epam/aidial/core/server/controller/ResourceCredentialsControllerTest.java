@@ -12,9 +12,11 @@ import com.epam.aidial.core.credentials.service.ResourceCredentialsService;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.ApiKeyData;
+import com.epam.aidial.core.server.mcp.McpHttpClientBuilder;
 import com.epam.aidial.core.server.security.AccessService;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.server.service.DeploymentService;
+import com.epam.aidial.core.server.service.SecuredResourceService;
 import com.epam.aidial.core.server.vertx.AsyncTaskExecutor;
 import com.epam.aidial.core.storage.http.HttpStatus;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -42,6 +44,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -68,17 +71,20 @@ class ResourceCredentialsControllerTest {
     private HttpServerRequest request;
     @Mock
     private ResourceAuthSettingsEncryptionService resourceAuthSettingsEncryptionService;
+    @Mock
+    private McpHttpClientBuilder mcpHttpClientBuilder;
 
     private ResourceCredentialsController controller;
 
     @BeforeEach
     void setup() {
         when(proxy.getTaskExecutor()).thenReturn(taskExecutor);
-        when(proxy.getResourceCredentialsService()).thenReturn(resourceCredentialsService);
         when(proxy.getAccessService()).thenReturn(accessService);
         when(proxy.getEncryptionService()).thenReturn(encryptionService);
         when(proxy.getDeploymentService()).thenReturn(deploymentService);
         when(proxy.getResourceAuthSettingsEncryptionService()).thenReturn(resourceAuthSettingsEncryptionService);
+        when(proxy.getSecuredResourceService()).thenReturn(
+                new SecuredResourceService(resourceCredentialsService, mcpHttpClientBuilder));
 
         doAnswer(invocation -> {
             Callable<?> callable = invocation.getArgument(0);
@@ -89,6 +95,8 @@ class ResourceCredentialsControllerTest {
             }
         }).when(taskExecutor).submit(any(Callable.class));
 
+        // a user's key without the star, as every request carries one; a test that needs another stubs its own
+        lenient().when(context.getApiKeyData()).thenReturn(new ApiKeyData());
         controller = new ResourceCredentialsController(proxy, context);
     }
 

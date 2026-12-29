@@ -1,6 +1,8 @@
 package com.epam.aidial.core.server.data;
 
 import com.epam.aidial.core.config.Application;
+import com.epam.aidial.core.config.ExternalService;
+import com.epam.aidial.core.config.LocalizedValue;
 import com.epam.aidial.core.config.Route;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -49,6 +51,11 @@ public class ApplicationData extends DeploymentData {
 
     private String editorUrl;
 
+    /** Per-user view of the app's external services with sign-in status; never any credential material. */
+    @Nullable
+    @JsonAlias({"externalServices", "external_services"})
+    private Map<String, ExternalService> externalServices;
+
     @JsonIgnore
     public static ApplicationData mapApplication(Application application) {
         ApplicationData data = new ApplicationData();
@@ -58,20 +65,24 @@ public class ApplicationData extends DeploymentData {
         if (application.getDisplayName() != null) {
             data.setDisplayName(application.getDisplayName());
         } else {
-            data.setDisplayName(application.getName());
+            data.setDisplayName(LocalizedValue.of(application.getName()));
         }
         data.setDisplayVersion(application.getDisplayVersion());
         data.setIconUrl(application.getIconUrl());
         data.setDescription(application.getDescription());
-        data.setFeatures(FeaturesData.createFeatures(application.getFeatures()));
+        data.setIntro(application.getIntro());
+        data.setFeatures(FeaturesData.createDeploymentFeatures(application));
         data.setInputAttachmentTypes(application.getInputAttachmentTypes());
         data.setMaxInputAttachments(application.getMaxInputAttachments());
         data.setDefaults(application.getDefaults());
         data.setResponsesDefaults(application.getResponsesDefaults());
+        data.setInterfaceConfigs(InterfaceConfigData.createInterfaceConfigs(application));
         data.setDescriptionKeywords(application.getDescriptionKeywords());
 
         data.setApplicationTypeSchemaId(application.getApplicationTypeSchemaId());
         data.setApplicationProperties(application.getApplicationProperties());
+        data.setCatalogSchemaId(application.getCatalogSchemaId());
+        data.setCatalogProperties(application.getCatalogProperties());
         String reference = application.getReference();
         data.setReference(reference == null ? application.getName() : reference);
         data.setFunction(application.getFunction());

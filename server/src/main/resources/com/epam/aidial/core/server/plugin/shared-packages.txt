@@ -1,0 +1,11 @@
+# The packages a plugin gets from Core (SharedPackages), the one list: the BOM's shared artifacts are worked out from it.
+# A name alone shares that package without its subpackages; a name ending in .* shares the whole package tree.
+com.epam.aidial.core.plugin
+io.vertx.core.*
+io.netty.*
+com.fasterxml.jackson.core.*
+com.fasterxml.jackson.databind.*
+com.fasterxml.jackson.annotation.*
+org.slf4j.*
+io.opentelemetry.api.*
+io.opentelemetry.context.*

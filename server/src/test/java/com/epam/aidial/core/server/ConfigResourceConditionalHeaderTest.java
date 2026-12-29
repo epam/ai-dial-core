@@ -60,11 +60,11 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
             }
             """;
 
-    @ParameterizedTest(name = "{0}/{1}")
+    @ParameterizedTest(name = "{0}")
     @MethodSource("provideConfigEntities")
-    void testGet304OnMatchingIfNoneMatch(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-304";
-        String etag = createEntity(type, bucket, body, "cond-304");
+    void testGet304OnMatchingIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-304";
+        String etag = createEntity(type, body, "cond-304");
 
         Response notModified = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", etag);
@@ -74,59 +74,58 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
                 () -> url + " 304 must have empty body: " + notModified.body());
     }
 
-    @ParameterizedTest(name = "{0}/{1}")
+    @ParameterizedTest(name = "{0}")
     @MethodSource("provideConfigEntities")
-    void testGet200OnStaleIfNoneMatch(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-stale";
-        String etag = createEntity(type, bucket, body, "cond-stale");
+    void testGet200OnStaleIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-stale";
+        String etag = createEntity(type, body, "cond-stale");
 
         Response stale = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", "\"stale-etag\"");
         verify(stale, 200);
         assertEquals(etag, stale.headers().get("etag"), url);
-        assertTrue(stale.body().contains("\"name\":\"" + type + "/" + bucket + "/cond-stale\""),
+        assertTrue(stale.body().contains("\"status\":\"valid\"") && stale.body().contains("cond-stale"),
                 () -> url + " expected full body on stale If-None-Match: " + stale.body());
     }
 
-    @ParameterizedTest(name = "{0}/{1}")
+    @ParameterizedTest(name = "{0}")
     @MethodSource("provideConfigEntities")
-    void testGet200OnMatchingIfMatch(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-get-ifmatch-ok";
-        String etag = createEntity(type, bucket, body, "cond-get-ifmatch-ok");
-
-        Response get = send(HttpMethod.GET, url, null, "",
-                "authorization", "admin", "If-Match", etag);
-        verify(get, 200);
-        assertEquals(etag, get.headers().get("etag"), url);
-    }
-
-    @ParameterizedTest(name = "{0}/{1}")
-    @MethodSource("provideConfigEntities")
-    void testGet412OnStaleIfMatch(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-get-ifmatch-fail";
-        createEntity(type, bucket, body, "cond-get-ifmatch-fail");
-
-        Response get = send(HttpMethod.GET, url, null, "",
-                "authorization", "admin", "If-Match", "\"wrong-etag\"");
-        verify(get, 412);
-    }
-
-    @ParameterizedTest(name = "{0}/{1}")
-    @MethodSource("provideConfigEntities")
-    void testGet200IncludesEtagHeader(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-etag-get";
-        String etag = createEntity(type, bucket, body, "cond-etag-get");
+    void testGet200IncludesEtagHeader(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-etag-get";
+        String etag = createEntity(type, body, "cond-etag-get");
 
         Response get = send(HttpMethod.GET, url, null, "", "authorization", "admin");
         verify(get, 200);
         assertEquals(etag, get.headers().get("etag"), url);
     }
 
-    @ParameterizedTest(name = "{0}/{1}")
+    @ParameterizedTest(name = "{0}")
     @MethodSource("provideConfigEntities")
-    void testGetIfMatchEvaluatedBeforeIfNoneMatch(String type, String bucket, String body) {
-        String url = "/v1/" + type + "/" + bucket + "/cond-get-precedence";
-        String etag = createEntity(type, bucket, body, "cond-get-precedence");
+    void testGet200OnMatchingIfMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-ifmatch-ok";
+        String etag = createEntity(type, body, "cond-get-ifmatch-ok");
+
+        Response get = send(HttpMethod.GET, url, null, "", "authorization", "admin", "If-Match", etag);
+        verify(get, 200);
+        assertEquals(etag, get.headers().get("etag"), url);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet412OnStaleIfMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-ifmatch-fail";
+        createEntity(type, body, "cond-get-ifmatch-fail");
+
+        Response get = send(HttpMethod.GET, url, null, "",
+                "authorization", "admin", "If-Match", "\"wrong-etag\"");
+        verify(get, 412);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGetIfMatchEvaluatedBeforeIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-precedence";
+        String etag = createEntity(type, body, "cond-get-precedence");
 
         Response get = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-Match", "\"wrong-etag\"", "If-None-Match", etag);
@@ -135,15 +134,15 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
 
     private static Stream<Arguments> provideConfigEntities() {
         return Stream.of(
-                Arguments.of("models", "public", MODEL_BODY),
-                Arguments.of("roles", "platform", "{\"limits\": {}}"),
-                Arguments.of("keys", "platform", KEY_BODY),
-                Arguments.of("routes", "platform", ROUTE_BODY),
-                Arguments.of("schemas", "public", "{\"$id\": \"https://example.com/<name>\", \"type\": \"object\"}"));
+                Arguments.of("models", MODEL_BODY),
+                Arguments.of("roles", "{\"limits\": {}}"),
+                Arguments.of("keys", KEY_BODY),
+                Arguments.of("routes", ROUTE_BODY),
+                Arguments.of("schemas", "{\"$id\": \"https://example.com/<name>\", \"type\": \"object\"}"));
     }
 
-    private String createEntity(String type, String bucket, String body, String name) {
-        Response put = send(HttpMethod.PUT, "/v1/" + type + "/" + bucket + "/" + name, null,
+    private String createEntity(String type, String body, String name) {
+        Response put = send(HttpMethod.PUT, "/v1/" + type + "/platform/" + name, null,
                 body.replace("<name>", name), "authorization", "admin", "If-None-Match", "*");
         verify(put, 200);
         String etag = put.headers().get("etag");
@@ -153,7 +152,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
 
     @Test
     void testPost405OnModelsEntityUrl() {
-        Response post = send(HttpMethod.POST, "/v1/models/public/any-name", null, MODEL_BODY,
+        Response post = send(HttpMethod.POST, "/v1/models/platform/any-name", null, MODEL_BODY,
                 "authorization", "admin");
         verify(post, 405);
         assertAllowHeader(post);
@@ -177,7 +176,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
 
     @Test
     void testPost405OnSchemasEntityUrl() {
-        Response post = send(HttpMethod.POST, "/v1/schemas/public/any-name", null,
+        Response post = send(HttpMethod.POST, "/v1/schemas/platform/any-name", null,
                 "{\"type\": \"object\"}", "authorization", "admin");
         verify(post, 405);
         assertAllowHeader(post);
@@ -185,44 +184,44 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
 
     @Test
     void testPutIfNoneMatchStarCreates() {
-        Response put = send(HttpMethod.PUT, "/v1/models/public/cond-create", null, MODEL_BODY,
+        Response put = send(HttpMethod.PUT, "/v1/models/platform/cond-create", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*");
         verify(put, 200);
     }
 
     @Test
     void testPutIfNoneMatchStar412OnExisting() {
-        verify(send(HttpMethod.PUT, "/v1/models/public/cond-exists", null, MODEL_BODY,
+        verify(send(HttpMethod.PUT, "/v1/models/platform/cond-exists", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*"), 200);
-        Response again = send(HttpMethod.PUT, "/v1/models/public/cond-exists", null, MODEL_BODY,
+        Response again = send(HttpMethod.PUT, "/v1/models/platform/cond-exists", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*");
         verify(again, 412);
     }
 
     @Test
     void testPutBareUpsertCreates() {
-        Response put = send(HttpMethod.PUT, "/v1/models/public/cond-bare", null, MODEL_BODY,
+        Response put = send(HttpMethod.PUT, "/v1/models/platform/cond-bare", null, MODEL_BODY,
                 "authorization", "admin");
         verify(put, 200);
 
-        Response get = send(HttpMethod.GET, "/v1/models/public/cond-bare", null, "",
+        Response get = send(HttpMethod.GET, "/v1/models/platform/cond-bare", null, "",
                 "authorization", "admin");
         verify(get, 200);
     }
 
     @Test
     void testPutIfMatch412OnMismatch() {
-        verify(send(HttpMethod.PUT, "/v1/models/public/cond-cas", null, MODEL_BODY,
+        verify(send(HttpMethod.PUT, "/v1/models/platform/cond-cas", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*"), 200);
 
-        Response put = send(HttpMethod.PUT, "/v1/models/public/cond-cas", null, MODEL_BODY,
+        Response put = send(HttpMethod.PUT, "/v1/models/platform/cond-cas", null, MODEL_BODY,
                 "authorization", "admin", "If-Match", "\"wrong-etag\"");
         verify(put, 412);
     }
 
     @Test
     void testPutIfMatchSucceedsOnCurrentEtag() {
-        Response create = send(HttpMethod.PUT, "/v1/models/public/cond-cas-ok", null, MODEL_BODY,
+        Response create = send(HttpMethod.PUT, "/v1/models/platform/cond-cas-ok", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*");
         verify(create, 200);
         String etag = create.headers().get("etag");
@@ -234,7 +233,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
                   "endpoint": "http://localhost:7001/openai/deployments/cond-cas-ok/v2/chat/completions"
                 }
                 """;
-        Response update = send(HttpMethod.PUT, "/v1/models/public/cond-cas-ok", null, updatedBody,
+        Response update = send(HttpMethod.PUT, "/v1/models/platform/cond-cas-ok", null, updatedBody,
                 "authorization", "admin", "If-Match", etag);
         verify(update, 200);
         String newEtag = update.headers().get("etag");
@@ -247,10 +246,10 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
     @Test
     @SneakyThrows
     void testMetadataListingReturnsResourceFolderMetadata() {
-        verify(send(HttpMethod.PUT, "/v1/models/public/cond-listed", null, MODEL_BODY,
+        verify(send(HttpMethod.PUT, "/v1/models/platform/cond-listed", null, MODEL_BODY,
                 "authorization", "admin", "If-None-Match", "*"), 200);
 
-        Response list = send(HttpMethod.GET, "/v1/metadata/models/public/", null, "",
+        Response list = send(HttpMethod.GET, "/v1/metadata/models/platform/", null, "",
                 "authorization", "admin");
         verify(list, 200);
         JsonNode body = ProxyUtil.MAPPER.readTree(list.body());
@@ -266,7 +265,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
                 // Resource API metadata projection. ETag is not populated on folder-listing
                 // entries for compressed types (parity with the existing Resource API metadata).
                 assertEquals("MODEL", item.get("resourceType").asText());
-                assertEquals("public", item.get("bucket").asText());
+                assertEquals("platform", item.get("bucket").asText());
                 found = true;
             }
         }
@@ -294,7 +293,7 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
         // File fixtures (aidial.config.json) include 'test-model-v1' / 'chat-gpt-35-turbo' /
         // 'embedding-ada' which under U.1 are reachable only via /v1/admin/config/file/...; they
         // must NOT appear in the blob-only metadata listing.
-        Response list = send(HttpMethod.GET, "/v1/metadata/models/public/", null, "",
+        Response list = send(HttpMethod.GET, "/v1/metadata/models/platform/", null, "",
                 "authorization", "admin");
         if (list.status() == 200) {
             JsonNode body = ProxyUtil.MAPPER.readTree(list.body());
@@ -317,25 +316,25 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
 
     @Test
     void testMetadataListingInvalidLimitReturns400() {
-        verify(send(HttpMethod.GET, "/v1/metadata/models/public/", "limit=abc", "",
+        verify(send(HttpMethod.GET, "/v1/metadata/models/platform/", "limit=abc", "",
                 "authorization", "admin"), 400);
-        verify(send(HttpMethod.GET, "/v1/metadata/models/public/", "limit=1001", "",
+        verify(send(HttpMethod.GET, "/v1/metadata/models/platform/", "limit=1001", "",
                 "authorization", "admin"), 400);
     }
 
     @Test
     void testMetadataListingRejectsNonGetVerbs() {
-        Response post = send(HttpMethod.POST, "/v1/metadata/models/public/", null, "",
+        Response post = send(HttpMethod.POST, "/v1/metadata/models/platform/", null, "",
                 "authorization", "admin");
         verify(post, 405);
         assertEquals("GET", post.headers().get("Allow"));
 
-        Response put = send(HttpMethod.PUT, "/v1/metadata/models/public/", null, "{}",
+        Response put = send(HttpMethod.PUT, "/v1/metadata/models/platform/", null, "{}",
                 "authorization", "admin");
         verify(put, 405);
         assertEquals("GET", put.headers().get("Allow"));
 
-        Response delete = send(HttpMethod.DELETE, "/v1/metadata/models/public/", null, "",
+        Response delete = send(HttpMethod.DELETE, "/v1/metadata/models/platform/", null, "",
                 "authorization", "admin");
         verify(delete, 405);
         assertEquals("GET", delete.headers().get("Allow"));

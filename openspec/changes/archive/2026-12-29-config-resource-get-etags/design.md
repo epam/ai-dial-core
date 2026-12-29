@@ -1,18 +1,18 @@
 ## Context
 
-On this PR branch, entity GETs read the merged configuration and fetch blob metadata on the blocking executor.
-Schema GETs use a separate read handler with the same metadata helper. The fix returns the already-fetched ETag
-and lets conditional failures reach the existing error handler. Bucket bindings and response projections stay unchanged.
+Most config entity GETs read the blob and its metadata together. Keys and routes still read the merged configuration
+and fetch metadata separately on the blocking executor. The fix returns that ETag and lets conditional failures reach
+the existing error handler. Development's blob-backed reads, bucket bindings and projections stay unchanged.
 
 ## Effect per request
 
-None: the same asynchronous metadata fetch is retained. No additional Core passes, body copies or parses, Redis
-round trips, or blob round trips are introduced; successful responses gain the already-fetched ETag.
+None: key and route GETs retain the same asynchronous metadata fetch; other types keep their existing read paths.
+No additional Core passes, body copies or parses, Redis round trips, or blob round trips are introduced.
 
 ## Code map
 
-- `ConfigResourceController.java:handleSingleGet`, `handleSchemaGet`, `evaluateConditionalGet`, `handleWriteError`:
-  return the ETag and dispatch conditional failures on the existing read paths.
+- `ConfigResourceController.java:handleSingleGet`, `evaluateConditionalGet`, `handleWriteError`: return the key/route
+  ETag and dispatch conditional failures; `handleSingleGetFromBlob` retains other types' existing behavior.
 - `EtagHeader.java:validate`, `ProxyUtil.java:etag`: conditional-header parsing and If-Match-first evaluation.
 - `ProxyContext.java:putHeader`, `exposeHeaders`, `respond`: emit the ETag and dispatch 304 or 412.
 - `ConfigResourceConditionalHeaderTest`: parameterized HTTP coverage using each type's existing bucket binding;

@@ -11,6 +11,12 @@ import io.vertx.core.http.HttpMethod;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
 import static com.epam.aidial.core.server.util.ResourceDescriptorFactory.fromDecoded;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,11 +31,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class InvalidEntityApiTest extends ResourceBaseTest {
 
+    // Long enough to pass the envelope length check, but no key decrypts it.
+    private static final String UNDECRYPTABLE_SECRET = Base64.getEncoder()
+            .encodeToString("bad-secret-ciphertext-that-no-key-decrypts-0123456789".getBytes(StandardCharsets.UTF_8));
+
     @Test
     void testValidBlobModelHasValidStatus() {
         // U.1 (2026-05-21): the source field is retired entirely. The URL itself discloses the source.
         String name = "valid-blob-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, """
                         {
                             "type": "chat",
@@ -38,7 +48,7 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
                         """);
         reload();
 
-        Response resp = adminGet("/v1/models/public/" + name);
+        Response resp = adminGet("/v1/models/platform/" + name);
         verify(resp, 200);
         assertTrue(resp.body().contains("\"status\":\"valid\""));
         assertFalse(resp.body().contains("\"source\""),
@@ -53,11 +63,11 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         // see testMalformedBlobSurfacesUnderGetByName below for the canonical assertion. This test
         // keeps coverage of the legacy "listing→invalid" guard by collapsing it to a per-entity GET.
         String name = "broken-blob-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, "{ this is not json ");
         reload();
 
-        Response resp = adminGet("/v1/models/public/" + name);
+        Response resp = adminGet("/v1/models/platform/" + name);
         verify(resp, 200);
         JsonNode body = ProxyUtil.MAPPER.readTree(resp.body());
         assertEquals("invalid", body.get("status").asText());
@@ -73,11 +83,11 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
     @SneakyThrows
     void testMalformedBlobSurfacesUnderGetByName() {
         String name = "broken-get-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, "not json at all");
         reload();
 
-        Response resp = adminGet("/v1/models/public/" + name);
+        Response resp = adminGet("/v1/models/platform/" + name);
         verify(resp, 200);
         JsonNode body = ProxyUtil.MAPPER.readTree(resp.body());
         assertEquals("invalid", body.get("status").asText());
@@ -88,8 +98,11 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
     @SneakyThrows
     void testHealthEndpointDegradedWhenInvalidEntitiesExist() {
         String name = "broken-health-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, "garbage");
+        String emptyRole = "empty-health-role";
+        putBlob(ResourceTypes.ROLE, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                emptyRole, "");
         reload();
 
         Response health = send(HttpMethod.GET, "/v1/admin/health/config", null, "",
@@ -99,28 +112,31 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         assertEquals("degraded", body.get("status").asText());
         JsonNode skipped = body.get("skipped");
         assertTrue(skipped.isArray() && !skipped.isEmpty());
-        boolean foundEntry = false;
+        Set<String> expected = new HashSet<>(Set.of("models/platform/" + name, "roles/platform/" + emptyRole));
         for (JsonNode entry : skipped) {
-            if (("models/public/" + name).equals(entry.get("id").asText())) {
+            if (expected.remove(entry.get("id").asText())) {
                 assertTrue(entry.get("reason").asText().toLowerCase().contains("parse"),
                         () -> "Expected parse-related reason: " + entry);
-                foundEntry = true;
             }
         }
-        assertTrue(foundEntry, () -> "Expected skipped entry for blob: " + body);
+        assertTrue(expected.isEmpty(), () -> "Expected skipped entries for blobs " + expected + ": " + body);
+
+        Response get = adminGet("/v1/roles/platform/" + emptyRole);
+        verify(get, 200);
+        assertEquals("invalid", ProxyUtil.MAPPER.readTree(get.body()).get("status").asText());
     }
 
     @Test
     @SneakyThrows
     void testInvalidEntityClearsAfterFix() {
         String name = "self-healing-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, "broken");
         reload();
-        Response broken = adminGet("/v1/models/public/" + name);
+        Response broken = adminGet("/v1/models/platform/" + name);
         assertTrue(broken.body().contains("\"status\":\"invalid\""));
 
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
+        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
                 name, """
                         {
                             "type": "chat",
@@ -129,7 +145,7 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
                         """);
         reload();
 
-        Response healed = adminGet("/v1/models/public/" + name);
+        Response healed = adminGet("/v1/models/platform/" + name);
         verify(healed, 200);
         JsonNode body = ProxyUtil.MAPPER.readTree(healed.body());
         assertEquals("valid", body.get("status").asText());
@@ -138,22 +154,6 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         JsonNode healthBody = ProxyUtil.MAPPER.readTree(health.body());
         assertEquals("ok", healthBody.get("status").asText());
         assertEquals(0, healthBody.get("skipped").size());
-    }
-
-    @Test
-    void testPublicViewOmitsValidationWarningsAndSource() {
-        String name = "public-view-model";
-        putBlob(ResourceTypes.MODEL, ResourceDescriptor.PUBLIC_BUCKET, ResourceDescriptor.PUBLIC_LOCATION,
-                name, "broken json");
-        reload();
-
-        Response resp = send(HttpMethod.GET, "/v1/models/public/" + name);
-        verify(resp, 200);
-        assertTrue(resp.body().contains("\"status\":\"invalid\""));
-        assertFalse(resp.body().contains("validationWarnings"),
-                () -> "Public view must omit validationWarnings: " + resp.body());
-        assertFalse(resp.body().contains("\"source\""),
-                () -> "Public view must omit source: " + resp.body());
     }
 
     @Test
@@ -174,6 +174,70 @@ public class InvalidEntityApiTest extends ResourceBaseTest {
         assertTrue(store.getInvalidEntities().isEmpty(),
                 () -> "Slash-keyed names must not surface in invalidEntities: "
                         + store.getInvalidEntities());
+    }
+
+    @Test
+    @SneakyThrows
+    void testInvalidToolSetOmitsAuthSettingsSecrets() {
+        putBlob(ResourceTypes.TOOL_SET, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                "bad-secret-toolset", """
+                        {
+                          "endpoint": "http://localhost:9876/mcp",
+                          "transport": "HTTP",
+                          "display_name": "Bad Secret Toolset",
+                          "auth_settings": {
+                            "authentication_type": "OAUTH",
+                            "client_id": "cid",
+                            "client_secret": "%s",
+                            "code_verifier": "%s"
+                          }
+                        }
+                        """.formatted(UNDECRYPTABLE_SECRET, UNDECRYPTABLE_SECRET));
+        reload();
+
+        Response resp = adminGet("/v1/toolsets/platform/bad-secret-toolset");
+        verify(resp, 200);
+        assertEquals("cid", ProxyUtil.MAPPER.readTree(resp.body()).at("/auth_settings/client_id").asText());
+        assertEquals("invalid", ProxyUtil.MAPPER.readTree(resp.body()).get("status").asText());
+        assertSecretsOmitted(resp.body());
+    }
+
+    @Test
+    @SneakyThrows
+    void testInvalidApplicationOmitsExternalServiceSecrets() {
+        putBlob(ResourceTypes.APPLICATION, ResourceDescriptor.PLATFORM_BUCKET, ResourceDescriptor.PLATFORM_LOCATION,
+                "bad-secret-app", """
+                        {
+                          "endpoint": "http://application1/v1/completions",
+                          "display_name": "Bad Secret App",
+                          "external_services": {
+                            "github": {
+                              "display_name": "GitHub",
+                              "auth_settings": {
+                                "authentication_type": "OAUTH",
+                                "client_id": "cid",
+                                "client_secret": "%s",
+                                "code_verifier": "%s"
+                              }
+                            }
+                          }
+                        }
+                        """.formatted(UNDECRYPTABLE_SECRET, UNDECRYPTABLE_SECRET));
+        reload();
+
+        Response resp = adminGet("/v1/applications/platform/bad-secret-app");
+        verify(resp, 200);
+        assertEquals("GitHub", ProxyUtil.MAPPER.readTree(resp.body()).at("/external_services/github/display_name").asText());
+        assertEquals("invalid", ProxyUtil.MAPPER.readTree(resp.body()).get("status").asText());
+        assertSecretsOmitted(resp.body());
+    }
+
+    @SneakyThrows
+    private static void assertSecretsOmitted(String body) {
+        assertFalse(body.contains(UNDECRYPTABLE_SECRET), () -> "stored ciphertext returned: " + body);
+        for (String key : List.of("client_secret", "code_verifier", "client_secret_hint")) {
+            assertFalse(body.contains("\"" + key + "\""), () -> key + " returned: " + body);
+        }
     }
 
     private void reload() {

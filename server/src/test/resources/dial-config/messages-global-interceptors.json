@@ -1,0 +1,27 @@
+{
+  "globalInterceptors": ["g"],
+  "interceptors": {
+    "g": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/g"}}},
+    "i2": {"interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848/i2"}}}
+  },
+  "models": {
+    "claude-two-guards": {
+      "type": "chat",
+      "interfaces": {"anthropicMessages": {"base_url": "http://localhost:4848"}},
+      "interceptors": ["i2"]
+    }
+  },
+  "routers": {
+    "claude-router": {
+      "mode": "decision",
+      "baseUrl": "http://localhost:4848/router",
+      "interfaces": {"anthropicMessages": {}}
+    }
+  },
+  "roles": {
+    "default": {"limits": {}}
+  },
+  "keys": {
+    "proxyKey1": {"project": "test", "role": "default"}
+  }
+}

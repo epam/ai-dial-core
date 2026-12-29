@@ -2,19 +2,34 @@ package com.epam.aidial.core.server.controller;
 
 import com.epam.aidial.core.config.Application;
 import com.epam.aidial.core.config.Config;
+import com.epam.aidial.core.config.ExternalService;
 import com.epam.aidial.core.config.Features;
+import com.epam.aidial.core.config.ResourceAuthSettings;
 import com.epam.aidial.core.config.ToolSet;
+import com.epam.aidial.core.openapi.annotations.ApiHeader;
+import com.epam.aidial.core.openapi.annotations.ApiOperation;
+import com.epam.aidial.core.openapi.annotations.ApiOperations;
+import com.epam.aidial.core.openapi.annotations.ApiParameter;
+import com.epam.aidial.core.openapi.annotations.ApiResponse;
+import com.epam.aidial.core.openapi.annotations.ApiSchema;
+import com.epam.aidial.core.openapi.annotations.OpenApiDescriptions;
+import com.epam.aidial.core.openapi.annotations.ParameterIn;
 import com.epam.aidial.core.server.Proxy;
 import com.epam.aidial.core.server.ProxyContext;
 import com.epam.aidial.core.server.data.Conversation;
 import com.epam.aidial.core.server.data.Prompt;
 import com.epam.aidial.core.server.security.AccessService;
+import com.epam.aidial.core.server.service.AdminManagedFieldsWriteMode;
 import com.epam.aidial.core.server.service.ApplicationSchemaService;
 import com.epam.aidial.core.server.service.ApplicationService;
 import com.epam.aidial.core.server.service.DeploymentService;
+import com.epam.aidial.core.server.service.ExternalServicesWriteMode;
 import com.epam.aidial.core.server.service.PermissionDeniedException;
+import com.epam.aidial.core.server.service.ResourceAuthStatusEnricher;
+import com.epam.aidial.core.server.service.ResourceDependencyValidator;
 import com.epam.aidial.core.server.service.ToolSetService;
 import com.epam.aidial.core.server.util.ApplicationTypeSchemaProcessingException;
+import com.epam.aidial.core.server.util.CredentialsLocatorFactory;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.server.validation.ApplicationTypeResourceException;
@@ -29,6 +44,7 @@ import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.Future;
 import io.vertx.core.http.HttpHeaders;
 import io.vertx.core.http.HttpMethod;
@@ -40,6 +56,8 @@ import java.net.ConnectException;
 import java.net.http.HttpConnectTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 import static com.epam.aidial.core.storage.http.HttpStatus.BAD_GATEWAY;
 import static com.epam.aidial.core.storage.http.HttpStatus.BAD_REQUEST;
@@ -76,6 +94,385 @@ public class ResourceController extends AccessControlBaseController {
     }
 
     @Override
+    @ApiOperations({
+            // Applications
+            @ApiOperation(
+                    method = "PUT",
+                    path = "/v1/applications/{bucket}/{application_path}",
+                    operationId = "saveCustomApplication",
+                    requestBody = @ApiSchema(implementation = Application.class),
+                    tags = {"Applications"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "application_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.APPLICATION_PATH_SAVE),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_UPLOAD_APPLICATION),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH_UPLOAD_APPLICATION)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ResourceItemMetadata.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the saved application", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 413),
+                            @ApiResponse(code = 500),
+                            @ApiResponse(code = 502),
+                            @ApiResponse(code = 504)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/applications/{bucket}/{application_path}",
+                    operationId = "getCustomApplication",
+                    tags = {"Applications"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "application_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.APPLICATION_PATH)
+                    },
+                responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Application.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the application", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500),
+                            @ApiResponse(code = 502),
+                            @ApiResponse(code = 504)
+                    }
+            ),
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/applications/{bucket}/{application_path}",
+                    operationId = "deleteCustomApplication",
+                    tags = {"Applications"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "application_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.APPLICATION_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_DELETE_APPLICATION)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/metadata/applications/{bucket}/{path}",
+                    operationId = "getApplicationMetadata",
+                    tags = {"Applications"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.METADATA_PATH_APPLICATIONS),
+                            @ApiParameter(name = "token", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_TOKEN),
+                            @ApiParameter(name = "limit", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_LIMIT, schema = Integer.class),
+                            @ApiParameter(name = "recursive", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_RECURSIVE, schema = Boolean.class),
+                            @ApiParameter(name = "permissions", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_PERMISSIONS_APPLICATIONS, schema = Boolean.class)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            // Conversations
+            @ApiOperation(
+                    method = "PUT",
+                    path = "/v1/conversations/{bucket}/{conversation_path}",
+                    operationId = "saveConversation",
+                    requestBody = @ApiSchema(implementation = Conversation.class),
+                    tags = {"Conversations"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "conversation_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.CONVERSATION_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_UPLOAD_CONVERSATION),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH_UPLOAD_CONVERSATION)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ResourceItemMetadata.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the saved conversation", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 413),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/conversations/{bucket}/{conversation_path}",
+                    operationId = "getConversation",
+                    tags = {"Conversations"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "conversation_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.CONVERSATION_PATH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Conversation.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the conversation", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500),
+                            @ApiResponse(code = 502),
+                            @ApiResponse(code = 504)
+                    }
+            ),
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/conversations/{bucket}/{conversation_path}",
+                    operationId = "deleteConversation",
+                    tags = {"Conversations"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "conversation_path", in = ParameterIn.PATH, required = true,
+                                    description = OpenApiDescriptions.CONVERSATION_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_DELETE_CONVERSATION)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/metadata/conversations/{bucket}/{path}",
+                    operationId = "getConversationMetadata",
+                    tags = {"Conversations"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.METADATA_PATH_CONVERSATIONS),
+                            @ApiParameter(name = "token", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_TOKEN),
+                            @ApiParameter(name = "limit", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_LIMIT, schema = Integer.class),
+                            @ApiParameter(name = "recursive", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_RECURSIVE, schema = Boolean.class),
+                            @ApiParameter(name = "permissions", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_PERMISSIONS_CONVERSATIONS,
+                                schema = Boolean.class)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            // Prompts
+            @ApiOperation(
+                    method = "PUT",
+                    path = "/v1/prompts/{bucket}/{prompt_path}",
+                    operationId = "savePrompt",
+                    requestBody = @ApiSchema(implementation = Prompt.class),
+                    tags = {"Prompts"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "prompt_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.PROMPT_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_UPLOAD_PROMPT),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH_UPLOAD_PROMPT)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ResourceItemMetadata.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the saved prompt", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 413),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/prompts/{bucket}/{prompt_path}",
+                    operationId = "getPrompt",
+                    tags = {"Prompts"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "prompt_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.PROMPT_PATH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = Prompt.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the prompt", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500),
+                            @ApiResponse(code = 502),
+                            @ApiResponse(code = 504)
+                    }
+            ),
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/prompts/{bucket}/{prompt_path}",
+                    operationId = "deletePrompt",
+                    tags = {"Prompts"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "prompt_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.PROMPT_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_DELETE_PROMPT)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/metadata/prompts/{bucket}/{path}",
+                    operationId = "getPromptMetadata",
+                    tags = {"Prompts"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.METADATA_PATH_PROMPTS),
+                            @ApiParameter(name = "token", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_TOKEN),
+                            @ApiParameter(name = "limit", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_LIMIT, schema = Integer.class),
+                            @ApiParameter(name = "recursive", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_RECURSIVE, schema = Boolean.class),
+                            @ApiParameter(name = "permissions", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_PERMISSIONS_PROMPTS, schema = Boolean.class)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            // Toolsets
+            @ApiOperation(
+                    method = "PUT",
+                    path = "/v1/toolsets/{bucket}/{toolset_path}",
+                    operationId = "saveToolSet",
+                    requestBody = @ApiSchema(implementation = ToolSet.class),
+                    tags = {"Toolsets"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "toolset_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.TOOLSET_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_UPLOAD_TOOLSET),
+                            @ApiParameter(name = "If-None-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_NONE_MATCH_UPLOAD_TOOLSET)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ResourceItemMetadata.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the saved toolset", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 413),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/toolsets/{bucket}/{toolset_path}",
+                    operationId = "getCustomToolSet",
+                    tags = {"Toolsets"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "toolset_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.TOOLSET_PATH)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = ToolSet.class),
+                                    headers = {
+                                            @ApiHeader(name = "ETag", description = "Entity tag for the toolset", required = true)
+                                    }),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500),
+                            @ApiResponse(code = 502),
+                            @ApiResponse(code = 504)
+                    }
+            ),
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/toolsets/{bucket}/{toolset_path}",
+                    operationId = "deleteToolSet",
+                    tags = {"Toolsets"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "toolset_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.TOOLSET_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_DELETE_TOOLSET)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            @ApiOperation(
+                    method = "GET",
+                    path = "/v1/metadata/toolsets/{bucket}/{path}",
+                    operationId = "getToolSetMetadata",
+                    tags = {"Toolsets"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.METADATA_PATH_TOOLSETS),
+                            @ApiParameter(name = "token", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_TOKEN),
+                            @ApiParameter(name = "limit", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_LIMIT, schema = Integer.class),
+                            @ApiParameter(name = "recursive", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_RECURSIVE, schema = Boolean.class),
+                            @ApiParameter(name = "permissions", in = ParameterIn.QUERY, description = OpenApiDescriptions.METADATA_PERMISSIONS_TOOLSETS, schema = Boolean.class)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success", body = @ApiSchema(implementation = MetadataBase.class)),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 500)
+                    }
+            ),
+            // Files (delete only - upload/download handled by UploadFileController/DownloadFileController)
+            @ApiOperation(
+                    method = "DELETE",
+                    path = "/v1/files/{bucket}/{file_path}",
+                    operationId = "deleteFile",
+                    tags = {"Files"},
+                    parameters = {
+                            @ApiParameter(name = "bucket", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.BUCKET),
+                            @ApiParameter(name = "file_path", in = ParameterIn.PATH, required = true, description = OpenApiDescriptions.FILE_PATH),
+                            @ApiParameter(name = "If-Match", in = ParameterIn.HEADER, description = OpenApiDescriptions.IF_MATCH_DELETE_FILE)
+                    },
+                    responses = {
+                            @ApiResponse(code = 200, description = "Success"),
+                            @ApiResponse(code = 400),
+                            @ApiResponse(code = 403, description = OpenApiDescriptions.FORBIDDEN_OR_CONSENT_ASKED),
+                            @ApiResponse(code = 404),
+                            @ApiResponse(code = 412),
+                            @ApiResponse(code = 500)
+                    }
+            )
+    })
     protected Future<?> handle(ResourceDescriptor descriptor, boolean hasWriteAccess) {
         if (context.getRequest().method() == HttpMethod.GET) {
             return metadata ? getMetadata(descriptor) : getResource(descriptor, hasWriteAccess);
@@ -160,6 +557,19 @@ public class ResourceController extends AccessControlBaseController {
             ResourceItemMetadata meta = result.getKey();
 
             Application application = result.getValue();
+            // Decrypt before the overlay so inline and (already plaintext) user-authored services both reach
+            // clearExternalServiceSecrets below with a hintable value.
+            if (hasWriteAccess) {
+                proxy.getExternalServiceService().decryptSecretsForResponse(descriptor, application);
+            }
+            overlayUserAuthoredServices(descriptor, application);
+            new ResourceAuthStatusEnricher(context, proxy.getResourceAuthSettingsService())
+                    .enrichApplication(descriptor.getDecodedUrl(), application.getExternalServices());
+            clearExternalServiceSecrets(application, hasWriteAccess);
+
+            if (!accessService.hasAdminAccess(context)) {
+                application.setAppIdentity(null);
+            }
             String body = hasWriteAccess
                     ? ProxyUtil.convertToString(application)
                     : ProxyUtil.convertToString(clearApplicationProperties(application));
@@ -169,8 +579,36 @@ public class ResourceController extends AccessControlBaseController {
         });
     }
 
+    // Inline (admin-authored) definitions take precedence — see overlay(). Secrets are stripped downstream by
+    // clearExternalServiceSecrets, so the decrypted user-authored secret never leaks (identity shaper here).
+    private void overlayUserAuthoredServices(ResourceDescriptor descriptor, Application application) {
+        if (!application.isAllowUserExternalServices() || context.getUserId() == null) {
+            return;
+        }
+        String appPart = descriptor.getDecodedUrl().substring(CredentialsLocatorFactory.APPLICATIONS_PREFIX.length());
+        Map<String, ExternalService> merged = proxy.getUserExternalServiceService()
+                .overlay(application.getExternalServices(), context.getUserId(), appPart, Function.identity());
+        application.setExternalServices(merged);
+    }
+
+    private static void clearExternalServiceSecrets(Application application, boolean hasWriteAccess) {
+        Map<String, ExternalService> services = application.getExternalServices();
+        if (services == null) {
+            return;
+        }
+        for (ExternalService service : services.values()) {
+            if (service != null && service.getAuthSettings() != null) {
+                ResourceAuthSettings authSettings = service.getAuthSettings();
+                service.setAuthSettings(hasWriteAccess
+                        ? authSettings.withoutSecretsKeepingHint()
+                        : authSettings.withoutSecrets());
+            }
+        }
+    }
+
     private Application clearApplicationProperties(Application application) {
         application.setEndpoint(null);
+        application.setAppIdentity(null);
         Features features = application.getFeatures();
         if (features != null) {
             features.setConfigurationEndpoint(null);
@@ -209,8 +647,9 @@ public class ResourceController extends AccessControlBaseController {
             Pair<ResourceItemMetadata, ToolSet> result = toolSetService.getToolSet(descriptor, etagHeader);
             ResourceItemMetadata meta = result.getKey();
             ToolSet toolSet = result.getValue();
-            toolSetService.setResourceAuthStatuses(context, toolSet, descriptor.getUrl());
-            toolSet.clearAuthSettings();
+            new ResourceAuthStatusEnricher(context, proxy.getResourceAuthSettingsService())
+                    .enrichToolSet(descriptor.getDecodedUrl(), toolSet);
+            toolSetService.redactAuthSettings(descriptor, toolSet, hasWriteAccess);
             if (!hasWriteAccess) {
                 toolSet.setEndpoint(null);
             }
@@ -219,21 +658,31 @@ public class ResourceController extends AccessControlBaseController {
         });
     }
 
+    /**
+     * Only DIAL admins set interceptors, and only ones the config defines. A write through a unit role skips this: it
+     * keeps the stored interceptors, which may include one the config has dropped since.
+     */
+    private void validateInterceptors(Application application) {
+        List<String> interceptors = ApplicationService.interceptorsOf(application);
+        if (interceptors.isEmpty()) {
+            return;
+        }
+        if (!accessService.hasAdminAccess(context)) {
+            throw new HttpException(FORBIDDEN, ApplicationService.ONLY_ADMINS_SET_INTERCEPTORS);
+        }
+        Config config = context.getConfig();
+        for (String interceptor : interceptors) {
+            if (!config.getInterceptors().containsKey(interceptor)) {
+                throw new HttpException(BAD_REQUEST, "Unknown interceptor: " + interceptor);
+            }
+        }
+    }
+
     private void validateCustomApplication(Application application) {
         try {
+            ResourceDependencyValidator.validateShape(application, false);
             checkCreateCodeApp(application);
             validateSchemaBasedApplication(application);
-            if (!application.getInterceptors().isEmpty()) {
-                if (!accessService.hasAdminAccess(context)) {
-                    throw new HttpException(FORBIDDEN, "Only admins are allowed to set interceptors");
-                }
-                Config config = context.getConfig();
-                for (String interceptor : application.getInterceptors()) {
-                    if (!config.getInterceptors().containsKey(interceptor)) {
-                        throw new HttpException(BAD_REQUEST, "Unknown interceptor: " + interceptor);
-                    }
-                }
-            }
             for (String dependency : application.getDependencies()) {
                 try {
                     deploymentService.findDeployment(context, dependency);
@@ -246,7 +695,7 @@ public class ResourceController extends AccessControlBaseController {
         } catch (IllegalArgumentException | ValidationException e) {
             throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.getMessage()), e);
         } catch (ApplicationTypeSchemaValidationException e) {
-            throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.validationMessages), e);
+            throw new HttpException(BAD_REQUEST, String.format("Custom application validation failed %s", e.getValidationMessages()), e);
         } catch (ApplicationTypeResourceException e) {
             throw new HttpException(FORBIDDEN, "Failed to access application resource " + e.getResourceUri(), e);
         } catch (ApplicationTypeSchemaProcessingException e) {
@@ -262,7 +711,7 @@ public class ResourceController extends AccessControlBaseController {
         applicationSchemaService.getSchema(application.getApplicationTypeSchemaId(), true);
         if (application.getApplicationProperties() != null) {
             List<ResourceDescriptor> files = applicationSchemaService.getFiles(application);
-            files.stream().filter(resource -> !(accessService.hasReadAccess(resource, context)))
+            files.stream().filter(resource -> !accessService.hasReadAccessToContentOf(resource, context))
                     .findAny().ifPresent(file -> {
                         throw new HttpException(FORBIDDEN, "No read access to file: " + file.getUrl());
                     });
@@ -323,9 +772,25 @@ public class ResourceController extends AccessControlBaseController {
                 if (application == null) {
                     throw new HttpException(BAD_REQUEST, "Application can't be empty");
                 }
+                JsonNode bodyJson = ProxyUtil.parseTree(pair.getValue());
+                ExternalServicesWriteMode externalServicesWriteMode =
+                        ProxyUtil.hasTopLevelField(bodyJson, "external_services", "externalServices")
+                                ? ExternalServicesWriteMode.OVERRIDE
+                                : ExternalServicesWriteMode.PRESERVE_IF_OMITTED;
+                boolean dependenciesSubmitted = ProxyUtil.hasTopLevelField(bodyJson, "resource_dependencies", "resourceDependencies");
+                AdminManagedFieldsWriteMode adminManagedFieldsWriteMode =
+                        AdminManagedFieldsWriteMode.of(adminPublicWrite, bodyJson);
                 return taskExecutor.submit(() -> {
                     validateCustomApplication(application);
-                    return applicationService.putApplication(descriptor, etag, author, application, adminPublicWrite).getKey();
+                    if (isUnitRoleWrite(descriptor, adminPublicWrite)) {
+                        // the service lets the write keep the stored interceptors, checked under the lock
+                        return applicationService.putApplicationByUnitRole(descriptor, etag, author, application,
+                                externalServicesWriteMode, dependenciesSubmitted).getKey();
+                    }
+                    validateInterceptors(application);
+                    boolean userAuthored = !accessService.hasExplicitAdminAccess(context);
+                    return applicationService.putApplication(descriptor, etag, author, application, adminPublicWrite,
+                            adminManagedFieldsWriteMode, externalServicesWriteMode, userAuthored, dependenciesSubmitted).getKey();
                 });
             });
         } else if (descriptor.getType() == ResourceTypes.TOOL_SET) {
@@ -335,7 +800,13 @@ public class ResourceController extends AccessControlBaseController {
                 if (toolSet == null) {
                     throw new HttpException(BAD_REQUEST, "ToolSet can't be empty");
                 }
-                return taskExecutor.submit(() -> toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite).getKey());
+                // only an admin's write to public reads the body for the fields it names
+                AdminManagedFieldsWriteMode adminManagedFieldsWriteMode = adminPublicWrite
+                        ? AdminManagedFieldsWriteMode.of(true, ProxyUtil.parseTree(pair.getValue()))
+                        : AdminManagedFieldsWriteMode.INHERIT_ONLY;
+                return taskExecutor.submit(() -> isUnitRoleWrite(descriptor, adminPublicWrite)
+                        ? toolSetService.putToolSetByUnitRole(descriptor, etag, author, toolSet).getKey()
+                        : toolSetService.putToolSet(descriptor, etag, author, toolSet, adminPublicWrite, adminManagedFieldsWriteMode).getKey());
             });
         } else {
             responseFuture = requestFuture.compose(pair -> {
@@ -352,6 +823,14 @@ public class ResourceController extends AccessControlBaseController {
                 .onFailure(error -> handleError(descriptor, error));
 
         return Future.succeededFuture();
+    }
+
+    /**
+     * Whether only roles in an org unit allow this shared-space write.
+     */
+    private boolean isUnitRoleWrite(ResourceDescriptor descriptor, boolean adminPublicWrite) {
+        return descriptor.isPublic() && !adminPublicWrite && proxy.getOrgUnitService().isEnabled()
+                && !accessService.hasWriteAccessBesidesUnitRoles(descriptor, context);
     }
 
     private Future<?> deleteResource(ResourceDescriptor descriptor) {

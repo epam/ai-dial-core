@@ -1,0 +1,25 @@
+{
+  "applications": {
+    "holder-0": {"endpoint":"http://localhost:4893/chat/completions","resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":true}]},
+    "holder-1": {"endpoint":"http://localhost:4893/chat/completions","resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":"legacy"}]},
+    "hidden-app": {"endpoint":"http://localhost:4893/hidden-app/chat/completions","userRoles":[],"mcp":{"endpoint":"http://localhost:4893/hidden-mcp","transport":"HTTP"}},
+    "collision-0": {"endpoint":"http://localhost:4893/chat/completions","resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":true}]},
+    "collision-1": {"endpoint":"http://localhost:4893/chat/completions","resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":"legacy"}]}
+  },
+  "models": {
+    "hidden-model": {"type":"chat","endpoint":"http://localhost:4893/hidden/chat/completions","userRoles":[]},
+    "other-hidden": {"type":"chat","endpoint":"http://localhost:4893/other/chat/completions","userRoles":[]}
+  },
+  "routers": {
+    "proxy-0": {"baseUrl":"http://localhost:4893","interfaces":{"openaiChatCompletions":{}},"resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":true}]},
+    "proxy-1": {"baseUrl":"http://localhost:4893","interfaces":{"openaiChatCompletions":{}},"resourceDependencies":[{"kind":"dial.resourceLink","linkId":"link","target":{"url":"models/platform/hidden-model"},"delegate":true,"access":["read"],"required":"legacy"}]},
+    "hidden-router": {"baseUrl":"http://localhost:4893","interfaces":{"openaiChatCompletions":{}},"userRoles":[]}
+  },
+  "aliases": {"hidden-alias":{"userRoles":[],"target":{"path":"applications/hidden-app"}}},
+  "routes": {
+    "collision-0": {"paths":["/v1/collision-0"],"methods":["POST"],"upstreams":[{"endpoint":"http://localhost:4893"}]},
+    "collision-1": {"paths":["/v1/collision-1"],"methods":["POST"],"upstreams":[{"endpoint":"http://localhost:4893"}]}
+  },
+  "keys": {"proxyKey1":{"project":"p1","role":"default-user"}},
+  "roles": {"default-user":{}}
+}
