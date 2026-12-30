@@ -5,6 +5,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
 import lombok.SneakyThrows;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>PUT {@code If-Match: <etag>} → 412 on mismatch
  *   <li>PUT bare (no conditional header) → 200 upsert (creates when absent)
  *   <li>GET {@code If-None-Match: <etag>} → 304 on match / 200 on stale
+ *   <li>GET returns the stored ETag; {@code If-Match: <etag>} → 200 on match / 412 on stale
  *   <li>Metadata listing returns {@code ResourceFolderMetadata}, blob-only (file entries hidden)
  *   <li>Settings metadata listing is 405 (singleton has no list surface)
  * </ul>
@@ -38,33 +44,110 @@ public class ConfigResourceConditionalHeaderTest extends ResourceBaseTest {
             }
             """;
 
-    @Test
-    @SneakyThrows
-    void testGet304OnMatchingIfNoneMatch() {
-        Response put = send(HttpMethod.PUT, "/v1/models/platform/cond-304", null, MODEL_BODY,
-                "authorization", "admin", "If-None-Match", "*");
-        verify(put, 200);
-        String etag = put.headers().get("etag");
-        assertNotNull(etag, () -> "PUT must emit an ETag header: " + put.headers());
+    private static final String KEY_BODY = """
+            {
+              "key": "conditional-<name>",
+              "project": "conditional-get",
+              "roles": ["admin"]
+            }
+            """;
 
-        Response notModified = send(HttpMethod.GET, "/v1/models/platform/cond-304", null, "",
+    private static final String ROUTE_BODY = """
+            {
+              "paths": ["/conditional-get"],
+              "methods": ["GET"],
+              "response": {"status": 200, "body": "ok"}
+            }
+            """;
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet304OnMatchingIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-304";
+        String etag = createEntity(type, body, "cond-304");
+
+        Response notModified = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", etag);
         verify(notModified, 304);
-        // 304 carries no body content per RFC 7232.
+        assertEquals(etag, notModified.headers().get("etag"), url);
         assertTrue(notModified.body() == null || notModified.body().isEmpty(),
-                () -> "304 must have empty body: " + notModified.body());
+                () -> url + " 304 must have empty body: " + notModified.body());
     }
 
-    @Test
-    void testGet200OnStaleIfNoneMatch() {
-        verify(send(HttpMethod.PUT, "/v1/models/platform/cond-stale", null, MODEL_BODY,
-                "authorization", "admin", "If-None-Match", "*"), 200);
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet200OnStaleIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-stale";
+        String etag = createEntity(type, body, "cond-stale");
 
-        Response stale = send(HttpMethod.GET, "/v1/models/platform/cond-stale", null, "",
+        Response stale = send(HttpMethod.GET, url, null, "",
                 "authorization", "admin", "If-None-Match", "\"stale-etag\"");
         verify(stale, 200);
-        assertTrue(stale.body().contains("\"name\":\"cond-stale\""),
-                () -> "Expected full body on stale If-None-Match: " + stale.body());
+        assertEquals(etag, stale.headers().get("etag"), url);
+        assertTrue(stale.body().contains("\"status\":\"valid\"") && stale.body().contains("cond-stale"),
+                () -> url + " expected full body on stale If-None-Match: " + stale.body());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet200IncludesEtagHeader(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-etag-get";
+        String etag = createEntity(type, body, "cond-etag-get");
+
+        Response get = send(HttpMethod.GET, url, null, "", "authorization", "admin");
+        verify(get, 200);
+        assertEquals(etag, get.headers().get("etag"), url);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet200OnMatchingIfMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-ifmatch-ok";
+        String etag = createEntity(type, body, "cond-get-ifmatch-ok");
+
+        Response get = send(HttpMethod.GET, url, null, "", "authorization", "admin", "If-Match", etag);
+        verify(get, 200);
+        assertEquals(etag, get.headers().get("etag"), url);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGet412OnStaleIfMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-ifmatch-fail";
+        createEntity(type, body, "cond-get-ifmatch-fail");
+
+        Response get = send(HttpMethod.GET, url, null, "",
+                "authorization", "admin", "If-Match", "\"wrong-etag\"");
+        verify(get, 412);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("provideConfigEntities")
+    void testGetIfMatchEvaluatedBeforeIfNoneMatch(String type, String body) {
+        String url = "/v1/" + type + "/platform/cond-get-precedence";
+        String etag = createEntity(type, body, "cond-get-precedence");
+
+        Response get = send(HttpMethod.GET, url, null, "",
+                "authorization", "admin", "If-Match", "\"wrong-etag\"", "If-None-Match", etag);
+        verify(get, 412);
+    }
+
+    private static Stream<Arguments> provideConfigEntities() {
+        return Stream.of(
+                Arguments.of("models", MODEL_BODY),
+                Arguments.of("roles", "{\"limits\": {}}"),
+                Arguments.of("keys", KEY_BODY),
+                Arguments.of("routes", ROUTE_BODY),
+                Arguments.of("schemas", "{\"$id\": \"https://example.com/<name>\", \"type\": \"object\"}"));
+    }
+
+    private String createEntity(String type, String body, String name) {
+        Response put = send(HttpMethod.PUT, "/v1/" + type + "/platform/" + name, null,
+                body.replace("<name>", name), "authorization", "admin", "If-None-Match", "*");
+        verify(put, 200);
+        String etag = put.headers().get("etag");
+        assertNotNull(etag, () -> type + " PUT must emit an ETag header: " + put.headers());
+        return etag;
     }
 
     @Test

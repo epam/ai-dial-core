@@ -1471,15 +1471,14 @@ public class ConfigResourceController implements Controller {
         // inspect file entries via /v1/admin/config/file/{type}[/{name}] — see FileConfigController.
         T item = source.get(canonicalId());
         if (item != null) {
-            // RFC 7232 If-None-Match: emit 304 only when the entity has a blob-backed ETag and the
-            // client-supplied tag matches.
             final T matchedItem = item;
             final String matched = canonicalId();
-            return respondNotModifiedIfMatched(matched)
-                    .onSuccess(notModified -> {
-                        if (!notModified) {
-                            context.respond(HttpStatus.OK, projector.apply(matched, matchedItem));
+            return evaluateConditionalGet()
+                    .onSuccess(etag -> {
+                        if (etag != null) {
+                            context.putHeader(HttpHeaders.ETAG, etag).exposeHeaders();
                         }
+                        context.respond(HttpStatus.OK, projector.apply(matched, matchedItem));
                     })
                     .onFailure(this::handleWriteError);
         }
@@ -1582,45 +1581,29 @@ public class ConfigResourceController implements Controller {
     }
 
     /**
-     * Emits a {@code 304 Not Modified} if the matched entity's stored blob has an ETag
-     * that matches the client's {@code If-None-Match} header. The blob-metadata fetch
-     * runs on the blocking executor to keep the Vert.x event loop unblocked; the response is
-     * written back on the event loop via the future-chain completion.
+     * Fetches the stored ETag and evaluates conditional headers off the event loop.
+     * Conditional failures reach {@link #handleWriteError}; missing metadata yields no ETag.
      */
-    private Future<Boolean> respondNotModifiedIfMatched(String matchedKey) {
+    private Future<String> evaluateConditionalGet() {
         ResourceDescriptor descriptor = singleEntityDescriptor();
         if (descriptor == null) {
-            return Future.succeededFuture(false);
+            return Future.succeededFuture(null);
         }
         EtagHeader etag = ProxyUtil.etag(context.getRequest());
-        return taskExecutor.<HttpException>submit(() -> {
+        return taskExecutor.submit(() -> {
             ResourceItemMetadata meta = resourceService.getResourceMetadata(descriptor);
             if (meta == null || meta.getEtag() == null) {
                 return null;
             }
-            try {
-                etag.validate(meta.getEtag());
-            } catch (HttpException e) {
-                if (e.getStatus() == HttpStatus.NOT_MODIFIED) {
-                    return e;
-                }
-                // Other status codes (e.g. If-Match failure) are not surfaced here — GET ignores
-                // If-Match per RFC 7232; only If-None-Match drives 304/200 on GET.
-            }
-            return null;
-        }).map(notModified -> {
-            if (notModified != null) {
-                context.respond(notModified);
-                return true;
-            }
-            return false;
+            etag.validate(meta.getEtag());
+            return meta.getEtag();
         });
     }
 
     /**
      * Returns a single-entity {@link ResourceDescriptor} for the current request, or {@code null}
      * when the entity type cannot be mapped or the {@code path} is empty/folder-like. Used by
-     * the GET 304 path to fetch blob metadata.
+     * the conditional GET path to fetch blob metadata.
      */
     private ResourceDescriptor singleEntityDescriptor() {
         if (path == null || path.isEmpty() || path.endsWith("/")) {
