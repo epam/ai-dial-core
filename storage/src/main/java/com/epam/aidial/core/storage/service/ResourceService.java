@@ -810,43 +810,53 @@ public class ResourceService implements AutoCloseable {
         String redisKey = redisKey(descriptor);
 
         try (var ignore = lock ? lockService.lock(redisKey) : null) {
-            ResourceItemMetadata metadata = getResourceMetadata(descriptor);
-
-            String etag;
-            if (metadata != null) {
-                etag = metadata.getEtag();
-                author = metadata.getAuthor();
-            } else {
-                etag = null;
-            }
-
-            etagHeader.validate(etag);
-
-            Long updatedAt = time();
-            Long createdAt = metadata == null ? updatedAt : metadata.getCreatedAt();
-            String newEtag = EtagBuilder.generateEtag(body);
-            Result result = new Result(body, newEtag, createdAt, updatedAt, contentType,
-                    descriptor.getType().requireCompression(), (long) body.length, descriptor.getType().name(), author, false);
-            if (body.length <= maxSizeToCache) {
-                redisPut(redisKey, result);
-                if (metadata == null) {
-                    String blobKey = blobKey(descriptor);
-                    blobPut(blobKey, result.toStub()); // create an empty object for listing
-                }
-            } else {
-                flushToBlobStore(redisKey);
-                String blobKey = blobKey(descriptor);
-                blobPut(blobKey, result);
-            }
-
-            ResourceEvent.Action action = metadata == null
-                    ? ResourceEvent.Action.CREATE
-                    : ResourceEvent.Action.UPDATE;
-            publishEvent(descriptor, action, updatedAt, newEtag, eventMetadata);
-            return descriptor.getType().requireCompression()
-                    ? toResourceItemMetadata(descriptor, result)
-                    : toFileMetadata(descriptor, result);
+            return putResourceUnderLock(descriptor, getResourceMetadata(descriptor), body, etagHeader, contentType, author, eventMetadata);
         }
+    }
+
+    private ResourceItemMetadata putResourceUnderLock(
+            ResourceDescriptor descriptor,
+            @Nullable ResourceItemMetadata metadata,
+            byte[] body,
+            EtagHeader etagHeader,
+            String contentType,
+            String author,
+            @Nullable Map<String, String> eventMetadata) {
+        String redisKey = redisKey(descriptor);
+        String etag;
+        if (metadata != null) {
+            etag = metadata.getEtag();
+            author = metadata.getAuthor();
+        } else {
+            etag = null;
+        }
+
+        etagHeader.validate(etag);
+
+        Long updatedAt = time();
+        Long createdAt = metadata == null ? updatedAt : metadata.getCreatedAt();
+        String newEtag = EtagBuilder.generateEtag(body);
+        Result result = new Result(body, newEtag, createdAt, updatedAt, contentType,
+                descriptor.getType().requireCompression(), (long) body.length, descriptor.getType().name(), author, false);
+        if (body.length <= maxSizeToCache) {
+            redisPut(redisKey, result);
+            if (metadata == null) {
+                String blobKey = blobKey(descriptor);
+                blobPut(blobKey, result.toStub()); // create an empty object for listing
+            }
+        } else {
+            flushToBlobStore(redisKey);
+            String blobKey = blobKey(descriptor);
+            blobPut(blobKey, result);
+        }
+
+        ResourceEvent.Action action = metadata == null
+                ? ResourceEvent.Action.CREATE
+                : ResourceEvent.Action.UPDATE;
+        publishEvent(descriptor, action, updatedAt, newEtag, eventMetadata);
+        return descriptor.getType().requireCompression()
+                ? toResourceItemMetadata(descriptor, result)
+                : toFileMetadata(descriptor, result);
     }
 
     public ResourceItemMetadata putResourceBytes(
@@ -977,6 +987,10 @@ public class ResourceService implements AutoCloseable {
     }
 
     private ResourceItemMetadata computeResourceBytesTraced(ResourceDescriptor descriptor, EtagHeader etag, String author, Function<byte[], byte[]> fn) {
+        if (descriptor.isFolder()) {
+            throw new IllegalArgumentException("Resource folder: " + descriptor.getUrl());
+        }
+
         String redisKey = redisKey(descriptor);
 
         try (var ignore = lockService.lock(redisKey)) {
@@ -990,7 +1004,10 @@ public class ResourceService implements AutoCloseable {
             }
 
             if (oldBody != null && newBody == null) {
-                deleteResource(descriptor, etag, false);
+                trace("resource.delete", descriptor, () -> {
+                    deleteResourceUnderLock(descriptor, null);
+                    return null;
+                });
                 return oldResult.getKey();
             }
 
@@ -998,7 +1015,10 @@ public class ResourceService implements AutoCloseable {
                 return oldResult.getKey();
             }
 
-            return putResourceBytes(descriptor, newBody, etag, author, false);
+            // the metadata is already read under this lock: skip the second read a plain put would do
+            ResourceItemMetadata oldMetadata = oldResult == null ? null : oldResult.getKey();
+            return trace("resource.put", descriptor,
+                    () -> putResourceUnderLock(descriptor, oldMetadata, newBody, etag, "application/json", author, null));
         }
     }
 
@@ -1234,13 +1254,18 @@ public class ResourceService implements AutoCloseable {
                 return false;
             }
 
-            redisPut(redisKey, Result.DELETED_NOT_SYNCED);
-            blobDelete(blobKey(descriptor));
-            redisSync(redisKey);
-
-            publishEvent(descriptor, ResourceEvent.Action.DELETE, time(), null, eventMetadata);
+            deleteResourceUnderLock(descriptor, eventMetadata);
             return true;
         }
+    }
+
+    private void deleteResourceUnderLock(ResourceDescriptor descriptor, @Nullable Map<String, String> eventMetadata) {
+        String redisKey = redisKey(descriptor);
+        redisPut(redisKey, Result.DELETED_NOT_SYNCED);
+        blobDelete(blobKey(descriptor));
+        redisSync(redisKey);
+
+        publishEvent(descriptor, ResourceEvent.Action.DELETE, time(), null, eventMetadata);
     }
 
     public boolean copyResource(ResourceDescriptor from, ResourceDescriptor to) {
@@ -1575,23 +1600,16 @@ public class ResourceService implements AutoCloseable {
         return new Result(body, etag, createdAt, updatedAt, contentType, compress, contentLength, resourceType, author, synced);
     }
 
+    // an unsynced record only: a cache fill goes through putIfAbsent, a sync through redisSync or markSynced
     private void redisPut(String key, Result result) {
         RScoredSortedSet<String> set = redis.getScoredSortedSet(resourceQueue, StringCodec.INSTANCE);
         set.add(time() + syncDelay, key); // add resource to sync set before changing because calls below can fail
 
-        RMap<String, byte[]> map = redis.getMap(key, REDIS_MAP_CODEC);
-
-        if (!result.synced) {
-            map.clearExpire();
-        }
-
-        map.putAll(toRedisFields(result));
-
-        if (result.synced) { // cleanup because it is already synced
-            Duration expiration = getExpiration(key);
-            map.expire(expiration);
-            set.remove(key);
-        }
+        // one round trip, both commands on this key
+        RBatch batch = redis.createBatch();
+        batch.getKeys().clearExpireAsync(key);
+        batch.getMap(key, REDIS_MAP_CODEC).putAllAsync(toRedisFields(result));
+        batch.execute();
     }
 
     private static Map<String, byte[]> toRedisFields(Result result) {
@@ -1614,16 +1632,16 @@ public class ResourceService implements AutoCloseable {
         return fields;
     }
 
-    private RMap<String, byte[]> redisSync(String key) {
-        RMap<String, byte[]> map = redis.getMap(key, REDIS_MAP_CODEC);
-        map.put(SYNCED_ATTRIBUTE, RedisUtil.BOOLEAN_TRUE_ARRAY);
-        Duration expiration = getExpiration(key);
-        map.expire(expiration);
+    private void redisSync(String key) {
+        // one round trip. The expiry goes through RKeys (plain PEXPIRE): RMap.expire is a Lua script, and plain commands
+        // keep the batch free of scripts
+        RBatch batch = redis.createBatch();
+        batch.getMap(key, REDIS_MAP_CODEC).fastPutAsync(SYNCED_ATTRIBUTE, RedisUtil.BOOLEAN_TRUE_ARRAY);
+        batch.getKeys().expireAsync(key, getExpiration(key).toMillis(), TimeUnit.MILLISECONDS);
+        batch.execute();
 
         RScoredSortedSet<String> set = redis.getScoredSortedSet(resourceQueue, StringCodec.INSTANCE);
-        set.remove(key);
-
-        return map;
+        set.remove(key); // only after the TTL is set, so a failed batch leaves the key for the sync job
     }
 
     private String redisKey(ResourceDescriptor descriptor) {
