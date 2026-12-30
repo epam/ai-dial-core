@@ -7,6 +7,7 @@ import com.epam.aidial.core.config.Model;
 import com.epam.aidial.core.config.Plugin;
 import com.epam.aidial.core.config.Role;
 import com.epam.aidial.core.config.Router;
+import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.config.SpendingLimitMode;
 import com.epam.aidial.core.config.SpendingLimits;
 import com.epam.aidial.core.credentials.service.ResourceAuthSettingsEncryptionService;
@@ -236,6 +237,31 @@ public class MergedConfigStoreReplicaUpdateTest {
         Plugin applied = store.get().getPlugins().get("p1");
         assertEquals("test-echo", applied.getPluginId());
         assertEquals("hi", applied.getSettings().get("greeting").asText());
+    }
+
+    @Test
+    public void serviceAccountFromAnotherPodIsAppliedAndDeleted() {
+        String id = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+        MergedConfigStore store = initStore(newConfig(), MergedConfigStore.MODE_ABORT);
+        ResourceDescriptor descriptor = ResourceDescriptorFactory.fromAnyUrl("service_accounts/platform/" + id, null);
+        when(resourceService.getResourceWithMetadata(descriptor, EtagHeader.ANY))
+                .thenReturn(stored(descriptor, "{\"displayName\":\"IMF\",\"roles\":[\"imf-api\"],\"disabled\":true}"));
+
+        store.applyReplicaEvent(descriptor, ResourceEvent.Action.CREATE, null);
+
+        ServiceAccount applied = store.get().getServiceAccounts().get(id);
+        assertEquals(id, applied.getId());
+        assertEquals("IMF", applied.getDisplayName());
+        assertTrue(applied.isDisabled());
+
+        store.applyReplicaEvent(descriptor, ResourceEvent.Action.DELETE, null);
+
+        assertFalse(store.get().getServiceAccounts().containsKey(id));
+    }
+
+    @Test
+    public void serviceAccountEventIsManaged() {
+        assertTrue(MergedConfigStore.isManagedEventUrl("service_accounts/platform/sa-3f2c9e1a-0000-4000-8000-000000000001"));
     }
 
     @Test

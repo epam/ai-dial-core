@@ -14,6 +14,8 @@ public class BucketBuilder {
     public static final String APPDATA_PATTERN = "appdata/%s";
     public static final String USER_BUCKET_PATTERN = "Users/%s/";
     public static final String API_KEY_BUCKET_PATTERN = "Keys/%s/";
+    public static final String SERVICE_ACCOUNT_BUCKET_PREFIX = "ServiceAccounts/";
+    public static final String SERVICE_ACCOUNT_BUCKET_PATTERN = SERVICE_ACCOUNT_BUCKET_PREFIX + "%s/";
 
     public String buildUserBucket(ProxyContext context) {
         if (context.getApiKeyData().getPerRequestKey() == null) {

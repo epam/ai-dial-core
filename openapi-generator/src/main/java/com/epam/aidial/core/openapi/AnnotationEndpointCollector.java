@@ -54,6 +54,7 @@ import com.epam.aidial.core.server.controller.ResourceOperationController;
 import com.epam.aidial.core.server.controller.ResponseItemController;
 import com.epam.aidial.core.server.controller.ResponsesController;
 import com.epam.aidial.core.server.controller.RouterController;
+import com.epam.aidial.core.server.controller.ServiceAccountController;
 import com.epam.aidial.core.server.controller.ShareController;
 import com.epam.aidial.core.server.controller.ToolSetController;
 import com.epam.aidial.core.server.controller.ToolSetMcpProxyController;
@@ -116,6 +117,7 @@ public final class AnnotationEndpointCollector {
             InvitationController.class,
             LimitController.class,
             PolicyController.class,
+            ServiceAccountController.class,
             MessagesController.class,
             MessagesCountTokensController.class,
             ModelController.class,

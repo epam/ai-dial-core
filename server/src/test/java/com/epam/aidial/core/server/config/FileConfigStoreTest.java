@@ -107,6 +107,23 @@ public class FileConfigStoreTest {
         assertTrue(error.getMessage().contains("canonical-ID shape"), error.getMessage());
     }
 
+    @ParameterizedTest
+    @CsvSource({
+            "service-accounts.config.json, serviceAccounts",
+            "service-accounts-snake.config.json, service_accounts"
+    })
+    public void testServiceAccountsInFileRefused(String fixture, String field) {
+        JsonObject settings = new JsonObject();
+        settings.put("files", new JsonArray(List.of("com/epam/aidial/core/server/config/" + fixture)));
+        settings.put("reload", 1000);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> new FileConfigStore(vertx, settings, apiKeyStore, PluginRegistry.EMPTY, List.of()));
+
+        assertTrue(error.getMessage().contains("'" + field + "'"), error.getMessage());
+        assertTrue(error.getMessage().contains("/v1/service_accounts"), error.getMessage());
+    }
+
     @Test
     public void testInitialOnReloadCallbacksFiredOnInitialLoad() {
         AtomicReference<Config> seen = new AtomicReference<>();

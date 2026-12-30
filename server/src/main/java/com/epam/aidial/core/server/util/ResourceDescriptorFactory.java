@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server.util;
 
+import com.epam.aidial.core.config.ServiceAccount;
 import com.epam.aidial.core.server.data.FileTarget;
 import com.epam.aidial.core.server.security.EncryptionService;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
@@ -177,6 +178,9 @@ public class ResourceDescriptorFactory {
             location = ResourceDescriptor.PUBLIC_LOCATION;
         } else if (bucket.equals(ResourceDescriptor.PLATFORM_BUCKET)) {
             location = ResourceDescriptor.PLATFORM_LOCATION;
+        } else if (ServiceAccount.isId(bucket)) {
+            // the plain id of a service account is not encrypted: it names ServiceAccounts/<id>/
+            location = BucketBuilder.SERVICE_ACCOUNT_BUCKET_PATTERN.formatted(bucket);
         } else if (expectedBucket != null) {
             location = expectedLocation;
         } else if (encryptionService != null) {

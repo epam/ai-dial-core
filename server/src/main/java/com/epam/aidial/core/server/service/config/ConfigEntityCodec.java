@@ -4,12 +4,16 @@ import com.epam.aidial.core.server.util.EncryptedFieldAnnotationIntrospector;
 import com.epam.aidial.core.server.util.EncryptedFieldBlobModifier;
 import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.module.SimpleModule;
+import com.fasterxml.jackson.databind.type.LogicalType;
 
 import java.util.stream.Collectors;
 
@@ -26,6 +30,19 @@ public final class ConfigEntityCodec {
             .addModule(new SimpleModule().setSerializerModifier(new EncryptedFieldBlobModifier()))
             .build();
 
+    /**
+     * {@link #BLOB_MAPPER} without scalar coercion: a string, number or boolean given for a field of another type, or
+     * {@code null} for a primitive, fails instead of being converted.
+     */
+    public static final JsonMapper STRICT_BLOB_MAPPER = BLOB_MAPPER.rebuild()
+            .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+            .enable(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
+            .withCoercionConfig(LogicalType.Textual, config -> config
+                    .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                    .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                    .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail))
+            .build();
+
     private ConfigEntityCodec() {
     }
 
@@ -38,8 +55,19 @@ public final class ConfigEntityCodec {
     }
 
     public static <T> T treeToEntity(JsonNode node, Class<T> cls) {
+        return convertTree(BLOB_MAPPER, node, cls);
+    }
+
+    /**
+     * As {@link #treeToEntity(JsonNode, Class)}, with {@link #STRICT_BLOB_MAPPER}.
+     */
+    public static <T> T treeToStrictEntity(JsonNode node, Class<T> cls) {
+        return convertTree(STRICT_BLOB_MAPPER, node, cls);
+    }
+
+    private static <T> T convertTree(JsonMapper mapper, JsonNode node, Class<T> cls) {
         try {
-            return BLOB_MAPPER.treeToValue(node, cls);
+            return mapper.treeToValue(node, cls);
         } catch (JsonProcessingException e) {
             String path = pathOf(e);
             String suffix = path.isEmpty() ? "" : " at \"" + path + "\"";

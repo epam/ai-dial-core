@@ -17,6 +17,7 @@ import com.epam.aidial.core.server.security.AdminRoleAuthorizationService;
 import com.epam.aidial.core.server.security.ConfigAuthorizationService;
 import com.epam.aidial.core.server.util.ResourceDescriptorFactory;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
+import com.epam.aidial.core.storage.resource.ResourceTypes;
 import com.epam.aidial.core.storage.util.UrlUtil;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.HttpServerRequest;
@@ -377,6 +378,8 @@ public class ControllerSelector {
         // POST on the per-entity CONFIG_RESOURCE URL is wired so the controller can emit 405 with
         // Allow: GET, PUT, DELETE (RFC 9110 §15.5.6) instead of the router-level 404.
         post(RouteTemplate.CONFIG_RESOURCE, ControllerSelector::configResourceController);
+        post(RouteTemplate.SERVICE_ACCOUNT_COLLECTION,
+                (proxy, context, pathMatcher) -> new ServiceAccountController(proxy, context, pathMatcher.group("bucket"), ""));
         post(RouteTemplate.POST_DEPLOYMENT, (proxy, context, pathMatcher) -> {
             String deploymentId = UrlUtil.decodePath(pathMatcher.group("id"));
             DeploymentPostController controller = new DeploymentPostController(proxy, context);
@@ -828,6 +831,9 @@ public class ControllerSelector {
         String path = UrlUtil.decodePath(pathMatcher.group("path"));
         if (PolicyController.serves(entityType)) {
             return new PolicyController(proxy, context, entityType, bucket, path);
+        }
+        if (ResourceTypes.SERVICE_ACCOUNT.group().equals(entityType)) {
+            return new ServiceAccountController(proxy, context, bucket, path);
         }
         return new ConfigResourceController(proxy, context, entityType, bucket, path);
     }

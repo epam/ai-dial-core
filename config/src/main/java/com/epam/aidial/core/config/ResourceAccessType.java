@@ -13,4 +13,6 @@ public enum ResourceAccessType {
             EnumSet.allOf(ResourceAccessType.class));
     public static final Set<ResourceAccessType> READ_ONLY = Collections.unmodifiableSet(
             EnumSet.of(READ));
+    public static final Set<ResourceAccessType> READ_WRITE = Collections.unmodifiableSet(
+            EnumSet.of(READ, WRITE));
 }

@@ -64,6 +64,9 @@ public class Config {
     // key: path relative to the assignments folder, "<costObject>/<id>"
     @JsonIgnore
     private Map<String, PolicyAssignment> policyAssignments = Map.of();
+    // key: the service account id "sa-<UUID>"; written through /v1/service_accounts only
+    @JsonIgnore
+    private Map<String, ServiceAccount> serviceAccounts = Map.of();
     // key: package name; a policy's object references a package as "@<name>"
     @JsonIgnore
     private Map<String, PolicyPackage> packages = Map.of();

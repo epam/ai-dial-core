@@ -578,7 +578,12 @@ public class ShareService {
 
         Set<ResourceDescriptor> resources = new HashSet<>();
         for (ResourceLink link : resourceLinks) {
-            resources.add(getResourceFromLink(link.url()));
+            ResourceDescriptor resource = getResourceFromLink(link.url());
+            // nothing in the space of a service account is shared, and its bucket has no encrypted name to decrypt below
+            if (resource.getBucketLocation().startsWith(BucketBuilder.SERVICE_ACCOUNT_BUCKET_PREFIX)) {
+                throw new IllegalArgumentException("Url has invalid bucket: " + link.url());
+            }
+            resources.add(resource);
         }
 
         for (ResourceDescriptor resource : resources) {

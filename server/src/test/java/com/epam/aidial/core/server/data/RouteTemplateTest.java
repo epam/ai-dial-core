@@ -1,8 +1,14 @@
 package com.epam.aidial.core.server.data;
 
+import com.epam.aidial.core.config.ServiceAccount;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,5 +80,51 @@ public class RouteTemplateTest {
         assertFalse(RouteTemplate.USER_CONSENT.matches("/v1/consent"));
         assertTrue(RouteTemplate.USER_CONSENT.matches("/v1/consent/applications/bucket/app"));
         assertFalse(RouteTemplate.USER_CONSENTS.matches("/v1/consent/applications/bucket/app"));
+    }
+
+    @Test
+    void serviceAccountRecordRoutesAreConfigEntityRoutes() {
+        String id = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+
+        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/" + id));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform/"));
+        assertTrue(RouteTemplate.CONFIG_RESOURCE_METADATA.matches("/v1/metadata/service_accounts/platform/"));
+    }
+
+    @Test
+    void serviceAccountCreationRouteIsTheBareCollection() {
+        assertTrue(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform"));
+        assertFalse(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform/"));
+        assertFalse(RouteTemplate.SERVICE_ACCOUNT_COLLECTION.matches("/v1/service_accounts/platform/sa-1"));
+        assertFalse(RouteTemplate.CONFIG_RESOURCE.matches("/v1/service_accounts/platform"));
+    }
+
+    @Test
+    void everyResourceRouteTakesServiceAccountBucket() {
+        Map<RouteTemplate, String> urls = new EnumMap<>(RouteTemplate.class);
+        urls.put(RouteTemplate.FILES, "/v1/files/%s/a.txt");
+        urls.put(RouteTemplate.FILES_METADATA, "/v1/metadata/files/%s/a.txt");
+        urls.put(RouteTemplate.RESOURCE, "/v1/prompts/%s/p");
+        urls.put(RouteTemplate.RESOURCE_METADATA, "/v1/metadata/conversations/%s/c");
+        urls.put(RouteTemplate.UNIVERSAL_RESOURCE_FILE, "/v1/skills/%s/s/files/a.txt");
+        urls.put(RouteTemplate.UNIVERSAL_RESOURCE_FILE_METADATA, "/v1/metadata/projects/%s/p/files");
+        urls.put(RouteTemplate.COMPLEX_RESOURCE, "/v2/skills/%s/s");
+        urls.put(RouteTemplate.COMPLEX_RESOURCE_FILE, "/v2/skills/%s/s/files/a.txt");
+        urls.put(RouteTemplate.RESOURCE_FOLDER, "/v2/projects/%s/folder/");
+        urls.put(RouteTemplate.COMPLEX_RESOURCE_FILE_METADATA, "/v2/metadata/skills/%s/s/files");
+        urls.put(RouteTemplate.COMPLEX_RESOURCE_METADATA, "/v2/metadata/skills/%s/s");
+        urls.put(RouteTemplate.TOOL_SET_REPAIR, "/v1/ops/toolset/%s/t/repair");
+        Set<RouteTemplate> withFragment = Arrays.stream(RouteTemplate.values())
+                .filter(route -> route.getPattern().pattern().contains(ServiceAccount.ID_REGEX))
+                .collect(Collectors.toSet());
+        assertEquals(withFragment, urls.keySet());
+
+        String id = "sa-3f2c9e1a-0000-4000-8000-000000000001";
+        urls.forEach((route, url) -> {
+            Matcher matcher = route.getPattern().matcher(url.formatted(id));
+            assertTrue(matcher.matches(), route::name);
+            assertEquals(id, matcher.group("bucket"), route::name);
+            assertFalse(route.matches(url.formatted(id.toUpperCase())), route::name);
+        });
     }
 }
