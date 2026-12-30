@@ -204,7 +204,7 @@ public class ConfigManifestSupport {
     /**
      * Shared by {@link ConfigValidationService#validateOnly} (precheck) and the real-apply
      * {@code applyX} methods on {@link ConfigApplyService}: non-null iff {@code parsed}'s short
-     * name is already claimed by a different model/application/interceptor/router/toolset in
+     * name is already claimed by a different model/application/interceptor/router/toolset/alias in
      * {@code scratch}. See {@link ConfigPostProcessor#isDeploymentIdTakenByAnotherDeploymentType}.
      */
     static String validateDeploymentIdUniqueness(Config scratch, ResourceTypes type, ParsedName parsed) {

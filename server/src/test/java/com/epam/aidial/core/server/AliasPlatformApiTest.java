@@ -38,6 +38,69 @@ class AliasPlatformApiTest extends ResourceBaseTest {
 
     @Test
     @DialConfigLocation(CONFIG)
+    void platformAliasRejectsOtherDeploymentNamesBeforeWriting() {
+        Response router = admin(HttpMethod.PUT, "/v1/routers/platform/taken-router",
+                "{\"baseUrl\":\"http://localhost:4848\",\"interfaces\":{\"openaiChatCompletions\":{}}}");
+        assertEquals(200, router.status(), router.body());
+        for (String name : List.of("gpt-4-internal", "relay-app", "search", "pass-interceptor", "taken-router")) {
+            Response response = putAlias(name, MODEL_ALIAS, "If-None-Match", "*");
+            assertEquals(409, response.status(), name + ": " + response.body());
+            assertTrue(response.body().contains("Deployment ID '" + name + "' is already used by a different entity"), response.body());
+            assertEquals(404, admin(HttpMethod.GET, ALIAS_URL + name, null).status());
+        }
+        reload();
+        assertEquals(204, admin(HttpMethod.DELETE, "/v1/routers/platform/taken-router", null).status());
+        assertEquals(200, putAlias("taken-router", MODEL_ALIAS, "If-None-Match", "*").status());
+        assertEquals(200, putAlias("free-alias", MODEL_ALIAS, "If-None-Match", "*").status());
+        assertEquals(200, putAlias("free-alias", MODEL_ALIAS).status());
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void publicAliasCanUseDeploymentShortName() {
+        Response response = admin(HttpMethod.PUT, "/v1/aliases/public/gpt-4-internal", MODEL_ALIAS);
+        assertEquals(200, response.status(), response.body());
+        assertEquals(200, admin(HttpMethod.GET, "/v1/aliases/public/gpt-4-internal", null).status());
+        reload();
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void modelWritesCannotTakePlatformAliasName() {
+        assertEquals(200, putAlias("taken-alias", MODEL_ALIAS).status());
+        String model = "{\"type\":\"chat\",\"endpoint\":\"http://localhost:4848/chat\"}";
+        Response put = admin(HttpMethod.PUT, "/v1/models/platform/taken-alias", model);
+        assertEquals(409, put.status(), put.body());
+        String manifest = "{\"precheck\":false,\"manifests\":[{\"kind\":\"Model\","
+                + "\"name\":\"models/platform/taken-alias\",\"spec\":" + model + "}]}";
+        for (String endpoint : List.of("/v1/admin/validate", "/v1/admin/apply")) {
+            Response response = admin(HttpMethod.POST, endpoint, manifest);
+            assertEquals(200, response.status(), response.body());
+            JsonObject result = new JsonObject(response.body()).getJsonArray("results").getJsonObject(0);
+            assertEquals("FAILED", result.getString("status"), response.body());
+            assertEquals("Deployment ID 'taken-alias' is already used by a different entity", result.getString("error"));
+        }
+        assertEquals(404, admin(HttpMethod.GET, "/v1/models/platform/taken-alias", null).status());
+        reload();
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
+    void modelNamesTakenByOtherDeploymentsAreRejected() {
+        Response router = admin(HttpMethod.PUT, "/v1/routers/platform/taken-router",
+                "{\"baseUrl\":\"http://localhost:4848\",\"interfaces\":{\"openaiChatCompletions\":{}}}");
+        assertEquals(200, router.status(), router.body());
+        String model = "{\"type\":\"chat\",\"endpoint\":\"http://localhost:4848/chat\"}";
+        for (String name : List.of("relay-app", "taken-router")) {
+            String path = "/v1/models/platform/" + name;
+            Response response = admin(HttpMethod.PUT, path, model);
+            assertEquals(409, response.status(), response.body());
+            assertEquals(404, admin(HttpMethod.GET, path, null).status());
+        }
+    }
+
+    @Test
+    @DialConfigLocation(CONFIG)
     void adminCreatesReadsUpdatesAndDeletesAnAlias() {
         Response created = putAlias("plt-v1", MODEL_ALIAS, "If-None-Match", "*");
         assertEquals(200, created.status(), created.body());

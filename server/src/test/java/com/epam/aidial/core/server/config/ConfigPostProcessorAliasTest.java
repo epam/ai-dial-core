@@ -88,7 +88,21 @@ class ConfigPostProcessorAliasTest {
         Config config = load(alias("gpt-4-internal", "model", "applications/plain-app"));
 
         IllegalStateException error = assertThrows(IllegalStateException.class, () -> ConfigPostProcessor.process(config, null, PluginRegistry.EMPTY));
-        assertEquals("Deployment uniqueness is violated: duplicate is found gpt-4-internal", error.getMessage());
+        assertEquals("Deployment uniqueness is violated: ALIAS 'gpt-4-internal' conflicts with MODEL 'gpt-4-internal'", error.getMessage());
+    }
+
+    @Test
+    void nameClashReportsBothTypesWhenSkipped() {
+        Config config = load(alias("gpt-4-internal", "model", "applications/plain-app"));
+        List<InvalidEntityException> skipped = new ArrayList<>();
+        ConfigPostProcessor.processStructural(config);
+        ConfigPostProcessor.processSemantic(config, null, config.getKeys(), java.util.Map.of(),
+                (type, error) -> skipped.add(error));
+
+        assertTrue(config.getAliases().isEmpty());
+        assertEquals(1, skipped.size());
+        assertEquals("Deployment uniqueness is violated: ALIAS 'gpt-4-internal' conflicts with MODEL 'gpt-4-internal'",
+                skipped.getFirst().getWarnings().getFirst().getMessage());
     }
 
     @Test

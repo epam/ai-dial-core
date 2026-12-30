@@ -2,7 +2,7 @@
 
 An alias is a deployment of its own, with its own name, catalog entry and `userRoles`, that forwards every call to a
 target deployment: a model, an application, a toolset or a router. Aliases are managed by admins only, in the
-config file or [in public storage](#aliases-in-public-storage). A caller who may use
+config file, platform storage, or [public storage](#aliases-in-public-storage). A caller who may use
 the alias may call the target through it, even without any rights on the target; it does not let the caller read
 the target's definition or credentials.
 
@@ -11,7 +11,7 @@ the target's definition or credentials.
 A map of aliases and their [parameters](#aliasesalias_name):
 
 * `<alias_name>` is the name callers call the alias by. It shares the namespace of `models`, `applications`,
-  `toolsets` and `interceptors`: a config with an alias and another deployment of the same name does not load. Aliases have no version of their own yet; put the version in the name,
+  `toolsets`, `interceptors` and `routers`: a config with an alias and another deployment of the same name does not load. Aliases have no version of their own yet; put the version in the name,
   for example `assistant-v1`. It is independent of the target's version.
 
 ### aliases.<alias_name>
@@ -201,11 +201,11 @@ Not served through an alias yet: `/v1/toolset/<alias>/tools`.
 ## Listings
 
 `/openai/models`, `/openai/deployments`, `/anthropic/v1/models`, `/openai/applications`, `/openai/toolsets`,
-`/v1/routers`, `/v1/deployments` and `/v1/deployment-names` list an alias under its type, by its name (the name of a config alias,
-the url of a stored one), for the callers who may use it (one of its `userRoles`, or, when it has none, the callers
+`/v1/routers`, `/v1/deployments` and `/v1/deployment-names` list an alias under its type, by its short name for a config
+or platform alias, or by its resource url for a public alias, for the callers who may use it (one of its `userRoles`, or, when it has none, the callers
 who may use its target), and their single-item endpoints answer for that name, for example
 `/openai/models/aliases/public/assistant-v1`. Aliases to config deployments and to resources are both listed. An
-alias whose target is missing is left out. Every listing that shows aliases lists and reads the stored aliases, on
+alias whose target is missing is left out. Every listing that shows aliases lists and reads the public aliases, on
 the task executor, except the router listings: an alias in public storage never has the type `router`.
 
 An entry has the alias's name and display fields (with the fallbacks above) and the target's features, pricing,
@@ -215,10 +215,10 @@ or the target's), nor the target's version as the alias's.
 ## Aliases in public storage
 
 Admins can also create aliases at run time, stored as resources directly under `aliases/public/<alias_name>`. A
-stored alias is called and listed by its url `aliases/public/<alias_name>`, the way a public application is
+public alias is called and listed by its url `aliases/public/<alias_name>`, the way a public application is
 (`/openai/deployments/aliases/public/<alias_name>/chat/completions`, `"model": "aliases/public/<alias_name>"`,
 `/v1/toolset/aliases/public/<alias_name>/mcp`). The url is its name everywhere: in the execution path, analytics and
-listings. The bare name `<alias_name>` does not reach it; a config alias of that name is a different alias. A stored
+listings. The bare name `<alias_name>` does not reach it; a config alias of that name is a different alias. A public
 alias is read on each call, so a change applies to the next call.
 
 | Method and path | What it does |
@@ -228,7 +228,8 @@ alias is read on each call, so a change applies to the next call.
 | `DELETE /v1/aliases/public/<alias_name>` | Delete the alias; the target is not touched. |
 | `GET /v1/metadata/aliases/public/` | List the stored aliases. |
 
-Every method is for admins only, `GET` included: other callers get `403`. Another bucket answers `404`; a folder
+Every method is for admins only, `GET` included: other callers get `403`. A bucket other than `public` or `platform`
+answers `404`; a folder
 (`aliases/public/a/b`) answers `400`, and so does a name with characters other than letters, digits, `.`, `_` and `-`,
 so that the id listings show is the id callers send. `GET` of a blob that calls ignore (written around this API, for
 example without `target`) answers it with `status: invalid` and its `validationWarnings`. If storage cannot list the
@@ -250,7 +251,9 @@ another `name` answers `400`).
   `aliases/public/<alias_name>` with reason `alias_target_missing` (or `alias_target_incompatible`). An alias of the
   config file is reported under `aliases/<alias_name>`.
 
-A stored alias needs no unique name among the deployments: its url cannot be the name of a config deployment.
+A public stored alias needs no unique short name among the deployments: its url cannot be the name of a config deployment.
+An alias stored under `aliases/platform/<alias_name>` is called by its short name and shares the config deployment
+namespace. Its PUT answers `409` without writing if a model, application, toolset, interceptor or router has that name.
 
 **Example:**
 
@@ -278,8 +281,9 @@ on the root of the public bucket, where aliases are stored.
 
 * Sharing an alias (`/v1/ops/resource/share/create`), a publication that adds or removes one, and copying or moving
   one (`/v1/ops/resource/copy`, `/v1/ops/resource/move`) answer `400`.
-* Only `aliases/public/<alias_name>` names a stored alias: `aliases/<other bucket>/...`, a folder under
-  `aliases/public/`, `public/<alias_name>` or `<type>/public/<alias_name>` do not reach it or its target.
+* A public alias is named only by `aliases/public/<alias_name>`: a different bucket, a folder under `aliases/public/`,
+  `public/<alias_name>` or `<type>/public/<alias_name>` does not reach it or its target. A platform alias is called
+  by its short name.
 * Aliases cannot be written through `/v1/admin/validate` or `/v1/admin/apply` (there is no `Alias` manifest kind) or
   in a user bucket. A manifest model named like an alias of the config file fails. The admin system export includes
   the stored aliases, as the rest of the public bucket.
