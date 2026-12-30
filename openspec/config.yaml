@@ -21,9 +21,18 @@ context: |
   checkstyle (Google style, 180 columns). Blocking work runs on AsyncTaskExecutor virtual threads, never on the event
   loop. Every setting needs a code default: the test-resources aidial.settings.json shadows the built-in one.
 
-  Writing: plain words and short sentences, for a developer who knows Core. Explain a technical term the first time
-  it appears, or use a simpler one. Concrete over abstract: "Core skips the second Redis call", not "the cache path is
-  inert". Keep what the code or a measurement shows apart from what is expected or assumed.
+  Writing: plain words and short sentences, for a developer who knows Core. The readers are an international team,
+  and many are not native English speakers.
+  - One fact per sentence. A sentence has about 15 to 20 words, and none has more than 30.
+  - Write a comparison out in full: "Core checks it as it checks an alias's target today", not "as an alias's target
+    does".
+  - One word for one idea. Give each concept one term and explain it where it first appears, or use a simpler word.
+    After that, use only that term. A term has one meaning in the whole change.
+  - Prefer a list or a table to a sentence with three or more parts.
+  - Concrete over abstract: "Core skips the second Redis call", not "the cache path is inert".
+  - Keep what the code or a measurement shows apart from what is expected or assumed.
+  - Example of the format: `proposal.md` and `design.md` of the change `delegated-links`,
+    https://github.com/epam/ai-dial-core/pull/2421
 
   Size: a change is small when none of these is true: it touches more than one module or adds a pattern; it adds a
   dependency, a setting, a config field or a stored record; it alters who calls whom or the order of steps; it changes
@@ -36,11 +45,18 @@ rules:
   proposal:
     - 'Small change: at most 20 lines, with Why in one or two sentences.'
     - State what is out of scope, and name the existing capability in openspec/specs each delta touches.
-    - Impact links the issue or document that motivated the change and says which of its points this change covers
-      and which it leaves out.
+    - 'Change that is not small: "What Changes" has these parts, in this order. (1) "### The rules in short": a
+      numbered list, one or two sentences a rule. (2) "### Example": the smallest config or request, the answer today
+      and the answer after. (3) Sub-headings by topic with short bullets, one change a bullet. (4) "### Unchanged".
+      (5) "### Out of scope".'
+    - 'Impact links the issue or document that motivated the change and says which of its points this change covers
+      and which it leaves out. In a change that is not small, Impact is a list. It has one item each for: the code
+      areas; the config fields and settings; the records; the motivation; what the change covers of it; what it
+      leaves out; the superseded decisions; the dependencies.'
     - Work that ships as separate PRs is separate changes; name the dependency between them.
     - 'Scope is stated here only, not again in design.md. When the change overrides a decision of an archived change,
-      Impact has a line "Supersedes: <change-id> D<n>".'
+      Impact has a line "Supersedes: <change-id> D<n>". In the list form each superseded decision is one sub-item
+      that starts with "<change-id> D<n>".'
   specs:
     - Requirements describe observable behaviour at one of the two boundaries in the context, not Java internals.
     - Every scenario must be testable by a JUnit 5 / Vert.x JUnit 5 test. A scenario at the HTTP boundary gets an
@@ -63,12 +79,19 @@ rules:
       five participants and ten arrows each, labels in plain words, no styling. Otherwise no diagram. The diagram
       illustrates; the text and the spec deltas win.'
     - 'Each decision is "### D<n>. <the choice, not the topic>" ("The body goes over as a tree, not as bytes", not
-      "Body"): the reason in a few lines, then one "**Rejected: <alternative>** - <why>" line per alternative. A
-      decision is a choice between options; a list of what changes is not one.'
+      "Body"). Every decision has one shape, in this order. "**Rule.**": the choice in two or three short sentences
+      or a short list. "**Why.**": the reason in a few lines. "**Details.**": the cases as a list, one case an item,
+      only when there are any. Then one "**Rejected: <alternative>** - <why>" line per alternative. A decision is a
+      choice between options; a list of what changes is not one.'
+    - 'More than three decisions: D1 is also the overview, in three parts. (1) The rules of the change in short, each
+      naming the decision that details it. (2) A table of the terms the document uses. (3) One worked example: a
+      table that follows a request step by step (the step, why Core allows or does it, what Core passes on). The
+      results go below the table. The other decisions, the proposal and the tasks use those terms only.'
     - Differences from today is a table (what, today, after, requirement) of every deliberate difference from today's
       behaviour and from the reference where one exists; "None" when there is none.
     - 'Effect per request is a table or one line "None: <why>": Core passes, body copies and parses of a body Core only
       forwards, and Redis / blob round trips, today and after, and how it is measured.'
+    - Risks / Trade-offs is a list, one risk an item, each starting with a lead of a few words in bold.
     - Migration Plan is always present; write "none" when there is nothing.
     - Code map is the last section and is for the apply step - the Core source of every behaviour the change touches or
       relies on, and the classes and helpers to reuse, as File.java:method on `development`. Never a line number.
