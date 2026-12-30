@@ -2013,6 +2013,54 @@ class PublicationApiTest extends ResourceBaseTest {
     }
 
     @Test
+    void testApplicationWithTypeSchemaPublish_Fail_PropertiesNotSet() {
+        Response response = send(HttpMethod.PUT, "/v1/applications/%s/test_app".formatted(bucket), null, """
+                  {
+                      "displayName": "test_app",
+                      "applicationTypeSchemaId": "https://mydial.somewhere.com/custom_application_schemas/chained_application_type"
+                  }
+                """);
+        Assertions.assertEquals(200, response.status());
+
+        response = operationRequest("/v1/ops/publication/create", """
+                {
+                      "name": "Publication of my application",
+                      "targetFolder": "public/folder/",
+                      "resources": [
+                        {
+                          "action": "ADD",
+                          "sourceUrl": "applications/%s/test_app",
+                          "targetUrl": "applications/public/folder/with_apps/test_app"
+                        }
+                      ],
+                      "rules": [
+                        {
+                          "source": "roles",
+                          "function": "TRUE"
+                        }
+                      ]
+                    }
+                """.formatted(bucket));
+        verify(response, 400, "Custom application validation failed [Typed application's properties not set]");
+
+        response = send(HttpMethod.PUT, "/v1/applications/public/test_app", null, """
+                  {
+                      "displayName": "test_app",
+                      "applicationTypeSchemaId": "https://mydial.somewhere.com/custom_application_schemas/chained_application_type"
+                  }
+                """, "authorization", "admin");
+        Assertions.assertEquals(200, response.status());
+
+        response = operationRequest("/v1/ops/resource/copy", """
+                {
+                  "sourceUrl": "applications/public/test_app",
+                  "destinationUrl": "applications/public/folder/with_apps/test_app"
+                }
+                """, "authorization", "admin");
+        verify(response, 400, "Custom application validation failed [Typed application's properties not set]");
+    }
+
+    @Test
     void testApplicationWithTypeSchemaPublish_Ok_DuplicateFileReference() {
         Response response = upload(HttpMethod.PUT, "/v1/files/%s/screenshot.png".formatted(bucket), null, """
                   Test1
