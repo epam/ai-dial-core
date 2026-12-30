@@ -32,6 +32,10 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         return new ShortNameResolver(new ConfigState(store.get(), store.getFileSourcedConfig(), store.getInvalidEntities(), paths)).resolve(name);
     }
 
+    private ShortNameResolution resolve(MergedConfigStore store, ResourceTypes type, String name) {
+        return newResolver(store).resolve(type, name);
+    }
+
     private ShortNameResolution resolveWithoutFileConfiguration(MergedConfigStore store, String name) {
         return new ShortNameResolver(new ConfigState(store.get(), null, store.getInvalidEntities(), store.getState().platformBlobPaths())).resolve(name);
     }
@@ -124,6 +128,91 @@ public class ShortNameResolverTest extends MergedConfigStoreTestSupport {
         assertNull(result.blobPath(), "none of the two blobs is chosen");
     }
 
+
+    @Test
+    public void testPlatformRouterIsPlatformOrigin() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.ROUTER, "team/r", routerBody()));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        ShortNameResolution result = resolve(store, "r");
+
+        assertFound(result, ResourceTypes.ROUTER, Origin.PLATFORM);
+        assertEquals("team/r", result.blobPath(), "a Router in a folder is found by its short name, as a Model is");
+    }
+
+    @Test
+    public void testRouterOfTheFileConfigurationIsFileOrigin() {
+        fileConfigIs(fileConfig(router(), "r"));
+        stubBlobs();
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        ShortNameResolution result = resolve(store, "r");
+
+        assertFound(result, ResourceTypes.ROUTER, Origin.FILE);
+        assertNull(result.blobPath());
+    }
+
+    @Test
+    public void testSkippedRouterIsSkipped() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.ROUTER, "r", "{\"baseUrl\":\"http://router.example\",\"endpoint\":\"http://x\"}"));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(Outcome.SKIPPED, resolve(store, "r").outcome(), "a Router that declares an endpoint is skipped as invalid");
+    }
+
+    @Test
+    public void testLookupByTypeIgnoresAnotherTypeThatHoldsTheName() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.MODEL, "m", modelBody(BLOB_ENDPOINT)));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        assertFound(resolve(store, ResourceTypes.MODEL, "m"), ResourceTypes.MODEL, Origin.PLATFORM);
+        assertEquals(Outcome.NOT_FOUND, resolve(store, ResourceTypes.ROUTER, "m").outcome(), "the type decides, as for the link of a Router");
+    }
+
+    @Test
+    public void testPlatformAliasIsPlatformOrigin() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.ALIAS, "team/a", aliasBody()));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        ShortNameResolution result = resolve(store, "a");
+
+        assertFound(result, ResourceTypes.ALIAS, Origin.PLATFORM);
+        assertEquals("team/a", result.blobPath(), "an Alias in a folder is found by its short name, as a Model is");
+    }
+
+    @Test
+    public void testAliasOfTheFileConfigurationIsFileOrigin() {
+        fileConfigIs(fileConfig(alias(), "a"));
+        stubBlobs();
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        ShortNameResolution result = resolve(store, "a");
+
+        assertFound(result, ResourceTypes.ALIAS, Origin.FILE);
+        assertNull(result.blobPath());
+    }
+
+    @Test
+    public void testSkippedAliasIsSkipped() {
+        fileConfigIs(new Config());
+        stubBlobs(blob(ResourceTypes.ALIAS, "a", "{\"target\":{\"path\":\"aliases/other\"}}"));
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(Outcome.SKIPPED, resolve(store, "a").outcome(), "an alias that targets an alias is skipped as invalid");
+    }
+
+    @Test
+    public void testNameThatOnlyPublicAliasWouldHoldIsNotFound() {
+        fileConfigIs(new Config());
+        stubBlobs();
+        MergedConfigStore store = newStore(MergedConfigStore.MODE_SKIP);
+
+        assertEquals(Outcome.NOT_FOUND, resolve(store, "fast").outcome(), "a public alias is a stored resource that the merged configuration does not hold");
+    }
 
     @Test
     public void testSkippedModelInFolderIsSkipped() {

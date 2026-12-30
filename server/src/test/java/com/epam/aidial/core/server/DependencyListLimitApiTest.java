@@ -1,5 +1,6 @@
 package com.epam.aidial.core.server;
 
+import com.epam.aidial.core.server.service.dependency.RouterTestBodies;
 import com.epam.aidial.core.server.util.ProxyUtil;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.vertx.core.http.HttpMethod;
@@ -7,6 +8,7 @@ import io.vertx.core.json.JsonObject;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,9 +34,39 @@ public class DependencyListLimitApiTest extends ResourceBaseTest {
                 "{\"endpoint\":\"http://" + name + ".invalid\",\"dependencies\":[" + urls + "]}");
     }
 
+    @Test
+    void testLinksOfRouterCountTowardsTheLimitOfReferences() {
+        String link = "models/platform/g";
+        DependencyListApiSupport.storeJson(dial, "platform/routers/atLimit", RouterTestBodies.routerBody(link, link, link, link));
+        DependencyListApiSupport.storeJson(dial, "platform/routers/overLimit", RouterTestBodies.routerBody(link, link, link, link, link));
+
+        Response atLimit = send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("routers/platform/atLimit"),
+                "authorization", "admin");
+        Response overLimit = send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("routers/platform/overLimit"),
+                "authorization", "admin");
+
+        assertEquals(200, atLimit.status(), "four links are four references, the limit");
+        assertEquals(400, overLimit.status(), "five links are five references, one resource");
+        assertTrue(overLimit.body().contains(String.valueOf(REFERENCE_LIMIT)), overLimit.body());
+    }
+
     private Response list(String root) {
         return send(HttpMethod.POST, DependencyListApiSupport.PATH, null, DependencyListApiSupport.rootsRequest("applications/platform/" + root),
                 "authorization", "admin");
+    }
+
+    @Test
+    void testAliasFieldsThatAreNotReferencesDoNotCountTowardTheLimit() throws Exception {
+        DependencyListApiSupport.storeJson(dial, "platform/aliases/fast", "{\"target\":{\"path\":\"models/chat-gpt-35-turbo\"},"
+                + "\"dependencies\":[\"d1\",\"d2\",\"d3\",\"d4\",\"d5\"],\"interceptors\":[\"i1\",\"i2\",\"i3\",\"i4\",\"i5\"]}");
+
+        Response response = send(HttpMethod.POST, DependencyListApiSupport.PATH, null,
+                DependencyListApiSupport.rootsRequest("aliases/platform/fast"), "authorization", "admin");
+
+        verify(response, 200);
+        JsonNode graph = ProxyUtil.MAPPER.readTree(response.body());
+        assertEquals(List.of("model:chat-gpt-35-turbo:file"), DependencyListApiSupport.describeDependencies(graph));
+        assertEquals(List.of("0->1 [/target/path]"), DependencyListApiSupport.edgeLines(graph));
     }
 
     @Test
