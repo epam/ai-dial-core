@@ -50,7 +50,7 @@ public class CodeInterpreterApiTest extends ResourceBaseTest {
         verifyJson(response, 200, """
                 {"files": []}""");
 
-        String content = "1".repeat(16 * 1024 * 1024);
+        String content = patternedText(16 * 1024 * 1024);
         webServer.map(HttpMethod.POST, "/upload_file", 200, """
                 {"path": "/mnt/data/file.txt","size": 16777216}""");
         response = upload(HttpMethod.POST, "/v1/ops/code_interpreter/upload_file", "session_id=0123", content);
@@ -135,5 +135,14 @@ public class CodeInterpreterApiTest extends ResourceBaseTest {
 
         response = send(HttpMethod.GET, "/v1/files/3CcedGxCx23EwiVbVmscVktScRyf46KypuBQ65miviST/output-file.txt", null, "");
         verify(response, 200, outputContent);
+    }
+
+    // a lost or duplicated range shifts the pattern, so the comparison catches it, not only a length change
+    private static String patternedText(int length) {
+        StringBuilder text = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            text.append((char) ('a' + i % 23));
+        }
+        return text.toString();
     }
 }

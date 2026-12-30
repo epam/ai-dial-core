@@ -7,24 +7,26 @@ import com.epam.aidial.core.storage.data.ResourceUpload;
 import com.epam.aidial.core.storage.resource.ResourceDescriptor;
 import com.epam.aidial.core.storage.service.ResourceService;
 import com.epam.aidial.core.storage.util.EtagHeader;
-import io.netty.buffer.ByteBuf;
-import io.netty.buffer.ByteBufInputStream;
 import io.vertx.core.AsyncResult;
+import io.vertx.core.Context;
 import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.streams.WriteStream;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-
-import java.io.InputStream;
 
 /**
  * Implementation of vertx {@link io.vertx.core.streams.WriteStream} that handles data chunks (from {@link io.vertx.core.streams.ReadStream}) and writes them to the blob storage.
  * If file content is bigger than 5MB - multipart upload will be used.
  * Chunk size can be configured via {@link #setWriteQueueMaxSize(int)} method, but should be no less than 5 MB according to the s3 specification.
  * If any exception is caught in between - multipart upload will be aborted.
+ *
+ * <p>The stream state is confined to the event loop of the context the stream is created on: {@link #write} runs there,
+ * and the completion of every storage task comes back there. A storage task only gets a part it owns, and at most
+ * one part is uploaded at a time.
  */
 @Slf4j
 public class BlobWriteStream implements WriteStream<Buffer> {
@@ -37,11 +39,14 @@ public class BlobWriteStream implements WriteStream<Buffer> {
     private final EtagHeader etag;
     private final String contentType;
     private final String author;
+    private final Context context;
 
-    private final Buffer chunkBuffer = Buffer.buffer();
+    private Buffer chunkBuffer = Buffer.buffer();
     private volatile int chunkSize = MIN_PART_SIZE_BYTES;
-    private int position;
-    private volatile ResourceUpload resourceUpload;
+    private ResourceUpload resourceUpload;
+    private boolean flushing;
+    private boolean ended;
+    private Future<Void> lastFlush = Future.succeededFuture();
     @Getter
     private FileMetadata metadata;
 
@@ -49,7 +54,8 @@ public class BlobWriteStream implements WriteStream<Buffer> {
 
     private volatile Handler<Throwable> errorHandler;
 
-    private boolean isBufferFull;
+    // set by the pipe, which may run on another thread
+    private volatile Handler<Void> drainHandler;
 
     public BlobWriteStream(AsyncTaskExecutor taskExecutor,
                            ResourceService resourceService,
@@ -71,6 +77,7 @@ public class BlobWriteStream implements WriteStream<Buffer> {
         this.etag = etag;
         this.contentType = contentType != null ? contentType : BlobStorageUtil.getContentType(resource.getName());
         this.author = author;
+        this.context = Vertx.currentContext();
     }
 
     @Override
@@ -88,48 +95,96 @@ public class BlobWriteStream implements WriteStream<Buffer> {
 
     @Override
     public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
-        // exception might be thrown during drain handling, if so we need to stop processing chunks
-        // upload abortion will be handled in the end
         if (exception != null) {
             handler.handle(Future.failedFuture(exception));
             return;
         }
 
-        int length = data.length();
-        chunkBuffer.setBuffer(position, data);
-        position += length;
-        isBufferFull = position > chunkSize;
+        chunkBuffer.appendBuffer(data);
+        if (!flushing && chunkBuffer.length() > chunkSize) {
+            flush();
+        }
 
         handler.handle(Future.succeededFuture());
     }
 
+    /**
+     * Hands the buffered data over to a storage task as the next part and starts collecting into a new buffer.
+     */
+    private void flush() {
+        Buffer part = chunkBuffer;
+        chunkBuffer = Buffer.buffer();
+        flushing = true;
+        lastFlush = startUpload()
+                .compose(upload -> taskExecutor.submit(() -> {
+                    upload.addChunk(part.getByteBuf());
+                    return null;
+                }))
+                .<Void>mapEmpty()
+                .andThen(this::handleFlushResult);
+    }
+
+    private Future<ResourceUpload> startUpload() {
+        if (resourceUpload != null) {
+            return Future.succeededFuture(resourceUpload);
+        }
+        return taskExecutor.submit(() -> resourceService.initFileUpload(resource, contentType, etag, author))
+                .onSuccess(upload -> resourceUpload = upload);
+    }
+
+    private void handleFlushResult(AsyncResult<Void> result) {
+        flushing = false;
+        if (result.failed()) {
+            // nothing more is uploaded: the next write fails, and the pipe aborts the upload
+            exception = result.cause();
+            chunkBuffer = Buffer.buffer();
+        } else if (!ended && chunkBuffer.length() > chunkSize) {
+            flush();
+            return;
+        }
+
+        Handler<Void> handler = drainHandler;
+        if (handler != null) {
+            handler.handle(null);
+        }
+    }
+
     @Override
     public void end(Handler<AsyncResult<Void>> handler) {
-        Future<Void> result = taskExecutor.submit(() -> {
-            if (exception != null) {
-                throw new RuntimeException(exception);
+        context.runOnContext(ignore -> {
+            ended = true;
+            Future<Void> result = lastFlush.transform(flushResult -> finishUpload())
+                    .map(fileMetadata -> {
+                        metadata = fileMetadata;
+                        return null;
+                    });
+            if (handler != null) {
+                result.onComplete(handler);
             }
-
-            ByteBuf lastChunk = chunkBuffer.slice(0, position).getByteBuf();
-            ResourceUpload uploader = resourceUpload;
-            if (uploader == null) {
-                log.info("Resource is too small for multipart upload, sending as a regular blob");
-                try (InputStream chunkStream = new ByteBufInputStream(lastChunk)) {
-                    metadata = resourceService.putFile(resource, chunkStream.readAllBytes(), etag, contentType, author);
-                }
-            } else {
-                if (position != 0) {
-                    uploader.addChunk(lastChunk);
-                }
-
-                metadata = resourceService.finishFileUpload(resource, uploader, etag);
-                log.info("Multipart upload committed, bytes handled {}", uploader.getContentLength());
-            }
-            return null;
         });
-        if (handler != null) {
-            result.onComplete(handler);
+    }
+
+    private Future<FileMetadata> finishUpload() {
+        if (exception != null) {
+            return Future.failedFuture(exception);
         }
+
+        Buffer lastChunk = chunkBuffer;
+        ResourceUpload upload = resourceUpload;
+        return taskExecutor.submit(() -> {
+            if (upload == null) {
+                log.info("Resource is too small for multipart upload, sending as a regular blob");
+                return resourceService.putFile(resource, lastChunk.getBytes(), etag, contentType, author);
+            }
+
+            if (lastChunk.length() != 0) {
+                upload.addChunk(lastChunk.getByteBuf());
+            }
+
+            FileMetadata fileMetadata = resourceService.finishFileUpload(resource, upload, etag);
+            log.info("Multipart upload committed, bytes handled {}", upload.getContentLength());
+            return fileMetadata;
+        });
     }
 
     @Override
@@ -141,40 +196,25 @@ public class BlobWriteStream implements WriteStream<Buffer> {
 
     @Override
     public boolean writeQueueFull() {
-        return isBufferFull;
+        return flushing;
     }
 
     @Override
     public WriteStream<Buffer> drainHandler(Handler<Void> handler) {
-        taskExecutor.submit(() -> {
-            try {
-                ResourceUpload uploader = resourceUpload;
-                if (uploader == null) {
-                    uploader = resourceService.initFileUpload(resource, contentType, etag, author);
-                    resourceUpload = uploader;
-                }
-
-                ByteBuf chunk = chunkBuffer.slice(0, position).getByteBuf();
-                uploader.addChunk(chunk);
-                position = 0;
-                isBufferFull = false;
-            } catch (Throwable ex) {
-                exception = ex;
-            } finally {
-                if (handler != null) {
-                    handler.handle(null);
-                }
-            }
-            return null;
-        });
+        this.drainHandler = handler;
         return this;
     }
 
     public void abortUpload(Throwable ex) {
-        ResourceUpload uploader = resourceUpload;
-        if (uploader != null) {
-            uploader.abort();
-        }
+        context.runOnContext(ignore -> lastFlush.onComplete(flushResult -> {
+            ResourceUpload upload = resourceUpload;
+            if (upload != null) {
+                taskExecutor.submit(() -> {
+                    upload.abort();
+                    return null;
+                }).onFailure(error -> log.warn("Failed to abort multipart upload", error));
+            }
+        }));
         Handler<Throwable> handler = errorHandler;
         if (handler != null) {
             handler.handle(ex);
